@@ -31,6 +31,9 @@ func TestRootDiagnosticBecomesMissing(t *testing.T) {
 			if err != nil || len(first.RootDiagnostics) != 1 || first.RootDiagnostics[0].Reason != reason {
 				t.Fatalf("initial: %+v %v", first, err)
 			}
+			if reason == "unreadable" && svc.cache.published != nil {
+				t.Fatal("published a snapshot after an allowed root could not be opened")
+			}
 			if err := os.Remove(root); err != nil {
 				t.Fatal(err)
 			}

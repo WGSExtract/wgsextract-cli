@@ -735,7 +735,10 @@ func TestRegistryLocationExtrasRecordDependencies(t *testing.T) {
 			}
 		}
 		entries, files, truncated := 0, 0, false
-		_, _, deps := svc.resolveRegistryExtras(context.Background(), []string{root}, []string{root}, Options{MaxEntries: 100, MaxFiles: 100}, &entries, &files, &truncated, reg, nil, false, dataless.IsOnlineOnlyPath)
+		_, _, deps, err := svc.resolveRegistryExtras(context.Background(), []string{root}, []string{root}, Options{MaxEntries: 100, MaxFiles: 100}, &entries, &files, &truncated, reg, nil, false, dataless.IsOnlineOnlyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(deps) != 1 || deps[0].Path != path || deps[0].Exists != exists {
 			t.Fatalf("location dependency exists=%v: %+v", exists, deps)
 		}

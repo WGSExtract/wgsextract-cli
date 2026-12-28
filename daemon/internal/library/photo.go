@@ -570,7 +570,7 @@ func (s *Service) resolvePersonPhotoTarget(
 	defer s.scanMu.Unlock()
 
 	for {
-		full, _, _, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+		full, _, _, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -917,6 +917,7 @@ func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool,
 		return false, nil, mapPhotoWriteError(errPhotoDirTruncated, "Could not remove person photo.")
 	}
 	removed := false
+	var deleteErr error
 	for _, name := range names {
 		if !isUploadPhotoName(name) {
 			continue
@@ -926,25 +927,31 @@ func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool,
 			if errors.Is(merr, os.ErrNotExist) {
 				continue
 			}
-			return removed, nil, mapPhotoWriteError(merr, "Could not remove person photo.")
+			deleteErr = mapPhotoWriteError(merr, "Could not remove person photo.")
+			break
 		}
 		if em.IsSymlink || !em.IsRegular {
 			continue
 		}
-		if uerr := confined.UnlinkChildNoFollow(dirFD, name); uerr != nil {
+		if uerr := s.unlinkPhoto(dirFD, name); uerr != nil {
 			if errors.Is(uerr, os.ErrNotExist) {
 				continue
 			}
-			return removed, nil, mapPhotoWriteError(uerr, "Could not remove person photo.")
+			deleteErr = mapPhotoWriteError(uerr, "Could not remove person photo.")
+			break
 		}
 		removed = true
 	}
 
-	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return removed, nil, ierr
+	if deleteErr != nil && !removed {
+		return false, nil, deleteErr
 	}
+	invalidateErr := s.invalidateCacheDurable()
 	if regPath := strings.TrimSpace(s.RegistryPath()); regPath != "" {
 		InvalidatePersonPhotoThumbnails(filepath.Dir(regPath), personID)
+	}
+	if err := errors.Join(deleteErr, invalidateErr); err != nil {
+		return removed, nil, err
 	}
 
 	var nextAvatar *LibraryAvatar

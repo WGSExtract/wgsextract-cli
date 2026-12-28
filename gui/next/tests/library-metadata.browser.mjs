@@ -6,6 +6,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { loadCatalogues } from "../scripts/locale-catalogues.mjs";
 import { assertMainFits, launchBrowser, slugFor, waitForLayoutSettled } from "./browser.mjs";
 import { choosePersonAction } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
@@ -520,6 +521,27 @@ test(
     assert.deepEqual(removeReq?.data.delete_file_ids, [genVcfId]);
   }
 );
+
+test("a failed person removal lists completed deletions and offers refresh instead of retry", async (t) => {
+  await startMetadataFixture();
+  const [url, browser, { en }] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t), loadCatalogues()]);
+  const page = await browser.newPage();
+  const deleted = ["/data/Alice/wgse/alice_VarQC.vcf.gz"];
+  await page.route(`**/v1/library/people/${personId}/remove`, (route) =>
+    route.fulfill({ status: 500, json: { error: { code: "internal", message: "Failure", deleted } } })
+  );
+  await page.goto(`${url}${personRoute}`);
+  await choosePersonAction(page, en["next.shell.removePersonFlow"]);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: en["next.libraryMeta.removeAndDeleteOutputs"] }).click();
+  const alert = dialog.getByRole("alert");
+  await alert.waitFor();
+  assert.deepEqual(await alert.getByRole("listitem").allTextContents(), deleted);
+  assert.ok((await alert.innerText()).includes(en["next.libraryMeta.deletedBeforeError"]));
+  assert.equal(await dialog.getByRole("checkbox").count(), 0);
+  await dialog.getByRole("button", { name: en["next.shell.refreshLibrary"] }).waitFor();
+});
 
 test(
   "#2199: person removal disables output deletion when server destructive gate is off and LAN preview blocks new routes",

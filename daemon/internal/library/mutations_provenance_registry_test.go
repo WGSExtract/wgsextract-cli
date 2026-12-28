@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -334,6 +335,8 @@ func TestP3S2RootRevocationSerializedWithDestructiveMutation(t *testing.T) {
 
 	inScan := make(chan struct{})
 	releaseScan := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseScan) })
+	t.Cleanup(release)
 	hookArmed := false
 
 	svc := NewService(Options{
@@ -367,7 +370,13 @@ func TestP3S2RootRevocationSerializedWithDestructiveMutation(t *testing.T) {
 		delDone <- derr
 	}()
 
-	<-inScan
+	select {
+	case <-inScan:
+	case err := <-delDone:
+		t.Fatalf("DeleteOutputs finished before the scan hook: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for DeleteOutputs to reach the scan hook")
+	}
 	// Start root revocation while DeleteOutputs is mid-scan; it MUST block until DeleteOutputs finishes!
 	revokeDone := make(chan struct{})
 	go func() {
@@ -382,7 +391,7 @@ func TestP3S2RootRevocationSerializedWithDestructiveMutation(t *testing.T) {
 		// Expected: blocked on policyMu.Lock()!
 	}
 
-	close(releaseScan)
+	release()
 	if derr := <-delDone; derr != nil {
 		t.Fatalf("in-flight DeleteOutputs failed unexpectedly: %v", derr)
 	}

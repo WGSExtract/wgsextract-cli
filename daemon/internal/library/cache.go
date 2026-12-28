@@ -89,7 +89,9 @@ type cachedPhotoCandidate struct {
 }
 
 type cachedDirEntry struct {
-	inspectionFailed   bool
+	inspectionFailed bool
+	// A failed listing can still carry separately probed catalog metadata, but is never cached.
+	listingErr         error
 	Path               string
 	Root               string
 	Stamp              FileStamp
@@ -148,6 +150,7 @@ func (e *cachedDirEntry) hasRacilyCleanStamp(observedAtNs int64) bool {
 }
 
 type externalDepCheck struct {
+	ProbeErr        error // Failed metadata probes must not become cached missing targets.
 	RetryInspection bool
 	Path            string
 	Exists          bool

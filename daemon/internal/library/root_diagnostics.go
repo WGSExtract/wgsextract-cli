@@ -1,11 +1,23 @@
 package library
 
 import (
+	"context"
 	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
+
+// A scan root need not be a filesystem root. An ordinary user folder named
+// lost+found still needs a warning, as does an I/O failure at any depth.
+func unreadableLostFound(ctx context.Context, path string, err error) bool {
+	if !errors.Is(err, os.ErrPermission) || filepath.Base(path) != "lost+found" || !filepath.IsAbs(path) {
+		return false
+	}
+	parent := filepath.Dir(path)
+	return filepath.Dir(parent) == parent || mountedFilesystemRoot(ctx, parent)
+}
 
 func configuredRootName(opts Options, root string) string {
 	for _, raw := range append(append([]string(nil), opts.AllowedRoots...), opts.MyGenomesRoot) {

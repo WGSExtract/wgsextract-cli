@@ -278,12 +278,12 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil, nil, nil, errNotFound("This location is no longer available.")
 		}
-		return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+		return nil, nil, nil, nil, errBrowseIO(err)
 	}
 	rootMeta, err := confined.FileHandleMeta(rootFD)
 	if err != nil {
 		_ = rootFD.Close()
-		return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+		return nil, nil, nil, nil, errBrowseIO(err)
 	}
 	visited := map[confined.ObjectID]struct{}{rootMeta.ObjectID(): {}}
 	curFD := rootFD
@@ -303,7 +303,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			if errors.Is(serr, os.ErrNotExist) {
 				return nil, nil, nil, nil, errNotFound("This location is no longer available.")
 			}
-			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			return nil, nil, nil, nil, errBrowseIO(serr)
 		}
 		if meta.IsSymlink {
 			if !confined.SupportsDirFDLinks() {
@@ -313,7 +313,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			rawTarget, rerr := confined.ReadlinkChild(curFD, seg)
 			if rerr != nil {
 				closeAll()
-				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+				return nil, nil, nil, nil, errBrowseIO(rerr)
 			}
 			nextParts, ok := authorizeLinkHop(rawTarget, root, curParts)
 			if !ok {
@@ -326,7 +326,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 					_ = owned[i].Close()
 				}
 				closeAll()
-				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+				return nil, nil, nil, nil, errBrowseIO(werr)
 			}
 			var nextFD *os.File
 			if len(resolved) == 0 {
@@ -347,13 +347,13 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			}
 			if oerr != nil {
 				closeAll()
-				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+				return nil, nil, nil, nil, errBrowseIO(oerr)
 			}
 			nmeta, nerr := confined.FileHandleMeta(nextFD)
 			if nerr != nil {
 				_ = nextFD.Close()
 				closeAll()
-				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+				return nil, nil, nil, nil, errBrowseIO(nerr)
 			}
 			id := nmeta.ObjectID()
 			if _, cyc := visited[id]; cyc {
@@ -379,13 +379,13 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			if errors.Is(oerr, os.ErrNotExist) {
 				return nil, nil, nil, nil, errNotFound("This location is no longer available.")
 			}
-			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			return nil, nil, nil, nil, errBrowseIO(oerr)
 		}
 		nmeta, nerr := confined.FileHandleMeta(nextFD)
 		if nerr != nil {
 			_ = nextFD.Close()
 			closeAll()
-			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			return nil, nil, nil, nil, errBrowseIO(nerr)
 		}
 		visited[nmeta.ObjectID()] = struct{}{}
 		if curFD != rootFD {
@@ -536,13 +536,13 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 	seenCount := 0
 
 	var browseErr error
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		for {
 			if ctx.Err() != nil {
 				browseErr = ctx.Err()
 				return nil
 			}
-			names, rerr := dirFD.Readdirnames(readDirBatchSize)
+			names, rerr := s.readDirNames(dirFD, readDirBatchSize)
 			for _, name := range names {
 				if seenCount >= MaxBrowseEntries {
 					truncated = true
@@ -686,10 +686,13 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 				return nil
 			}
 			if rerr != nil {
-				return nil
+				return rerr
 			}
 		}
 	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	if browseErr != nil {
 		return nil, browseErr
 	}
@@ -760,7 +763,7 @@ func (s *Service) resolveGenomeSelectionWith(
 
 	var sel *GenomeSelection
 	var selErr error
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		targetParentFD, closeFDs, targetBase, fullPath, meta, serr := resolveBrowseChild(
 			root, rootFD, parentFD, resolvedParentParts, base, visited,
 		)
@@ -844,6 +847,9 @@ func (s *Service) resolveGenomeSelectionWith(
 		}
 		return nil
 	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	if selErr != nil {
 		return nil, selErr
 	}
