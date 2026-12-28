@@ -238,11 +238,17 @@ def _vcf_rows(
 
 def _table_rows(source: AfSource, contigs: Iterable[str]) -> Iterator[list[str]]:
     wanted = set(contigs)
-    for line in _open_text(source.path):
+    for number, line in enumerate(_open_text(source.path), 1):
         if line.startswith("#") or not line.strip():
             continue
         fields = line.rstrip("\n").split("\t")
         if bare(fields[0]) in wanted:
+            if len(fields) != 4:
+                raise CodedError(
+                    "roh_af_unreadable",
+                    f"{source.path.name}, line {number}: expected 4 tab-separated "
+                    "columns (CHROM, POS, REF,ALT, AF).",
+                )
             yield fields
 
 
