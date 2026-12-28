@@ -375,10 +375,18 @@ def scan_markdown_file(
 ) -> list[Finding]:
     text = path.read_text(encoding="utf-8")
     findings: list[Finding] = []
-    in_fence = False
+    in_fence = ""
     for lineno, line in enumerate(text.splitlines(), 1):
-        if _FENCE_LINE_RE.match(line):
-            in_fence = not in_fence
+        if match := re.match(r"^\s*(`{3,}|~{3,})(.*)$", line):
+            delimiter, suffix = match.groups()
+            if not in_fence:
+                in_fence = delimiter
+            elif (
+                delimiter[0] == in_fence[0]
+                and len(delimiter) >= len(in_fence)
+                and not suffix.strip()
+            ):
+                in_fence = ""
             continue
         if in_fence:
             continue
