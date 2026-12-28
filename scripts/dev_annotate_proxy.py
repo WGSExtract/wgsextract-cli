@@ -1161,13 +1161,12 @@ class CommandSink:
         self.repo = repo
         self.queue_path = queue_path
         self.sink_command = sink_command
+        self._argv = shlex.split(sink_command)
         self._which = which
         self._runner = runner
 
     def _parse_argv(self) -> list[str]:
-        if not self.sink_command.strip():
-            return []
-        return shlex.split(self.sink_command)
+        return list(self._argv)
 
     def discover(self) -> AgentTarget | None:
         argv = self._parse_argv()
@@ -1735,7 +1734,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         for name, value in extra_headers:
             self.send_header(name, value)
         self.end_headers()
-        if send_body and body:
+        if send_body and body and self.command != "HEAD":
             self.wfile.write(body)
             self.wfile.flush()
         if early_rejection:
@@ -1947,7 +1946,10 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                     item_id,
                     lambda rec: {**rec, "status": "done"},
                 )
-                self._send_json(200, {"ok": True, "item": updated or existing})
+                if updated is None:
+                    self._send_json(404, {"error": "annotation not found"})
+                    return
+                self._send_json(200, {"ok": True, "item": updated})
                 return
             if action == "send":
                 target = self.server.sink.discover()
@@ -1981,7 +1983,10 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                     return record
 
                 updated = self.server.store.update_item(item_id, _mark_sent)
-                self._send_json(200, {"ok": True, "item": updated or existing})
+                if updated is None:
+                    self._send_json(404, {"error": "annotation not found"})
+                    return
+                self._send_json(200, {"ok": True, "item": updated})
                 return
             self._send_json(400, {"error": "unknown action"})
             return
@@ -2157,8 +2162,15 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                 value = rewrite_location_header(value, upstream)
             filtered_headers.append((name, value))
 
+        prefix = b""
+        upstream_length = resp.getheader("Content-Length")
+        if should_inject and upstream_length is not None:
+            should_inject = int(upstream_length) <= MAX_HTML_INJECT_BYTES
         if should_inject:
-            raw_body = resp.read()
+            prefix = resp.read(MAX_HTML_INJECT_BYTES + 1)
+            should_inject = len(prefix) <= MAX_HTML_INJECT_BYTES
+        if should_inject:
+            raw_body = prefix
             modified_body, encoding_stripped, modified = inject_script_into_html(
                 raw_body, content_encoding=content_encoding
             )
@@ -2209,7 +2221,8 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.flush()
 
         while True:
-            chunk = resp.read1(8192 if is_sse else STREAM_CHUNK_BYTES)
+            chunk = prefix or resp.read1(8192 if is_sse else STREAM_CHUNK_BYTES)
+            prefix = b""
             if not chunk:
                 break
             try:
