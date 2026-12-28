@@ -362,7 +362,8 @@ def test_source_archive_digest_does_not_need_powershell_hash_module(
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows desktop setup")
-def test_desktop_archive_retries_partial_http_response(tmp_path):
+@pytest.mark.parametrize("response", ["partial-206", "short-200"])
+def test_desktop_archive_retries_partial_http_response(tmp_path, response):
     import http.server
     import io
     import threading
@@ -386,8 +387,11 @@ def test_desktop_archive_retries_partial_http_response(tmp_path):
             requests.append(self.path)
             partial = len(requests) == 1
             body = payload[:20] if partial else payload
-            self.send_response(206 if partial else 200)
-            self.send_header("Content-Length", str(len(body)))
+            self.send_response(206 if partial and response == "partial-206" else 200)
+            self.send_header(
+                "Content-Length",
+                str(len(payload) if partial and response == "short-200" else len(body)),
+            )
             self.end_headers()
             self.wfile.write(body)
 

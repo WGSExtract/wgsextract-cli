@@ -723,6 +723,7 @@ def test_2787_windows_install_and_uninstall_manage_user_launcher(
     ]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows uninstall entry point")
 def test_desktop_msys2_retry_removes_owned_start_menu_without_root(tmp_path):
     scripts = ROOT / "gui/examples/WGSExtract/scripts/windows"
     source = (scripts / "uninstall-wgsextract.ps1").read_text()
@@ -746,8 +747,14 @@ if (Test-Path -LiteralPath $menu) { throw 'Owned Start Menu directory survived r
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows uninstall entry point")
 @pytest.mark.parametrize("owned", [True, False], ids=["owned", "other-install"])
-def test_desktop_msys2_manifest_retry_checks_start_menu_owner(tmp_path, owned):
+@pytest.mark.parametrize(
+    "root_present", [False, True], ids=["absent-root", "unowned-root"]
+)
+def test_desktop_msys2_manifest_retry_checks_start_menu_owner(
+    tmp_path, owned, root_present
+):
     scripts = ROOT / "gui/examples/WGSExtract/scripts/windows"
     source = (scripts / "uninstall-wgsextract.ps1").read_text(encoding="utf-8")
     functions = source.split("foreach ($runtime in $runtimes) {", 1)[0]
@@ -767,18 +774,25 @@ $runtime = Join-Path $env:LOCALAPPDATA 'test-runtime'
 [IO.Directory]::CreateDirectory($runtime) | Out-Null
 [IO.File]::WriteAllText((Join-Path $runtime '.wgsextract-install-id'), $id)
 $manifest = Join-Path $runtime 'install-manifest.json'
+$rootPresent = $env:WGSE_TEST_ROOT_PRESENT -eq '1'
+if ($rootPresent) { [IO.Directory]::CreateDirectory((Get-WGSExtractMsys2Root)) | Out-Null }
 @{ installId = $id; items = @(@{ type = 'msys2Install'; root = (Get-WGSExtractMsys2Root) }) } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifest -Encoding UTF8
 Invoke-ManifestItems -ManifestPath $manifest
-if ((Test-Path -LiteralPath $menu) -eq ($env:WGSE_TEST_MENU_OWNED -eq '1')) {
+$shouldRemove = -not $rootPresent -and $env:WGSE_TEST_MENU_OWNED -eq '1'
+if ((Test-Path -LiteralPath $menu) -eq $shouldRemove) {
     throw 'Manifest retry did not respect the Start Menu ownership marker'
 }
+if (-not $rootPresent -and $script:incomplete) { throw 'Missing root kept uninstall incomplete' }
 """,
         encoding="utf-8",
     )
     result = powershell(
         harness,
         home=tmp_path / "home",
-        env={"WGSE_TEST_MENU_OWNED": "1" if owned else "0"},
+        env={
+            "WGSE_TEST_MENU_OWNED": "1" if owned else "0",
+            "WGSE_TEST_ROOT_PRESENT": "1" if root_present else "0",
+        },
     )
     assert result.returncode == 0, result.stdout + result.stderr

@@ -1526,3 +1526,55 @@ assert len(free) == 3, f"leaked {3 - len(free)} pipe descriptors"
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_pump_failed_sink_preserves_error_without_cancelling_siblings():
+    shared = threading.Event()
+    producer = [
+        sys.executable,
+        "-c",
+        "import os; [os.write(1, b'x' * 65536) for _ in range(100)]",
+    ]
+    sink = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('sink disk failure'); sys.exit(23)",
+    ]
+    with pytest.raises(WGSExtractError, match="sink disk failure"):
+        contig_calling._pump(
+            producer,
+            [[sink]],
+            contig_calling._tee,
+            description="sink test",
+            cancel_event=shared,
+        )
+    assert not shared.is_set()
+
+
+def test_pump_partial_thread_start_preserves_start_error(monkeypatch):
+    original = threading.Thread.start
+    count = 0
+
+    def start(thread):
+        nonlocal count
+        if threading.current_thread() is threading.main_thread():
+            count += 1
+            if count == 2:
+                # The real threading API rejects restarting a completed thread.
+                finished = threading.Thread(target=lambda: None)
+                original(finished)
+                finished.join()
+                original(finished)
+        return original(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    shared = threading.Event()
+    with pytest.raises(RuntimeError, match="threads can only be started once"):
+        contig_calling._pump(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            [[[sys.executable, "-c", "pass"]]],
+            contig_calling._tee,
+            description="start test",
+            cancel_event=shared,
+        )
+    assert not shared.is_set()

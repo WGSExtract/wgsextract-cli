@@ -912,7 +912,7 @@ def test_summary_tolerates_disappeared_index(tmp_path):
     assert summary(entry, [view])["size"] == 123
 
 
-def test_confined_scan_preserves_encrypted_zip_error(tmp_path):
+def test_confined_scan_ignores_encrypted_zip_and_closes_once(tmp_path, monkeypatch):
     import zipfile
 
     from wgsextract_cli.core.mygenomes.library import _has_data_confined
@@ -928,6 +928,24 @@ def test_confined_scan_preserves_encrypted_zip_error(tmp_path):
     central = data.index(b"PK\x01\x02")
     data[central + 8] |= 1
     archive.write_bytes(data)
+    import io
+
+    streams = []
+    closes = []
+
+    class TrackedStream(io.BufferedReader):
+        def close(self):
+            closes.append(self)
+            super().close()
+
+    def fdopen(fd, mode):
+        stream = TrackedStream(io.FileIO(fd, mode))
+        streams.append(stream)
+        return stream
+
+    monkeypatch.setattr(os, "fdopen", fdopen)
     with pin_folder(tmp_path) as folder:
-        with pytest.raises(RuntimeError, match="encrypted"):
-            _has_data_confined(folder)
+        assert _has_data_confined(folder) is False
+    assert len(streams) == 1
+    assert closes == streams
+    assert streams[0].closed
