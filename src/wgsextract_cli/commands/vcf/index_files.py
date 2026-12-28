@@ -20,7 +20,11 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfUnindexParams,
 )
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
-from wgsextract_cli.core.atomic_output import publish_new_output_set, publish_output_set
+from wgsextract_cli.core.atomic_output import (
+    publication_lock,
+    publish_new_output_set,
+    publish_output_set,
+)
 from wgsextract_cli.core.dependency_checks import (
     bcftools_sort_threads,
     verify_dependencies,
@@ -111,6 +115,7 @@ def _input(
 def run_vcf_index(params: VcfIndexParams) -> None:
     verify_dependencies(["bcftools"])
     vcf = _input(params)
+    generation = file_generation(vcf)
     compression = input_compression(str(vcf))
     if params.verify:
         from wgsextract_cli.core.verify_index import verify_variant_index
@@ -185,13 +190,25 @@ def run_vcf_index(params: VcfIndexParams) -> None:
                 else ""
             )
             raise WGSExtractError(f"Indexing {vcf.name} failed: {error}{order_hint}")
-        apply_source_read_mode(staged, vcf)
-        # A reader could pick up the other kind, left from an older index.
-        publish_output_set(
-            {staged: index},
-            retire=[old for old in owned if old.suffix != index.suffix],
-            checkpoint=checkpoint,
-        )
+
+        def check_source() -> None:
+            try:
+                if file_generation(vcf) == generation:
+                    return
+            except FileNotFoundError:
+                pass
+            raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
+
+        with publication_lock(vcf, checkpoint=checkpoint):
+            check_source()
+            apply_source_read_mode(staged, vcf)
+            # A reader could pick up the other kind, left from an older index.
+            publish_output_set(
+                {staged: index},
+                retire=[old for old in owned if old.suffix != index.suffix],
+                checkpoint=checkpoint,
+                finalize=check_source,
+            )
     current_result().add_output(index, "vcf_index")
     human_output(f"Indexed {vcf.name}: {index.name}")
 

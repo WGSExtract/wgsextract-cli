@@ -535,11 +535,13 @@ def _fill_definition_records(
     existing = {(f[0], int(f[1]), f[3].upper()) for f in output}
     for target in targets:
         chrom, start, ref = target[0], int(target[1]), target[3]
-        if (chrom, start, ref.upper()) in existing:
+        key = (chrom, start, ref.upper())
+        if key in existing:
             continue
         loci = [(chrom, pos) for pos in range(start, start + len(ref))]
         if not all(locus in sequence for locus in loci):
             continue
+        existing.add(key)
         span_indices = {
             index for locus in loci for index in observations.get(locus, [])
         }
@@ -548,7 +550,6 @@ def _fill_definition_records(
             if report is not None:
                 report.record(fields)
             output.append(fields)
-            existing.add((chrom, start, ref))
             continue
         supporting = [calls[index] for index in span_indices if index in calls]
         gap = any(not observations.get(locus) for locus in loci)
@@ -622,7 +623,6 @@ def _fill_definition_records(
                 f"{gt}:{metrics[0]}:{metrics[1]}",
             ]
         )
-        existing.add((chrom, start, ref))
 
 
 def _write_evidence_vcfs(

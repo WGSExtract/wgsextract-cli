@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import IO, Literal, NamedTuple
 
@@ -37,6 +37,8 @@ from wgsextract_cli.core.artifact_facts import (
     index_state,
     read_header,
 )
+from wgsextract_cli.core.builds import build_from_chry_length, has_contig_build_conflict
+from wgsextract_cli.core.chromosomes import accession_chromosome, is_mitochondrial
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.process_registry import managed_process, run_captured
 from wgsextract_cli.core.ref_library.assets import (
@@ -46,6 +48,11 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.bounded import resolve_bounded_cram_source
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+from wgsextract_cli.core.ref_library.mitochondrial import CHM13_CHRM_MD5, header_md5
+from wgsextract_cli.core.ref_library.models import (
+    CHM13_CHRY_MASKED_MD5,
+    CHM13_CHRY_UNMASKED_MD5,
+)
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 
@@ -531,6 +538,34 @@ def resolve_yfull_mapper(plan: YFullRealignPlan) -> YFullMapper | None:
     return mappers[0] if mappers else None
 
 
+def is_t2t_y_mt(
+    lengths: Mapping[str, int],
+    header: str = "",
+    *,
+    md5s: Mapping[str, str] | None = None,
+) -> bool:
+    """CHM13v11Y shares chr1 with v2 but carries GRCh38's Y. The two
+    mitochondrial references even share a length, so honor sequence IDs."""
+    if assembly_of(lengths) != "t2t" or has_contig_build_conflict(lengths):
+        return False
+    y = primary_y(list(lengths))
+    for name, length in lengths.items():
+        if name == y:
+            if build_from_chry_length(lengths, chromosome=y) != "t2t":
+                return False
+            expected = {CHM13_CHRY_MASKED_MD5, CHM13_CHRY_UNMASKED_MD5}
+        elif is_mitochondrial(name):
+            if length != 16569 or accession_chromosome(name) is not None:
+                return False
+            expected = {CHM13_CHRM_MD5}
+        else:
+            continue
+        for digest in (header_md5(header, name), (md5s or {}).get(name)):
+            if digest and digest.lower() not in expected:
+                return False
+    return True
+
+
 def yfull_realign_mappers(
     path: Path, *, ref: PathInput | None = None
 ) -> tuple[YFullMapper, ...]:
@@ -544,7 +579,7 @@ def yfull_realign_mappers(
     if not header:
         return ()
     lengths = header_lengths(header)
-    if assembly_of(lengths) == "t2t":
+    if is_t2t_y_mt(lengths, header):
         return ()
     contigs: list[str] = []
     if lengths and primary_y(list(lengths)) is not None:

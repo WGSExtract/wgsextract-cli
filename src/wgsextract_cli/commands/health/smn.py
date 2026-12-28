@@ -28,6 +28,7 @@ from wgsextract_cli.core.alignment.sequencing import (
     mixed_platforms_message,
     read_group_platforms,
 )
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result, warn
@@ -222,11 +223,17 @@ def run_smn(params: HealthSmnParams) -> None:
         # Below the minimum depth the caller's files are kept only as raw
         # diagnostics, under names that don't present them as calls.
         name = f"{prefix}.below_min_depth" if withheld else prefix
-        for stale in (prefix, f"{prefix}.below_min_depth"):
-            for suffix in staged:
-                Path(aln.outdir, stale + suffix).unlink(missing_ok=True)
-        for suffix, path in staged.items():
-            move_file(path, Path(aln.outdir, name + suffix))
+        obsolete = prefix if withheld else f"{prefix}.below_min_depth"
+        with tempfile.TemporaryDirectory(dir=aln.outdir, prefix=".smn_") as pending:
+            outputs = {}
+            for suffix, path in staged.items():
+                local = Path(pending, name + suffix)
+                move_file(path, local)
+                outputs[local] = Path(aln.outdir, local.name)
+            publish_output_set(
+                outputs,
+                retire=[Path(aln.outdir, obsolete + suffix) for suffix in staged],
+            )
 
     result = current_result()
     result.set_reference(aln.reference)

@@ -377,6 +377,26 @@ def test_split_disentangles_runs_and_mates_of_a_mixed_file(tmp_path):
     }
 
 
+@pytest.mark.parametrize("missing_first", [False, True])
+def test_split_keeps_unknown_flowcell_apart_from_missing_run(tmp_path, missing_first):
+    reads = [
+        _read("unknown", 1, 0, 1),
+        _read("OTHER", 1, 1, 1),
+        f"@unassigned\n{SEQ}\n+\n{QUAL}\n",
+    ]
+    source = _fastq(tmp_path / "s.fastq.gz", reads[::-1] if missing_first else reads)
+    result = api.reads.split(
+        ReadsSplitParams(input=source, split_runs=True, outdir=tmp_path / "o")
+    )
+    parts = {
+        output.metrics.get("run"): gzip.decompress(
+            Path(output.path).read_bytes()
+        ).decode()
+        for output in result.outputs
+    }
+    assert parts == {"unknown": reads[0], "OTHER": reads[1], None: reads[2]}
+
+
 def test_split_with_nothing_to_split_is_refused(tmp_path):
     one_run = _fastq(
         tmp_path / "s_R1.fastq.gz", [_read("HABCDEFXX", 1, n, 1) for n in range(3)]
@@ -451,6 +471,22 @@ def test_merge_names_the_missing_mate(tmp_path):
         check=False,
     )
     assert result.error is not None and "no read 2 files" in result.error.message
+
+
+@pytest.mark.parametrize("compressed", [True, False])
+def test_merge_separates_unterminated_lane_records(tmp_path, compressed):
+    suffix = ".fastq.gz" if compressed else ".fastq"
+    lanes = [tmp_path / f"s_L00{n}{suffix}" for n in (1, 2)]
+    reads = [_read("HABCDEFXX", n, 0, 1).encode() for n in (1, 2)]
+    for lane, read in zip(lanes, reads, strict=True):
+        data = read.rstrip(b"\n")
+        lane.write_bytes(gzip.compress(data) if compressed else data)
+    result = api.reads.merge(
+        ReadsMergeParams(input=lanes[0], merge_lanes=True, outdir=tmp_path / "o")
+    )
+    [output] = result.outputs
+    assert gzip.decompress(Path(output.path).read_bytes()) == b"".join(reads)
+    assert output.metrics["reads"] == 2
 
 
 def test_interleave_keeps_records_apart_when_a_file_lacks_its_last_newline(tmp_path):

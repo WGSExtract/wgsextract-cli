@@ -554,11 +554,7 @@ def repair_delly_vcf_file(params: VcfRepairParams) -> None:
     """Repair Delly VCF/BCF headers where FORMAT/RDCN is declared Type=Integer
     even though records carry floating-point copy-number values, and write an
     indexed BGZF ``<stem>_repaired.vcf.gz``."""
-    from wgsextract_cli.core.atomic_output import safe_output
-    from wgsextract_cli.core.output_location import single_output_path
     from wgsextract_cli.core.paths import absolute_path, same_path
-    from wgsextract_cli.core.ref_library.assets import input_stem
-    from wgsextract_cli.core.variant_files import ensure_vcf_indexed
 
     verify_dependencies(["bcftools", "tabix"])
     vcf_in = str(absolute_path(require_vcf_input(params)))
@@ -568,6 +564,10 @@ def repair_delly_vcf_file(params: VcfRepairParams) -> None:
     )
     if same_path(out_vcf, vcf_in):
         raise WGSExtractError(f"Output {out_vcf} would overwrite the input VCF.")
+    if not out_vcf.lower().endswith((".vcf.gz", ".vcf.bgz")):
+        raise UsageError(
+            f"--output {out_vcf} must end in .vcf.gz or .vcf.bgz for Delly repair."
+        )
     Path(out_vcf).parent.mkdir(parents=True, exist_ok=True)
     header = run_command(
         ["bcftools", "view", "-h", "--no-version", vcf_in], capture_output=True
@@ -580,26 +580,18 @@ def repair_delly_vcf_file(params: VcfRepairParams) -> None:
             encoding="utf-8",
             newline="\n",
         )
-        with safe_output(out_vcf) as staged:
-            if vcf_in.lower().endswith((".vcf.gz", ".vcf.bgz")):
-                run_command(
-                    ["bcftools", "reheader", "-h", str(hdr_file), "-o", staged, vcf_in]
-                )
-            else:
-                reheaded = str(Path(work, "reheaded.vcf"))
-                run_command(
-                    [
-                        "bcftools",
-                        "reheader",
-                        "-h",
-                        str(hdr_file),
-                        "-o",
-                        reheaded,
-                        vcf_in,
-                    ]
-                )
-                run_command(["bcftools", "view", "-Oz", "-o", staged, reheaded])
-    ensure_vcf_indexed(out_vcf)
+        staged = Path(work, "repaired.vcf.gz")
+        reheaded = (
+            staged
+            if input_compression(vcf_in) == "bgzf"
+            else Path(work, "reheaded.vcf")
+        )
+        run_command(
+            ["bcftools", "reheader", "-h", str(hdr_file), "-o", str(reheaded), vcf_in]
+        )
+        if reheaded != staged:
+            run_command(["bcftools", "view", "-Oz", "-o", str(staged), str(reheaded)])
+        publish_indexed_vcf(staged, Path(out_vcf))
     result = current_result()
     result.add_input(vcf_in, "vcf_input")
     result.add_output(out_vcf, "repaired_vcf", sources=[vcf_in])

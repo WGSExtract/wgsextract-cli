@@ -6,6 +6,7 @@ import atexit
 import csv
 import json
 import logging
+import os
 import random
 import shutil
 import sys
@@ -1743,7 +1744,7 @@ def test_smn_reports_copy_numbers_and_says_it_is_not_a_diagnosis(tmp_path, smn, 
 
     [command] = smn.calls("smn_caller.py")
     assert command[command.index("--genome") + 1] == "38"
-    assert outputs(out) == {
+    assert set(caller_output_names(out)) == {
         "NA12878.smn.tsv",
         "NA12878.smn.json",
         "manifests",
@@ -1824,6 +1825,26 @@ def test_smn_rerun_with_unreadable_output_keeps_the_previous_calls(tmp_path, smn
     with pytest.raises(WGSExtractError, match="unreadable"):
         run_wgsextract("health", "smn", "-i", path, "-o", str(out))
     assert (out / "NA12878.smn.tsv").read_text(encoding="utf-8") == before
+
+
+def test_smn_failed_publication_restores_both_reports(tmp_path, smn, monkeypatch):
+    out = tmp_path / "out"
+    params = api.HealthSmnParams(input=Path(smn_bam(tmp_path)), outdir=out)
+    api.health.smn(params)
+    reports = [out / f"NA12878.smn.{ext}" for ext in ("tsv", "json")]
+    before = [path.read_bytes() for path in reports]
+    smn.set_result(SMN1=1)
+    replace = os.replace
+
+    def fail_report(source, destination):
+        if Path(destination) == reports[1] and Path(source).suffix == ".json":
+            raise OSError("report disk full")
+        return replace(source, destination)
+
+    monkeypatch.setattr(os, "replace", fail_report)
+    with pytest.raises((OSError, api.CommandFailed), match="report disk full"):
+        api.health.smn(params)
+    assert [path.read_bytes() for path in reports] == before
 
 
 def test_smn_report_labels_a_caller_filter_low(tmp_path, smn):

@@ -8,12 +8,17 @@ from wgsextract_cli.api.vcf_specs.files import VcfFilterParams, VcfTrioParams
 from wgsextract_cli.commands.call.setup import record_variants
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.alignment.health import warn_about_alignment
-from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
+from wgsextract_cli.core.atomic_output import (
+    atomic_outputs_enabled,
+    publish_output_set,
+    safe_output,
+)
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import n_count_paths
@@ -30,6 +35,7 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     ensure_vcf_indexed,
+    indexed_vcf_publication,
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_headers import vcf_header_ids
@@ -48,7 +54,6 @@ from .trio_alignments import (
     joint_filter,
     joint_trio_vcf,
     nonpar_x_expression,
-    remove_index,
     split_multiallelic,
     trio_contig_lengths,
     write_isolated_denovo,
@@ -389,29 +394,13 @@ def run_trio(params: VcfTrioParams) -> None:
             filter_expr, inconclusive_expr = _vcf_trio_expressions(
                 mode, merged_vcf, header=merged_header
             )
-            try:
-                remove_index(out_vcf)
-                run_command(
-                    ["bcftools", "view", "-i", filter_expr, "-Oz", "-o", out_vcf]
-                    + [merged_vcf],
-                    capture_output=True,
-                )
-                ensure_vcf_indexed(out_vcf)
-            except (OSError, subprocess.SubprocessError) as e:
-                raise WGSExtractError(
-                    f"VCF trio filtering failed for {mode}: {e}"
-                ) from e
+            _publish_trio_mode(
+                mode, merged_vcf, outdir, filter_expr, inconclusive=inconclusive_expr
+            )
             logging.info(LOG_MESSAGES["vcf_trio_complete"].format(output=out_vcf))
             _summarize_trio_output(mode, out_vcf, has_csq=has_csq)
             if inconclusive_expr:
                 inconclusive = str(Path(outdir, f"trio_{mode}_inconclusive.vcf.gz"))
-                remove_index(inconclusive)
-                run_command(
-                    ["bcftools", "view", "-i", inconclusive_expr, "-Oz", "-o",
-                     inconclusive, merged_vcf],
-                    capture_output=True,
-                )  # fmt: skip
-                ensure_vcf_indexed(inconclusive)
                 count = _summarize_trio_output(
                     f"{mode}_inconclusive", inconclusive, has_csq=has_csq
                 )
@@ -524,6 +513,49 @@ def _trio_from_alignments(
             _filter_joint_trio(mode, split, outdir, min_depth, nonpar_x=nonpar_x)
 
 
+def _publish_trio_mode(
+    mode: str,
+    source: str,
+    outdir: str,
+    expression: str,
+    *,
+    inconclusive: str | None = None,
+    isolate: bool = False,
+) -> tuple[int, int] | None:
+    """Publish a mode's primary VCF and companions only once every index exists."""
+    counts = None
+    try:
+        with tempfile.TemporaryDirectory(dir=outdir, prefix=".wgse_trio_") as work:
+
+            def filtered(label: str, expr: str) -> Path:
+                path = Path(work, f"trio_{label}.vcf.gz")
+                run_command(
+                    ["bcftools", "view", "-i", expr, "-Oz", "-o", str(path), source],
+                    capture_output=True,
+                )
+                ensure_vcf_indexed(str(path))
+                return path
+
+            primary = filtered(mode, expression)
+            staged = []
+            if inconclusive:
+                staged.append(filtered(f"{mode}_inconclusive", inconclusive))
+            if isolate:
+                isolated = Path(work, "trio_denovo_isolated.vcf.gz")
+                counts = write_isolated_denovo(str(primary), str(isolated))
+                staged.append(isolated)
+            outputs = {}
+            retire = []
+            for path in [*staged, primary]:
+                files, obsolete = indexed_vcf_publication(path, Path(outdir, path.name))
+                outputs.update(files)
+                retire.extend(obsolete)
+            publish_output_set(outputs, retire=retire, checkpoint=checkpoint)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise WGSExtractError(f"VCF trio filtering failed for {mode}: {e}") from e
+    return counts
+
+
 def _filter_joint_trio(
     mode: str,
     split: str,
@@ -534,21 +566,18 @@ def _filter_joint_trio(
 ) -> None:
     out_vcf = str(Path(outdir, f"trio_{mode}.vcf.gz"))
     logging.info(LOG_MESSAGES["vcf_trio_analysis"].format(mode=mode, output=out_vcf))
-    try:
-        remove_index(out_vcf)
-        run_command(
-            ["bcftools", "view", "-i", joint_filter(mode, min_depth, nonpar_x=nonpar_x)]
-            + ["-Oz", "-o", out_vcf, split],
-            capture_output=True,
-        )
-        ensure_vcf_indexed(out_vcf)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise WGSExtractError(f"VCF trio filtering failed for {mode}: {e}") from e
+    counts = _publish_trio_mode(
+        mode,
+        split,
+        outdir,
+        joint_filter(mode, min_depth, nonpar_x=nonpar_x),
+        isolate=mode == "denovo",
+    )
     logging.info(LOG_MESSAGES["vcf_trio_complete"].format(output=out_vcf))
     _summarize_trio_output(mode, out_vcf)
-    if mode == "denovo":
+    if counts is not None:
         isolated_vcf = str(Path(outdir, "trio_denovo_isolated.vcf.gz"))
-        isolated, total = write_isolated_denovo(out_vcf, isolated_vcf)
+        isolated, total = counts
         current_result().add_output(
             isolated_vcf, "trio_denovo_isolated", metrics={"variants": isolated}
         )
