@@ -154,33 +154,30 @@ def test_lineage_mt_microarray_runs_haplogrep_on_hsd_and_emits_warning(
         files: tuple[tuple[str, Path], ...] = ()
 
     def fake_run_command(cmd: list[str], **kwargs: object) -> object:
-        if "--in" in cmd:
-            in_path = Path(cmd[cmd.index("--in") + 1])
-            assert in_path.suffix == ".hsd"
-            captured_hsd.append(in_path.read_text(encoding="utf-8"))
-            out_path = Path(cmd[cmd.index("--out") + 1])
-            out_path.write_text(
-                "SampleID\tHaplogroup\tRank\tQuality\tRange\n"
-                "kit_23andme\tH2a2a\t1\t0.9500\t73;263;750\n",
-                encoding="utf-8",
-            )
-
         class _Res:
             stdout = ""
+            stderr = ""
 
+        if "classify" not in cmd:
+            res = _Res()
+            res.stdout = "Haplogrep 3 3.2.1\n"
+            return res
+        in_path = Path(cmd[cmd.index("--in") + 1])
+        assert in_path.suffix == ".hsd"
+        captured_hsd.append(in_path.read_text(encoding="utf-8"))
+        out_path = Path(cmd[cmd.index("--out") + 1])
+        out_path.write_text(
+            "SampleID\tHaplogroup\tRank\tQuality\tRange\n"
+            "kit_23andme\tH2a2a\t1\t0.9500\t73;263;750\n",
+            encoding="utf-8",
+        )
         return _Res()
 
+    fake_bin = tmp_path / "haplogrep3"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     result = CommandResult(command="lineage mt")
     with (
         collecting(result),
-        patch(
-            "wgsextract_cli.commands.lineage.resolve_lineage_tool",
-            return_value="haplogrep3",
-        ),
-        patch(
-            "wgsextract_cli.commands.lineage._jar_command", return_value=["haplogrep3"]
-        ),
-        patch("wgsextract_cli.commands.lineage._banner_version", return_value="3.2.1"),
         patch(
             "wgsextract_cli.commands.lineage.selected_tree_ids",
             return_value=["phylotree-fu-rcrs"],
@@ -191,7 +188,9 @@ def test_lineage_mt_microarray_runs_haplogrep_on_hsd_and_emits_warning(
             "wgsextract_cli.commands.lineage.run_command", side_effect=fake_run_command
         ),
     ):
-        run_mt_haplogroup(LineageMtParams(input=raw, outdir=tmp_path))
+        run_mt_haplogroup(
+            LineageMtParams(input=raw, outdir=tmp_path, haplogrep_path=str(fake_bin))
+        )
 
     assert len(captured_hsd) == 1
     assert "73;263;750" in captured_hsd[0]
