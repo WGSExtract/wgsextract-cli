@@ -13,7 +13,14 @@ CI_POLICY = True
 
 
 def _run_step(
-    tmp_path: Path, workflow: str, job: str, step_name: str, output: str, status: int
+    tmp_path: Path,
+    workflow: str,
+    job: str,
+    step_name: str,
+    output: str,
+    status: int,
+    *,
+    pipefail: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     bash = shutil.which("bash")
     if bash is None:
@@ -35,7 +42,15 @@ def _run_step(
     sleep() { :; }
     """ + step["run"]
     return subprocess.run(
-        [bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+        [
+            bash,
+            "--noprofile",
+            "--norc",
+            "-e",
+            *(["-o", "pipefail"] if pipefail else []),
+            "-c",
+            script,
+        ],
         cwd=tmp_path,
         env=os.environ
         | {
@@ -82,6 +97,7 @@ def test_codeql_confirmation_checks_producer_status(
     )
 
 
+@pytest.mark.parametrize("pipefail", [False, True], ids=["bash-e", "bash-e-pipefail"])
 @pytest.mark.parametrize(
     ("output", "status", "exit_code", "uploaded"),
     [
@@ -89,8 +105,8 @@ def test_codeql_confirmation_checks_producer_status(
         pytest.param("other.fa.gz\n", 0, 0, True, id="no-match"),
         pytest.param("genomeXfaXgz\n", 0, 0, True, id="literal-match-only"),
         pytest.param("prefix-genome.fa.gz\n", 0, 0, True, id="whole-line-only"),
-        pytest.param("genome.fa.gz\n", 23, 23, False, id="producer-fails-after-match"),
-        pytest.param("", 23, 23, False, id="producer-fails-without-output"),
+        pytest.param("genome.fa.gz\n", 23, 0, True, id="producer-fails-after-match"),
+        pytest.param("", 23, 0, True, id="producer-fails-without-output"),
         # Far larger than a pipe buffer: grep exits on the first line while the
         # producer still has data to write. No timing or mocked SIGPIPE needed.
         pytest.param(
@@ -103,8 +119,14 @@ def test_codeql_confirmation_checks_producer_status(
     ],
 )
 def test_mirror_asset_check_waits_for_producer(
-    tmp_path: Path, output: str, status: int, exit_code: int, uploaded: bool
+    tmp_path: Path,
+    output: str,
+    status: int,
+    exit_code: int,
+    uploaded: bool,
+    pipefail: bool,
 ) -> None:
+    """A failed listing must take the upload branch even with Bash errexit."""
     result = _run_step(
         tmp_path,
         "mirror_reference_genomes.yml",
@@ -112,6 +134,7 @@ def test_mirror_asset_check_waits_for_producer(
         "Upload it to the release",
         output,
         status,
+        pipefail=pipefail,
     )
     assert result.returncode == exit_code, result.stderr
     assert ("uploaded" in result.stdout) == uploaded
