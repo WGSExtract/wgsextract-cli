@@ -126,3 +126,30 @@ def test_reference_symlink_keeps_its_library_context(
         (tmp_path / "output" / "1-serial" / "stdout.log").read_text(encoding="utf-8")
     )
     assert Path(argv[argv.index("--ref") + 1]) == alias
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux benchmark harness")
+def test_partial_comparison_requires_a_fresh_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "scripts.benchmark_microarray_parallel.measure",
+        lambda *_: pytest.fail("benchmark started with stale outputs"),
+    )
+    out = tmp_path / "out"
+    (out / "1-serial").mkdir(parents=True)
+    (out / "1-serial" / "old_CombinedKit.txt").write_text("old")
+    argv = ["benchmark_microarray_parallel.py", "--outdir", str(out)]
+    for flag, name in [
+        ("--input", "sample.bam"),
+        ("--ref", "ref.fa"),
+        ("--config", "config.toml"),
+        ("--ref-vcf-tab", "ref.tab"),
+    ]:
+        path = tmp_path / name
+        path.write_text("input")
+        argv.extend([flag, str(path)])
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit):
+        main()
+    assert "fresh output directory" in capsys.readouterr().err
