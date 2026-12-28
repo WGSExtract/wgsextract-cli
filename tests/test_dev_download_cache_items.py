@@ -4,6 +4,8 @@ skip the cache, never fail a download."""
 import logging
 import os
 import stat
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -290,6 +292,38 @@ def test_a_windows_sharing_violation_accepts_only_an_identical_concurrent_publis
     result = cache.restore_cached_download(URL, destination, checksum_hint="h")
     assert result == (cached if restored else None)
     assert [p.name for p in destination.parent.iterdir()] == [destination.name]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_cache_publication_never_relaxes_the_process_umask(enabled, tmp_path):
+    unrelated = tmp_path / "private"
+    script = """
+import os
+import sys
+from pathlib import Path
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dev_download_cache import store_download_in_dev_cache
+
+settings["dev"] = {"download_cache": True}
+private = Path(sys.argv[2])
+umask = os.umask
+
+def interleave(mask):
+    old = umask(mask)
+    private.touch()
+    return old
+
+os.umask = interleave
+cached = store_download_in_dev_cache(sys.argv[3], Path(sys.argv[1]))
+assert cached is not None
+private.touch()
+"""
+    subprocess.run(
+        [sys.executable, "-c", script, str(enabled), str(unrelated), URL],
+        check=True,
+        umask=0o077,
+    )
+    assert stat.S_IMODE(unrelated.stat().st_mode) == 0o600
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
