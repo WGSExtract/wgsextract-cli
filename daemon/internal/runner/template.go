@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"path/filepath"
@@ -781,7 +782,12 @@ func ParseResultDocumentText(text, format string) *ResultDocument {
 		return nil
 	}
 	var raw map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil || raw == nil {
+	decoder := json.NewDecoder(strings.NewReader(trimmed))
+	decoder.UseNumber()
+	if err := decoder.Decode(&raw); err != nil || raw == nil {
+		return nil
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil
 	}
 	return ParseResultDocument(raw, format)
@@ -843,8 +849,7 @@ func ParseResultDocument(raw map[string]any, format string) *ResultDocument {
 				Exists:  exists,
 				Metrics: extractScalars(m["metrics"]),
 			}
-			if sb, ok := floatField(m["size_bytes"]); ok {
-				n := int64(sb)
+			if n, ok := exactSize(m["size_bytes"]); ok {
 				rf.SizeBytes = &n
 			}
 			if fp := stringField(m["fingerprint"]); fp != "" {
@@ -880,6 +885,22 @@ func ParseResultDocument(raw map[string]any, format string) *ResultDocument {
 func stringField(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+func exactSize(v any) (int64, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		value, err := n.Int64()
+		return value, err == nil && value >= 0
+	case int64:
+		return n, n >= 0
+	case int:
+		return int64(n), n >= 0
+	case float64:
+		return int64(n), n >= 0 && n < float64(math.MaxInt64) && math.Trunc(n) == n
+	default:
+		return 0, false
+	}
 }
 
 func floatField(v any) (float64, bool) {

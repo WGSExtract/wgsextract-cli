@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -161,7 +162,7 @@ func HoldWorkspaceInDir(desktopDataDir string) (*WorkspaceLease, error) {
 			continue
 		}
 		pid, perr := strconv.Atoi(m[2])
-		if perr != nil || pid <= 0 {
+		if perr != nil || pid <= 0 || (runtime.GOOS == "windows" && uint64(pid) > math.MaxUint32) {
 			continue
 		}
 		otherPath := filepath.Join(dir, otherName)

@@ -14,6 +14,9 @@ type ActionStatus struct {
 
 // ActionStatusKey returns the canonical map key for an ActionReference in batch status responses.
 func ActionStatusKey(ref ActionReference) string {
+	if ref.ControlID != "" {
+		return ref.PageID + "/" + ref.SectionID + "/" + ref.ControlID + "/" + ref.ActionID
+	}
 	return ref.PageID + "/" + ref.SectionID + "/" + ref.ActionID
 }
 

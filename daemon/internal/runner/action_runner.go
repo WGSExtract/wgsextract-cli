@@ -532,7 +532,7 @@ func ValidateDataSourceSpec(spec *DataSourceSpec) error {
 	if err := ValidateCommandExecutable(spec.Path); err != nil {
 		return err
 	}
-	if spec.TimeoutSeconds < 0 || math.IsNaN(spec.TimeoutSeconds) || math.IsInf(spec.TimeoutSeconds, 0) {
+	if spec.TimeoutSeconds < 0 || math.IsNaN(spec.TimeoutSeconds) || math.IsInf(spec.TimeoutSeconds, 0) || (spec.TimeoutSeconds > 0 && (spec.TimeoutSeconds*float64(time.Second) < 1 || spec.TimeoutSeconds*float64(time.Second) >= float64(math.MaxInt64))) {
 		return fmt.Errorf("Data source %s timeoutSeconds must be a positive number.", spec.Path)
 	}
 	if spec.Transform != nil {
@@ -642,6 +642,9 @@ func RunDataSourceScript(
 	}
 	if res.ExitCode == nil || *res.ExitCode != 0 {
 		return "", "", nil, NewDataSourceProcessError(spec.Path, res.ExitCode, res.Stderr)
+	}
+	if res.StdoutTruncated {
+		return "", "", nil, fmt.Errorf("Data source %s stdout was truncated.", spec.Path)
 	}
 	return spec.Path, res.Stdout, spec.Transform, nil
 }

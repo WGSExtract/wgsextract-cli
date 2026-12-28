@@ -1,6 +1,9 @@
 package runner
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestParamsMatchDefaultOnHTMLOption(t *testing.T) {
 	t.Parallel()
@@ -36,5 +39,15 @@ func TestParamsMatchDefaultOnHTMLOption(t *testing.T) {
 	}
 	if paramsMatch(explicitHTMLInv, map[string]any{"input": "/data/sample.cfa.gz", "detailed": true, "html": false}, "/bundle") {
 		t.Fatal("expected --html invocation not to match recorded html:false")
+	}
+}
+
+func TestIsStrictlyInsideDirAcceptsTwoDotNames(t *testing.T) {
+	root := t.TempDir()
+	if !isStrictlyInsideDir(filepath.Join(root, "..results.tsv"), root) {
+		t.Fatal("excluded in-directory two-dot filename")
+	}
+	if isStrictlyInsideDir(filepath.Join(root, "..", "outside"), root) {
+		t.Fatal("accepted parent traversal")
 	}
 }

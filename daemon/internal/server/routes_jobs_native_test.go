@@ -1075,3 +1075,64 @@ func TestNativeJobsListETagAndPagination(t *testing.T) {
 		t.Fatalf("paged jobs len=%d complete=%v, want 1 and false", len(listed), pageBody["complete"])
 	}
 }
+
+type truncateLogOnHeader struct {
+	*httptest.ResponseRecorder
+	path string
+	t    *testing.T
+}
+
+func (w truncateLogOnHeader) WriteHeader(code int) {
+	w.ResponseRecorder.WriteHeader(code)
+	if err := os.Truncate(w.path, 0); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func TestNativeNextLogAbortsTruncatedSnapshot(t *testing.T) {
+	stateDir := t.TempDir()
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{StateDir: stateDir, Spawner: &serverFakeSpawner{handler: func(jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+		return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+			fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+			return 0
+		})
+	}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close(context.Background())
+	snap, err := mgr.Submit(jobs.SubmitRequest{Op: "qc/coverage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		got, err := mgr.Get(snap.ID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Done() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("job did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	path := filepath.Join(stateDir, "jobs", snap.ID()+".log")
+	for _, query := range []string{"", "bytes=0-"} {
+		t.Run(query, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte("complete log\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			w := truncateLogOnHeader{httptest.NewRecorder(), path, t}
+			defer func() {
+				if got := recover(); got != http.ErrAbortHandler {
+					t.Errorf("got panic %v, want stream abort", got)
+				}
+			}()
+			r := httptest.NewRequest("GET", "/log", nil)
+			r.Header.Set("Range", query)
+			(&Server{}).serveNativeNextLogPreview(w, r, workspaceSnapshot{}, mgr, snap.ID())
+		})
+	}
+}

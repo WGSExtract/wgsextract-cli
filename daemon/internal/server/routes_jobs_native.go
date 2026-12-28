@@ -701,7 +701,10 @@ func (s *Server) serveNativeNextLogPreview(w http.ResponseWriter, r *http.Reques
 			}
 			w.WriteHeader(http.StatusPartialContent)
 		}, w)
-		if err != nil && !headerSent {
+		if err != nil {
+			if headerSent {
+				panic(http.ErrAbortHandler)
+			}
 			writeJobsError(w, err, false)
 		}
 		return
@@ -724,7 +727,10 @@ func (s *Server) serveNativeNextLogPreview(w http.ResponseWriter, r *http.Reques
 		}
 		w.WriteHeader(http.StatusOK)
 	}, w)
-	if err != nil && !headerSent {
+	if err != nil {
+		if headerSent {
+			panic(http.ErrAbortHandler)
+		}
 		writeJobsError(w, err, false)
 	}
 }

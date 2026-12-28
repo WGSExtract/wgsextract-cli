@@ -107,7 +107,10 @@ sys.stdout.write(json.dumps({"leaked": leaked, "path": os.environ.get("PATH", ""
 		MaxStdoutBytes: 64 << 10,
 		MaxStderrBytes: 16 << 10,
 	})
-	if err != nil || res.WaitErr != nil {
+	if err != nil {
+		t.Fatalf("start RunHardenedPython: %v", err)
+	}
+	if res.WaitErr != nil {
 		t.Fatalf("RunHardenedPython(inherited) failed: err=%v waitErr=%v stderr=%q", err, res.WaitErr, string(res.Stderr))
 	}
 	var obs struct {
@@ -149,7 +152,10 @@ sys.stdout.write(json.dumps({"leaked": leaked, "path": os.environ.get("PATH", ""
 		MaxStdoutBytes: 64 << 10,
 		MaxStderrBytes: 16 << 10,
 	})
-	if err != nil || res2.WaitErr != nil {
+	if err != nil {
+		t.Fatalf("start RunHardenedPython: %v", err)
+	}
+	if res2.WaitErr != nil {
 		t.Fatalf("RunHardenedPython(custom) failed: err=%v waitErr=%v stderr=%q", err, res2.WaitErr, string(res2.Stderr))
 	}
 	if err := json.Unmarshal(res2.Stdout, &obs); err != nil {
@@ -245,7 +251,10 @@ sys.stdout.flush()
 		MaxStdoutBytes: 1024,
 		MaxStderrBytes: 4096,
 	})
-	if err != nil || res.WaitErr != nil {
+	if err != nil {
+		t.Fatalf("start RunHardenedPython: %v", err)
+	}
+	if res.WaitErr != nil {
 		t.Fatalf("RunHardenedPython failed on large stderr: err=%v waitErr=%v", err, res.WaitErr)
 	}
 	if string(res.Stdout) != "ok" {

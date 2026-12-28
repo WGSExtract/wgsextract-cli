@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -343,5 +344,87 @@ func TestRuntimeDiscoveryCancelsWrapperTree(t *testing.T) {
 	}
 	if ProbeDirectChildLiveness(pid) != ChildLivenessExited {
 		t.Fatalf("wrapper child %d survived probe cancellation", pid)
+	}
+}
+
+func TestDataSourceRejectsTruncatedStdout(t *testing.T) {
+	root := t.TempDir()
+	body := "#!/bin/sh\nprintf diagnostic\ndd if=/dev/zero bs=1048576 count=17 2>/dev/null | tr '\\000' ' '\nprintf '{}'\n"
+	if err := os.WriteFile(filepath.Join(root, "source.sh"), []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := RunDataSource(t.Context(), &DataSourceSpec{Path: "source.sh"}, CommandContext{}, root, NewProcessManager(ProcessManagerOptions{}), DataSourceOptions{})
+	if err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Fatalf("wanted truncated stdout error, got %v", err)
+	}
+}
+
+func TestProcessManagerExitDrainDoesNotTimeOut(t *testing.T) {
+	pm := NewProcessManager(ProcessManagerOptions{ExitDrain: time.Second})
+	res, err := pm.Run(t.Context(), "/bin/sh", []string{"-c", "sleep 0.6 & exit 0"}, RunOptions{Timeout: 400 * time.Millisecond})
+	if err != nil || res.ExitCode == nil || *res.ExitCode != 0 {
+		t.Fatalf("exited child reported as timeout: %+v %v", res, err)
+	}
+}
+
+func TestCopyPathRecursiveRejectsFIFO(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "fifo")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Open both ends so the broken copier returns rather than hanging the test.
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- copyPathRecursive(path, filepath.Join(root, "copy")) }()
+	select {
+	case err := <-done:
+		syscall.Close(fd)
+		if err == nil {
+			t.Fatal("copied FIFO")
+		}
+	case <-time.After(100 * time.Millisecond):
+		syscall.Close(fd)
+		<-done
+		t.Fatal("FIFO reached blocking copy path")
+	}
+}
+
+func TestProcessManagerTerminationAttemptKeepsItsError(t *testing.T) {
+	var calls atomic.Int32
+	var retried atomic.Bool
+	var handle *ProcessHandle
+	retryResult := make(chan error, 1)
+	pm := NewProcessManager(ProcessManagerOptions{
+		TerminateTree: func(ctx context.Context, pid int, grace time.Duration) error {
+			if calls.Add(1) == 1 {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return TerminateProcessTree(ctx, pid, grace)
+		},
+		IsTreeAlive: func(pid int) bool {
+			if retried.CompareAndSwap(false, true) {
+				// The first attempt has failed, but its waiter has not received its result.
+				retryResult <- handle.Terminate(context.Background())
+			}
+			return IsProcessGroupAlive(pid)
+		},
+	})
+	var err error
+	handle, err = pm.Start(context.Background(), "/bin/sh", []string{"-c", "sleep 0.1; sleep 20 &"}, RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = TerminateProcessTree(context.Background(), handle.PID(), 0) })
+	err = handle.Terminate(context.Background())
+	if err == nil {
+		t.Fatal("failed attempt returned retry success")
+	}
+	if retryErr := <-retryResult; retryErr != nil {
+		t.Fatalf("retry failed: %v", retryErr)
 	}
 }

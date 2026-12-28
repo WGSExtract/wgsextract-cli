@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestRuntimeDiscoverySkipsUnusableCandidate(t *testing.T) {
@@ -138,5 +139,24 @@ func TestRuntimeDiscoveryPreservesRequestedName(t *testing.T) {
 		if err != nil || got.Executable != filepath.Join(dir, name) {
 			t.Errorf("requested %q, resolved %q, %v", name, got.Executable, err)
 		}
+	}
+}
+
+func TestRuntimeDiscoveryReclaimsExpiredProbes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX interpreter fixture")
+	}
+	stale := runtimeProbeKey{path: "expired-probe", environment: "retained environment"}
+	runtimeProbes.Store(stale, runtimeProbeResult{true, time.Now().Add(-time.Minute)})
+	t.Cleanup(func() { runtimeProbes.Delete(stale) })
+	path := filepath.Join(t.TempDir(), "python")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := runtimeStarts(t.Context(), path, nil); !ok {
+		t.Fatal("probe failed")
+	}
+	if _, ok := runtimeProbes.Load(stale); ok {
+		t.Fatal("expired environment retained")
 	}
 }

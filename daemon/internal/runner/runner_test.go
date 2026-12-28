@@ -325,3 +325,60 @@ func TestProcessManagerNonElevatedRetryInvokesTerminateTreeAfterDirectChildExit(
 		t.Fatalf("expected ActiveCount == 0 after confirmed retry, got %d", got)
 	}
 }
+
+func TestDataSourceTimeoutRepresentability(t *testing.T) {
+	for _, seconds := range []float64{1e-10, 1e20} {
+		if err := ValidateDataSourceSpec(&DataSourceSpec{Path: "scripts/source.sh", TimeoutSeconds: seconds}); err == nil {
+			t.Errorf("accepted unrepresentable timeout %g", seconds)
+		}
+	}
+}
+
+func TestManifestRejectsNull(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "manifest.json"), []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifestFromRoot(root); err == nil {
+		t.Fatal("accepted null manifest")
+	}
+}
+
+func TestManifestBlockCommentDoesNotJoinTokens(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "manifest.json"), []byte(`{"timeoutSeconds":1/* note */2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifestFromRoot(root); err == nil || !strings.Contains(err.Error(), "parse manifest") {
+		t.Fatalf("wanted parse error, got %v", err)
+	}
+}
+
+func TestDataSourceTransformRequiresModule(t *testing.T) {
+	if err := validateDataSourceRaw(map[string]any{"path": "scripts/source.sh", "transform": map[string]any{"export": "parse"}}, "dataSource"); err == nil {
+		t.Fatal("accepted missing transform module")
+	}
+}
+
+func TestResultDocumentExactSizes(t *testing.T) {
+	for _, tc := range []struct {
+		token string
+		want  int64
+		valid bool
+	}{{"9007199254740993", 9007199254740993, true}, {"1.5", 0, false}, {"9223372036854775808", 0, false}, {"-1", 0, false}} {
+		t.Run(tc.token, func(t *testing.T) {
+			doc := ParseResultDocumentText(`{"schema":"wgsextract.result/1","status":"ok","outputs":[{"path":"result","size_bytes":`+tc.token+`}]}`, "")
+			if doc == nil || len(doc.Outputs) != 1 {
+				t.Fatal("missing document")
+			}
+			size := doc.Outputs[0].SizeBytes
+			if tc.valid {
+				if size == nil || *size != tc.want {
+					t.Fatalf("size=%v want %d", size, tc.want)
+				}
+			} else if size != nil {
+				t.Fatalf("accepted invalid size %d", *size)
+			}
+		})
+	}
+}
