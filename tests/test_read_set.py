@@ -67,6 +67,7 @@ def test_read_set_contract(case):
         if "saved" in case
         else "inferred"
     )
+    origin = expected.get("origin", origin)
     assert result.status == expected["status"]
     assert result.reason == expected["reason"]
     assert result.selected == choice(expected["selected"], origin)

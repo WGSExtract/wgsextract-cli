@@ -160,8 +160,13 @@ def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
         # Exclusions constrain discovered mates, not files named by the user.
         # The inventory above is filtered even for this explicit-anchor path.
         return _anchored(request.explicit, inventory, frozenset())
-    if request.saved is not None:
+    if request.saved is not None and any(
+        file is not None and file.path not in request.excluded
+        for file in (request.saved.r1, request.saved.r2)
+    ):
         return _anchored(request.saved, inventory, request.excluded)
+    # An empty or fully excluded saved choice no longer selects any input.
+    # Discover again rather than retaining an excluded ownership claim.
     # Missing candidates cannot be silently replaced by generated candidates.
     lab = tuple(f for f in inventory if f.origin == "lab")
     inventory = lab or inventory
@@ -192,10 +197,19 @@ def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
     )
     if len(choices) != 1 or any(r.status == "ambiguous" for r in resolutions):
         return ReadSetResolution(
-            "ambiguous", candidates=choices, reason="multiple_sets"
+            "ambiguous",
+            candidates=choices,
+            suggestions=_unique_choices(
+                [
+                    suggestion
+                    for result in resolutions
+                    for suggestion in result.suggestions
+                ]
+            ),
+            reason="multiple_sets",
         )
-    # Preserve cross-folder suggestions rather than turning a partial choice
-    # into a runnable single-end input during final result construction.
+    # Keep the selected resolution's diagnostics when equivalent alias choices
+    # collapse into one.
     for result in resolutions:
         if result.selected == choices[0]:
             return result

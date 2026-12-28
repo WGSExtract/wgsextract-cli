@@ -16,14 +16,22 @@ These defaults do not access the filesystem. Returned paths keep their spelling.
 `saved` and `explicit` are optional `[r1_path, r2_path]` choices; null is an
 absent slot. Paths must reference the file objects. Case-level `excluded`
 lists catalogue exclusions: they filter inferred mates, not explicit inputs.
+An empty saved choice, or a saved choice with every named file excluded, is
+absent for selection. Discovery can select another set, or return `none` if no
+eligible input remains. This applies to R1-only, R2-only and paired choices.
 
 Every `expected` object specifies `status`, `reason`, `selected` (a path pair
 or null), `candidates` and `suggestions` (lists of path pairs). The runner
 compares every field and checks choice origin and original file observations,
-including identity and availability. A suggestion does not prevent an R1-only
+including identity and availability. Optional expected `origin` overrides the
+request-derived default when a discarded saved choice falls back to `inferred`
+discovery. A suggestion does not prevent an R1-only
 choice from remaining single-end. Removed saved R1 is cleared in the result;
 `r2_excluded` records the unresolved removed-R2 decision without declaring an
-intentional single-end choice.
+intentional single-end choice. Ambiguous discovery keeps cross-folder matches
+in `suggestions`, separate from its incomplete `candidates`; it does not select
+the suggested pair. Suggestions keep their anchor's origin, which is not proof
+of user confirmation.
 
 The shared cases include aliases, identity observations, unavailable inputs,
 exclusions, duplicate mates, lane separation, precedence and read-input kinds.

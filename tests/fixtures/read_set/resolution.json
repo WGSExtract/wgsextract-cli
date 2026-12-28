@@ -1585,5 +1585,308 @@
       "candidates": [],
       "suggestions": []
     }
+  },
+  {
+    "name": "saved-r1-only-cleared-no-input",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "old",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      null
+    ],
+    "excluded": [
+      "old_R1.fq"
+    ],
+    "expected": {
+      "status": "none",
+      "selected": null,
+      "reason": "",
+      "candidates": [],
+      "suggestions": [],
+      "origin": "inferred"
+    }
+  },
+  {
+    "name": "saved-r1-only-cleared-discover-pair",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "old",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R1.fq",
+        "role": "r1",
+        "family": "new",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R2.fq",
+        "role": "r2",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      null
+    ],
+    "excluded": [
+      "old_R1.fq"
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "new_R1.fq",
+        "new_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": [],
+      "origin": "inferred"
+    }
+  },
+  {
+    "name": "saved-both-cleared-no-input",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "old",
+        "origin": "lab"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "old",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "excluded": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "none",
+      "selected": null,
+      "reason": "",
+      "candidates": [],
+      "suggestions": [],
+      "origin": "inferred"
+    }
+  },
+  {
+    "name": "saved-both-cleared-discover-pair",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "old",
+        "origin": "lab"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "old",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R1.fq",
+        "role": "r1",
+        "family": "new",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R2.fq",
+        "role": "r2",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "excluded": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "new_R1.fq",
+        "new_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": [],
+      "origin": "inferred"
+    }
+  },
+  {
+    "name": "saved-r2-only-cleared-no-input",
+    "files": [
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "old",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      null,
+      "old_R2.fq"
+    ],
+    "excluded": [
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "none",
+      "selected": null,
+      "reason": "",
+      "candidates": [],
+      "suggestions": [],
+      "origin": "inferred"
+    }
+  },
+  {
+    "name": "saved-r2-only-cleared-discover-pair",
+    "files": [
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "old",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R1.fq",
+        "role": "r1",
+        "family": "new",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R2.fq",
+        "role": "r2",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      null,
+      "old_R2.fq"
+    ],
+    "excluded": [
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "new_R1.fq",
+        "new_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": [],
+      "origin": "inferred"
+    }
+  },
+  {
+    "name": "saved-empty-cleared-no-input",
+    "files": [],
+    "saved": [
+      null,
+      null
+    ],
+    "excluded": [],
+    "expected": {
+      "status": "none",
+      "selected": null,
+      "reason": "",
+      "candidates": [],
+      "suggestions": [],
+      "origin": "inferred"
+    }
+  },
+  {
+    "name": "saved-empty-cleared-discover-pair",
+    "files": [
+      {
+        "path": "new_R1.fq",
+        "role": "r1",
+        "family": "new",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R2.fq",
+        "role": "r2",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      null,
+      null
+    ],
+    "excluded": [],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "new_R1.fq",
+        "new_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": [],
+      "origin": "inferred"
+    }
+  },
+  {
+    "name": "discovery-cross-folder-suggestion",
+    "files": [
+      {
+        "path": "run1/reads_R1.fq",
+        "role": "r1",
+        "family": "reads",
+        "origin": "lab"
+      },
+      {
+        "path": "run2/reads_R2.fq",
+        "role": "r2",
+        "family": "reads",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_sets",
+      "candidates": [
+        [
+          "run1/reads_R1.fq",
+          null
+        ],
+        [
+          null,
+          "run2/reads_R2.fq"
+        ]
+      ],
+      "suggestions": [
+        [
+          "run1/reads_R1.fq",
+          "run2/reads_R2.fq"
+        ]
+      ]
+    }
   }
 ]
