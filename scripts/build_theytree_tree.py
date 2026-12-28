@@ -689,6 +689,8 @@ def normalize_mt_mutation(raw: str | Mapping[str, Any]) -> list[MtMutation]:
         return []
     if match := _MT_DEL_RANGE_RE.match(text):
         start, end = int(match.group(1)), int(match.group(2))
+        if start > end:
+            raise ValueError(f"Reversed mtDNA deletion range: {text}")
         back = bool(match.group(3))
         suffix = "!" if back else ""
         return [

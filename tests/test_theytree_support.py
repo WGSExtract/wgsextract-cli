@@ -418,6 +418,11 @@ def test_structured_insertions_require_inserted_bases(alt: str | None) -> None:
         normalize_mt_mutation({"pos": 5, "type": "INS", "alt": alt})
 
 
+def test_reversed_mt_deletion_is_not_an_empty_mutation() -> None:
+    with pytest.raises(ValueError, match="8283-8281d"):
+        normalize_mt_mutation("8283-8281d")
+
+
 def test_2772_theytree_outbound_links_and_result_card() -> None:
     assert link_target("O-M122*(xO-F36)", marker="M122", tree_id="theytree") == "O-M122"
     assert link_target("O", marker="M175", tree_id="theytree") == "O"
