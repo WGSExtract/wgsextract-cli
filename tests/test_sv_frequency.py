@@ -702,3 +702,11 @@ def test_vcf_table_and_report_show_sv_frequencies(library, calls, tmp_path):
     assert [f["value"] for f in section["findings"]] == ["rare (AF < 0.001)"]
     assert section["findings"][0]["label"].startswith("INS chr1:20150")
     assert section["counts"]["common"] == 2 and section["counts"]["novel"] == 3
+
+
+@pytest.mark.parametrize("end", ["inf", "-inf"])
+def test_nonfinite_sv_end_falls_back_to_length(end):
+    from wgsextract_cli.core.sv_frequency import call_from_record
+
+    call = call_from_record(100, "N", "<DEL>", {"END": end, "SVLEN": "-200"})
+    assert call is not None and call.end == 300

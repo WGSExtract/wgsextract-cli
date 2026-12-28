@@ -98,7 +98,7 @@ def sv_type(raw: str) -> str:
 def _int(text: str | None) -> int | None:
     try:
         return int(float(text)) if text not in (None, "", ".") else None
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
