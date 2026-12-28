@@ -683,58 +683,73 @@ func scanMicroarrayLineage(ctx context.Context, resolved string) (missingY, miss
 	}
 	remaining := int64(maxMicroarrayDecompressedBytes)
 	lower := strings.ToLower(resolved)
-	if strings.HasSuffix(lower, ".zip") {
-		zr, err := zip.OpenReader(resolved)
+	_ = dataless.WithoutMaterialization(func() error {
+		f, st, err := confined.OpenRegularReadOnlyNonBlocking(resolved)
 		if err != nil {
-			return false, false, true
+			completed = false
+			return err
 		}
-		defer zr.Close()
-		for _, f := range zr.File {
-			if ctx.Err() != nil || remaining <= 0 {
-				return false, false, false
-			}
-			if f.FileInfo().IsDir() || strings.HasPrefix(filepath.Base(f.Name), ".") || strings.Contains(f.Name, "__MACOSX/") {
-				continue
-			}
-			rc, err := f.Open()
+		defer f.Close()
+		if st.Size() > maxMicroarrayScanBytes {
+			completed = false
+			return nil
+		}
+
+		if strings.HasSuffix(lower, ".zip") {
+			zr, err := zip.NewReader(f, st.Size())
 			if err != nil {
-				continue
+				completed = true
+				return nil
 			}
-			mY, mMt, isMicroarray, ok := scanMicroarrayReader(ctx, rc, &remaining)
-			_ = rc.Close()
-			if !ok {
-				return false, false, false
+			for _, member := range zr.File {
+				if ctx.Err() != nil || remaining <= 0 {
+					completed = false
+					return nil
+				}
+				if member.FileInfo().IsDir() || strings.HasPrefix(filepath.Base(member.Name), ".") || strings.Contains(member.Name, "__MACOSX/") {
+					continue
+				}
+				rc, err := member.Open()
+				if err != nil {
+					continue
+				}
+				mY, mMt, isMicroarray, ok := scanMicroarrayReader(ctx, rc, &remaining)
+				_ = rc.Close()
+				if !ok {
+					completed = false
+					return nil
+				}
+				if isMicroarray {
+					missingY, missingMt, completed = mY, mMt, true
+					return nil
+				}
 			}
-			if isMicroarray {
-				return mY, mMt, true
-			}
+			completed = true
+			return nil
 		}
-		return false, false, true
-	}
 
-	f, err := os.Open(resolved)
-	if err != nil {
-		return false, false, true
-	}
-	defer f.Close()
-
-	var reader io.Reader = f
-	if strings.HasSuffix(lower, ".gz") {
-		gz, err := gzip.NewReader(f)
-		if err != nil {
-			return false, false, true
+		var reader io.Reader = f
+		if strings.HasSuffix(lower, ".gz") {
+			gz, err := gzip.NewReader(f)
+			if err != nil {
+				completed = true
+				return nil
+			}
+			defer gz.Close()
+			reader = gz
 		}
-		defer gz.Close()
-		reader = gz
-	}
-	mY, mMt, isMicroarray, ok := scanMicroarrayReader(ctx, reader, &remaining)
-	if !ok {
-		return false, false, false
-	}
-	if !isMicroarray {
-		return false, false, true
-	}
-	return mY, mMt, true
+		mY, mMt, isMicroarray, ok := scanMicroarrayReader(ctx, reader, &remaining)
+		if !ok {
+			completed = false
+			return nil
+		}
+		if isMicroarray {
+			missingY, missingMt = mY, mMt
+		}
+		completed = true
+		return nil
+	})
+	return missingY, missingMt, completed
 }
 
 type countingReader struct {
