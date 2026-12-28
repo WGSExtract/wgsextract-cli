@@ -58,7 +58,6 @@ EXCLUDED_DOC_PATHS: frozenset[str] = frozenset(
 VALID_SCOPES: frozenset[str] = frozenset({"gui-strings", "cli-help", "docs", "site"})
 
 _FENCE_OPEN_RE = re.compile(r"^\s*```json\s+([a-z0-9_-]+)\s*$")
-_FENCE_LINE_RE = re.compile(r"^\s*(?:```|~~~)")
 _INLINE_CODE_RE = re.compile(r"(``[^`\n]+``|`[^`\n]+`)")
 _TOML_KEY_RE = re.compile(r'^\s*"((?:[^"\\]|\\.)+)"\s*=')
 
@@ -377,7 +376,7 @@ def scan_markdown_file(
     findings: list[Finding] = []
     in_fence = ""
     for lineno, line in enumerate(text.splitlines(), 1):
-        if match := re.match(r"^\s*(`{3,}|~{3,})(.*)$", line):
+        if match := re.match(r"^\s*(`{3,}(?!.*`)|~{3,})(.*)$", line):
             delimiter, suffix = match.groups()
             if not in_fence:
                 in_fence = delimiter

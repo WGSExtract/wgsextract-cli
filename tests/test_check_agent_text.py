@@ -276,3 +276,12 @@ def test_nested_fences_do_not_create_anchors(tmp_path):
     assert anchors(text) == {"real"}
     found = link_findings(tmp_path, "AGENTS.md")
     assert len(found) == 1 and "example-only" in found[0].message
+
+
+def test_inline_backticks_do_not_hide_instruction_links(tmp_path):
+    from scripts.check_agent_text import link_findings
+
+    (tmp_path / "AGENTS.md").write_text(
+        "```a``` text\n```b``` text\n[bad](missing.md)\n"
+    )
+    assert len(link_findings(tmp_path, "AGENTS.md")) == 1

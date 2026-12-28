@@ -270,3 +270,18 @@ def test_remote_arguments_end_at_unquoted_shell_separator():
     assert list(
         _host_references('rsync "privatebox:dir;name" out/; echo note:done')
     ) == ["privatebox"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rsync a out/; rsync b {host}:dir",
+        "rsync a out/ && scp out/x {host}:dir",
+        "scp <bundle> {host}:dir",
+        "rsync -a 2>/dev/null src {host}:dir",
+    ],
+)
+def test_remote_paths_after_separators_and_redirections(command):
+    from scripts.check_machine_paths import _host_references
+
+    assert list(_host_references(command.format(host="privatebox"))) == ["privatebox"]

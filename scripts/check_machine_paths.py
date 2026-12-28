@@ -51,12 +51,14 @@ _HOST = re.compile(
     rf"|(?:^|[\s\"'`])(?P<sep>\\{{1,2}})(?P=sep)(?P<unc>{_UNC_HOST})(?P=sep)[\w$]",
     _HOST_FLAGS,
 )
-_REMOTE_COMMAND = re.compile(r"(?:^\s*|[`$][ \t]*|\brun:[ \t]*)(ssh|scp|rsync)[ \t]+")
+_REMOTE_COMMAND = re.compile(
+    r"(?:^\s*|[;|&`$][ \t]*|\brun:[ \t]*)(ssh|scp|rsync)[ \t]+"
+)
 _SSH_DESTINATION = re.compile(
     rf"(?:[\w.-]+@)?(?P<host>{_SHELL_HOST})(?=[\s\"'`]|$)", _HOST_FLAGS
 )
 _SSH_OPTIONS_WITH_ARGUMENT = frozenset("BbcDEeFIiJLlmOoPpQRSWw")
-_SHELL_ARGUMENT = re.compile(r"""(?:[^\s"'`;|&<>]+|"[^"]*"|'[^']*')+[ \t]*""")
+_SHELL_ARGUMENT = re.compile(r"""(?:\\.|[^\s"'`;|&]+|"[^"]*"|'[^']*'|`[^`]*`)+[ \t]*""")
 _REMOTE_PATH = re.compile(
     rf"(?<![\w.@/\\:=-])(?:[\w.-]+@|(?![a-z]:))(?P<host>{_SHELL_HOST})"
     r"(?=:(?!//)[^\s\"'`\\:;|&<>])",

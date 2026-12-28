@@ -27,7 +27,7 @@ SKILLS = ".agents/skills"
 LINK = re.compile(
     r"""(?<!!)\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*\)"""
 )
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})(.*)$")
 
 
 class Finding(NamedTuple):
