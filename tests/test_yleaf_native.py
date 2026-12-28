@@ -462,9 +462,13 @@ def _predictor(tree: str = "yfull") -> Predictor:
 
 
 def test_vcf_calling_counts_all_alleles_and_rejects_mixed_gt():
-    assert ad_call("A", "G,T", "10,9,9") == Call("A", 10, 35.7)
-    assert ad_call("A", "G,T", "0,10,10") == Call("G", 10, 50.0)
-    assert ad_call("A", "G", ".,.") == Call("A", 0, 0)
+    assert ad_call("A", "G,T", "10,9,9") == Call(
+        "A", 10, 35.7, allele_depths={"A": 10, "G": 9, "T": 9}
+    )
+    assert ad_call("A", "G,T", "0,10,10") == Call(
+        "G", 10, 50.0, allele_depths={"A": 0, "G": 10, "T": 10}
+    )
+    assert ad_call("A", "G", ".,.") == Call("A", 0, 0, allele_depths={"A": 0, "G": 0})
     assert gt_call("A", "G,T", "2|1") is None
     assert gt_call("A", "G", "./1") is None
 
@@ -472,9 +476,13 @@ def test_vcf_calling_counts_all_alleles_and_rejects_mixed_gt():
 def test_pileup_ignores_indel_payloads_and_mapping_quality_characters():
     counts = get_frequencies("^FAa+12ACGTACGTACGTt-2gcG*$")
     assert counts == {"A": 2, "T": 1, "G": 1, "C": 0, "-": 2, "+": 1}
-    assert pileup_call("G", 4, ".,aA") == Call("A", 4, 50)
+    assert pileup_call("G", 4, ".,aA") == Call(
+        "A", 4, 50, allele_depths={"A": 2, "T": 0, "G": 2, "C": 0}
+    )
     # Read threshold uses total pileup depth, not the majority base depth.
-    assert pileup_call("N", 10, "AAAAAAAAAT") == Call("A", 10, 90)
+    assert pileup_call("N", 10, "AAAAAAAAAT") == Call(
+        "A", 10, 90, allele_depths={"A": 9, "T": 1, "G": 0, "C": 0}
+    )
 
 
 def test_matching_filters_sequentially_and_never_infers_failed_observed_sites():

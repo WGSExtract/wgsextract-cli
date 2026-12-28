@@ -550,12 +550,12 @@ def _lineage_tree_links(result: CommandResult) -> str:
         result.details.get("tree_calls") if isinstance(result.details, dict) else None
     )
     if isinstance(tree_calls, list) and tree_calls:
-        clade_finder = (
-            not mitochondrial
-            and (result.details or {}).get("algorithm") == "clade-finder"
+        algorithm = (
+            (result.details or {}).get("algorithm") if not mitochondrial else None
         )
+        score_based = algorithm in {"clade-finder", "callysnps"}
         score_header = (
-            "Quality" if mitochondrial else "Score" if clade_finder else "QC Score"
+            "Quality" if mitochondrial else "Score" if score_based else "QC Score"
         )
         rows_html: list[str] = []
         for entry in tree_calls:
@@ -573,14 +573,14 @@ def _lineage_tree_links(result: CommandResult) -> str:
                 else hg
             )
             score_value = entry.get(
-                "quality" if mitochondrial else "score" if clade_finder else "qc_score"
+                "quality" if mitochondrial else "score" if score_based else "qc_score"
             )
             score = (
                 str(score_value)
                 if score_value is not None and score_value != ""
                 else "—"
             )
-            if clade_finder:
+            if score_based:
                 candidates = [
                     c for c in entry.get("candidates", []) if isinstance(c, dict)
                 ]

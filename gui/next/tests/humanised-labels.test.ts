@@ -460,7 +460,18 @@ test("#2165: lineage/y scoring choices keep the approved independent-method labe
     setLocale(locale);
     assert.ok(hasChoiceLabel("yleaf", context), locale);
     assert.match(choiceLabel("yleaf", context), /Yleaf/, locale);
-    if (locale === "en") assert.equal(choiceLabel("yleaf", context), "Yleaf scoring");
+    if (locale === "en")
+      assert.equal(
+        choiceLabel("yleaf", context),
+        "Yleaf (default — fast targeted caller for modern 15x–30x WGS & BigY)"
+      );
+    assert.ok(hasChoiceLabel("callysnps", context), locale);
+    assert.match(choiceLabel("callysnps", context), /callYsnps/, locale);
+    if (locale === "en")
+      assert.equal(
+        choiceLabel("callysnps", context),
+        "callYsnps (recommended for ancient DNA & low-pass <5x WGS; aDNA damage & TMRCA scoring)"
+      );
     assert.ok(hasChoiceLabel("clade-finder", context), locale);
     assert.equal(
       choiceLabel("clade-finder", context),

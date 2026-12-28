@@ -158,7 +158,12 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "health smn": _n(MINUTES, "smn_caller.py", "samtools", optional="bcftools"),
         "health target-cnv": _n(SECONDS, "samtools", optional="bcftools"),
         "health hla": _n(
-            MINUTES, "run-t1k", "samtools", "t1k-build.pl", optional="bcftools"
+            MINUTES,
+            "fastq-extractor",
+            "genotyper",
+            "analyzer",
+            "samtools",
+            optional="bcftools",
         ),
         "health repeats": _n(
             MINUTES,

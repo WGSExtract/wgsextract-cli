@@ -240,6 +240,74 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
         output = root / "marked.sam"
         command("-i", sam, "-o", output)
         return record_lines(output.read_bytes())
+    if name in {"fastq-extractor", "genotyper", "analyzer"}:
+        t1k_ref = root / "hla_dna_seq.fa"
+        t1k_ref.write_bytes(
+            f">HLA-A*01:01:01:01 1 50 {len(sequence) - 51}\n{sequence}\n".encode(
+                "ascii"
+            )
+        )
+        rc = str.maketrans("ACGT", "TGCA")
+        r1_lines: list[str] = []
+        r2_lines: list[str] = []
+        a1_lines: list[str] = []
+        a2_lines: list[str] = []
+        for idx, pos in enumerate(range(60, 1260, 100), 1):
+            s1 = sequence[pos : pos + 150]
+            s2 = sequence[pos + 200 : pos + 350].translate(rc)[::-1]
+            r1_lines.append(f"@r{idx}/1\n{s1}\n+\n{'I' * len(s1)}\n")
+            r2_lines.append(f"@r{idx}/2\n{s2}\n+\n{'I' * len(s2)}\n")
+            a1_lines.append(f">r{idx}/1\n{s1}\n")
+            a2_lines.append(f">r{idx}/2\n{s2}\n")
+        r1 = root / "r1.fq"
+        r2 = root / "r2.fq"
+        r1.write_bytes("".join(r1_lines).encode("ascii"))
+        r2.write_bytes("".join(r2_lines).encode("ascii"))
+        prefix = root / "t1k"
+        if name == "fastq-extractor":
+            command(
+                "-t", "1", "-f", t1k_ref, "-o", prefix, "-s", "0.97", "-1", r1, "-2", r2
+            )
+            out1 = Path(f"{prefix}_1.fq")
+            out2 = Path(f"{prefix}_2.fq")
+            if not (out1.is_file() and out2.is_file()):
+                raise AssertionError("fastq-extractor did not write candidate FASTQs")
+            return out1.read_bytes() + out2.read_bytes()
+        if name == "genotyper":
+            command(
+                "-s", "0.97", "-o", prefix, "-t", "1", "-f", t1k_ref, "-1", r1, "-2", r2
+            )
+            geno = Path(f"{prefix}_genotype.tsv")
+            allele = Path(f"{prefix}_allele.tsv")
+            if not (geno.is_file() and allele.is_file()):
+                raise AssertionError("genotyper did not write genotype/allele TSVs")
+            return geno.read_bytes() + allele.read_bytes()
+        allele_tsv = root / "alleles.tsv"
+        allele_tsv.write_bytes(b"HLA-A*01:01:01:01\t12.0\t60\n")
+        a1 = root / "aligned_1.fa"
+        a2 = root / "aligned_2.fa"
+        a1.write_bytes("".join(a1_lines).encode("ascii"))
+        a2.write_bytes("".join(a2_lines).encode("ascii"))
+        command(
+            "-s",
+            "0.97",
+            "-o",
+            prefix,
+            "-t",
+            "1",
+            "-f",
+            t1k_ref,
+            "-a",
+            allele_tsv,
+            "-1",
+            a1,
+            "-2",
+            a2,
+        )
+        vcf_out = Path(f"{prefix}_allele.vcf")
+        if not vcf_out.is_file():
+            raise AssertionError("analyzer did not write its allele VCF")
+        return vcf_out.read_bytes()
     if name == "fastp":
         output = root / "filtered.fq"
         report = root / "report.json"
