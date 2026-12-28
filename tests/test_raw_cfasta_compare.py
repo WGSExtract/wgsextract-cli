@@ -13,6 +13,7 @@ from tests.microarray_template_cache import (
 )
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.consensus import ConsensusCompareParams
+from wgsextract_cli.core.raw.cfasta_compare import compare_cfasta_pair
 from wgsextract_cli.core.utils import run_command
 
 
@@ -29,6 +30,23 @@ def _bgzip_faidx(plain: Path, gz: Path) -> Path:
         run_command(["bgzip", "-c", str(plain)], stdout=out_f)
     run_command(["samtools", "faidx", str(gz)], capture_output=True)
     return gz
+
+
+def test_shared_segments_are_clipped_before_the_cm_cutoff(tmp_path: Path) -> None:
+    a, b = tmp_path / "a.cfa", tmp_path / "b.cfa"
+    for path in (a, b):
+        path.write_text(
+            ">chr1 [format=wgse-consensus-fasta/1]\n" + "A" * 100_000 + "\n",
+            encoding="ascii",
+        )
+    region = "chr1:9999-10002"
+    filtered = compare_cfasta_pair(a, b, region=region, min_cm=0.02).segment_match
+    assert filtered is not None
+    assert not filtered.segments
+    unfiltered = compare_cfasta_pair(a, b, region=region, min_cm=0).segment_match
+    assert unfiltered is not None
+    (segment,) = unfiltered.segments
+    assert (segment.start_bp, segment.end_bp, segment.length_bp) == (9999, 10002, 4)
 
 
 @needs_htslib

@@ -256,6 +256,8 @@ class ContigSegmentTracker:
         self.chrom = chrom
         self.canon_chrom = chromosome_name(chrom, prefixed=False)
         self.contig_len = contig_len
+        self._compared_start = contig_len + 1
+        self._compared_end = 0
         self.window_bp = max(1, min(window_bp, contig_len)) if contig_len > 0 else 1
         self.max_gap_bp = max_gap_bp
         self._n_bins = (
@@ -278,6 +280,8 @@ class ContigSegmentTracker:
 
         start0 = start1 - 1
         n = len(ibs_cls)
+        self._compared_start = min(self._compared_start, start1)
+        self._compared_end = max(self._compared_end, start0 + n)
         win = self.window_bp
 
         # Fast path when chunk is aligned to window_bp and multiple of window_bp
@@ -387,8 +391,8 @@ class ContigSegmentTracker:
                 break
 
             # Evaluate candidate segment [seg_start, seg_end]
-            start_bp = seg_start * win + 1
-            end_bp = min(self.contig_len, (seg_end + 1) * win)
+            start_bp = max(self._compared_start, seg_start * win + 1)
+            end_bp = min(self._compared_end, self.contig_len, (seg_end + 1) * win)
             length_bp = end_bp - start_bp + 1
             start_cm = converter.bp_to_cm(self.chrom, start_bp, self.contig_len)
             end_cm = converter.bp_to_cm(self.chrom, end_bp, self.contig_len)
