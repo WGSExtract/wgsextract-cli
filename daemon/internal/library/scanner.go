@@ -198,6 +198,9 @@ type Service struct {
 	scanMu   sync.Mutex
 	cache    *scanCache
 
+	readDir      func(*os.File, int) ([]os.DirEntry, error)
+	openChildDir func(*os.File, string) (*os.File, error)
+
 	inflightMu sync.Mutex
 	inflight   *inflightScan
 	bgClosed   bool
@@ -257,6 +260,8 @@ func NewService(opts Options) *Service {
 	svc := &Service{
 		opts:           opts,
 		cache:          newScanCache(),
+		readDir:        (*os.File).ReadDir,
+		openChildDir:   confined.OpenChildDirNoFollow,
 		bgCtx:          bgCtx,
 		bgCancel:       bgCancel,
 		ownershipProbe: make(chan struct{}, 1),
@@ -2488,9 +2493,9 @@ func (s *Service) scanAndBuild(
 			s.cache.mu.Lock()
 			s.cache.stats.DirCacheMisses++
 			s.cache.mu.Unlock()
-			var dirTruncated, completed bool
+			var dirTruncated bool
 			var serr error
-			dirEntry, dirTruncated, completed, _, serr = s.scanSingleDir(
+			dirEntry, dirTruncated, _, serr = s.scanSingleDir(
 				ctx, dirFD, item.path, item.root, dirStamp, normMG, opts,
 				&totalEntries, &totalFiles, isOnlineOnly,
 			)
@@ -2501,7 +2506,7 @@ func (s *Service) scanAndBuild(
 			if dirTruncated {
 				truncated = true
 			}
-			if completed && ctx.Err() == nil {
+			if ctx.Err() == nil {
 				s.cache.mu.Lock()
 				if s.cache.invalidationGen == startGen {
 					s.cache.dirs[item.path] = dirEntry
@@ -2566,7 +2571,6 @@ func (s *Service) scanAndBuild(
 				ws              *SampleWorkspace
 				isRef           bool
 				reused          bool
-				completed       bool
 				dirTruncated    bool
 				budgetExhausted bool
 				err             error
@@ -2624,7 +2628,7 @@ func (s *Service) scanAndBuild(
 
 				sub := subs[i]
 				childPath := results[i].childPath
-				childFD, oerr := confined.OpenChildDirNoFollow(dirFD, sub)
+				childFD, oerr := s.openChildDir(dirFD, sub)
 				if oerr != nil {
 					if isResourceExhaustionErr(oerr) {
 						results[i].err = oerr
@@ -2658,7 +2662,7 @@ func (s *Service) scanAndBuild(
 					localOpts.Workers = perDirWorkers
 					localEntries := 0
 					localFiles := 0
-					cEntry, cTrunc, cComp, _, serr := s.scanSingleDir(
+					cEntry, cTrunc, _, serr := s.scanSingleDir(
 						ctx, childFD, childPath, item.root, cStamp, normMG, localOpts,
 						&localEntries, &localFiles, isOnlineOnly,
 					)
@@ -2668,7 +2672,6 @@ func (s *Service) scanAndBuild(
 					}
 					results[i].entry = cEntry
 					results[i].dirTruncated = cTrunc
-					results[i].completed = cComp
 				}
 
 				budgetMu.Lock()
@@ -2742,7 +2745,7 @@ func (s *Service) scanAndBuild(
 				}
 				if res.budgetExhausted {
 					// Earlier siblings may have stayed below cap; scan serially for exact remaining budget.
-					childFD, oerr := confined.OpenChildDirNoFollow(dirFD, subs[i])
+					childFD, oerr := s.openChildDir(dirFD, subs[i])
 					if oerr != nil {
 						if isResourceExhaustionErr(oerr) {
 							walkErr = oerr
@@ -2798,7 +2801,7 @@ func (s *Service) scanAndBuild(
 						s.cache.stats.DirCacheHits++
 					} else {
 						s.cache.stats.DirCacheMisses++
-						if res.completed && ctx.Err() == nil && s.cache.invalidationGen == startGen {
+						if ctx.Err() == nil && s.cache.invalidationGen == startGen {
 							s.cache.dirs[res.childPath] = res.entry
 							if dirsMutated != nil {
 								*dirsMutated = true
@@ -2817,7 +2820,7 @@ func (s *Service) scanAndBuild(
 						root:      item.root,
 					})
 					if len(res.entry.Subdirs) > 0 {
-						childFD, oerr := confined.OpenChildDirNoFollow(dirFD, subs[i])
+						childFD, oerr := s.openChildDir(dirFD, subs[i])
 						if oerr != nil {
 							if isResourceExhaustionErr(oerr) {
 								walkErr = oerr
@@ -2839,7 +2842,7 @@ func (s *Service) scanAndBuild(
 								truncated = true
 								continue
 							}
-							grandFD, gerr := confined.OpenChildDirNoFollow(childFD, grandSub)
+							grandFD, gerr := s.openChildDir(childFD, grandSub)
 							if gerr != nil {
 								if isResourceExhaustionErr(gerr) {
 									_ = childFD.Close()
@@ -2864,7 +2867,7 @@ func (s *Service) scanAndBuild(
 					}
 				} else {
 					// Remaining budget is tight for this sibling; scan serially for exact truncation boundary.
-					childFD, oerr := confined.OpenChildDirNoFollow(dirFD, subs[i])
+					childFD, oerr := s.openChildDir(dirFD, subs[i])
 					if oerr != nil {
 						if isResourceExhaustionErr(oerr) {
 							walkErr = oerr
@@ -2901,8 +2904,12 @@ func (s *Service) scanAndBuild(
 				truncated = true
 				continue
 			}
-			childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
+			childFD, err := s.openChildDir(dirFD, sub)
 			if err != nil {
+				if isResourceExhaustionErr(err) {
+					walkErr = err
+					return
+				}
 				// Refused symlink/junction or disappeared dir: skip safely.
 				continue
 			}
@@ -3202,7 +3209,7 @@ func (s *Service) walkAllowedRoots(
 			return
 		}
 
-		dirEntry, dirTruncated, completed, dirProvIncomplete, serr := s.scanSingleDir(
+		dirEntry, dirTruncated, dirProvIncomplete, serr := s.scanSingleDir(
 			ctx, dirFD, item.path, item.root, dirStamp, normMG, opts,
 			&totalEntries, &totalFiles, isOnlineOnly,
 		)
@@ -3213,7 +3220,7 @@ func (s *Service) walkAllowedRoots(
 		if dirTruncated {
 			truncated = true
 		}
-		if !completed || dirProvIncomplete {
+		if dirProvIncomplete {
 			provenanceIncomplete = true
 		}
 
@@ -3266,8 +3273,12 @@ func (s *Service) walkAllowedRoots(
 				truncated = true
 				continue
 			}
-			childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
+			childFD, err := s.openChildDir(dirFD, sub)
 			if err != nil {
+				if isResourceExhaustionErr(err) {
+					walkErr = err
+					return
+				}
 				// An inaccessible directory may hold a genome-config.toml marking a file lab.
 				if !errors.Is(err, os.ErrNotExist) {
 					provenanceIncomplete = true
@@ -3528,7 +3539,7 @@ func (s *Service) scanSingleDir(
 	opts Options,
 	totalEntries, totalFiles *int,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (*cachedDirEntry, bool, bool, bool, error) {
+) (*cachedDirEntry, bool, bool, error) {
 	// Taken before the catalog, workspace and listing reads so a write after any of them
 	// lands at or after this time.
 	observedAtNs := s.observationNs()
@@ -3541,7 +3552,7 @@ func (s *Service) scanSingleDir(
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, false, false, false, err
+		return nil, false, false, err
 	}
 
 	// Probe known metadata filenames independently of directory listing order or entry/file budgets
@@ -3553,7 +3564,7 @@ func (s *Service) scanSingleDir(
 		entry.Catalog = catRes
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, false, false, false, err
+		return nil, false, false, err
 	}
 	inMG := normMG != "" && dirPath != normMG && isPathWithinRoot(dirPath, normMG)
 	ws, wsStamp := ReadSampleWorkspaceConfined(ctx, dirFD, dirPath, entry.HasCatalog, inMG, isOnlineOnly)
@@ -3563,7 +3574,7 @@ func (s *Service) scanSingleDir(
 		entry.Workspace = ws
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, false, false, false, err
+		return nil, false, false, err
 	}
 
 	// Enumerate directory in bounded batches up to remainingEntries + 1 so large directories
@@ -3572,7 +3583,7 @@ func (s *Service) scanSingleDir(
 	if remainingEntries <= 0 {
 		entry.HitEntryLimit = true
 		entry.RacilyClean = entry.hasRacilyCleanStamp(observedAtNs)
-		return entry, true, true, false, nil
+		return entry, true, false, nil
 	}
 
 	readCap := remainingEntries + 1
@@ -3581,13 +3592,13 @@ func (s *Service) scanSingleDir(
 	dirProvIncomplete := false
 	for len(rawEntries) < readCap {
 		if err := ctx.Err(); err != nil {
-			return nil, false, false, false, err
+			return nil, false, false, err
 		}
 		batch := readCap - len(rawEntries)
 		if batch > readDirBatchSize {
 			batch = readDirBatchSize
 		}
-		chunk, rerr := dirFD.ReadDir(batch)
+		chunk, rerr := s.readDir(dirFD, batch)
 		if len(chunk) > 0 {
 			rawEntries = append(rawEntries, chunk...)
 		}
@@ -3595,8 +3606,7 @@ func (s *Service) scanSingleDir(
 			if errors.Is(rerr, io.EOF) {
 				break
 			}
-			// Do not cache partial directory listings on I/O errors; mark provenance incomplete.
-			return entry, false, false, true, nil
+			return nil, false, false, rerr
 		}
 		if len(chunk) == 0 {
 			break
@@ -3618,7 +3628,7 @@ func (s *Service) scanSingleDir(
 
 	for _, de := range rawEntries {
 		if err := ctx.Err(); err != nil {
-			return nil, false, false, false, err
+			return nil, false, false, err
 		}
 		name := de.Name()
 		*totalEntries++
@@ -3660,7 +3670,7 @@ func (s *Service) scanSingleDir(
 		if !onlineOnly {
 			if o, oerr := isOnlineOnly(ctx, fullPath); oerr != nil {
 				if ctx.Err() != nil {
-					return nil, false, false, false, ctx.Err()
+					return nil, false, false, ctx.Err()
 				}
 				onlineOnly = true
 			} else if o {
@@ -3701,7 +3711,7 @@ func (s *Service) scanSingleDir(
 	cursor := 0
 	for cursor < len(workItems) {
 		if err := ctx.Err(); err != nil {
-			return nil, false, false, false, err
+			return nil, false, false, err
 		}
 		remainingFiles := opts.MaxFiles - *totalFiles
 		if remainingFiles <= 0 {
@@ -3747,7 +3757,7 @@ func (s *Service) scanSingleDir(
 			if workers <= 1 {
 				for _, idx := range toInspect {
 					if err := ctx.Err(); err != nil {
-						return nil, false, false, false, err
+						return nil, false, false, err
 					}
 					wi := wave[idx]
 					info, ierr := inspectChildFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
@@ -3790,7 +3800,7 @@ func (s *Service) scanSingleDir(
 				}
 				wg.Wait()
 				if err := ctx.Err(); err != nil {
-					return nil, false, false, false, err
+					return nil, false, false, err
 				}
 			}
 		}
@@ -3818,10 +3828,10 @@ func (s *Service) scanSingleDir(
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, false, false, false, err
+		return nil, false, false, err
 	}
 	entry.RacilyClean = entry.hasRacilyCleanStamp(observedAtNs)
-	return entry, dirTruncated, true, dirProvIncomplete, nil
+	return entry, dirTruncated, dirProvIncomplete, nil
 }
 
 type resolvedAssignment struct {
