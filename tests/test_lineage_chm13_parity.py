@@ -15,7 +15,7 @@ from tests.htslib_helpers import needs_htslib
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.commands._lineage.chm13 import map_to_rcrs
+from wgsextract_cli.commands._lineage.chm13 import has_reference_calls, map_to_rcrs
 from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.mitochondrial import (
@@ -62,6 +62,22 @@ def test_partial_chm13_genotype_cannot_resolve_rcrs_10208(tmp_path: Path, gt: st
     )
     with pytest.raises(utils.WGSExtractError, match="9631"):
         map_to_rcrs(vcf, "chrM", str(tmp_path / "mapped.vcf.gz"))
+
+
+@pytest.mark.parametrize(
+    ("gt", "site_call"), [("./.", ""), (".|0", "1"), ("./.", "1"), ("0/0", "")]
+)
+def test_chm13_needs_reference_evidence_and_differing_site(
+    tmp_path: Path, gt: str, site_call: str
+):
+    body = (
+        f"chrM\t1\t.\t{pinned_sequences()[1][0]}\t<NON_REF>\t50\tPASS\t.\tGT\t{gt}\n"
+        "chrM\t174\t.\tA\tG\t50\tPASS\t.\tGT\t1\n"
+    )
+    if site_call:
+        body += f"chrM\t9631\t.\tC\tT\t50\tPASS\t.\tGT\t{site_call}\n"
+    vcf = haplogroup_tests._vcf(tmp_path / "chm13.vcf.gz", {"chrM": 16569}, body)
+    assert not has_reference_calls(vcf)
 
 
 def _grch38_baseline(

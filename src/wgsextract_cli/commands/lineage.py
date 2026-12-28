@@ -903,10 +903,10 @@ def _mito_check(
     if origin == CHM13_CHRM:
         return (
             f"{chr_m} is {CHM13_CHRM}, whose positions aren't the rCRS's that "
-            "Haplogrep classifies, and this VCF has variants only: mapping it "
-            "onto the rCRS needs calls at every site, since a sample matching "
-            "CHM13 at 10208 has no record there yet carries 10208C against the "
-            "rCRS. Use the BAM or CRAM, or a VCF called at all sites (`bcftools "
+            "Haplogrep classifies. This VCF has variants only or lacks a complete "
+            "call at CHM13 position 9631. Mapping needs calls at every site: a "
+            "sample matching CHM13 there carries 10208C against the rCRS. "
+            "Use the BAM or CRAM, or a VCF called at all sites (`bcftools "
             "call -m` without `-v`, or a gVCF).",
             origin,
         )
