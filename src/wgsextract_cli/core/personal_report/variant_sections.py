@@ -289,14 +289,25 @@ def _structural_variants(ctx: _Context) -> ReportSvDocument:
         _missing(section, "SV population frequencies (annotate gnomad-sv)", command)
         return section
     table = source.output("sv_frequencies")
-    rows: list[dict[str, str]] = []
+    rows: list[dict[str, str]] | None = None
     if table is not None:
         try:
             with table.open(encoding="utf-8", newline="") as stream:
                 lines = (line for line in stream if not line.startswith("#"))
-                rows = list(csv.DictReader(lines, delimiter="\t"))
-        except (OSError, csv.Error):
-            rows = []
+                reader = csv.DictReader(lines, delimiter="\t")
+                if reader.fieldnames:
+                    rows = list(reader)
+        except (OSError, UnicodeError, csv.Error):
+            rows = None
+    if rows is None:
+        section["status"] = "failed"
+        section["summary"] = "The SV frequency table is missing or unreadable."
+        _missing(
+            section,
+            "SV population frequencies (annotate gnomad-sv)",
+            ctx.command_for("annotate gnomad-sv", "sv.vcf.gz", "vcf.gz"),
+        )
+        return section
     common = _float(source.metrics.get("common_af")) or 0.01
     rare = _float(source.metrics.get("rare_af")) or 0.001
     carried = [
