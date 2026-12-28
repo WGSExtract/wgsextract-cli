@@ -43,7 +43,6 @@ STARTERS = frozenset(
 )
 _STARTER_ENDINGS = tuple(f".{name}" for name in STARTERS)
 _STARTER_NAMES = frozenset(name.rpartition(".")[2] for name in STARTERS)
-_MODULES = frozenset(name.rpartition(".")[0] for name in STARTERS)
 
 _OWN_PYTHON = "our own interpreter, checked at startup"
 _CHECKED = "the image the ARM64 check returned"
@@ -357,15 +356,13 @@ def direct_launches(source: str) -> Iterator[tuple[str, int]]:
     return iter(findings)
 
 
-def test_3066_external_tools_start_through_the_shared_launcher() -> None:
+def _check_repository(root: Path) -> None:
     found: Counter[tuple[str, str]] = Counter()
     lines: list[str] = []
-    for root in SCAN_ROOTS:
-        for path in sorted((ROOT / root).rglob("*.py")):
+    for directory in SCAN_ROOTS:
+        for path in sorted((root / directory).rglob("*.py")):
             source = path.read_text(encoding="utf-8")
-            if not any(module.split(".")[-1] in source for module in _MODULES):
-                continue
-            name = path.relative_to(ROOT).as_posix()
+            name = path.relative_to(root).as_posix()
             for function, line in direct_launches(source):
                 found[name, function] += 1
                 if (name, function) not in ALLOWED:
@@ -377,6 +374,10 @@ def test_3066_external_tools_start_through_the_shared_launcher() -> None:
         "add it to ALLOWED with the reason:\n" + "\n".join(lines)
     )
     assert found == {site: uses for site, (uses, _reason) in ALLOWED.items()}
+
+
+def test_3066_external_tools_start_through_the_shared_launcher() -> None:
+    _check_repository(ROOT)
 
 
 @pytest.mark.parametrize(
@@ -419,6 +420,16 @@ from wgsextract_cli.core.process_registry import launch_program
 def f(self, cmd, image, tools, other, registry): {body}
 """
     assert {function for function, _line in direct_launches(source)} == {"f"}
+
+
+def test_3066_repository_scan_finds_a_shadow_launcher(tmp_path: Path) -> None:
+    module = tmp_path / SCAN_ROOTS[0] / "shadow.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "def launch_program(factory, cmd): return factory(cmd)\n", encoding="utf-8"
+    )
+    with pytest.raises(AssertionError, match="shadow.py:1 in launch_program"):
+        _check_repository(tmp_path)
 
 
 def test_3066_guard_checks_class_creation_in_the_outer_scope() -> None:
