@@ -42,13 +42,18 @@ export function renderControls(
         }
         if (isInline(control)) {
             row.push(renderControl(control, context, location, invocations, controls, reportSetupRequired));
+            const actions = afterControlHtml.get(control.id);
+            if (actions) {
+                flush();
+                html += actions;
+            }
             continue;
         }
         flush();
         html += renderControl(control, context, location, invocations, controls, reportSetupRequired, headerActionsHtml.get(control.id) ?? "");
         html += afterControlHtml.get(control.id) ?? "";
     }
-    if (row.length && trailingInlineHtml) {
+    if (trailingInlineHtml) {
         row.push(trailingInlineHtml);
     }
     flush();

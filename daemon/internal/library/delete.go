@@ -86,7 +86,7 @@ func findAllowedRootForPath(normRoots []string, filePath string) (string, []stri
 			continue
 		}
 		rel, err := filepath.Rel(root, cleanPath)
-		if err != nil || rel == "" || rel == "." || strings.HasPrefix(rel, "..") {
+		if err != nil || rel == "" || rel == "." {
 			continue
 		}
 		parts := strings.Split(filepath.ToSlash(rel), "/")
@@ -558,7 +558,6 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 	// Build candidate file map (scoped to PersonID if provided, else all listed files)
 	// and verify whether req.Version is a sidecar-binding plan token or ordinary library version.
 	candidateFiles := make(map[string]LibraryFile)
-	ownerByFID := make(map[string]string)
 	var expectedSidecars map[string][]sidecarStamp
 	deleteSidecars := false
 	if req.PersonID != "" {
@@ -582,7 +581,6 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		}
 		for _, f := range person.Files {
 			candidateFiles[f.ID] = f
-			ownerByFID[f.ID] = person.ID
 		}
 	} else {
 		if req.Version != inv.lib.Version {
@@ -591,7 +589,6 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		for _, p := range inv.lib.People {
 			for _, f := range p.Files {
 				candidateFiles[f.ID] = f
-				ownerByFID[f.ID] = p.ID
 			}
 		}
 		for _, f := range inv.lib.Unassigned {
@@ -600,6 +597,7 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 	}
 
 	deleted, err := deleteVerifiedOutputsLocked(
+		s.unlinkOutput,
 		req.FileIDs,
 		candidateFiles,
 		inv.locations,
@@ -612,52 +610,35 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		expectedSidecars,
 		req.FileStamps,
 	)
-	if err != nil {
+	if len(deleted) == 0 {
 		return nil, err
 	}
+	res := &DeleteOutputsResult{Deleted: deleted}
+	catalogErr := inv.reconcileDeletedOutputs(ctx, deleted)
+	if err := errors.Join(err, catalogErr, s.persistOutputDeletion(ctx, inv)); err != nil {
+		return res, err
+	}
+	fresh, err := s.scanForMutationLocked(ctx)
+	if err != nil {
+		return res, err
+	}
+	res.Version = fresh.lib.Version
+	return res, nil
+}
 
-	// Sync affected genome-config.toml catalogs and clean library.json entries.
-	deletedByOwner := make(map[string][]string)
-	for _, fid := range req.FileIDs {
-		if loc, ok := inv.locations[fid]; ok {
-			pid := ownerByFID[fid]
-			deletedByOwner[pid] = append(deletedByOwner[pid], loc)
-		}
-	}
-	for pid, paths := range deletedByOwner {
-		syncDeletedOutputCatalogs(ctx, pid, paths, inv)
-	}
-
-	for _, fid := range req.FileIDs {
-		delete(inv.reg.Assignments, fid)
-		delete(inv.reg.Visibility, fid)
-		delete(inv.reg.Origins, fid)
-		dropFileFromAllRegistryPrimaries(fid, inv.reg)
-	}
+func (s *Service) persistOutputDeletion(ctx context.Context, inv *mutationInventory) error {
+	var writeErr error
 	if inv.opts.RegistryPath != "" {
 		inv.reg.Registration = nil
 		inv.reg.Revision = newHexToken16()
-		if _, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly); werr != nil {
-			_ = s.invalidateCacheDurable()
-			return nil, werr
-		}
+		writeErr = inv.writeRegistry(ctx)
 	}
-	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return nil, ierr
-	}
-
-	fresh, err := s.scanForMutationLocked(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &DeleteOutputsResult{
-		Version: fresh.lib.Version,
-		Deleted: deleted,
-	}, nil
+	return errors.Join(writeErr, s.invalidateCacheDurable())
 }
 
 // deleteVerifiedOutputsLocked validates every requested file and sidecar before unlinking any.
 func deleteVerifiedOutputsLocked(
+	unlink func(VerifiedFile, []string, *FileStamp) error,
 	fileIDs []string,
 	candidateFiles map[string]LibraryFile,
 	locations map[string]string,
@@ -786,8 +767,8 @@ func deleteVerifiedOutputsLocked(
 	for _, key := range planOrder {
 		target := planByKey[key]
 		st := target.stamp
-		if err := UnlinkVerifiedFile(target.file, normRoots, &st); err != nil {
-			return nil, err
+		if err := unlink(target.file, normRoots, &st); err != nil {
+			return deleted, err
 		}
 		deleted = append(deleted, target.file.Path)
 	}
@@ -831,52 +812,43 @@ func (s *Service) CheckPathsNotLabProtected(ctx context.Context, paths []string)
 	return nil
 }
 
-func syncDeletedOutputCatalogs(ctx context.Context, personID string, deletedPaths []string, inv *mutationInventory) {
-	if len(deletedPaths) == 0 {
-		return
+// Reconcile only successful unlinks, including any sidecars completed before a failure.
+func (inv *mutationInventory) reconcileDeletedOutputs(ctx context.Context, deleted []string) error {
+	delKeys := make(map[string]struct{}, len(deleted))
+	for _, path := range deleted {
+		delKeys[PathKey(path)] = struct{}{}
+		fid := PathID(path)
+		delete(inv.reg.Assignments, fid)
+		delete(inv.reg.Visibility, fid)
+		delete(inv.reg.Origins, fid)
+		dropFileFromAllRegistryPrimaries(fid, inv.reg)
 	}
-	delKeys := make(map[string]struct{}, len(deletedPaths))
-	for _, p := range deletedPaths {
-		delKeys[PathKey(p)] = struct{}{}
-	}
-	seenFolders := make(map[string]struct{})
-	var folders []string
-	if personID != "" {
-		if pair, ok := inv.personFolders[personID]; ok && pair[0] != "" {
-			folders = append(folders, pair[0])
-			seenFolders[PathKey(pair[0])] = struct{}{}
-		}
-	}
+	var errs []error
 	for _, ov := range inv.allOverlays {
-		if ov == nil || ov.Folder == "" {
+		if ov == nil || ov.Folder == "" || ov.Malformed || ov.ConfigOnlineOnly {
 			continue
 		}
-		fk := PathKey(ov.Folder)
-		if _, seen := seenFolders[fk]; seen {
-			continue
-		}
+		var affected []string
 		for _, cf := range ov.Files {
 			if _, hit := delKeys[PathKey(cf.Path)]; hit {
-				folders = append(folders, ov.Folder)
-				seenFolders[fk] = struct{}{}
-				break
+				affected = append(affected, cf.Path)
+			}
+		}
+		for _, path := range ov.PrimaryBySlot {
+			if _, hit := delKeys[PathKey(path)]; hit {
+				affected = append(affected, path)
+			}
+		}
+		if len(affected) == 0 || !isAuthorizedCatalogDir(ov.Folder, inv.normRoots, inv.normMG) {
+			continue
+		}
+		if removeFilesFromEntry(ov, affected) {
+			if err := WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly); err != nil {
+				errs = append(errs, err)
 			}
 		}
 	}
-
-	for _, folder := range folders {
-		if !isAuthorizedCatalogDir(folder, inv.normRoots, inv.normMG) {
-			continue
-		}
-		ov, ok := inv.catalogByFolder[PathKey(folder)]
-		if !ok || ov == nil || ov.Malformed || ov.ConfigOnlineOnly {
-			continue
-		}
-		changed := removeFilesFromEntry(ov, deletedPaths)
-		if changed {
-			_ = WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly)
-		}
-	}
+	return errors.Join(errs...)
 }
 
 func isAuthorizedCatalogDir(dirPath string, normRoots []string, normMG string) bool {

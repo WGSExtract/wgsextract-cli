@@ -25,6 +25,7 @@ export interface DesktopProblem {
   message?: string;
   field?: string;
   path?: string;
+  deleted?: string[];
   consent?: DownloadConsent;
   onlineOnly?: OnlineOnlyDisclosure;
   folderDiagnostic?: LibraryRootDiagnostic;
@@ -42,6 +43,7 @@ export class DesktopApiError extends Error {
   readonly reason?: string;
   readonly field?: string;
   readonly path?: string;
+  readonly deleted?: string[];
   readonly consent?: DownloadConsent;
   readonly onlineOnly?: OnlineOnlyDisclosure;
   readonly folderDiagnostic?: LibraryRootDiagnostic;
@@ -53,6 +55,7 @@ export class DesktopApiError extends Error {
     this.reason = options.reason;
     this.field = options.field;
     this.path = options.path;
+    this.deleted = options.deleted;
     this.consent = options.consent;
     this.onlineOnly = options.onlineOnly;
     this.folderDiagnostic = options.folderDiagnostic;
@@ -146,6 +149,7 @@ export async function desktopProblem(response: Response): Promise<DesktopProblem
     typeof nested?.message === "string" && nested.message.trim() ? nested.message.trim() : undefined;
   const field = typeof nested?.field === "string" ? nested.field : undefined;
   const path = typeof nested?.path === "string" ? nested.path : undefined;
+  const deleted = nested?.deleted ?? body.deleted;
   const rawOnlineOnly = body.online_only ?? nested?.online_only;
   const diagnostic = isRecord(body.folder_diagnostic) ? body.folder_diagnostic : undefined;
   const reason = diagnostic?.reason;
@@ -165,6 +169,7 @@ export async function desktopProblem(response: Response): Promise<DesktopProblem
     message: nestedMessage ?? flatMessage,
     field,
     path,
+    ...(Array.isArray(deleted) && deleted.every((item) => typeof item === "string") ? { deleted } : {}),
     consent: readDownloadConsent(body.consent),
     onlineOnly: readOnlineOnlyDisclosure(rawOnlineOnly),
     folderDiagnostic,

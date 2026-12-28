@@ -535,13 +535,13 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 	seenCount := 0
 
 	var browseErr error
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		for {
 			if ctx.Err() != nil {
 				browseErr = ctx.Err()
 				return nil
 			}
-			names, rerr := dirFD.Readdirnames(readDirBatchSize)
+			names, rerr := s.readDirNames(dirFD, readDirBatchSize)
 			for _, name := range names {
 				if seenCount >= MaxBrowseEntries {
 					truncated = true
@@ -685,10 +685,13 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 				return nil
 			}
 			if rerr != nil {
-				return nil
+				return rerr
 			}
 		}
 	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	if browseErr != nil {
 		return nil, browseErr
 	}
@@ -759,7 +762,7 @@ func (s *Service) resolveGenomeSelectionWith(
 
 	var sel *GenomeSelection
 	var selErr error
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		targetParentFD, closeFDs, targetBase, fullPath, meta, serr := resolveBrowseChild(
 			root, rootFD, parentFD, resolvedParentParts, base, visited,
 		)
@@ -843,6 +846,9 @@ func (s *Service) resolveGenomeSelectionWith(
 		}
 		return nil
 	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	if selErr != nil {
 		return nil, selErr
 	}

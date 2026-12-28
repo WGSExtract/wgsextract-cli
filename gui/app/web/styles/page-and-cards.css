@@ -144,6 +144,10 @@
   flex: none;
 }
 
+.section-header + .section-header-actions {
+  margin-bottom: var(--space-3);
+}
+
 .certification-directory {
   margin-block-start: var(--space-4);
 }

@@ -382,6 +382,8 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		pauseOnZed := false
 		pausedInScan := make(chan struct{})
 		releaseScan := make(chan struct{})
+		release := sync.OnceFunc(func() { close(releaseScan) })
+		t.Cleanup(release)
 		var pauseOnce sync.Once
 
 		svc := NewService(Options{
@@ -451,7 +453,7 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		pubBob := svc.cache.published.dirs[bobDir]
 		svc.cache.mu.Unlock()
 		if liveBob == nil || liveBob.CatalogStamp == pubBob.CatalogStamp {
-			close(releaseScan)
+			release()
 			<-scanDone
 			t.Fatalf("test setup failed to reach mixed-generation window: liveBob=%+v pubBob=%+v", liveBob, pubBob)
 		}
@@ -473,13 +475,13 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		// alice.vcf from pub1; it must reject the fast path and wait for scanMu.
 		select {
 		case got := <-resolveCh:
-			close(releaseScan)
+			release()
 			<-scanDone
 			t.Fatalf("ResolveFileLocation returned early with mixed snapshot/dir state: rf=%+v err=%v", got.rf, got.err)
 		case <-time.After(50 * time.Millisecond):
 		}
 
-		close(releaseScan)
+		release()
 		if serr := <-scanDone; serr != nil {
 			t.Fatalf("concurrent Snapshot failed: %v", serr)
 		}
@@ -526,6 +528,8 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		pauseAliceOnce := false
 		inFastPath := make(chan struct{})
 		releaseFastPath := make(chan struct{})
+		release := sync.OnceFunc(func() { close(releaseFastPath) })
+		t.Cleanup(release)
 		var once sync.Once
 
 		svc := NewService(Options{
@@ -594,11 +598,11 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		// Modify unrelated bob.vcf and publish a replacement snapshot WITHOUT calling Invalidate().
 		updatedBob := append(append([]byte(nil), vcfHeader...), []byte("chr1\t20\t.\tC\tT\t50\tPASS\t.\n")...)
 		if err := os.WriteFile(bobFile, updatedBob, 0o600); err != nil {
-			close(releaseFastPath)
+			release()
 			t.Fatal(err)
 		}
 		if _, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
-			close(releaseFastPath)
+			release()
 			t.Fatalf("replacement Snapshot: %v", err)
 		}
 
@@ -607,15 +611,15 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		invGenAfter := svc.cache.invalidationGen
 		svc.cache.mu.Unlock()
 		if pubGenAfter <= pubGenBefore {
-			close(releaseFastPath)
+			release()
 			t.Fatalf("expected publishGen to advance on snapshot publish: before=%d after=%d", pubGenBefore, pubGenAfter)
 		}
 		if invGenAfter != invGenBefore {
-			close(releaseFastPath)
+			release()
 			t.Fatalf("unexpected invalidationGen change on publish: before=%d after=%d", invGenBefore, invGenAfter)
 		}
 
-		close(releaseFastPath)
+		release()
 		select {
 		case got := <-resolveCh:
 			if got.err != nil {
@@ -664,6 +668,8 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		pauseOnZed := false
 		pausedInScan := make(chan struct{})
 		releaseScan := make(chan struct{})
+		release := sync.OnceFunc(func() { close(releaseScan) })
+		t.Cleanup(release)
 		var pauseOnce sync.Once
 
 		svc := NewService(Options{
@@ -732,7 +738,7 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		case <-pausedInScan:
 		case <-time.After(5 * time.Second):
 			cancelScan()
-			close(releaseScan)
+			release()
 			t.Fatal("timed out waiting for cancellable Snapshot to pause on zed.vcf")
 		}
 
@@ -744,7 +750,7 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		svc.cache.mu.Unlock()
 		if liveBob == nil || liveBob.CatalogStamp == pubBob.CatalogStamp {
 			cancelScan()
-			close(releaseScan)
+			release()
 			<-scanDone
 			t.Fatalf("expected live dir cache to hold Bob's updated catalog stamp: liveBob=%+v pubBob=%+v", liveBob, pubBob)
 		}
@@ -755,7 +761,7 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 			return false, nil
 		}) {
 			cancelScan()
-			close(releaseScan)
+			release()
 			<-scanDone
 			t.Fatal("validateCachedTree validated stale published snapshot against mutated live s.cache.dirs")
 		}
@@ -765,7 +771,7 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 		hookMu.Lock()
 		pauseOnZed = false
 		hookMu.Unlock()
-		close(releaseScan)
+		release()
 
 		if serr := <-scanDone; serr == nil {
 			t.Fatal("expected cancelled Snapshot to return error")
