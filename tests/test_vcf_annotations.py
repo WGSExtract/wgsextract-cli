@@ -921,6 +921,7 @@ def test_pharmgkb_download_builds_the_hg38_table(tmp_path, clinpgx_server):
     assert "##retrieved=20" in header
 
 
+@needs_tools("bgzip", "tabix")
 def test_pharmgkb_download_fails_without_placeable_annotations(
     tmp_path, clinpgx_server
 ):
