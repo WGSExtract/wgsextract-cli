@@ -744,3 +744,41 @@ if (Test-Path -LiteralPath $menu) { throw 'Owned Start Menu directory survived r
     )
     result = powershell(harness, home=tmp_path / "home")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("owned", [True, False], ids=["owned", "other-install"])
+def test_desktop_msys2_manifest_retry_checks_start_menu_owner(tmp_path, owned):
+    scripts = ROOT / "gui/examples/WGSExtract/scripts/windows"
+    source = (scripts / "uninstall-wgsextract.ps1").read_text(encoding="utf-8")
+    functions = source.split("foreach ($runtime in $runtimes) {", 1)[0]
+    functions = functions.replace(
+        "$scriptDir = Split-Path -Parent $PSCommandPath", f"$scriptDir = '{scripts}'"
+    )
+    harness = tmp_path / "manifest-retry.ps1"
+    harness.write_text(
+        functions
+        + r"""
+$id = '0123456789abcdef0123456789abcdef'
+$menu = Get-WGSExtractMsys2StartMenu
+[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($menu)) | Out-Null
+$owner = if ($env:WGSE_TEST_MENU_OWNED -eq '1') { $id } else { 'fedcba9876543210fedcba9876543210' }
+New-SetupDirectory $menu $owner | Out-Null
+$runtime = Join-Path $env:LOCALAPPDATA 'test-runtime'
+[IO.Directory]::CreateDirectory($runtime) | Out-Null
+[IO.File]::WriteAllText((Join-Path $runtime '.wgsextract-install-id'), $id)
+$manifest = Join-Path $runtime 'install-manifest.json'
+@{ installId = $id; items = @(@{ type = 'msys2Install'; root = (Get-WGSExtractMsys2Root) }) } |
+    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifest -Encoding UTF8
+Invoke-ManifestItems -ManifestPath $manifest
+if ((Test-Path -LiteralPath $menu) -eq ($env:WGSE_TEST_MENU_OWNED -eq '1')) {
+    throw 'Manifest retry did not respect the Start Menu ownership marker'
+}
+""",
+        encoding="utf-8",
+    )
+    result = powershell(
+        harness,
+        home=tmp_path / "home",
+        env={"WGSE_TEST_MENU_OWNED": "1" if owned else "0"},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

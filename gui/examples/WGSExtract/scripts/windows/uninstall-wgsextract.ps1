@@ -311,7 +311,8 @@ function Test-MsysRootSafeToRemove {
 function Invoke-Msys2Uninstall {
     param([Parameter(Mandatory = $true)][string]$Root, [string]$InstallId, [switch]$Legacy)
 
-    if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+    $rootPresent = Test-Path -LiteralPath $Root -PathType Container
+    if (-not $rootPresent) {
         Write-Output "MSYS2 root not present, nothing to remove: $Root"
     } else {
         if (-not (Test-MsysRootSafeToRemove -Root $Root)) {
@@ -328,6 +329,12 @@ function Invoke-Msys2Uninstall {
             Write-RemovalError "Could not fully remove MSYS2 root $Root" $_
         }
     }
+    Invoke-Msys2StartMenuUninstall -InstallId $InstallId -Legacy:($Legacy -and $rootPresent)
+}
+
+function Invoke-Msys2StartMenuUninstall {
+    param([string]$InstallId, [switch]$Legacy)
+
     $startMenu = Resolve-InstallPath -Path (Get-WGSExtractMsys2StartMenu)
     if ($startMenu -and (Test-Path -LiteralPath $startMenu -PathType Container)) {
         if (-not (Test-SetupDirectoryOwner $startMenu $InstallId) -and
@@ -394,7 +401,14 @@ function Invoke-ManifestItems {
             default { $item.path }
         }
         $path = Resolve-InstallPath -Path $rawPath -InstallRoot $installRoot -ItemType $item.type -InstallId $installId -Legacy:$legacy
-        if (-not $path) { continue }
+        if (-not $path) {
+            if ($item.type -eq "msys2Install" -and $installId) {
+                # The root's marker disappears with its directory. The Start
+                # Menu has its own marker and must remain retryable separately.
+                Invoke-Msys2StartMenuUninstall -InstallId $installId
+            }
+            continue
+        }
         # The runtime pass below decides which of its contents are known.
         if ($path.StartsWith($installRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal)) { continue }
         switch ($item.type) {
