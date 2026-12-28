@@ -173,7 +173,7 @@ def _stop_serve_gracefully(proc: subprocess.Popen[str]) -> int:
     return proc.wait(timeout=15)
 
 
-def _read_ready_json(proc: ServeProcess) -> dict[str, Any]:
+def _read_ready_json(proc: ServeProcess, *, timeout: float = 15) -> dict[str, Any]:
     assert proc.stdout is not None
     timed_out = threading.Event()
 
@@ -181,7 +181,7 @@ def _read_ready_json(proc: ServeProcess) -> dict[str, Any]:
         timed_out.set()
         proc.kill()
 
-    watchdog = threading.Timer(15, expire)
+    watchdog = threading.Timer(timeout, expire)
     watchdog.start()
     try:
         ready_line = proc.stdout.readline()
@@ -189,7 +189,7 @@ def _read_ready_json(proc: ServeProcess) -> dict[str, Any]:
         watchdog.cancel()
         watchdog.join()
     assert not timed_out.is_set(), (
-        "serve did not become ready within 15 seconds: "
+        f"serve did not become ready within {timeout:g} seconds: "
         + proc.stderr_log.read_text(encoding="utf-8")
     )
     assert ready_line, (
@@ -1326,7 +1326,7 @@ def test_ready_failure_includes_child_diagnostics(tmp_path, monkeypatch, stalled
     proc = _spawn_serve(tmp_path / "config.toml", [], tmp_path=tmp_path)
     try:
         with pytest.raises(AssertionError, match=diagnostic):
-            _read_ready_json(proc)
+            _read_ready_json(proc, timeout=5)
     finally:
         if proc.poll() is None:
             proc.kill()

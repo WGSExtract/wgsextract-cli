@@ -47,9 +47,14 @@ def _run_worker_subprocess(
     request: dict[str, Any],
     *,
     env: dict[str, str] | None = None,
+    command: list[str] | None = None,
+    cancel_after_request: bool = False,
+    timeout: float = 30,
 ) -> tuple[int, list[dict[str, Any]], str]:
     proc = subprocess.Popen(
-        [sys.executable, "-m", "wgsextract_cli.server.worker"],
+        command
+        if command is not None
+        else [sys.executable, "-m", "wgsextract_cli.server.worker"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -62,7 +67,7 @@ def _run_worker_subprocess(
     assert proc.stderr is not None
 
     # Keep stdin open until the result line arrives, matching wgsextractd,
-    # while bounding pipe reads and exit with a hard 30s deadline.
+    # while bounding pipe reads and exit with a watchdog.
     timed_out = threading.Event()
 
     def _kill_stalled() -> None:
@@ -70,10 +75,12 @@ def _run_worker_subprocess(
         if proc.poll() is None:
             proc.kill()
 
-    watchdog = threading.Timer(30.0, _kill_stalled)
+    watchdog = threading.Timer(timeout, _kill_stalled)
     watchdog.start()
     try:
         payload = json.dumps(request) + "\n"
+        if cancel_after_request:
+            payload += "cancel\n"
         proc.stdin.write(payload)
         proc.stdin.flush()
         stdout_lines: list[str] = []
@@ -83,7 +90,7 @@ def _run_worker_subprocess(
             if '"event": "result"' in line or '"event":"result"' in line:
                 break
         proc.stdin.close()
-        rest_out, stderr = proc.communicate(timeout=30)
+        rest_out, stderr = proc.communicate(timeout=timeout)
         for line in rest_out.splitlines():
             if line.strip():
                 stdout_lines.append(line)
@@ -340,16 +347,14 @@ def test_worker_lost_lease_respects_observed_cancellation(cancel_first):
         "params": {},
         "workspace_lease": "use-999999-00000000-0000-4000-8000-000000000000",
     }
-    proc = subprocess.run(
-        [sys.executable, "-c", script],
-        input=json.dumps(request) + "\ncancel\n",
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+    returncode, events, stderr = _run_worker_subprocess(
+        request,
+        command=[sys.executable, "-c", script],
+        cancel_after_request=True,
         timeout=15,
-        check=True,
     )
-    [event] = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert returncode == 0, stderr
+    [event] = events
     assert event["event"] == "result"
     result = event["result"]
     if cancel_first:
