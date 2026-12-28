@@ -6,7 +6,6 @@ import argparse
 import csv
 import hashlib
 import json
-import resource
 import shutil
 import subprocess
 import sys
@@ -59,6 +58,8 @@ def _codec(method: str, directory: Path) -> Codec:
 
 
 def _worker(method: str, action: str, work: Path) -> None:
+    import resource
+
     source = (work / "r1.fq", work / "r2.fq")
     output = (work / "restore1.fq", work / "restore2.fq")
     archive = work / "reads.wgfq"

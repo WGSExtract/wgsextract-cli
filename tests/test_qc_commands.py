@@ -806,7 +806,7 @@ def test_fastp_read_count_edges(tmp_path, paired, contents):
         pytest.param("\\", id="backslash"),
         pytest.param("\n", id="newline"),
         pytest.param(
-            os.fsdecode(b"\xff"),
+            b"\xff",
             id="non-utf8",
             marks=pytest.mark.skipif(
                 sys.platform != "linux", reason="Linux byte filename"
@@ -818,6 +818,8 @@ def test_fastp_read_count_edges(tmp_path, paired, contents):
 def test_fastp_paths_with_json_metacharacters(tmp_path, paired, character):
     if os.name == "nt":
         pytest.skip("quotes and backslashes are not Windows filename characters")
+    if isinstance(character, bytes):
+        character = os.fsdecode(character)
     r1 = _fastq(tmp_path / f"sample{character}_R1.fq", NAMES, 1)
     outdir = tmp_path / "out"
     args = ["qc", "fastp", "--r1", r1, "--threads", "1", "--outdir", str(outdir)]

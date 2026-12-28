@@ -65,19 +65,17 @@ def test_1537_bumps_release_versions_without_changing_public_sites(bump, tmp_pat
 
 
 def test_a_failed_app_bump_changes_nothing(bump, tmp_path):
-    before = {name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES}
+    before = {name: (tmp_path / name).read_bytes() for name in FILES}
     (tmp_path / "gui/devdocs/distribution.md").write_text(
         "no version here\n", encoding="utf-8"
     )
     assert bump.main(["bump", "9.8.7"]) == 1
-    assert {
-        name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES
-    } == before
+    assert {name: (tmp_path / name).read_bytes() for name in FILES} == before
     assert (tmp_path / GUI_TAG).read_text(encoding="utf-8") != "v9.8.7\n"
 
 
 def test_a_failed_write_changes_nothing(bump, tmp_path, monkeypatch):
-    before = {name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES}
+    before = {name: (tmp_path / name).read_bytes() for name in FILES}
     real_replace = Path.replace
 
     def fail_on_pixi(self, target):
@@ -87,9 +85,7 @@ def test_a_failed_write_changes_nothing(bump, tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "replace", fail_on_pixi)
     assert bump.main(["bump", "9.8.7"]) == 1
-    assert {
-        name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES
-    } == before
+    assert {name: (tmp_path / name).read_bytes() for name in FILES} == before
     assert not list(tmp_path.rglob("*.bump"))
 
 

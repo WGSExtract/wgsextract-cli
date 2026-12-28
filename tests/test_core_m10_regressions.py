@@ -342,6 +342,7 @@ def test_exon_callability_malformed_model(data):
         _parse_model("broken", data, None)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory-descriptor duplication")
 def test_folder_scope_dup_failure_closes_root(tmp_path, monkeypatch):
     from wgsextract_cli.core import folder_scope
 

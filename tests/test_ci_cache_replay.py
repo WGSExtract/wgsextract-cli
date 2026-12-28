@@ -1,7 +1,10 @@
 """Regression coverage for cache replay run identity and path handling."""
 
+import os
 import subprocess
 from types import SimpleNamespace
+
+import pytest
 
 from scripts import ci_cache_replay as replay
 
@@ -96,9 +99,21 @@ def test_ready_runs_are_scoped_to_pr(monkeypatch, tmp_path):
     assert summary["ready_repushes_after_green"] == 1
 
 
-def test_changed_paths_preserve_spaces_and_newlines(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(["test_two words.py"], id="spaces"),
+        pytest.param(
+            ["test_two words.py", "test_new\nline.py"],
+            id="spaces-and-newlines",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Windows filenames cannot contain newlines"
+            ),
+        ),
+    ],
+)
+def test_changed_paths_preserve_spaces_and_newlines(tmp_path, monkeypatch, names):
     git, base = initialize_repo(tmp_path)
-    names = ["test_two words.py", "test_new\nline.py"]
     for name in names:
         (tmp_path / name).write_text("pass\n")
     git("add", ".")
