@@ -1953,7 +1953,7 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
 
 
 def test_cli15_chunk_group_output_uses_level1_bam_intermediates_for_cram_profiles(
-    tmp_path: Path, ont: dict[str, Any]
+    tmp_path: Path,
 ) -> None:
     from wgsextract_cli.core.alignment._chunk_groups import (
         binary_group_splitter_available,
@@ -1963,7 +1963,7 @@ def test_cli15_chunk_group_output_uses_level1_bam_intermediates_for_cram_profile
     output = chunk_group_output(
         tmp_path,
         [["chr1"], ["chr2", "*"]],
-        ont["ref"],
+        str(tmp_path / "ref.fa"),
         "CRAM",
         "archive",
         "2",
