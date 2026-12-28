@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.htslib_helpers import needs_tools
 from wgsextract_cli.commands.reads._yfull import y_mt_from_cfasta, y_mt_from_gvcf
 from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 from wgsextract_cli.core.results import current_result
@@ -17,6 +18,7 @@ def _write_indexed_cfa(path: Path, text: str) -> Path:
     return path
 
 
+@needs_tools("samtools", "bgzip")
 def test_y_mt_from_cfasta_male_writes_haploid_y_and_mt_cfasta(tmp_path: Path) -> None:
     src = _write_indexed_cfa(
         tmp_path / "male.cfa",
@@ -55,6 +57,7 @@ def test_y_mt_from_cfasta_male_writes_haploid_y_and_mt_cfasta(tmp_path: Path) ->
         assert 5 in m_reg.insertions and m_reg.insertions[5].seq == "A"
 
 
+@needs_tools("samtools", "bgzip")
 def test_y_mt_from_cfasta_female_omits_all_n_y(tmp_path: Path) -> None:
     src = _write_indexed_cfa(
         tmp_path / "female.cfa",
@@ -77,6 +80,7 @@ def test_y_mt_from_cfasta_female_omits_all_n_y(tmp_path: Path) -> None:
     _ = current_result()
 
 
+@needs_tools("samtools", "bgzip", "bcftools", "tabix")
 def test_y_mt_from_gvcf_fills_uncalled_with_n_and_preserves_coordinates(
     tmp_path: Path,
 ) -> None:
