@@ -615,6 +615,22 @@ def test_roh_reports_malformed_frequency_row(tmp_path):
     assert "af.tab" in result.error.message and "line 3" in result.error.message
 
 
+@pytest.mark.parametrize("missing", ["source", "table", "rows"])
+def test_roh_rebuilds_incomplete_frequency_cache(tmp_path, monkeypatch, missing):
+    library = tmp_path / "library"
+    monkeypatch.setitem(settings, "reference_library", str(library))
+    vcf = _sample(tmp_path, [INSIDE_GNAS])
+    frequencies = _frequencies(tmp_path)
+    _document(_roh(tmp_path, vcf, frequencies))
+    (record,) = library.glob("roh/*/source.json")
+    metadata = json.loads(record.read_text(encoding="utf-8"))
+    del metadata[missing]
+    record.write_text(json.dumps(metadata), encoding="utf-8")
+
+    rebuilt = _document(_roh(tmp_path, vcf, frequencies))["population_frequencies"]
+    assert rebuilt["prepared"] == "built"
+
+
 def test_issue_1174_prepared_frequencies_reused_until_the_release_changes(
     tmp_path, monkeypatch
 ):
