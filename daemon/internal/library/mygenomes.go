@@ -2361,43 +2361,75 @@ func migrateLegacyRegistryToMyGenomes(
 	}
 	reg := regRes.File
 	loadedRev := reg.Revision
-	if len(reg.Assignments) == 0 && len(reg.People) == 0 && len(reg.Visibility) == 0 {
+	hasPersonWork := len(reg.Assignments) != 0 || len(reg.People) != 0
+	hasHeldPerson := false
+	for _, visibility := range reg.Visibility {
+		if visibility.Primary != nil && visibility.Primary.PersonID != "" {
+			hasHeldPerson = true
+			break
+		}
+	}
+	if !hasPersonWork && !hasHeldPerson {
 		return
 	}
 
-	if err := ensureLocalDirNoFollow(normMG); err != nil {
-		return
-	}
-
-	// Discover existing direct child folders in normMG keyed by PathID(folder) and by
-	// any persisted legacy_person_id marker for crash/restart idempotency.
+	// Discover existing folders completely before deciding a legacy person needs
+	// a new folder. A refused read is not evidence that its folder is absent.
 	folderByPersonID := make(map[string]string)
 	folderByLegacyID := make(map[string]string)
-	if rootFD, err := confined.OpenDirNoFollow(normMG); err == nil {
-		names, _ := rootFD.Readdirnames(-1)
+	err := dataless.WithoutMaterialization(func() error {
+		if hasPersonWork {
+			if err := ensureLocalDirNoFollow(normMG); err != nil {
+				return err
+			}
+		}
+		// Held defaults alone may repair an existing catalogue, never create it.
+		rootFD, err := confined.OpenDirNoFollow(normMG)
+		if err != nil {
+			return err
+		}
+		defer rootFD.Close()
+		names, err := rootFD.Readdirnames(-1)
+		if err != nil {
+			return err
+		}
 		for _, name := range names {
 			if !IsVisibleName(name) {
 				continue
 			}
-			meta, serr := confined.StatChildNoFollow(rootFD, name)
-			if serr != nil || meta.IsSymlink || !meta.IsDir {
+			meta, err := confined.StatChildNoFollow(rootFD, name)
+			if err != nil {
+				return err
+			}
+			if meta.IsSymlink || !meta.IsDir {
 				continue
+			}
+			if meta.IsOnlineOnly {
+				return confined.ErrOnlineOnly
 			}
 			folder := filepath.Join(normMG, name)
 			folderByPersonID[PathID(folder)] = folder
-			if childFD, oerr := confined.OpenChildDirNoFollow(rootFD, name); oerr == nil {
-				res, _ := ReadGenomeConfigConfined(ctx, childFD, folder, isOnlineOnly)
-				_ = childFD.Close()
-				if res.Entry != nil && res.Entry.Raw != nil {
-					if entTbl, ok := res.Entry.Raw["entry"].(map[string]any); ok {
-						if lid, ok := entTbl["legacy_person_id"].(string); ok && lid != "" {
-							folderByLegacyID[lid] = folder
-						}
+			childFD, err := confined.OpenChildDirNoFollow(rootFD, name)
+			if err != nil {
+				return err
+			}
+			res, _ := ReadGenomeConfigConfined(ctx, childFD, folder, isOnlineOnly)
+			_ = childFD.Close()
+			if res.Unreadable {
+				return errors.New("genome catalogue discovery unavailable")
+			}
+			if res.Entry != nil && res.Entry.Raw != nil {
+				if entTbl, ok := res.Entry.Raw["entry"].(map[string]any); ok {
+					if lid, ok := entTbl["legacy_person_id"].(string); ok && lid != "" {
+						folderByLegacyID[lid] = folder
 					}
 				}
 			}
 		}
-		_ = rootFD.Close()
+		return nil
+	})
+	if err != nil {
+		return
 	}
 
 	type migratedItem struct {
