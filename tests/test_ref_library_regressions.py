@@ -504,7 +504,8 @@ def test_n_count_files_match_wgse_layout(tmp_path, monkeypatch):
     fasta = tmp_path / "toy.fa.gz"
     lines = [seq1[i : i + 60] for i in range(0, len(seq1), 60)]
     with gzip.open(fasta, "wt", encoding="utf-8") as f:
-        f.write(">chrA desc\n" + "\n".join(lines) + "\n>chrB\nACGTACGT\n")
+        # The first read ends at the second '>', within the description.
+        f.write(">chrA >300 bp runs\n" + "\n".join(lines) + "\n>chrB\nACGTACGT\n")
     ncnt, nbin = n_count_paths(str(fasta))
 
     totals = reference_ncount.write_n_count_files(str(fasta), ncnt, nbin)
