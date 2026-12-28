@@ -3878,6 +3878,19 @@ func (s *Service) resolveRegistryExtras(
 	assignedIDs := make(map[string]struct{})
 	var extDeps []externalDepCheck
 
+	// Charge the lookup even if verification fails. Only verified extras consume a file slot.
+	reserveEntry := func(fileID string) bool {
+		if _, inScan := scannedByID[fileID]; inScan {
+			return true
+		}
+		if *totalEntries >= opts.MaxEntries || *totalFiles >= opts.MaxFiles {
+			*truncated = true
+			return false
+		}
+		*totalEntries++
+		return true
+	}
+
 	// Sort keys for deterministic resolution when legacy root/path aliases collide.
 	assignKeys := make([]string, 0, len(reg.Assignments))
 	for k := range reg.Assignments {
@@ -3895,12 +3908,8 @@ func (s *Service) resolveRegistryExtras(
 				continue
 			}
 			if assign.Root != "" && assign.Path != "" {
-				if _, inScan := scannedByID[storedID]; !inScan {
-					if *totalEntries >= opts.MaxEntries || *totalFiles >= opts.MaxFiles {
-						*truncated = true
-						continue
-					}
-					*totalEntries++
+				if !reserveEntry(storedID) {
+					continue
 				}
 				resolved, dep, rok := s.verifyAliasAssignment(ctx, normBrowseRoots, storedID, assign, scannedByID, customOnlineHook, isOnlineOnly)
 				if dep != nil {
@@ -3942,6 +3951,9 @@ func (s *Service) resolveRegistryExtras(
 				}
 			}
 
+			if !reserveEntry(fileID) {
+				continue
+			}
 			resolved, rok := s.verifyRegistryFile(ctx, rootPath, relSlash, fullPath, assign.Fingerprint, true, scannedByID, customOnlineHook, isOnlineOnly)
 			if !rok {
 				continue
@@ -3952,6 +3964,7 @@ func (s *Service) resolveRegistryExtras(
 				name:     assign.Name,
 			}
 			if _, inScan := scannedByID[fileID]; !inScan {
+				*totalFiles++
 				cp := resolved
 				ra.extra = &cp
 			}
@@ -3983,10 +3996,14 @@ func (s *Service) resolveRegistryExtras(
 			if !ok || PathID(fullPath) != fileID {
 				continue
 			}
+			if !reserveEntry(fileID) {
+				continue
+			}
 			resolved, rok := s.verifyRegistryFile(ctx, rootPath, relSlash, fullPath, "", false, scannedByID, customOnlineHook, isOnlineOnly)
 			if !rok {
 				continue
 			}
+			*totalFiles++
 			visExtras[fileID] = resolved
 		}
 		return nil
