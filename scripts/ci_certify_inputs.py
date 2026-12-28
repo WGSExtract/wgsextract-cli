@@ -691,5 +691,9 @@ def validate_reference(*, lock_timeout: float = 120) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--reference"]:
-        validate_reference()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", action="store_true", required=True)
+    parser.parse_args()
+    validate_reference()

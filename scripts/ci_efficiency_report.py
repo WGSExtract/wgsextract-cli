@@ -63,12 +63,35 @@ query($ids:[ID!]!) {
 class ReportGitHub(GitHub):
     """Retry transient reads without masking terminal API errors."""
 
-    def request(self, method: str, path: str, data: Row | None = None) -> Any:
+    def request(
+        self,
+        method: str,
+        path: str,
+        data: Row | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
         for delay in (1, 2, 4, 0):
             try:
-                return super().request(method, path, data)
-            except subprocess.CalledProcessError as error:
-                detail = (error.stderr or "").strip()
+                return super().request(
+                    method,
+                    path,
+                    data,
+                    timeout=min(timeout, 60) if timeout is not None else 60,
+                )
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                if (
+                    self._request_deadline is not None
+                    and time.monotonic() >= self._request_deadline
+                ):
+                    if isinstance(error, subprocess.TimeoutExpired):
+                        raise
+                    raise subprocess.TimeoutExpired("gh", 0) from error
+                detail = (
+                    "timed out"
+                    if isinstance(error, subprocess.TimeoutExpired)
+                    else (error.stderr or "").strip()
+                )
                 if not delay or not re.search(
                     r"HTTP (429|5\d\d)|connection reset|timed? out|unexpected EOF",
                     detail,
@@ -77,7 +100,12 @@ class ReportGitHub(GitHub):
                     raise RuntimeError(
                         f"GitHub report read failed for {path}: {detail}"
                     ) from error
-                time.sleep(delay)
+                remaining = (
+                    float("inf")
+                    if self._request_deadline is None
+                    else max(0.0, self._request_deadline - time.monotonic())
+                )
+                time.sleep(min(delay, remaining))
         raise AssertionError("unreachable")
 
 

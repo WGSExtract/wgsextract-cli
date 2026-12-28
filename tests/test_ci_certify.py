@@ -2063,3 +2063,122 @@ def test_2977_addopts_worker_options_survive_the_task_logical_default(
     summary, log = run_layer("generic", [command], "addopts-precedence", 3)
     assert f"pytest workers: {expected} " in Path(log).read_text(encoding="utf-8")
     assert summary.endswith(hashlib.sha256(Path(log).read_bytes()).hexdigest())
+
+
+def test_reference_cli_rejects_unknown_arguments():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.ci_certify_inputs", "--refrence"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "--reference" in result.stderr
+
+
+def test_verified_download_uses_private_partial(tmp_path, monkeypatch):
+    import hashlib
+    import io
+
+    from scripts import ci_certify_setup as setup
+
+    payload = b"verified wheel"
+    target = tmp_path / "wheel.whl"
+    shared = tmp_path / "wheel.whl.part"
+    shared.write_bytes(b"other publisher")
+    monkeypatch.setattr(
+        setup.urllib.request, "urlopen", lambda *args, **kwargs: io.BytesIO(payload)
+    )
+    setup.fetch_verified(
+        "https://example.invalid/wheel", target, hashlib.sha256(payload).hexdigest()
+    )
+    assert target.read_bytes() == payload
+    assert shared.read_bytes() == b"other publisher"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["wheel.whl", "wheel.whl.part"]
+
+
+def test_windows_layer_removes_external_pytest_leaf(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import ci_certify
+
+    monkeypatch.chdir(tmp_path)
+    leaf = tmp_path / "external"
+    leaf.mkdir()
+    monkeypatch.setattr(ci_certify, "pytest_basetemp", lambda *args: leaf)
+    monkeypatch.setattr(ci_certify, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(ci_certify.subprocess, "run", lambda *args, **kwargs: None)
+    ci_certify.run_layer("generic", [["python", "-m", "pytest"]], "a" * 40, 1)
+    assert not leaf.exists()
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_windows_cleanup_failure_does_not_replace_layer_result(
+    tmp_path, monkeypatch, failed
+):
+    import subprocess
+    from types import SimpleNamespace
+
+    from scripts import ci_certify
+
+    monkeypatch.chdir(tmp_path)
+    leaf = tmp_path / "external"
+    leaf.mkdir()
+    (leaf / "readonly").write_text("data")
+    (leaf / "readonly").chmod(0o400)
+    monkeypatch.setattr(ci_certify, "pytest_basetemp", lambda *args: leaf)
+    monkeypatch.setattr(ci_certify, "sys", SimpleNamespace(platform="win32"))
+
+    def run(*args, **kwargs):
+        if failed:
+            xml = next(
+                part.split("=", 1)[1]
+                for part in args[0]
+                if part.startswith("--junitxml=")
+            )
+            Path(xml).write_text(
+                "<testsuite><testcase><failure/></testcase></testsuite>",
+                encoding="utf-8",
+            )
+            raise subprocess.CalledProcessError(1, args[0])
+
+    monkeypatch.setattr(ci_certify.subprocess, "run", run)
+
+    def cleanup(path, **kwargs):
+        raise PermissionError("still open")
+
+    monkeypatch.setattr(ci_certify.shutil, "rmtree", cleanup)
+    if failed:
+        with pytest.raises(ci_certify.CertificationTestFailure):
+            ci_certify.run_layer("generic", [["python", "-m", "pytest"]], "a" * 40, 1)
+    else:
+        ci_certify.run_layer("generic", [["python", "-m", "pytest"]], "a" * 40, 1)
+    assert (
+        "still open"
+        in (tmp_path / "out/certify" / ("a" * 40) / "generic/run.log").read_text()
+    )
+
+
+def test_windows_cleanup_removes_readonly_files(tmp_path, monkeypatch):
+    import stat
+    from types import SimpleNamespace
+
+    from scripts import ci_certify
+
+    monkeypatch.chdir(tmp_path)
+    leaf = tmp_path / "external"
+    leaf.mkdir()
+    readonly = leaf / "readonly"
+    readonly.write_text("git object")
+    readonly.chmod(stat.S_IREAD)
+    monkeypatch.setattr(ci_certify, "pytest_basetemp", lambda *args: leaf)
+    monkeypatch.setattr(ci_certify, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(ci_certify.subprocess, "run", lambda *args, **kwargs: None)
+    try:
+        ci_certify.run_layer("generic", [["python", "-m", "pytest"]], "a" * 40, 1)
+        assert not leaf.exists()
+    finally:
+        if readonly.exists():
+            readonly.chmod(stat.S_IWRITE)
