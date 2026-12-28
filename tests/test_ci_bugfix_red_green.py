@@ -5312,6 +5312,7 @@ def test_pytest_timeout_stops_spawned_descendants(tmp_path):
     import sys
 
     from scripts.ci_bugfix_red_green import _exec_pytest
+    from scripts.safe_kill import safe_kill_pid
 
     receipt = tmp_path / "child"
     child_code = (
@@ -5334,7 +5335,7 @@ def test_pytest_timeout_stops_spawned_descendants(tmp_path):
             probe.bind(("127.0.0.1", port))
     finally:
         try:
-            os.kill(pid, signal.SIGKILL)
+            safe_kill_pid(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
 
