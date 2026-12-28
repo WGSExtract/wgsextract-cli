@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from tests.native_launcher_session import HOST_IS_WINDOWS_ARM64
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.runtime_discovery import runtime_on_path
 
@@ -721,7 +722,10 @@ def test_3155_qualification_io_failures_release_handles(tmp_path, failure):
     assert "Expected IO failure" not in (tmp_path / "caught.txt").read_text()
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Native Windows qualification entry point")
+@pytest.mark.skipif(
+    os.name != "nt" or HOST_IS_WINDOWS_ARM64,
+    reason="Qualification entry point requires native Windows x64",
+)
 def test_3155_summary_failure_is_reported_before_success(tmp_path):
     root = tmp_path / "run"
     result = subprocess.run(
@@ -746,7 +750,10 @@ def test_3155_summary_failure_is_reported_before_success(tmp_path):
     assert "Qualification phase complete" not in result.stdout
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Native Windows qualification entry point")
+@pytest.mark.skipif(
+    os.name != "nt" or HOST_IS_WINDOWS_ARM64,
+    reason="Qualification entry point requires native Windows x64",
+)
 def test_3155_successful_resume_archive_excludes_stale_failure(tmp_path):
     root = tmp_path / "run"
     result = subprocess.run(
