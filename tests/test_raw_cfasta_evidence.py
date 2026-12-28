@@ -17,7 +17,7 @@ from wgsextract_cli.core.raw.consensus_codes import (
     CONSENSUS_FASTA_FORMAT_VERSION,
     encode_insertion_pair,
 )
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
 @pytest.mark.parametrize(
@@ -108,6 +108,15 @@ def test_extract_cfasta_consensus_fasta_skips_het_and_compound_het_insertions(
     assert header == ">chr1"
     # Only the homozygous "AT" insertion after position 10 ('c') is emitted.
     assert seq == "ACGTACGTACATGT"
+
+
+def test_missing_consensus_contig_preserves_previous_fasta(tmp_path: Path) -> None:
+    cfa = _write_consensus_test_cfa(tmp_path / "sample.cfa")
+    output = tmp_path / "mt.fa"
+    output.write_bytes(b">MT\nATC\n")
+    with pytest.raises(WGSExtractError, match="none of the requested contigs"):
+        extract_cfasta_consensus_fasta(cfa, ["MT"], output)
+    assert output.read_bytes() == b">MT\nATC\n"
 
 
 @needs_htslib
