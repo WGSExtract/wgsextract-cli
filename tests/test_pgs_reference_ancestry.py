@@ -552,3 +552,62 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
         "uncovered": int((second == 0).sum()) + len(uncovered),
     }
     assert result.details["percentile_status"] == "ancestry_projection_incomplete"
+
+
+@needs_htslib
+def test_3155_phase1_closes_genotypes_on_accumulator_error(tmp_path, monkeypatch):
+    import sqlite3
+
+    import numpy as np
+
+    from scripts.pgs_reference import validate
+    from wgsextract_cli.core import pgs
+
+    scores = tmp_path / "scores"
+    scores.mkdir()
+    (tmp_path / "pcs").mkdir()
+    (tmp_path / "pcs/samples.tsv").write_text("IID\nsample\n")
+    (scores / "panel.afreq").write_text("ID\tALT_FREQS\nrs1\t0.5\n")
+    (scores / "PGS000001.rows.tsv").write_text("id\teffect_is_alt\nrs1\t1\n")
+    np.save(scores / "PGS000001.all.npy", [0])
+    # Missing calibration rows is a real invalid-reference error after opening the DB.
+    np.savez(
+        tmp_path / validate.NAME,
+        info=json.dumps(
+            {"scores": {"PGS000001": {"rows": 1}}, "frequency_regions": []}
+        ),
+    )
+    with gzip.open(scores / "PGS000001_GRCh38.txt.gz", "wt") as stream:
+        stream.write(
+            "#pgs_id=PGS000001\n#genome_build=GRCh38\nchr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n1\t1\tA\tC\t1\n"
+        )
+    import subprocess
+
+    original_run = subprocess.run
+
+    def export(command, **kwargs):
+        if command[0] == "plink2":
+            with gzip.open(
+                command[command.index("--out") + 1] + ".vcf.gz", "wt"
+            ) as stream:
+                stream.write(
+                    "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422>\n##FORMAT=<ID=GT,Number=1,Type=String,Description=Genotype>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n1\t1\t.\tC\tA\t.\tPASS\t.\tGT\t0/1\n"
+                )
+            return None
+        return original_run(command, **kwargs)
+
+    monkeypatch.setattr("subprocess.run", export)
+    databases = []
+    original_genotypes = pgs.Genotypes
+
+    def observe_genotypes(*args):
+        genotypes = original_genotypes(*args)
+        databases.append(genotypes.db)
+        return genotypes
+
+    monkeypatch.setattr(pgs, "Genotypes", observe_genotypes)
+    with pytest.raises(KeyError, match="PGS000001_rows"):
+        validate.phase1(tmp_path, scores, ["sample"])
+    assert len(databases) == 1
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        databases[0].execute("select 1")

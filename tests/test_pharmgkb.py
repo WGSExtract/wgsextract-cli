@@ -378,3 +378,40 @@ def test_vcf_pharmgkb_on_grch37_without_a_library_says_the_data_is_grch38(tmp_pa
 
     assert rc != 0
     assert "placed on GRCh38" in stderr
+
+
+@pytest.mark.parametrize(
+    "clinical",
+    [
+        CLINICAL.replace("Variant/Haplotypes", "Renamed"),
+        CLINICAL.splitlines()[0] + "\n1\trs100\n",
+    ],
+)
+def test_3157_pharmgkb_schema_error_is_value_error(clinical):
+    with pytest.raises(ValueError, match="PharmGKB"):
+        build_table(clinical, VARIANTS)
+
+
+@needs_htslib
+def test_3157_pharmgkb_legacy_directory_does_not_fail_install(tmp_path, monkeypatch):
+    def archive(member, text):
+        body = io.BytesIO()
+        with zipfile.ZipFile(body, "w") as zipped:
+            zipped.writestr(member, text)
+        return body.getvalue()
+
+    legacy = tmp_path / "downloads" / "pharmgkb_hg38.zip"
+    legacy.mkdir(parents=True)
+    with serving(None) as server:
+        server.files.update(
+            {
+                "clinical.zip": archive("clinical_annotations.tsv", CLINICAL),
+                "variants.zip": archive("variants.tsv", VARIANTS),
+            }
+        )
+        monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
+        monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("variants.zip"))
+        result = api.data.get(api.DataGetParams(dataset="pharmgkb", ref=tmp_path))
+    assert result.status == "ok"
+    assert legacy.is_dir()
+    assert (legacy.parent / pharmgkb.DEST_NAME).is_file()

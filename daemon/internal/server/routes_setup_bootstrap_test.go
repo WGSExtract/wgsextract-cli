@@ -159,3 +159,89 @@ func TestSetupBootstrapAfterInstall(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupPersistenceFailureBeforeTerminalSuccess(t *testing.T) {
+	bundle := t.TempDir()
+	raw := `{"id":"test","displayName":"Test","setup":{"steps":[]},"pages":[{"id":"main","title":"Main","sections":[]}]}`
+	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newBundleAssetTestServer(t, Config{BundleRoot: bundle, WorkspaceDir: t.TempDir(), AppSupportDir: t.TempDir(), ListenPort: 48201, APIToken: "tok-persist"})
+	if err := srv.updateAppSettingsMap(func(m map[string]any) { m["networkConsent"] = "accepted"; m["networkMode"] = "full" }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(bundle, "state.json"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/setup/stream", strings.NewReader(`{"persistResult":true}`))
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set(auth.APITokenHeader, "tok-persist")
+	req.Header.Set("Content-Type", "application/json")
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("setup status=%d: %s", rec.Code, rec.Body)
+	}
+	var terminalCount int
+	for _, line := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n") {
+		var ev struct {
+			Type   string         `json:"type"`
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatal(err)
+		}
+		if ev.Type == "complete" {
+			terminalCount++
+			if ev.Result["persistenceError"] == nil {
+				t.Errorf("missing persistence error: %s", line)
+			}
+			if ev.Result["status"] != "ok" {
+				t.Errorf("installation status changed: %s", line)
+			}
+		}
+	}
+	if terminalCount != 1 {
+		t.Fatalf("terminal count=%d: %s", terminalCount, rec.Body)
+	}
+}
+
+type setupCacheCheckingWriter struct {
+	*httptest.ResponseRecorder
+	server           *Server
+	cachedAtComplete bool
+}
+
+func (w *setupCacheCheckingWriter) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), `"type":"complete"`) {
+		w.server.cliRuntimeProbeMu.Lock()
+		w.cachedAtComplete = w.server.cliRuntimeProbeDone
+		w.server.cliRuntimeProbeMu.Unlock()
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestSetupInvalidatesRuntimeBeforeTerminalEvent(t *testing.T) {
+	bundle := t.TempDir()
+	raw := `{"id":"test","displayName":"Test","setup":{"steps":[]},"pages":[]}`
+	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newBundleAssetTestServer(t, Config{BundleRoot: bundle, WorkspaceDir: t.TempDir(), ListenPort: 48201, APIToken: "tok-cache"})
+	if err := srv.updateAppSettingsMap(func(m map[string]any) { m["networkConsent"] = "accepted"; m["networkMode"] = "full" }); err != nil {
+		t.Fatal(err)
+	}
+	srv.cliRuntimeProbeDone = true
+	rec := &setupCacheCheckingWriter{ResponseRecorder: httptest.NewRecorder(), server: srv}
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/setup/stream", strings.NewReader(`{}`))
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set(auth.APITokenHeader, "tok-cache")
+	req.Header.Set("Content-Type", "application/json")
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"type":"complete"`) {
+		t.Fatalf("setup response: %d %s", rec.Code, rec.Body)
+	}
+	if rec.cachedAtComplete {
+		t.Fatal("runtime cache was still populated at terminal event")
+	}
+}

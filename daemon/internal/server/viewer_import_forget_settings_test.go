@@ -368,7 +368,14 @@ func TestViewerRemoteForget_RoutePropagatesDeletionFailure(t *testing.T) {
 	// Status MUST be empty in memory.
 	rSt := fx.postJSON(t, "/api/viewer/remote/status", struct{}{}, fx.apiToken)
 	var afterSt viewer.RemoteStatus
-	_ = json.NewDecoder(rSt.Body).Decode(&afterSt)
+	if rSt.StatusCode != http.StatusOK {
+		rSt.Body.Close()
+		t.Fatalf("status after forget: %d", rSt.StatusCode)
+	}
+	if err := json.NewDecoder(rSt.Body).Decode(&afterSt); err != nil {
+		rSt.Body.Close()
+		t.Fatalf("decode status after forget: %v", err)
+	}
 	_ = rSt.Body.Close()
 	if afterSt.ID != "" || afterSt.Destination != "" {
 		t.Fatalf("status after failed forget: got %+v want empty", afterSt)

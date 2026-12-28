@@ -312,7 +312,11 @@ def query_vcf_records(
                 proc.stdout.close()
             if aborted and proc.poll() is None:
                 proc.terminate()
-                proc.wait()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
         if proc.wait() != 0:
             err.seek(0)
             msg = err.read().decode(errors="replace").strip()[-2000:]

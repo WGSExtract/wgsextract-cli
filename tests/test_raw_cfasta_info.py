@@ -412,3 +412,14 @@ def test_cfasta_detailed_n_count_adjusted_called_pct(tmp_path: Path) -> None:
     )
     # Unadjusted: 8/20 = 40.0% (NOT 8/10 = 80.0% from unrelated customref.fa)
     assert res_unmatched.details["contigs"][0]["called_pct"] == pytest.approx(40.0)
+
+
+@pytest.mark.parametrize("tail", [b"", b"\0", b"\0\0", b"\0\0\0"])
+def test_bfa_requires_complete_terminator(tail):
+    import io
+
+    from wgsextract_cli.core.raw.bfa import BFA_MAGIC, iter_bfa_stream
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    with pytest.raises(WGSExtractError):
+        list(iter_bfa_stream(io.BytesIO(BFA_MAGIC + b"\0" * 4 + tail)))

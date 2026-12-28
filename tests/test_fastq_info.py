@@ -531,3 +531,20 @@ def test_inspect_read_only_context_suppresses_cache_for_extensionless_alignment(
     assert res.status == "ok"
     assert res.metrics["inspect_kind"] == "alignment"
     assert not outdir.exists()
+
+
+def test_empty_gzip_members_exhaust_platform_prefix(tmp_path):
+    from wgsextract_cli.core.alignment import read_counts
+    from wgsextract_cli.core.alignment.fastq_platform import (
+        FastqSampleLimit,
+        fastq_platform,
+    )
+
+    empty = gzip.compress(b"")
+    path = tmp_path / "empty-prefix.fastq.gz"
+    path.write_bytes(
+        empty * (read_counts._COMPRESSED_SAMPLE_BYTES // len(empty) + 1)
+        + gzip.compress(b"@r\nA\n+\nI\n")
+    )
+    with pytest.raises(FastqSampleLimit):
+        fastq_platform(str(path))

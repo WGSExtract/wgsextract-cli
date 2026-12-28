@@ -364,14 +364,15 @@ type Server struct {
 	admittedStateWritesIdle chan struct{}
 
 	// Optional white-box test hooks (nil in production).
-	onBeforeStateWriteAdmit func()
-	onAfterStateWriteWait   func()
-	onBeforeStateWriteWait  func()
-	onBeforeNativeSubmit    func()
-	onResultReaderWait      func(gen uint64)
-	onRestartAdmissionWait  func()
-	onSettingsDiskRead      func(kind, path string)
-	renameForMove           func(from, to string) error
+	onBeforeWorkspaceLocationRetry func()
+	onBeforeStateWriteAdmit        func()
+	onAfterStateWriteWait          func()
+	onBeforeStateWriteWait         func()
+	onBeforeNativeSubmit           func()
+	onResultReaderWait             func(gen uint64)
+	onRestartAdmissionWait         func()
+	onSettingsDiskRead             func(kind, path string)
+	renameForMove                  func(from, to string) error
 
 	settingsCache settingsFileCache
 
@@ -401,22 +402,23 @@ type Server struct {
 	resultReadersCond *sync.Cond
 	resultReaders     map[uint64]int
 
-	preflight           jobs.PreflightEvaluator
-	cliRuntimeProbeMu   sync.Mutex
-	cliRuntimeProbePath string
-	cliRuntimeProbeOK   bool
-	cliRuntimeProbeDone bool
-	cliRuntimeProbeAt   time.Time
-	libraryScans        *libraryScanStore
-	refProbeCache       *referenceProbeCache
-	toolsProbeCache     *toolsProbeCache
-	classicToolsList    *classicToolsListCache
-	comparisonSlot      *comparisonSlot
-	mcpHandler          *mcp.Handler
-	mcpToken            string
-	mcpManager          *jobs.Manager
-	mcpOwnedManager     *jobs.Manager
-	mcpTempDir          string
+	preflight                 jobs.PreflightEvaluator
+	cliRuntimeProbeMu         sync.Mutex
+	cliRuntimeProbeGeneration uint64
+	cliRuntimeProbePath       string
+	cliRuntimeProbeOK         bool
+	cliRuntimeProbeDone       bool
+	cliRuntimeProbeAt         time.Time
+	libraryScans              *libraryScanStore
+	refProbeCache             *referenceProbeCache
+	toolsProbeCache           *toolsProbeCache
+	classicToolsList          *classicToolsListCache
+	comparisonSlot            *comparisonSlot
+	mcpHandler                *mcp.Handler
+	mcpToken                  string
+	mcpManager                *jobs.Manager
+	mcpOwnedManager           *jobs.Manager
+	mcpTempDir                string
 
 	workspaceMu       sync.RWMutex
 	workspace         workspaceSnapshot

@@ -341,3 +341,34 @@ def test_app_source_null_repository_is_rejected(monkeypatch):
     )
     with pytest.raises(ValueError, match="successful first-party"):
         app_source.resolve_revision("WGSExtract/wgsextract-cli", "123", "", "a" * 40)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="hdiutil requires macOS")
+def test_3155_failed_dmg_attach_removes_mountpoint(tmp_path, monkeypatch):
+    if sys.platform != "darwin":
+        pytest.skip("real hdiutil attach failure requires macOS")
+    dmg = tmp_path / "corrupt.dmg"
+    dmg.write_bytes(b"not a disk image")
+    serve = tmp_path / "serve"
+    serve.mkdir()
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    monkeypatch.setattr(gui_build.tempfile, "mkdtemp", lambda **kwargs: str(mount))
+    with pytest.raises(subprocess.CalledProcessError):
+        gui_build.build_gui_artifacts(tmp_path, dmg, serve)
+    assert not mount.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="container source uses POSIX symlinks")
+def test_3155_container_keeps_dangling_symlink(tmp_path, monkeypatch):
+    gui = tmp_path / "gui"
+    gui.mkdir()
+    (gui / "alias").symlink_to("generated")
+    subprocess.run(["git", "init", "-q", str(gui)], check=True)
+    subprocess.run(["git", "-C", str(gui), "add", "."], check=True)
+    monkeypatch.setattr(gui_build, "mark_used", lambda *a: None)
+    monkeypatch.setattr(gui_build.windows_vm, "docker", lambda: "docker")
+    monkeypatch.setattr(gui_build.apt_cache, "run_with_apt", lambda *a, **k: None)
+    gui_build.in_container(gui, tmp_path, "true", "gui", (), use_apt_cache=False)
+    with tarfile.open(tmp_path / "src.tar.gz") as archive:
+        assert archive.getmember("alias").issym()

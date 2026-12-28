@@ -145,3 +145,26 @@ def test_uploaded_accepts_a_confirmed_missing_release(
         lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", "release not found\n"),
     )
     assert mirror._uploaded("reference-v1") == set()
+
+
+def test_3155_listing_failure_is_not_empty_release(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from scripts import mirror_reference_genomes as mirror
+
+    original = subprocess.run
+
+    def failed_child(command, **kwargs):
+        return original(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('listing failed'); sys.exit(1)",
+            ],
+            **kwargs,
+        )
+
+    monkeypatch.setattr(mirror.subprocess, "run", failed_child)
+    with pytest.raises(RuntimeError, match="listing failed"):
+        mirror._uploaded("tag")

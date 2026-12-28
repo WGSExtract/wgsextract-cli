@@ -30,6 +30,7 @@ GUEST = Path(__file__).resolve().parents[1] / "scripts/installlab/guest"
 class CapturedWorkload:
     root: Path
     commands: dict[str, list[str]]
+    invocations: list[str]
 
 
 @pytest.fixture(scope="module", params=["posix", "powershell"])
@@ -69,6 +70,7 @@ def workload(request, tmp_path_factory) -> CapturedWorkload:
         (guest / "lab-common.ps1").write_text(
             "function Invoke-Step {\n"
             "    param($Evidence, $Name, $WorkingDirectory, [string[]]$Command)\n"
+            '    Write-Host "step $Name rc=0"\n'
             "    ConvertTo-Json -Compress -InputObject $Command | "
             "Set-Content -Encoding utf8 (Join-Path $Evidence ($Name + '.log'))\n"
             "}\n",
@@ -79,14 +81,21 @@ def workload(request, tmp_path_factory) -> CapturedWorkload:
             str(guest / "workload.ps1"), str(tmp_path / "install dir"),
             str(data), str(out),
         ]  # fmt: skip
-    subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(
+        command, check=True, capture_output=True, text=True, timeout=30
+    )
     commands = {}
     for name in set(WORKLOAD_STEPS):
         text = (out / "evidence" / f"{name}.log").read_text("utf-8-sig")
         commands[name] = (
             json.loads(text)[3:] if request.param == "powershell" else text.splitlines()
         )
-    return CapturedWorkload(tmp_path, commands)
+    invocations = [
+        line.split()[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("step ")
+    ]
+    return CapturedWorkload(tmp_path, commands, invocations)
 
 
 def test_workload_cli_arguments_and_destinations(workload):
@@ -161,3 +170,8 @@ def test_workload_bootstrap_makes_vendor_templates_discoverable(
             library / f"microarray/raw_file_templates/body/23andMe_V5_{part}.txt"
             in resources
         )
+
+
+def test_3155_workload_step_names_are_unique(workload):
+    assert len(WORKLOAD_STEPS) == len(set(WORKLOAD_STEPS))
+    assert workload.invocations == WORKLOAD_STEPS

@@ -973,3 +973,34 @@ def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
     assert "reference_evidence_unassessed_sites" not in {
         w["code"] for w in without["warnings"]
     }
+
+
+@pytest.mark.parametrize("interval", ["chrY:x-20", "chrY:0-20", "chrY:20-10"])
+def test_3157_invalid_ploidy_zero_identifies_header(interval):
+    from wgsextract_cli.core.errors import WGSExtractError
+    from wgsextract_cli.core.reference_evidence import Provenance, parse_provenance
+
+    header = Provenance("test", "1", "gq", ploidy_zero=(interval,)).header()
+    with pytest.raises(WGSExtractError, match="PloidyZero"):
+        parse_provenance(header)
+
+
+def test_3157_companion_ignores_malformed_outputs(tmp_path):
+    import json
+
+    from wgsextract_cli.core.reference_evidence_companion import companion
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, fingerprint
+
+    vcf, gvcf = tmp_path / "sample.vcf", tmp_path / "sample.g.vcf"
+    for path in (vcf, gvcf, Path(str(gvcf) + ".tbi")):
+        path.write_text("data")
+    good = {
+        "status": "ok",
+        "outputs": [
+            {"path": str(path), "fingerprint": fingerprint(path), "role": role}
+            for path, role in ((vcf, "variants"), (gvcf, "reference_evidence"))
+        ],
+    }
+    (tmp_path / ("good" + MANIFEST_SUFFIX)).write_text(json.dumps(good))
+    (tmp_path / ("bad" + MANIFEST_SUFFIX)).write_text('{"status":"ok","outputs":1}')
+    assert companion(vcf) == str(gvcf)

@@ -6,6 +6,7 @@ import logging
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TextIO
 
@@ -87,6 +88,7 @@ def repair_bam_file(params: ReadsRepairParams) -> None:
         _stage_repair(output_path, ".bam") as staged,
         tempfile.TemporaryFile() as read_err,
         tempfile.TemporaryFile() as write_err,
+        ExitStack() as cleanup,
     ):
         reader = popen(
             [
@@ -100,31 +102,27 @@ def repair_bam_file(params: ReadsRepairParams) -> None:
             stdout=subprocess.PIPE,
             stderr=read_err,
         )
+        cleanup.callback(_reap_repair_process, reader)
         writer = popen(
             ["samtools", "view", "-b", *samtools_thread_args(write_t), "-"],
             stdin=subprocess.PIPE,
             stdout=staged,
             stderr=write_err,
         )
+        cleanup.callback(_reap_repair_process, writer)
         assert reader.stdout is not None and writer.stdin is not None
         counts = (0, 0)
         try:
-            try:
-                with (
-                    io.TextIOWrapper(
-                        reader.stdout, encoding="utf-8", errors="replace"
-                    ) as sam_in,
-                    io.TextIOWrapper(writer.stdin, encoding="utf-8") as sam_out,
-                ):
-                    counts = repair_bam_stream(sam_in, sam_out)
-            except BrokenPipeError:
-                pass  # The writer exited early; its exit status says why.
-            read_code, write_code = reader.wait(), writer.wait()
-        finally:
-            for proc in (reader, writer):
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
+            with (
+                io.TextIOWrapper(
+                    reader.stdout, encoding="utf-8", errors="replace"
+                ) as sam_in,
+                io.TextIOWrapper(writer.stdin, encoding="utf-8") as sam_out,
+            ):
+                counts = repair_bam_stream(sam_in, sam_out)
+        except BrokenPipeError:
+            pass  # The writer exited early; its exit status says why.
+        read_code, write_code = reader.wait(), writer.wait()
         if write_code or read_code:
             # A failed reader leaves the writer an empty or truncated stream,
             # and a failed writer kills the reader with SIGPIPE; report the cause.
@@ -139,6 +137,16 @@ def repair_bam_file(params: ReadsRepairParams) -> None:
             )
     _record_repair(output_path, "repaired_alignment", counts)
     logging.info("Repaired FTDNA BAM written to %s", output_path)
+
+
+def _reap_repair_process(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait()
+    if proc.stdout is not None:
+        proc.stdout.close()
+    if proc.stdin is not None:
+        proc.stdin.close()
 
 
 def repair_bam_stream(input_stream: TextIO, output_stream: TextIO) -> tuple[int, int]:

@@ -310,7 +310,12 @@ def _marker(base: Path) -> dict[str, Any] | None:
 
 
 def _panel_sources_ready(base: Path, chrom: str) -> bool:
-    marker = _marker(base)
+    return _panel_sources_snapshot_ready(base, chrom, _marker(base))
+
+
+def _panel_sources_snapshot_ready(
+    base: Path, chrom: str, marker: dict[str, Any] | None
+) -> bool:
     return bool(
         marker
         and marker.get("layout") == LAYOUT_VERSION
@@ -321,8 +326,14 @@ def _panel_sources_ready(base: Path, chrom: str) -> bool:
 
 
 def _panel_ready(base: Path, chrom: str, *, beagle_map: bool = True) -> bool:
+    return _panel_snapshot_ready(base, chrom, _marker(base), beagle_map=beagle_map)
+
+
+def _panel_snapshot_ready(
+    base: Path, chrom: str, marker: dict[str, Any] | None, *, beagle_map: bool = True
+) -> bool:
     return (
-        _panel_sources_ready(base, chrom)
+        _panel_sources_snapshot_ready(base, chrom, marker)
         and (not beagle_map or (base / "map.plink").is_file())
         and (base / "panel.vcf.gz.tbi").is_file()
     )
@@ -358,7 +369,7 @@ def _chunks_ready(base: Path, chunks: object) -> bool:
 def installed(chrom: str, reflib: str | None = None) -> bool:
     base = folder(reflib) / chrom
     marker = _marker(base)
-    return _panel_ready(base, chrom) and bool(
+    return _panel_snapshot_ready(base, chrom, marker) and bool(
         marker and _chunks_ready(base, marker.get("chunks"))
     )
 
@@ -375,7 +386,7 @@ def require(chrom: str, reflib: str | None, version: str | None) -> ChromosomePa
     install = f"wgsextract data get imputation --chromosomes {chrom}"
     if (
         marker is None
-        or not _panel_ready(base, chrom, beagle_map=version is None)
+        or not _panel_snapshot_ready(base, chrom, marker, beagle_map=version is None)
         or not _chunks_ready(base, marker.get("chunks"))
     ):
         raise DownloadRequired(
@@ -449,6 +460,10 @@ def check_disk(chroms: list[str], reflib: str | None = None) -> None:
     target = folder(reflib)
     probe = target
     while not probe.exists():
+        if probe.parent == probe:
+            raise WGSExtractError(
+                f"Reference library location is inaccessible: {target}"
+            )
         probe = probe.parent
     free = shutil.disk_usage(probe).free
     if free < need:

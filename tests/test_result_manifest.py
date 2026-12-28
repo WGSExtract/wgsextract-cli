@@ -1267,3 +1267,35 @@ def test_windows_replacement_preserves_both_paths_and_original_error(tmp_path, b
     assert str(destination) in result.error.message
     assert str(error) in result.error.message
     assert result.exit_code == 1
+
+
+def test_3157_file_kind_does_not_probe_lowercase_sibling(tmp_path, monkeypatch):
+    from wgsextract_cli.core.result_files import file_kind
+
+    path = tmp_path / "Sample.BAM"
+    path.write_bytes(b"bam")
+    sibling = tmp_path / "sample.bam"
+    if sibling.exists():
+        pytest.skip("case-insensitive filesystem")
+    sibling.mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert file_kind(path.name) == "bam"
+
+
+def test_3157_remote_fingerprint_matches_result_schema():
+    from dataclasses import asdict
+
+    from jsonschema import Draft202012Validator
+
+    from tests.http_server import serving
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.result_schema import result_schema
+
+    with serving(b"alignment") as server:
+        record = FileRecord.describe(server.url_for("sample.bam"), "input")
+    assert record.fingerprint is None
+    assert record.remote_identity.startswith("url:")
+    schema = result_schema()
+    Draft202012Validator({"$ref": "#/$defs/file", "$defs": schema["$defs"]}).validate(
+        asdict(record)
+    )

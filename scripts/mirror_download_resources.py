@@ -32,7 +32,10 @@ LICENCE_SNAPSHOTS = {
 
 def gh(*args: str) -> str:
     return subprocess.check_output(
-        ["gh", *args, "--repo", REPO], text=True, encoding="utf-8"
+        ["gh", *args, "--repo", REPO],
+        text=True,
+        encoding="utf-8",
+        timeout=3600 if args[:2] == ("release", "upload") else 120,
     )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -29,8 +30,18 @@ def fetch_pinned(url: str, sha256: str, cache: Path, *, download: bool = True) -
             )
         print(f"downloading {url}")
         partial = path.with_suffix(path.suffix + ".part")
-        urllib.request.urlretrieve(url, partial)
-        partial.rename(path)
+        try:
+            with (
+                urllib.request.urlopen(url, timeout=60) as response,
+                partial.open("wb") as out,
+            ):
+                shutil.copyfileobj(response, out)
+            digest = sha256_file(partial)
+            if digest != sha256:
+                raise SystemExit(f"{path}: sha256 {digest}, expected {sha256}")
+            partial.rename(path)
+        finally:
+            partial.unlink(missing_ok=True)
     digest = sha256_file(path)
     if digest != sha256:
         raise SystemExit(f"{path}: sha256 {digest}, expected {sha256}")

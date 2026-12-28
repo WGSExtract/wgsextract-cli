@@ -277,8 +277,9 @@ def current_ready_run(
             or (
                 not run["pull_requests"]
                 and run.get("head_branch") == pr["headRefName"]
-                and run.get("head_repository", {}).get("full_name")
-                == pr["headRepository"]["nameWithOwner"]
+                and (run.get("head_repository") or {}).get("full_name")
+                and (run.get("head_repository") or {}).get("full_name")
+                == (pr.get("headRepository") or {}).get("nameWithOwner")
             )
         )
     ]

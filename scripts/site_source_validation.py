@@ -128,10 +128,19 @@ def validate_front_matter(path: Path, root: Path) -> list[str]:
         return [f"{relative}: missing closing front matter delimiter"]
 
     errors: list[str] = []
+    keys: set[str] = set()
     for line_number, line in enumerate(lines[1 : end_index - 1], start=2):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
+        key, separator, _ = line.partition(":")
+        if separator:
+            key = key.strip()
+            if key in keys:
+                errors.append(
+                    f"{relative}:{line_number}: Duplicate front matter key: {key}"
+                )
+            keys.add(key)
         errors.extend(validate_front_matter_line(relative, line_number, line))
     return errors
 

@@ -32,7 +32,11 @@ def alt_unaware(alignment: PathInput, ref: str | None = None) -> bool | None:
             header = run_command(
                 ["samtools", "view", "-H", str(alignment)], capture_output=True
             ).stdout
-            if f"SN:{PROBE_ALT_CONTIG}\t" not in header:
+            if not any(
+                line.startswith("@SQ\t")
+                and f"SN:{PROBE_ALT_CONTIG}" in line.split("\t")[1:]
+                for line in header.splitlines()
+            ):
                 return None
             reads = run_command(
                 ["samtools", "view", "-F", "0x904"]

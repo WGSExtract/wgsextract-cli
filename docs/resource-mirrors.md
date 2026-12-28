@@ -85,9 +85,12 @@ connection resumes at its last received byte. The response is closed **before**
 uploading that part, so an upload cannot leave a long upstream connection idle.
 Transient failures wait with exponential backoff and jitter; 429/503 responses
 honor `Retry-After` (seconds or HTTP date). Five consecutive failures without
-new byte progress exhaust the retry budget. Range progress resets that budget;
-whole-file restarts reset it only after reaching a new high-water mark, so
+new byte progress exhaust the stalled-attempt budget. Range progress resets that
+budget; whole-file restarts reset it only after reaching a new high-water mark, so
 repeatedly downloading the same truncated prefix cannot retry forever.
+Each range or whole-file transfer also has a 600-second total retry-wait budget
+that progress does not reset; a wait exceeding the remaining budget aborts the
+transfer rather than retrying before `Retry-After` permits.
 Sizes, Content-Range and source ETag/Last-Modified preconditions protect the
 snapshot; local part hashes are checked against GitHub's uploaded SHA-256/size
 before the final whole-file SHA-256 record is published.

@@ -33,6 +33,7 @@ export interface ResultFileRecord {
     size_bytes: number | null;
     mtime: string | null;
     fingerprint: string | null;
+    remote_identity?: string | null;
     index: string | null;
     metrics: Record<string, string | number | boolean | null>;
     artifact?: ArtifactRecord | null;

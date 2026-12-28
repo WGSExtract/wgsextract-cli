@@ -11,6 +11,7 @@
     type SetupRun,
   } from "./setup-run.ts";
   import SetupLog from "./SetupLog.svelte";
+  import { setupPersistenceError } from "./setup-labels.ts";
   import { settingsText as t } from "./strings.ts";
 
   let {
@@ -85,7 +86,10 @@
         }
       );
       if (outcome.status === "failed") error = outcome.error || t.setupFailed;
-      else status = outcome.status === "warning" ? t.setupWarning : t.setupDone;
+      else {
+        status = outcome.status === "warning" ? t.setupWarning : t.setupDone;
+        error = setupPersistenceError(outcome.persistenceError);
+      }
       setup = { ...setup, lastRun: outcome.status };
       if (outcome.status !== "failed") {
         finished();

@@ -495,9 +495,7 @@ def iter_bfa_stream(stream: BinaryIO) -> Iterator[tuple[FastaHeader, bytes]]:
         )
     _read_exact(stream, 4)  # flags
     while True:
-        hlen_raw = stream.read(4)
-        if not hlen_raw or len(hlen_raw) < 4:
-            break
+        hlen_raw = _read_exact(stream, 4)
         (hlen,) = struct.unpack("<I", hlen_raw)
         if hlen == 0:
             break

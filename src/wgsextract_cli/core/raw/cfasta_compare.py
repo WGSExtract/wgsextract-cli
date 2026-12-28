@@ -12,6 +12,7 @@ Supports all three input combinations:
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,7 @@ from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from ._io import InsertionContig, parse_region_spec
 from .bfa import (
+    BFA_FLAG_IEL,
     BFA_FLAG_INSERTION,
     IBS_BOTH_UNREAD,
     IBS_EXACT,
@@ -32,6 +34,7 @@ from .bfa import (
     IBS_ONLY_FILE1,
     IBS_ONLY_FILE2,
     IBS_PARTIAL,
+    _bfa_allele_pair,
     bfa_ibs_lut,
     decode_bfa_to_char,
 )
@@ -156,8 +159,17 @@ def _compare_binary_chunk(
             pos1 = start1 + i
             c1 = decode_bfa_to_char(int(b1[i]))
             c2 = decode_bfa_to_char(int(b2[i]))
-            p1 = decode_consensus_base(c1)
-            p2 = decode_consensus_base(c2)
+            p1 = (
+                _bfa_allele_pair(int(b1[i]))
+                if int(b1[i]) & BFA_FLAG_IEL
+                else decode_consensus_base(c1)
+            )
+            p2 = (
+                _bfa_allele_pair(int(b2[i]))
+                if int(b2[i]) & BFA_FLAG_IEL
+                else decode_consensus_base(c2)
+            )
+            assert p1 is not None and p2 is not None
             cat = "partial_match" if ibs_cls[i] == IBS_PARTIAL else "mismatch"
             records.append(
                 CompareMismatch(
@@ -581,11 +593,13 @@ def compare_cfasta_files(
             reflib=reflib,
         )
     if not c1 and not c2:
-        return compare_raw_files(p1, p2, template_roots=template_roots or [])
-    if c1:
-        return _compare_cfasta_as_microarray(
+        summary = compare_raw_files(p1, p2, template_roots=template_roots or [])
+    elif c1:
+        summary = _compare_cfasta_as_microarray(
             p1, p2, cfasta_is_first=True, region=region, template_roots=template_roots
         )
-    return _compare_cfasta_as_microarray(
-        p2, p1, cfasta_is_first=False, region=region, template_roots=template_roots
-    )
+    else:
+        summary = _compare_cfasta_as_microarray(
+            p2, p1, cfasta_is_first=False, region=region, template_roots=template_roots
+        )
+    return replace(summary, mismatch_records=summary.mismatch_records[:max_mismatches])

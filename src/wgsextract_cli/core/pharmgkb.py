@@ -87,8 +87,16 @@ _RSID = re.compile(r"^rs\d+$")
 _UNSAFE = str.maketrans({" ": "_", ";": "/", ",": "/", "=": ":", "\t": "_"})
 
 
-def _rows(text: str) -> Iterator[dict[str, str]]:
-    yield from csv.DictReader(io.StringIO(text), delimiter="\t")
+def _rows(text: str, required: tuple[str, ...]) -> Iterator[dict[str, str]]:
+    reader = csv.DictReader(io.StringIO(text), delimiter="\t")
+    if not set(required).issubset(reader.fieldnames or []):
+        raise ValueError("PharmGKB TSV is missing required columns.")
+    for row in reader:
+        if any(row.get(name) is None for name in required):
+            raise ValueError(
+                f"PharmGKB TSV has an incomplete row at line {reader.line_num}."
+            )
+        yield row
 
 
 def _snv_alleles(
@@ -111,7 +119,7 @@ def build_table(
     """(chrom, pos, ref, alt, PHARMGKB value) per hg38 SNV allele, sorted for tabix."""
     alleles: dict[str, tuple[str, int, list[tuple[str, str]]]] = {}
     other_build = 0
-    for row in _rows(variants_tsv):
+    for row in _rows(variants_tsv, ("Variant Name", "Location", "Synonyms")):
         accession, _, pos = (row.get("Location") or "").partition(":")
         if not pos.isdigit():
             continue
@@ -127,7 +135,16 @@ def build_table(
 
     by_site: dict[str, list[str]] = defaultdict(list)
     unplaced = 0
-    for row in _rows(clinical_tsv):
+    for row in _rows(
+        clinical_tsv,
+        (
+            "Variant/Haplotypes",
+            "Gene",
+            "Level of Evidence",
+            "Phenotype Category",
+            "Drug(s)",
+        ),
+    ):
         rsid = row["Variant/Haplotypes"].strip()
         if not _RSID.match(rsid) or rsid not in alleles:
             unplaced += 1
@@ -322,6 +339,9 @@ def download_pharmgkb(
         return False
     # Earlier versions saved ClinPGx's archive unconverted; nothing reads it.
     for folder in download_dirs(reflib_dir):
-        Path(folder, "pharmgkb_hg38.zip").unlink(missing_ok=True)
+        try:
+            Path(folder, "pharmgkb_hg38.zip").unlink(missing_ok=True)
+        except OSError as exc:
+            logging.warning("Could not remove obsolete PharmGKB archive: %s", exc)
     logging.info(f"PharmGKB table ready: {dest}")
     return True

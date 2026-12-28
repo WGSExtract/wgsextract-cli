@@ -39,6 +39,8 @@ const coreToolsPrefixes = [
   "next.ui.tools.artifactReader.",
 ];
 const sharedKeys = new Set([
+  "app.bundle.stateStale",
+  "app.setup.bundleChanged",
   "app.colorTheme.system",
   "app.colorTheme.light",
   "app.colorTheme.dark",

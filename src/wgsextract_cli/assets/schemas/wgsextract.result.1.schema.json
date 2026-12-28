@@ -214,6 +214,18 @@
         "fingerprint": {
           "$ref": "#/$defs/fingerprint"
         },
+        "remote_identity": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^url:[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Remote URL, size and server-validator identity; not a content fingerprint."
+        },
         "index": {
           "anyOf": [
             {

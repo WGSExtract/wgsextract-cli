@@ -607,7 +607,7 @@ func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec 
 		if ws.nativeLibrary != nil && (spec.method == http.MethodPost || spec.method == http.MethodDelete) && status >= 200 && status < 300 {
 			ws.nativeLibrary.Invalidate()
 		}
-		s.writePhotoProxyResponse(w, spec.method, resp)
+		s.writePhotoProxyResponse(w, spec.method, resp, spec.jobServerErrorShape)
 		return
 	}
 
@@ -673,7 +673,7 @@ func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec 
 	_, _ = io.Copy(w, resp.Body)
 }
 
-func (s *Server) writePhotoProxyResponse(w http.ResponseWriter, method string, resp *http.Response) {
+func (s *Server) writePhotoProxyResponse(w http.ResponseWriter, method string, resp *http.Response, jobServerErrorShape bool) {
 	status := resp.StatusCode
 	w.Header().Set("Cache-Control", "private, no-cache")
 	for _, hdr := range []string{"ETag", "Last-Modified"} {
@@ -695,7 +695,7 @@ func (s *Server) writePhotoProxyResponse(w http.ResponseWriter, method string, r
 	}
 	if !allowed {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Unexpected upstream photo content type.", Code: "upstream_proxy_error"}, true)
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Unexpected upstream photo content type.", Code: "upstream_proxy_error"}, jobServerErrorShape)
 		return
 	}
 	if cl := resp.Header.Get("Content-Length"); cl != "" {
@@ -756,25 +756,28 @@ func (s *Server) handleBrowserPathPickSelection(
 		return
 	}
 
-	ws := s.snapshotWorkspace()
 	var allowedRoots []string
-	if ws.nativeLibrary != nil {
-		for _, raw := range ws.nativeLibrary.BrowseRoots() {
-			if raw == "" {
-				continue
-			}
-			if abs, err := filepath.Abs(raw); err == nil && isLocalAbsolutePath(abs) {
-				allowedRoots = append(allowedRoots, filepath.Clean(abs))
+	if !reqBody.ManualOnly && !(reqBody.NewRoot && kind == "directory") {
+		ws := s.snapshotWorkspace()
+		if ws.nativeLibrary != nil {
+			for _, raw := range ws.nativeLibrary.BrowseRoots() {
+				if raw == "" {
+					continue
+				}
+				if abs, err := filepath.Abs(raw); err == nil && isLocalAbsolutePath(abs) {
+					allowedRoots = append(allowedRoots, filepath.Clean(abs))
+				}
 			}
 		}
-	}
-	if len(allowedRoots) == 0 {
-		roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
-		if herr != nil {
-			writeHTTPError(w, herr, false)
-			return
+		if len(allowedRoots) == 0 {
+			roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
+			if herr != nil {
+				writeHTTPError(w, herr, false)
+				return
+			}
+			allowedRoots = roots
 		}
-		allowedRoots = roots
+
 	}
 
 	resolvedPaths := make([]string, 0, len(rawItems))

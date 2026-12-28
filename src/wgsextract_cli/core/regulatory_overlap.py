@@ -1,5 +1,6 @@
 """Streaming per-ALT overlap against the indexed SCREEN BED."""
 
+import os
 import re
 import subprocess
 from collections.abc import Iterator
@@ -82,9 +83,17 @@ def _intervals(table: Path, chrom: str, start: int) -> Iterator[Iterator[Interva
             yield rows()
             # A sparse input need not consume the remainder of the chromosome.
             # Use a distinct status for our own stop, then reap any earlier signal.
-            if query.poll() is None:
+            stopped = query.poll() is None
+            if stopped:
                 query.kill()
-            stop.propagate_child_stop(query.wait())
+            returncode = query.wait()
+            stop.propagate_child_stop(returncode)
+            if returncode and not (
+                stopped and returncode == (-9 if os.name != "nt" else 1)
+            ):
+                raise WGSExtractError(
+                    f"Could not read SCREEN cCRE intervals on {chrom}."
+                )
         finally:
             if query.poll() is None:
                 query.kill()

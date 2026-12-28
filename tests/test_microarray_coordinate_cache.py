@@ -128,3 +128,14 @@ def test_coordinate_builder_errors_are_not_hidden(
         microarray_coordinates.project_coordinates(
             [("chr1", 500)], chain, str(tmp_path / "library")
         )
+
+
+def test_3157_cache_root_preserves_unix_surrogate(tmp_path):
+    import os
+
+    from wgsextract_cli.core.library_cache import microarray_cache_root
+
+    if os.name == "nt":
+        pytest.skip("Unix byte paths")
+    library = tmp_path / os.fsdecode(b"reference-\xff")
+    assert microarray_cache_root(str(library)) == library / "microarray"

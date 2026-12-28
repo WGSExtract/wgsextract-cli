@@ -112,7 +112,15 @@ class _Flattener:
         *,
         required: bool,
     ) -> None:
-        options = self.alternatives(node, stack)
+        self.visit_options(path, self.alternatives(node, stack), required=required)
+
+    def visit_options(
+        self,
+        path: str,
+        options: list[tuple[Mapping[str, Any], tuple[str, ...]]],
+        *,
+        required: bool,
+    ) -> None:
         self.paths[path] = describe([option for option, _ in options], required)
         # Every alternative that admits an object or array shapes the children,
         # so an unrestricted alternative widens them rather than being ignored.
@@ -159,12 +167,11 @@ class _Flattener:
         *,
         required: bool,
     ) -> None:
-        if len(nodes) == 1:
-            self.visit(path, nodes[0][0], nodes[0][1], required=required)
-            return
-        # Merge differently shaped alternatives (e.g. sample facts) as anyOf.
-        merged: dict[str, Any] = {"anyOf": [node for node, _ in nodes]}
-        self.visit(path, merged, nodes[0][1], required=required)
+        self.visit_options(
+            path,
+            [pair for node, stack in nodes for pair in self.alternatives(node, stack)],
+            required=required,
+        )
 
 
 def option_types(option: Mapping[str, Any]) -> list[str]:
@@ -214,6 +221,8 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
     lengths: list[int | None] = []
     min_items: list[int | None] = []
     unique_items: list[bool] = []
+    string_literals: list[str] = []
+    number_literals: list[float] = []
     for option in options:
         option_kinds = option_types(option)
         types.update(option_kinds)
@@ -224,8 +233,16 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
             choices = [option["const"]] if "const" in option else option["enum"]
             if values is not None:
                 values.extend(choice for choice in choices if choice is not None)
+            string_literals.extend(
+                choice for choice in choices if isinstance(choice, str)
+            )
+            number_literals.extend(
+                choice
+                for choice in choices
+                if isinstance(choice, (int, float)) and not isinstance(choice, bool)
+            )
             continue
-        if option_kinds != ["null"]:
+        elif option_kinds != ["null"]:
             values = None
         if "string" in option_kinds:
             formats.add(option.get("format"))
@@ -234,6 +251,26 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
         if {"integer", "number"} & set(option_kinds):
             minimums.append(option.get("minimum"))
             maximums.append(option.get("maximum"))
+    # Finite-only domains already encode their bounds in values. Keep their
+    # pinned representation unchanged; literals only relax non-finite branches.
+    if string_literals and lengths:
+        lengths.append(min(map(len, string_literals)))
+    if number_literals:
+        if minimums:
+            minimums.append(min(number_literals))
+        if maximums:
+            maximums.append(max(number_literals))
+    if any(
+        not re.search(pattern, value)
+        for pattern in patterns
+        if pattern is not None
+        for value in string_literals
+    ):
+        patterns.add(None)
+    if "date-time" in formats and any(
+        not DATE_TIME.match(value) for value in string_literals
+    ):
+        formats.add(None)
     record: dict[str, Any] = {"types": sorted(types), "required": required}
     if values:
         record["values"] = sorted({json.dumps(value) for value in values})
@@ -256,7 +293,7 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
 def flatten(schema: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """Map every consumer-visible path of a schema to its value domain."""
     flattener = _Flattener(schema)
-    if "type" in schema or "properties" in schema:
+    if any(key in schema for key in ("type", "properties", "anyOf", "$ref", "items")):
         root = {key: value for key, value in schema.items() if key != "$defs"}
         flattener.visit("", root, (), required=True)
     else:
@@ -316,7 +353,16 @@ def _narrower(current: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[s
             f"now also {', '.join(widened)} (was {', '.join(baseline['types'])})"
         )
     if "values" in baseline:
-        extra = sorted(set(current.get("values", ["<any>"])) - set(baseline["values"]))
+        allowed_values = {_json_key(json.loads(value)) for value in baseline["values"]}
+        extra = (
+            sorted(
+                value
+                for value in current["values"]
+                if _json_key(json.loads(value)) not in allowed_values
+            )
+            if "values" in current
+            else ["<any>"]
+        )
         if extra:
             problems.append(f"new values {', '.join(extra)}")
     for key in ("format", "pattern"):
@@ -462,12 +508,19 @@ def outside(node: Mapping[str, Any], value: object) -> bool:
     """Whether a real value falls outside a recorded value domain."""
     kind = _value_type(value)
     allowed = set(node["types"]) | ({"integer"} if "number" in node["types"] else set())
-    if kind not in allowed:
+    finite_integer = (
+        "values" in node
+        and "integer" in allowed
+        and isinstance(value, float)
+        and value.is_integer()
+    )
+    if kind not in allowed and not finite_integer:
         return True
     if (
         "values" in node
         and value is not None
-        and json.dumps(value) not in node["values"]
+        and _json_key(value)
+        not in {_json_key(json.loads(item)) for item in node["values"]}
     ):
         return True
     if isinstance(value, str):

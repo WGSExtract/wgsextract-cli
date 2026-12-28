@@ -1636,3 +1636,13 @@ def test_move_publication_closes_pins(tmp_path, monkeypatch, fail_second):
     assert first.exists() == second.exists() == (not fail_second)
     assert handles and all(handle.closed for handle in handles)
     assert not list(tmp_path.glob(".wgse_fastq_*"))
+
+
+def test_3157_program_id_requires_collision_suffix():
+    from wgsextract_cli.core.quality_binning import has_bin_quality_program
+
+    assert not has_bin_quality_program(
+        "@PG\tID:wgsextract-bin-quality-preview\tPN:preview"
+    )
+    assert has_bin_quality_program("@PG\tID:wgsextract-bin-quality.1")
+    assert has_bin_quality_program("@PG\tID:wgsextract-bin-quality")

@@ -16,7 +16,10 @@ exclude="${2:-}"
 walk() {
     root="$1"
     depth="$2"
-    errors="$(mktemp)"
+    if ! errors="$(mktemp)" || ! true > "$errors"; then
+        printf 'error\tinventory diagnostics allocation for %s failed\n' "$root"
+        return
+    fi
     attempt=1
     while :; do
         listing="$(find "$root" -maxdepth "$depth" \( -type f -o -type d -o -type l \) 2>"$errors")"

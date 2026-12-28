@@ -47,7 +47,6 @@ WORKLOAD_STEPS = [
     "mt_haplo",
     "y_haplo",
     "snp",
-    "sample_sex",
     "microarray",
     "align",
     "gatk",
@@ -266,12 +265,15 @@ class Oracle:
                 "info_cram", "manifests", "HG00096.hg19-mini.cram.wgse_info.json"
             ).read_text(encoding="utf-8")
         )
-        chr20 = next(
-            line.split(",")
-            for line in info["chrom_table_csv"].splitlines()
-            if line.startswith("20,")
-        )
-        depth = float(chr20[5])
+        try:
+            chr20 = next(
+                line.split(",")
+                for line in info["chrom_table_csv"].splitlines()
+                if line.startswith("20,")
+            )
+            depth = float(chr20[5])
+        except (StopIteration, IndexError, ValueError) as exc:
+            raise ValueError("Missing or malformed chromosome 20 row") from exc
         ok = (
             info["ref_model_str"].startswith(("GRCh37", "hg19"))
             and info["avg_read_len"] == 100.0

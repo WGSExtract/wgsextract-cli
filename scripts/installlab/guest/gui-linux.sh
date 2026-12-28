@@ -184,9 +184,12 @@ if [ "$MODE" = "control" ]; then
     # minutes and removed: what GTK, WebKit and Mesa keep for any such app.
     set -- gir1.2-webkit2-4.1 python3-gi
     user_apt install -y -q "$@" > "$R/control-apt.log" 2>&1
+    echo "$?" > "$EVIDENCE/control-install.rc"
     report_apt_outage
     xvfb-run -a -s "-screen 0 1280x800x24" python3 "$HERE/webkit-window.py" 240 > "$R/control-window.log" 2>&1
+    echo "$?" > "$EVIDENCE/control-window.rc"
     user_apt remove --autoremove -y -q "$@" >> "$R/control-apt.log" 2>&1
+    echo "$?" > "$EVIDENCE/control-remove.rc"
     snapshot after_install
     snapshot after_uninstall
     echo "scenario finished"

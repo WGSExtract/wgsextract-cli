@@ -10,12 +10,11 @@ from scripts.benchmark_microarray_chip import main
 from tests.test_remote_benchmark import _in_called_region
 from tests.test_remote_benchmark_chm13 import _in_native_called_region
 from wgsextract_cli.commands.dev.benchmark.chip import (
-    CONSUMER_FORMATS,
     ChipCall,
     read_chip_export,
     score_chip,
 )
-from wgsextract_cli.core.microarray.formats import FORMAT_ALIASES
+from wgsextract_cli.core.microarray.formats import CONSUMER_FORMATS, FORMAT_ALIASES
 
 
 @pytest.mark.parametrize(

@@ -98,18 +98,9 @@ def get_file_stats(filepath: str) -> tuple[float, bool]:
     size_bytes = Path(filepath).stat().st_size
     size_gb = size_bytes / (1024**3)
 
-    indexed = False
-    # Check for direct appended index (e.g. file.bam.bai, file.cram.crai)
-    if Path(filepath + ".bai").exists() or Path(filepath + ".crai").exists():
-        indexed = True
-    # Check for replaced extension index (e.g. file.bai, file.crai)
-    elif filepath.lower().endswith(".bam") and Path(filepath[:-4] + ".bai").exists():
-        indexed = True
-    elif filepath.lower().endswith(".cram") and Path(filepath[:-5] + ".crai").exists():
-        indexed = True
-    # Check for .csi index (sometimes used for large files)
-    elif Path(filepath + ".csi").exists():
-        indexed = True
+    from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+
+    indexed = alignment_index(filepath) is not None
 
     return size_gb, indexed
 

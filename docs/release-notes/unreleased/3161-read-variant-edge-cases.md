@@ -1,0 +1,6 @@
+## Fixes
+
+- FASTQ split and merge accept home-relative inputs and finish cleaning up compressors after a failure. BAM repair and consensus conversion also reap child processes when a run fails.
+- VCF repair handles gzip and BGZF input names consistently, rejects malformed column headers, replaces invalid contig lengths, and accepts valid right-telomeric breakends with a reference. Site-evidence input accepts uppercase `.VCF.GZ` filenames. Panel selection records a digest of the BED bytes it parsed, and trio filtering removes temporary targets after write failures.
+- Alignment inspection recognizes replacement-suffix CSI indexes and ALT contigs regardless of header tag order. Truncated CRAI rows are rejected, and damaged CRAM end markers make the fast count shortcut fall back to the ordinary reader; optional cache probe failures fall back to fresh inspection. Memory estimates retain known Windows job limits and no longer infer compressed reference lengths from a fixed compression ratio.
+- Consensus inspection rejects truncated BFA streams. Comparisons display microarray indel calls without failing, honor the mismatch report limit for RAW inputs while preserving total counts and marking truncated reports, and project indexed and unindexed microarray indel calls identically.

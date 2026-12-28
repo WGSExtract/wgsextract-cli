@@ -886,3 +886,18 @@ def test_1363_cadd_records_its_indel_table_beside_the_snv_table(tmp_path):
         ("cadd", "cadd.tsv.gz"),
         ("cadd-indel", "cadd_indel.tsv.gz"),
     }
+
+
+@pytest.mark.parametrize("text", ["20269999", "20260229", "00000101"])
+def test_3157_release_date_must_exist(text):
+    from wgsextract_cli.core.resource_releases import iso_date
+
+    assert iso_date(text) is None
+    assert iso_date("20240229") == "2024-02-29"
+
+
+def test_3157_resource_fields_reject_container_values():
+    from wgsextract_cli.core.resource_releases import from_document
+
+    assert from_document({"id": "clinvar", "build": []}) is None
+    assert from_document({"id": "clinvar", "build": "hg38"}).build == "hg38"

@@ -667,3 +667,32 @@ def test_2639_joint_filters_keep_paternal_hemizygous_x_linked_calls(tmp_path):
             "-i", joint_filter(mode, 15, vcf=split), "-f", "%ID\n", split
         ).split()
         assert kept == expected
+
+
+@needs_htslib
+def test_isolated_targets_removed_after_flush_failure(tmp_path, monkeypatch):
+    import os
+
+    from wgsextract_cli.commands.vcf import trio_alignments
+
+    if os.name == "nt" or not Path("/dev/full").exists():
+        pytest.skip("requires /dev/full")
+    source = tmp_path / "candidates.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=100>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n1\t1\t.\tA\tG\t.\tPASS\t.\n"
+    )
+    create = trio_alignments.tempfile.NamedTemporaryFile
+    paths = []
+
+    def disk_full(*args, **kwargs):
+        target = create(*args, **kwargs)
+        paths.append(Path(target.name))
+        with open("/dev/full", "wb") as full:
+            os.dup2(full.fileno(), target.fileno())
+        return target
+
+    monkeypatch.setattr(trio_alignments.tempfile, "NamedTemporaryFile", disk_full)
+    with pytest.raises(OSError):
+        write_isolated_denovo(str(source), str(tmp_path / "output.vcf.gz"))
+    assert paths
+    assert all(not path.exists() for path in paths)

@@ -84,6 +84,8 @@ def missing_files(path: Path) -> list[str]:
         return ["manifest.json"]
     if not isinstance(files, dict):
         return ["manifest.json"]
+    if not any(isinstance(name, str) and name for name in files.values()):
+        return ["manifest.json"]
     # A listed entry that leads outside the allowed folders counts as missing,
     # without checking whether its target exists.
     return [

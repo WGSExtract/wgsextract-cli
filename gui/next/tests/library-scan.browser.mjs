@@ -9,7 +9,7 @@ import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertMainFits, launchBrowser, pressTab } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { withPausedPollClock } from "./poll-clock.mjs";
+import { advancePoll, withPausedPollClock } from "./poll-clock.mjs";
 
 const token = "scan-fixture-token";
 const scanId = "d".repeat(32);
@@ -609,16 +609,13 @@ test("#2251: a library refresh while a folder scan is pending blocks import unti
 
   async function driveTwoLibraryPolls() {
     for (let poll = 0; poll < 2; poll++) {
-      const response = page.waitForResponse(
-        (res) => new URL(res.url()).pathname === "/v1/library" && res.request().method() === "GET"
+      // Keep the 4-second fake-time budget; real I/O must finish before the next poll is due.
+      await advancePoll(
+        page,
+        () => libraryReads,
+        (request) => new URL(request.url()).pathname === "/v1/library" && request.method() === "GET",
+        3_000
       );
-      try {
-        await advanceUntilCount(page, () => libraryReads, libraryReads + 1, 500, 4_000);
-        await (await response).finished();
-      } catch (error) {
-        void response.catch(() => undefined);
-        throw error;
-      }
     }
   }
 

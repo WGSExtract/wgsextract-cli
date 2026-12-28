@@ -62,7 +62,10 @@ export type SetupEvent =
   | { type: "output"; text: string }
   | { type: "step-start"; step: SetupStep }
   | { type: "step-complete"; result: SetupStep & { status: "ok" | "warning" | "failed" } }
-  | { type: "complete"; result: { status?: SetupRun["lastRun"]; exitCode?: number | null; error?: string } }
+  | {
+      type: "complete";
+      result: { status?: SetupRun["lastRun"]; exitCode?: number | null; error?: string; persistenceError?: string };
+    }
   | { type: "error"; error: string };
 
 export const logLimit = 64 * 1024;

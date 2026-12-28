@@ -90,7 +90,9 @@ class Section:
 
 
 def _present(value: Scalar) -> bool:
-    return value is not None and not (isinstance(value, float) and math.isnan(value))
+    return value is not None and not (
+        isinstance(value, float) and not math.isfinite(value)
+    )
 
 
 ALIGNMENT_COLUMNS = [
@@ -621,7 +623,9 @@ def write_custom_content(
         path = directory / name
         with atomic_output(path, retire_indexes=False) as staged:
             Path(staged).write_text(
-                json.dumps(content, indent=2) + "\n", encoding="utf-8", newline="\n"
+                json.dumps(content, indent=2, allow_nan=False) + "\n",
+                encoding="utf-8",
+                newline="\n",
             )
         written.append(path)
     for stale in directory.glob(f"{FILE_PREFIX}*{FILE_SUFFIX}"):

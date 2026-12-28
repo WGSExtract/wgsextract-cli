@@ -11,6 +11,38 @@ from typing import TypedDict
 from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.utils import UsageError
 
+CONSUMER_FORMATS = (
+    "23andMe_V2",
+    "23andMe_V3",
+    "23andMe_V4",
+    "23andMe_V5",
+    "23andMe_V35",
+    "23andMe_SNPs_API",
+    "Ancestry_V1",
+    "FTDNA_V1_Affy",
+    "FTDNA_V2",
+    "FTDNA_V3",
+    "MyHeritage_V1",
+    "MyHeritage_V2",
+    "LDNA_V1",
+    "LDNA_V2",
+    "Nucleus_V1",
+    "Ancestry_V2ab",
+    "Ancestry_V2cd",
+    "Ancestry_V2e",
+    "FTDNA_V4",
+    "FTDNA_V2Y",
+    "FTDNA_V3Y",
+    "FTDNA_V4Y",
+    "MyHeritage_V3",
+    "TellMeGen_V1",
+    "Genera_V1",
+    "MTHFR_V1",
+    "meuDNA_V1",
+    "meuDNA_V2",
+    "SelfDecode_V1",
+)
+
 
 class _TemplateFormatOptions(TypedDict, total=False):
     # The template's positions are on this build (NCBI36 or GRCh38), not

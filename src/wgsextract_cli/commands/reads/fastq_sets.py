@@ -11,6 +11,7 @@ import logging
 import subprocess
 import tempfile
 from collections import defaultdict
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO
@@ -112,7 +113,11 @@ def _outdir(params: ReadsMergeParams | ReadsSplitParams) -> Path:
         params.fastq_input if isinstance(params, ReadsMergeParams) else params.input
     )
     assert source is not None
-    folder = Path(params.outdir) if params.outdir else source.parent
+    folder = (
+        Path(params.outdir).expanduser()
+        if params.outdir
+        else source.expanduser().parent
+    )
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -201,6 +206,7 @@ def run_merge(params: ReadsMergeParams) -> None:
         else {f"input {i}": str(path) for i, path in enumerate(params.inputs, 1)}
     )
     verify_paths_exist(named_paths)
+    seed = seed.expanduser()
     files = sample_fastqs(seed)
     if params.inputs:
         discovered = {f.path.resolve() for f in files}
@@ -295,7 +301,7 @@ def _interleave(output: _Output, staging: Path, threads: str) -> _BgzfWriter:
 
 def run_split(params: ReadsSplitParams) -> None:
     verify_dependencies(["bgzip"])
-    source = Path(params.input)
+    source = Path(params.input).expanduser()
     verify_paths_exist({"--input": str(source)})
     threads = get_resource_threads(params.threads, stage="compression")
     folder = _outdir(params)
@@ -305,7 +311,7 @@ def run_split(params: ReadsSplitParams) -> None:
     writers: dict[tuple[str | None, int | None, int | None], _BgzfWriter] = {}
     unknown = 0
     with tempfile.TemporaryDirectory(dir=folder, prefix=".wgse_publish_") as staging:
-        try:
+        with ExitStack() as cleanup:
             with open_fastq(source) as handle:
                 for index, record in enumerate(fastq_records(handle, source)):
                     origin = read_origin(record[0])
@@ -335,10 +341,8 @@ def run_split(params: ReadsSplitParams) -> None:
                         writer = writers[key] = _BgzfWriter(
                             Path(staging, name), threads
                         )
+                        cleanup.callback(writer.close)
                     writer.write("".join(record).encode("ascii"))
-        finally:
-            for writer in writers.values():
-                writer.close()
         if len(writers) < 2:
             raise UsageError(
                 f"Nothing to split: every read of {source.name} is from one "

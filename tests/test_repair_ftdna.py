@@ -397,7 +397,7 @@ def test_1087_repair_cli_streams_stdin_to_stdout_without_input(tmp_path):
     assert code == 0, err
     assert out == sam.replace("A B C", "A:B:C")
 
-    vcf = "##x=a b\n#CHROM\tPOS\nchr1\t5\t.\tA\tG\t9\tDP=1\t.\n"
+    vcf = "##x=a b\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t5\t.\tA\tG\t9\tDP=1\t.\n"
     code, out, err = run_cli_in_process(
         ["--config", str(config), "vcf", "repair", "--source", "ftdna"], stdin_str=vcf
     )
@@ -984,3 +984,34 @@ def test_1185_bare_carriage_return_in_a_streamed_record_is_not_split(
     assert code == 0, err
     record = raw_stream.getvalue().split("\n")[-2].split("\t")
     assert record[6:8] == ["DP1", "X=a\rb;FTDNA_FILTER=DP%3D1"]
+
+
+def test_repair_reaps_reader_when_writer_cannot_launch(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.reads import repair
+
+    children = []
+
+    def launch(command, **kwargs):
+        if children:
+            return subprocess.Popen([str(tmp_path / "missing-writer")], **kwargs)
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"], **kwargs
+        )
+        children.append(proc)
+        return proc
+
+    monkeypatch.setattr(repair, "popen", launch)
+    source = tmp_path / "input.bam"
+    source.write_bytes(b"input")
+    try:
+        with pytest.raises(FileNotFoundError):
+            repair.repair_bam_file(
+                api.ReadsRepairParams(input=source, outdir=tmp_path / "out")
+            )
+        assert len(children) == 1
+        children[0].wait(timeout=3)
+    finally:
+        for proc in children:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
