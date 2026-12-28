@@ -113,3 +113,18 @@ def test_read_hla_dat_release_handles_missing_version(tmp_path: Path) -> None:
     dat = tmp_path / "hla.dat"
     dat.write_text("ID   HLA00001;\n//\n", encoding="utf-8")
     assert read_hla_dat_release(dat) == "unknown"
+
+
+def test_build_hla_index_honors_cancellation(tmp_path: Path) -> None:
+    from wgsextract_cli import api
+    from wgsextract_cli.core import execution_context
+
+    dat = tmp_path / "hla.dat"
+    dat.write_text(_sample_dat(), encoding="utf-8")
+    token = api.CancelToken()
+    token.cancel()
+    with execution_context.bound(cancel=token):
+        with pytest.raises(api.Cancelled):
+            parse_dat_file(dat, io.StringIO(), mode="dna")
+        with pytest.raises(api.Cancelled):
+            build_hla_index(tmp_path, urls=(dat.as_uri(),))

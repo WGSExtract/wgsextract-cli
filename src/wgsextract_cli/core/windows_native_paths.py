@@ -146,6 +146,9 @@ _PACKAGED_TOOLS = frozenset(
         "wgse-minimap2",
         "fastp",
         "samblaster",
+        "fastq-extractor",
+        "genotyper",
+        "analyzer",
     }
 )
 

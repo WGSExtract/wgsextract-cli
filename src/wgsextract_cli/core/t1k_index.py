@@ -13,9 +13,13 @@ import re
 import urllib.request
 import zipfile
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
+from wgsextract_cli.core.cancellable_http import http_response
+from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.utils import WGSExtractError
 
 HLA_DAT_URLS = (
@@ -26,6 +30,12 @@ HLA_DAT_URLS = (
 _ALLELE_RE = re.compile(r'allele="(.*?)"')
 _RANGE_RE = re.compile(r"(\d+)\.\.(\d+)")
 _NUC_MAP = ("A", "C", "G", "T")
+
+
+def _check_cancelled() -> None:
+    token = current().cancel
+    if token is not None:
+        token.raise_if_cancelled()
 
 
 def _find_mode[T](dist: Counter[T]) -> T:
@@ -95,6 +105,7 @@ def parse_dat_file(
     with open(dat_path, encoding="utf-8", errors="replace") as fp:
         for line in fp:
             if line.startswith("ID"):
+                _check_cancelled()
                 exons = []
                 has_intron = 0
                 partial_intron_len = 0
@@ -531,18 +542,30 @@ def parse_dat_file(
         out.write(f">{a} {len(regions) // 2} {region_str}\n{output_seq}\n")
 
 
+@contextmanager
+def _open_url(url: str, timeout: float) -> Iterator[Any]:
+    if url.startswith(("http://", "https://")):
+        with http_response(url, timeout=timeout) as resp:
+            yield resp
+    else:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            yield resp
+
+
 def download_hla_dat(work_dir: Path, urls: tuple[str, ...] = HLA_DAT_URLS) -> Path:
     """Download and unzip ``hla.dat.zip`` into *work_dir* and return ``hla.dat``."""
     zip_path = work_dir / "hla.dat.zip"
     dat_path = work_dir / "hla.dat"
     last_err: Exception | None = None
     for url in urls:
+        _check_cancelled()
         try:
             with (
-                urllib.request.urlopen(url, timeout=120) as resp,
+                _open_url(url, timeout=120) as resp,
                 open(zip_path, "wb") as dst,
             ):
                 while chunk := resp.read(1 << 20):
+                    _check_cancelled()
                     dst.write(chunk)
             break
         except OSError as exc:
@@ -562,6 +585,7 @@ def download_hla_dat(work_dir: Path, urls: tuple[str, ...] = HLA_DAT_URLS) -> Pa
                 )
             with zf.open(names[0], "r") as src, open(dat_path, "wb") as dst:
                 while chunk := src.read(1 << 20):
+                    _check_cancelled()
                     dst.write(chunk)
     except zipfile.BadZipFile as exc:
         raise WGSExtractError(
