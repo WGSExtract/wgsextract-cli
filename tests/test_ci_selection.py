@@ -1133,6 +1133,14 @@ def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
     assert len(set(selected).difference(repository_guard_targets(paths))) < 19
 
 
+def test_3155_catalogue_formats_do_not_depend_on_chip_benchmark() -> None:
+    benchmark = select_tests(["src/wgsextract_cli/commands/dev/benchmark/chip.py"])
+    assert "tests/test_microarray_chip_catalogue.py" not in benchmark
+    formats = select_tests(["src/wgsextract_cli/core/microarray/formats.py"])
+    assert "tests/test_microarray_chip_catalogue.py" in formats
+    assert "tests/test_microarray_chip_benchmark.py" in formats
+
+
 def test_914_empty_selection_skips_without_starting_pixi() -> None:
     result = subprocess.run(
         [

@@ -19,12 +19,12 @@ from tests.cli_helpers import run_cli
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli.commands.dev.benchmark.chip import (
-    CONSUMER_FORMATS,
     read_chip_export,
     score_chip,
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.liftover_chains import GRCH37_TO_GRCH38_CHAIN
+from wgsextract_cli.core.microarray.formats import CONSUMER_FORMATS
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.utils import run_command
 
