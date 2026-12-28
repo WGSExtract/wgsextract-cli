@@ -465,7 +465,7 @@ def _current_argv(argv: list[str], *, renamed: bool) -> list[str] | None:
             verb,
             *_strip_value_flag_argv(
                 options[2:],
-                {"--interval", "--aligner", "--preset"},
+                {"--interval", "--aligner", "--preset", "--threads", "-t"},
                 {"--list", "--delete", "--download", "--no-download"},
             ),
         ]

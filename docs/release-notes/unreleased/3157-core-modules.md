@@ -5,3 +5,5 @@
 - BGZF detection no longer accepts truncated gzip extra fields.
 
 - Saved command migration preserves the VCF input when a literal option name follows `--`.
+
+- Saved dense-SA list and remove commands no longer retain the build-only thread option.
