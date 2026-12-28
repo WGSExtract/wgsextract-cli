@@ -891,13 +891,20 @@ mutation or use this receipt for undo: refresh the inventory and review it.
 Following guarded edits and deletes reject that stale version with 409
 `library_changed`.
 
-Folder imports reserve a new guarded registry revision before starting their
-callback, including merges invisible in a truncated inventory. A failed import
-attempt also consumes its reviewed version; refresh before trying again. If the
-registry reservation fails, no import callback runs and the request fails rather
+Folder imports compare the requested version before reserving a new guarded
+registry revision and starting their callback, including merges invisible in a
+truncated inventory. A stale request returns 409 `library_changed` without
+changing the registry or its saved registration receipt. Once the version is
+accepted and reserved, a callback failure also consumes that reviewed version;
+refresh before trying again. If the registry reservation fails, no import
+callback runs and the request fails rather
 than claiming a saved result. All shipped native server modes configure a registry
 (explicitly, or under the workspace/app-support directory); constructing a native
-library service without one does not support imports.
+library service without one is unsupported for edits, including imports.
+
+If a newer inventory refresh replaces a pending one, the app waits for the newer
+result rather than displaying a failed-refresh notice for the replaced read.
+An actual failed refresh keeps the saved notice and Refresh library button.
 
 Otherwise, person and visibility edits return the resulting `{version}`, which
 can also be used for an immediate undo of unlisting. Edits can write the private

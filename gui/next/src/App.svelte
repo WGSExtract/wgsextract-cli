@@ -548,6 +548,7 @@
   let stopSexRefresh: (() => void) | undefined;
   let metadataPending = false;
   let libraryLoadSettled: Promise<void> | undefined;
+  let latestLibraryLoad: Promise<LibraryReadResult | undefined> | undefined;
 
   function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
     rootDiagnostics = library.root_diagnostics ?? [];
@@ -604,7 +605,16 @@
     }
   }
 
-  async function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
+  function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
+    const pending = performLibraryLoad(showLoading, options);
+    latestLibraryLoad = pending;
+    return pending;
+  }
+
+  async function performLibraryLoad(
+    showLoading: boolean,
+    options?: { staleOk?: boolean; retryStopped?: boolean }
+  ): Promise<LibraryReadResult | undefined> {
     let settleLoad: (() => void) | undefined;
     const currentLoadSettled = new Promise<void>((resolve) => {
       settleLoad = resolve;
@@ -622,7 +632,8 @@
       const library = await readLibrary(scope.signal, libraryEdits && !remote, remote, {
         staleOk: options?.staleOk,
       });
-      if (requestId !== loadId) return;
+      // A newer read owns the inventory now; give this caller its outcome.
+      if (requestId !== loadId) return latestLibraryLoad;
       if (!library) {
         if (hadData) markRefreshFailed();
         else {
@@ -648,6 +659,7 @@
           loadState = "error";
         }
       }
+      if (requestId !== loadId) return latestLibraryLoad;
     } finally {
       settleLoad?.();
       if (libraryLoadSettled === currentLoadSettled) libraryLoadSettled = undefined;

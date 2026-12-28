@@ -1147,3 +1147,58 @@ for (const incomplete of [true, false]) {
     }
   });
 }
+
+for (const supersededStatus of [200, 500]) {
+  test(`#3171: a superseded saved-import refresh waits for the newer job refresh (${supersededStatus})`, async (t) => {
+    const fixture = await startFixtureServer(t);
+    fixture.state.refreshRequired = true;
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    const job = { id: "import-refresh-3171", op: "file/info", status: "running", created: "2026-01-01T00:00:00Z" };
+    await page.route("**/v1/jobs?detail=1*", (route) => route.fulfill({ json: { complete: true, jobs: [job] } }));
+    await page.goto(`${fixture.previewUrl}/next/add`);
+    await page.getByRole("button", { name: "Scan a folder" }).click();
+    await page.getByLabel("Results folder").fill("/data/family");
+    await page.getByRole("button", { name: "Scan folder" }).click();
+    await page.getByRole("button", { name: "Import selected (1)" }).click();
+    const refresh = page.getByRole("button", { name: "Refresh library", exact: true });
+    await refresh.waitFor();
+    const firstStarted = Promise.withResolvers();
+    const firstRelease = Promise.withResolvers();
+    const newerStarted = Promise.withResolvers();
+    const newerRelease = Promise.withResolvers();
+    t.after(() => {
+      firstRelease.resolve();
+      newerRelease.resolve();
+    });
+    let reads = 0;
+    const refreshedName = "Latest inventory";
+    await page.route("**/v1/library?*", async (route) => {
+      const first = ++reads === 1;
+      (first ? firstStarted : newerStarted).resolve();
+      await (first ? firstRelease : newerRelease).promise;
+      await route.fulfill({
+        status: first ? supersededStatus : 200,
+        json: {
+          version: (first ? "a" : "b").repeat(64),
+          people: first ? [] : [{ id: "c".repeat(32), name: refreshedName, files: [] }],
+          unassigned: [],
+          unlisted: [],
+          truncated: false,
+        },
+      });
+    });
+    await refresh.click();
+    await firstStarted.promise;
+    job.status = "succeeded";
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await newerStarted.promise;
+    const oldResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/v1/library");
+    firstRelease.resolve();
+    await (await oldResponse).finished();
+    newerRelease.resolve();
+    await page.locator(".scan-done").getByRole("link", { name: refreshedName, exact: true }).waitFor();
+    assert.equal(await refresh.count(), 0);
+    assert.equal(fixture.state.imports.length, 1);
+  });
+}

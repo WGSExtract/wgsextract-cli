@@ -288,7 +288,7 @@ func TestExternalMutationSavedWhenRefreshCancelled(t *testing.T) {
 	svc, root, _, _ := newMutationTestFixture(t, true, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	receipt, err := svc.RunExternalMutation(ctx, SnapshotOptions{}, func(_ ExternalMutationContext) error {
+	receipt, err := svc.RunExternalMutation(ctx, snapshotVersionForExternalMutation(t, svc), SnapshotOptions{}, func(_ ExternalMutationContext) error {
 		writeFile(t, filepath.Join(root, "Saved", GenomeConfigFileName), []byte("[entry]\nname = \"Saved\"\nkind = \"genome\"\n"))
 		cancel()
 		return nil
@@ -451,7 +451,7 @@ func TestExternalMutationTruncatedMergeRejectsReviewedVersion(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	receipt, err := svc.RunExternalMutation(ctx, SnapshotOptions{}, func(mctx ExternalMutationContext) error {
+	receipt, err := svc.RunExternalMutation(ctx, before.Version, SnapshotOptions{}, func(mctx ExternalMutationContext) error {
 		if mctx.Version != before.Version {
 			t.Fatalf("callback lost reviewed version: %s", mctx.Version)
 		}
@@ -486,10 +486,7 @@ func TestExternalMutationTruncatedMergeRejectsReviewedVersion(t *testing.T) {
 	} else if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" {
 		t.Fatalf("expected version conflict: %v", err)
 	}
-	if _, err := restarted.RunExternalMutation(context.Background(), SnapshotOptions{}, func(mctx ExternalMutationContext) error {
-		if mctx.Version != receipt.Version {
-			return errLibraryChanged("")
-		}
+	if _, err := restarted.RunExternalMutation(context.Background(), receipt.Version, SnapshotOptions{}, func(mctx ExternalMutationContext) error {
 		t.Fatal("stale import receipt passed a following import guard")
 		return nil
 	}); err == nil {
@@ -581,9 +578,16 @@ func TestExternalMutationRequiresWritableRegistryBeforeCallback(t *testing.T) {
 				}
 			}
 			callbackRan := false
-			receipt, err := svc.RunExternalMutation(context.Background(), SnapshotOptions{}, func(ExternalMutationContext) error { callbackRan = true; return nil })
+			receipt, err := svc.RunExternalMutation(context.Background(), "", SnapshotOptions{}, func(ExternalMutationContext) error { callbackRan = true; return nil })
 			if err == nil || receipt != nil || callbackRan {
 				t.Fatalf("import ran without writable registry: %+v, %v, callback=%t", receipt, err, callbackRan)
+			}
+			wantCode := "library_read_only"
+			if mode == "non_regular" {
+				wantCode = "path_not_allowed"
+			}
+			if ae, ok := AsAPIError(err); !ok || ae.Code != wantCode {
+				t.Fatalf("wrong registry refusal: %v", err)
 			}
 		})
 	}
@@ -596,7 +600,7 @@ func TestExternalMutationFailedCallbackConsumesReviewedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	callbackErr := errUsage("Invalid import plan.")
-	receipt, err := svc.RunExternalMutation(context.Background(), SnapshotOptions{}, func(mctx ExternalMutationContext) error {
+	receipt, err := svc.RunExternalMutation(context.Background(), before.Version, SnapshotOptions{}, func(mctx ExternalMutationContext) error {
 		if mctx.Version != before.Version {
 			t.Fatalf("callback lost reviewed version: %s", mctx.Version)
 		}
@@ -615,7 +619,7 @@ func TestExternalMutationSavedWhenPostCommitCacheInvalidationFails(t *testing.T)
 	svc, root, state, _ := newMutationTestFixture(t, true, false)
 	svc.opts.CacheDir = filepath.Join(state, "cache")
 	blocked := filepath.Join(svc.opts.CacheDir, DiskCacheFilename)
-	receipt, err := svc.RunExternalMutation(context.Background(), SnapshotOptions{}, func(ExternalMutationContext) error {
+	receipt, err := svc.RunExternalMutation(context.Background(), snapshotVersionForExternalMutation(t, svc), SnapshotOptions{}, func(ExternalMutationContext) error {
 		writeFile(t, filepath.Join(root, "Saved", GenomeConfigFileName), []byte("[entry]\nname = \"Saved\"\nkind = \"genome\"\n"))
 		if err := os.Remove(blocked); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
@@ -636,4 +640,43 @@ func TestExternalMutationSavedWhenPostCommitCacheInvalidationFails(t *testing.T)
 	if err != nil || after.Version == receipt.Version || len(after.People) != 1 {
 		t.Fatalf("lost committed import: %+v, %v", after, err)
 	}
+}
+
+func TestExternalMutationStaleVersionDoesNotReserveRegistry(t *testing.T) {
+	svc, _, state, _ := newMutationTestFixture(t, true, false)
+	before, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreatePerson(context.Background(), CreatePersonRequest{Version: before.Version, Name: "Current"}); err != nil {
+		t.Fatal(err)
+	}
+	registry := filepath.Join(state, "library.json")
+	saved, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := svc.RunExternalMutation(context.Background(), before.Version, SnapshotOptions{}, func(ExternalMutationContext) error {
+		t.Fatal("stale import was accepted")
+		return nil
+	})
+	if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" || receipt != nil {
+		t.Fatalf("expected stale import rejection: %+v, %v", receipt, err)
+	}
+	after, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(saved) {
+		t.Fatal("stale import changed library.json")
+	}
+}
+
+func snapshotVersionForExternalMutation(t *testing.T, svc *Service) string {
+	t.Helper()
+	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap.Version
 }

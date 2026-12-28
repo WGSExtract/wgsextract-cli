@@ -577,6 +577,7 @@ type ExternalMutationContext struct {
 // with all native library mutations, snapshots, and root-policy revocations.
 func (s *Service) RunExternalMutation(
 	ctx context.Context,
+	expectedVersion string,
 	snapOpts SnapshotOptions,
 	fn func(mctx ExternalMutationContext) error,
 ) (*LibraryRevision, error) {
@@ -608,6 +609,9 @@ func (s *Service) RunExternalMutation(
 		return nil, err
 	}
 	full, opts := inv.lib, inv.opts
+	if expectedVersion != full.Version {
+		return nil, errLibraryChanged("")
+	}
 	browse := opts.BrowseRoots
 	if browse == nil {
 		browse = opts.AllowedRoots
@@ -620,7 +624,7 @@ func (s *Service) RunExternalMutation(
 		RegistryPath:  opts.RegistryPath,
 	}
 	// Reserve the guard before invoking code that can commit an invisible merge
-	// or cancel its context. A failed attempt consumes this version too: no
+	// or cancel its context. A failed callback consumes this version too: no
 	// post-commit failure may leave the reviewed token usable for another write.
 	inv.reg.Registration = nil
 	inv.reg.Revision = newHexToken16()

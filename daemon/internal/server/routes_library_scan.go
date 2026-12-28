@@ -1326,7 +1326,7 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 		importHerr *auth.HTTPError
 		importJerr error
 	)
-	receipt, mutErr := lib.RunExternalMutation(callCtx, library.SnapshotOptions{JobEpoch: jobEpoch}, func(mctx library.ExternalMutationContext) error {
+	receipt, mutErr := lib.RunExternalMutation(callCtx, version, library.SnapshotOptions{JobEpoch: jobEpoch}, func(mctx library.ExternalMutationContext) error {
 		if !s.isCurrentWorkspace(ws.generation) {
 			importHerr = &auth.HTTPError{Status: http.StatusConflict, Code: "workspace_changed", Message: "The job server changed. Refresh and try again."}
 			return errors.New("workspace_changed")
@@ -1334,10 +1334,6 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 		if strings.TrimSpace(mctx.MyGenomesRoot) == "" {
 			importHerr = &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "My Genomes library is not configured on this server."}
 			return errors.New("missing_mygenomes_root")
-		}
-		if mctx.Version != version {
-			importHerr = &auth.HTTPError{Status: http.StatusConflict, Code: "library_changed", Message: "The library changed; refresh and try again."}
-			return errors.New("library_changed")
 		}
 
 		importPlan := plan

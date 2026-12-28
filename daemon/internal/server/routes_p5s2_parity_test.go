@@ -713,12 +713,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 	}
 
 	// 4. Valid import forwards retained fingerprint to evaluator and releases scan_id.
-	// Failed attempts consume their guard, so review a new scan before importing.
-	st, quick = doParityRequest(t, http.MethodPost, ts.URL+"/v1/library/scan", map[string]any{"path": intake}, desktopHdr)
-	if st != http.StatusOK {
-		t.Fatalf("rescan after rejected import: %d %v", st, quick)
-	}
-	scanID, _ = quick["scan_id"].(string)
+	// The stale attempt must leave the original reviewed scan usable.
 	snap, err := lib.Snapshot(context.Background(), library.SnapshotOptions{})
 	if err != nil {
 		t.Fatal(err)

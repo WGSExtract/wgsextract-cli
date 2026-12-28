@@ -729,7 +729,8 @@ func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T
 
 	// 1. Warm the SSD cache so library-scan-cache.v1.json exists on disk with a warm snapshot.
 	svc1 := NewService(opts)
-	if _, err := svc1.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+	snap, err := svc1.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
 		t.Fatalf("svc1 Snapshot: %v", err)
 	}
 	if err := svc1.Close(); err != nil {
@@ -756,7 +757,7 @@ func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T
 		t.Fatal("expected dirty=true after failed durable invalidation")
 	}
 	callbackRan := false
-	if receipt, err := svc2.RunExternalMutation(context.Background(), SnapshotOptions{IncludeUnlisted: true}, func(_ ExternalMutationContext) error {
+	if receipt, err := svc2.RunExternalMutation(context.Background(), snap.Version, SnapshotOptions{IncludeUnlisted: true}, func(_ ExternalMutationContext) error {
 		callbackRan = true
 		return nil
 	}); err == nil || receipt != nil || callbackRan {
