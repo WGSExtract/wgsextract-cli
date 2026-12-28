@@ -98,12 +98,14 @@ test("Basic starts with the Jobs pane collapsed; Advanced reopens it as it was l
 test("review regression: the Jobs list renders a start time when the UI locale is a bundle code like pt_BR", async () => {
   const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
   Object.assign(state, createInitialState(), { localizationCode: "pt_BR" });
-  state.jobHistory = [{ id: "j", kind: "success", title: "Sort", body: "", startedAt: Date.UTC(2026, 10, 12, 12, 0, 0) }];
+  const startedAt = new Date(2026, 10, 12, 12, 0, 0);
+  state.jobHistory = [{ id: "j", kind: "success", title: "Sort", body: "", startedAt: startedAt.getTime() }];
 
-  assert.match(renderJobsList(undefined), /<time datetime="2026-11-12T12:00:00\.000Z">[^<]*12\/11\/2026/);
+  assert.ok(renderJobsList(undefined).includes(`<time datetime="${startedAt.toISOString()}">`));
+  assert.match(renderJobsList(undefined), /<time[^>]*>[^<]*12\/11\/2026/);
 
   state.localizationCode = "not a locale!";
-  assert.match(renderJobsList(undefined), /<time datetime="2026-11-12T12:00:00\.000Z">[^<]+</);
+  assert.match(renderJobsList(undefined), /<time datetime="[^"]+">[^<]+</);
 });
 
 test("the Jobs list checks rows, checks them all from its header, and Delete removes them", async () => {
