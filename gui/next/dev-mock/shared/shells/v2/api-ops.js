@@ -110,6 +110,10 @@
     return ref ? String(ref).replace(/^.*[\\/]/, "").replace(/\.(fa|fasta|fna)(\.gz)?$/, "") : null;
   }
 
+  function indexAligner(p) {
+    return p.aligner || (p.download === false ? root.WGSMSchema.ops["ref/index"].fields.aligner.default : "bwa-mem2");
+  }
+
   function known(op) {
     var schema = root.WGSMSchema && root.WGSMSchema.ops;
     if (has(OPS, op)) return OPS[op];
@@ -210,7 +214,7 @@
       case "ref/index":
         if (p.download !== false) return netOutputs(op, p, machine);
         var reference = p.ref || refDir(machine, "hs38") + "/hs38.fa.gz";
-        var aligner = p.aligner || root.WGSMSchema.ops[op].fields.aligner.default;
+        var aligner = indexAligner(p);
         var suffixes = aligner === "minimap2" ? ["." + p.preset + ".mmi"] :
           aligner === "bwa-mem2" ? [".0123", ".amb", ".ann", ".bwt.2bit.64", ".pac"] : [".amb", ".ann", ".bwt", ".pac", ".sa"];
         if (p.dense_sa) suffixes = [".wgse-sa" + (p.interval || 16)];
@@ -277,8 +281,9 @@
     if (op === "reads/align" && (p.species === "dog" || p.species === "cat")) {
       var petStem = stem.replace(/_R?1(_001)?$/, "") + "_" + p.species;
       var petKind = String(p.format || "BAM").toLowerCase();
-      return output(petStem + "." + petKind, size * (petKind === "cram" ? 0.4 : 1), petKind)
-        .concat(output(petStem + ".vcf.gz", 0.15, "vcf"));
+      var aligned = output(petStem + "." + petKind, size * (petKind === "cram" ? 0.4 : 1), petKind);
+      aligned[0].library = true;
+      return aligned.concat(output(petStem + ".vcf.gz", 0.15, "vcf"));
     }
     if (op === "workflow/run") return output("significant_SNP_" + stem + ".vcf.gz", 0.01, "vcf");
     if (op === "consensus/apply") return output(stem + "_consensus.fa.gz", p.region ? 0.001 : 0.9, "fasta");
@@ -303,6 +308,8 @@
       if (p.to_table) chain.push(
         { path: dir + "/chain_annotated_variants." + format, gb: 0.4 * sizeHint, kind: format, role: "variant_table" },
         { path: dir + "/chain_annotated_variants.sqlite", gb: 0.4 * sizeHint, kind: "sqlite", role: "variant_database" });
+      if (String(p.annotations || "").toLowerCase().split(",").map(function (track) { return track.trim(); }).indexOf("gtex") >= 0) chain.push(
+        { path: dir + "/chain_gtex_eqtl" + (p.pairs ? "_pairs" : "") + ".tsv", gb: 0.01 * sizeHint, kind: "tsv", role: "gtex_eqtl_associations" });
       return chain;
     }
     var names = { "vcf/filter": "filtered", "annotate/custom": "annotated", "health/acmg": "acmg_annotated",
@@ -330,7 +337,7 @@
         path = refDir(machine, ref) + "/" + ref + ".fa.gz";
       }
     } else if (op === "ref/index") {
-      path = refDir(machine, ref) + "/" + ref + ".fa.gz." + (p.aligner || "bwa-mem2") + ".tar";
+      path = refDir(machine, ref) + "/" + ref + ".fa.gz." + indexAligner(p) + ".tar";
     } else if (op === "data/get" && p.dataset === "vep") {
       gb = p.assembly === "T2T-CHM13v2.0" ? 1 : 26;
       path = machine.workspace + "/reference/vep/" + (p.engine || "vep-rs") + "/" + (p.assembly || "GRCh38") + ".tar";
@@ -345,7 +352,7 @@
   function flagsFor(op, p, file) {
     var ref = refName(p);
     if (op === "ref/get" && ref) return ["ref-" + ref];
-    if (op === "ref/index" && ref && (p.aligner || "bwa-mem2") === "bwa-mem2") return ["mem2-" + ref];
+    if (op === "ref/index" && ref && indexAligner(p) === "bwa-mem2") return ["mem2-" + ref];
     if (op === "data/get" && p.dataset === "imputation") return ["panel-1kg"];
     if (op === "data/get" && p.dataset === "vep") return ["vep-cache", "vepcache-" + (p.engine || "vep-rs") + (p.assembly && p.assembly !== "GRCh38" ? ":" + p.assembly : "")];
     if (op === "data/get" && (p.dataset === "clinvar" || p.dataset === "gnomad" || p.dataset === "gnomad-sv")) return [p.dataset];
@@ -359,7 +366,7 @@
     if (op === "reads/realign") return "Realign " + who + " to " + (ref || "hs38");
     if (op === "reads/align") return "Align " + who + "’s reads to " + (ref || "hs38");
     if (op === "ref/get") return "Download reference " + (ref || "");
-    if (op === "ref/index") return "Download " + (p.aligner || "bwa-mem2") + "’s index for " + (ref || "hs38");
+    if (op === "ref/index") return (p.download === false ? "Build " : "Download ") + indexAligner(p) + "’s index for " + (ref || "hs38");
     if (op === "reads/index") return "Index " + who + "’s file";
     return who ? title + " for " + who : title;
   }

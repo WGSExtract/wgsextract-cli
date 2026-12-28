@@ -399,7 +399,12 @@ test("existing-server probe combines the startup deadline with caller cancellati
     }),
     (error: unknown) => error instanceof Error && error.name === "AbortError"
   );
-  await listener.connected;
+  await Promise.race([
+    listener.connected,
+    result.then(() => {
+      throw new Error("Startup settled before the probe connected");
+    }),
+  ]);
   controller.abort();
   await result;
 });
