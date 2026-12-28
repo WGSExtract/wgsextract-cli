@@ -355,7 +355,7 @@ def handle_prepare_rerun(
             raise RequestError(
                 403,
                 "download_confirmation_required",
-                "Resume this transfer with resume=1&download=1, without offline=1.",
+                "Request this transfer with resume=1, then approve the download.",
             )
         if snap.status not in {"cancelled", "interrupted", "failed"}:
             raise RequestError(409, "resume_unavailable", "This download finished.")

@@ -202,7 +202,7 @@ external locations or replace config values.
 | `GET /v1/jobs/{id}/log?tail=N&max_bytes=B` | The last N lines of the job's log (default 200; 0 for all), optionally limited to the last B source bytes (default 0: no byte limit). `X-WGSE-Log-Truncated: 1` means earlier text was omitted. |
 | `GET`, `HEAD /v1/jobs/{id}/log?raw=1` | The exact saved log bytes or metadata, with optional `Range: bytes=…` for a resumable download. Do not combine `raw` with `tail` or `max_bytes`. |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
-| `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
+| `POST /v1/jobs/{id}/rerun?resume=1` | Request a rerun with step resume, or a download-resume consent disclosure. CLI-only query options use an empty body; approved downloads use the JSON approval exchange below. |
 | `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
 | `POST /v1/ref/downloads` | Review a catalog reference-genome download offline, or start the reviewed transfer (`kind: reference`) |
 | `POST /v1/data/downloads` | Review a public dataset, example or analysis download offline, or start the reviewed transfer (all other download kinds) |
@@ -1106,6 +1106,22 @@ curl -H "Authorization: ******" \
   the job record so older versions still read both attempts if you roll back.
   HTTP discovery also reports `concurrent_job_events`; use job snapshots
   rather than an event stream if only one connection is available.
+- **Rerun request options.** In CLI-only mode, POST accepts `resume`,
+  `offline`, `review`, `allow_online_only` and `online_only_digest` as query
+  parameters with an empty body. Flags accept only `0` or `1`; each parameter
+  may occur once. `review=1` requests the public-data review for a failed or
+  interrupted analysis and cannot be combined with `resume=1`.
+  `online_only_digest` requires `allow_online_only=1` and a nonempty, lowercase
+  64-digit hexadecimal digest. `offline` is a compatibility flag: either value
+  leaves ordinary dispatch offline and neither bypasses a download consent
+  response. Omitting every option requests an offline rerun.
+  POST does not accept `full`, `download`, `allow_large_download`, `plan` or
+  `network` query options. Fetch the new job separately with `full=1` for its
+  parameters and provenance. `download=1` remains a GET plan-review option,
+  not a POST download approval.
+  Alternatively, POST a JSON object with required boolean `resume` and optional
+  `review`, `approval`, `allowOnlineOnly` and `onlineOnlyDigest`, without query
+  parameters. The desktop requires this JSON form and rejects query options.
 - **Alternate output.** A failed or interrupted Align, Realign, BAM sort or
   microarray job with a saved output location can use `alternate-output`.
   Choose an empty or new allowed folder. The server resolves aliases and
@@ -1130,14 +1146,14 @@ curl -H "Authorization: ******" \
   across both lanes because commands use fixed file names there. `ref/index`,
   `ref/check` saves beside its FASTA; given a library folder
   they also hold its `genomes` folder. Library installers hold both folders.
-- **Resuming downloads.** `POST /v1/jobs/{id}/rerun?resume=1&download=1`
-  explicitly starts a new attempt for a cancelled, failed or interrupted
-  download. It never accepts a source URL from the caller. The installer uses
-  its existing partial only when it matches the source URL and integrity
-  checks; when it cannot resume, it starts again. `offline=1` cannot be used to
-  authorize a transfer. The original job's network mode (bounded by the current
-  server's mode) still applies. In Low mode, also send `allow_large_download=1`
-  after confirming the bulk transfer; the old job's bulk consent isn't reused.
+- **Resuming downloads.** `POST /v1/jobs/{id}/rerun?resume=1` requests
+  a new attempt for a cancelled, failed or interrupted download. A supported
+  public download returns a consent disclosure, not a running job. After
+  approval, use the JSON exchange below to start it. The route never accepts
+  a source URL from the caller. The installer uses its existing partial only
+  when it matches the source URL and integrity checks; when it cannot resume,
+  it starts again. The current server network mode applies; neither the old
+  job's network mode nor its bulk-transfer approval is reused.
   A forced example download can leave some previous files untouched; restart it
   with `force` rather than resuming it here. Aspera does not report live byte
   counts or ETA, and older Aspera partials with no source record restart once
@@ -1153,18 +1169,28 @@ curl -H "Authorization: ******" \
   subsequent POST must confirm both when both apply.
   Plans are available for previously started, unfinished catalog reference
   installs and HTTP example downloads, not forced replacements or Aspera
-  transfers. After disclosing the plan and obtaining fresh consent, add its
-  `plan` ID and the current `network=low` or `network=full` to the explicit
-  download-resume request. The server rejects a changed plan and restricts
-  the worker to public reads at the disclosed origins, including redirects.
+  transfers. To request download-resume approval, POST `resume=1` with an
+  empty body (or `{"resume": true}` without query parameters). In Low or Full
+  mode, the server returns 409 `job_network_consent_required` with `consent`:
+  `mode`, `origins`, `files`, `folders`, `downloadBytes`, optional `licences`,
+  and a single-use `approval` ticket. Disclose those details and obtain fresh
+  consent before POSTing `{"resume": true, "approval": "<ticket>"}` without
+  query parameters. Off mode returns 403 `job_network_blocked` with no ticket.
+  The ticket is bound to the job, workspace, plan, review choice and current
+  network mode; an expired, consumed or changed approval requires another
+  review. The daemon supplies the approved plan and transfer options to the
+  worker, including bulk-transfer approval in Low mode, and restricts public
+  reads to the disclosed origins, including redirects. A GET plan ID alone
+  does not authorize a transfer.
   For failed or interrupted Polygenic scores or Ancestry analyses, use
-  `GET /v1/jobs/{id}/rerun?download=1` to review the possible catalog and
-  reference downloads. After fresh consent, submit `download=1` with the
-  current `network` and plan ID, without `resume=1`. This starts the saved
-  analysis again; it does not promise to resume partial downloads. Other
-  analyses may require installing the reference data separately.
-  The caller still enforces consent and supplies `allow_large_download=1`
-  when approved in Low mode; a plan ID is not a credential.
+  `GET /v1/jobs/{id}/rerun?download=1` to inspect possible catalog and reference
+  downloads, then POST `review=1` to request a consent ticket. After fresh
+  consent, POST `{"resume": false, "review": true, "approval": "<ticket>"}`.
+  This starts the saved analysis again; it does not promise to resume partial
+  downloads. Other analyses may require installing reference data separately.
+  When online-only file approval also applies, include `allowOnlineOnly` and
+  `onlineOnlyDigest` in the final JSON request; download consent does not
+  replace that separate approval.
 - **Isolation.** Each job runs the API function in its own worker process.
   A crash or a cancel affects only that job. Its log, at the CLI's log level
   (`--debug` for more), is `<state>/server/jobs/<id>.log`. A worker gets its
