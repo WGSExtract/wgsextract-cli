@@ -334,6 +334,11 @@ def _kinds(
     return kinds
 
 
+def _matching_content(finding: Mapping[str, Any]) -> tuple[dict[str, object], object]:
+    state = _state(finding, [])
+    return {**state, "genotype": _alleles(state["genotype"])}, _result(finding)
+
+
 def _keyed(
     findings: Sequence[Any],
     previous: Mapping[str, Mapping[str, Any]] | None = None,
@@ -349,9 +354,9 @@ def _keyed(
             if not isinstance(finding, Mapping):
                 continue
             keys = available.get(_finding_key(finding), [])
-            content = _state(finding, []), _result(finding)
+            content = _matching_content(finding)
             for key in keys:
-                if (_state(previous[key], []), _result(previous[key])) == content:
+                if _matching_content(previous[key]) == content:
                     matches[i] = key
                     keys.remove(key)
                     break

@@ -156,16 +156,18 @@ def test_1923_genotype_delta_compares_alleles_and_relative_phase(
         (["second"], [("first", ["removed"])]),
     ],
 )
+@pytest.mark.parametrize("after_genotype", ["0|1", "1|0"])
 def test_reordered_findings_match_unchanged_evidence_first(
-    runs, tmp_path, details, expected
+    runs, tmp_path, details, expected, after_genotype
 ):
-    def report(name, evidence):
+    def report(name, evidence, genotype):
         def edit(sections):
             finding = _variant_finding(sections, 11)
             sections["clinvar"]["findings"] = [
                 dict(
                     finding,
                     detail=text,
+                    variant=dict(finding["variant"], genotype=genotype, phase_set=name),
                     evidence={
                         "file": f"{name}/clinvar.tsv",
                         "manifest": f"{name}/manifest.json",
@@ -177,8 +179,8 @@ def test_reordered_findings_match_unchanged_evidence_first(
 
         return _edited(runs["november"], tmp_path / name, edit)
 
-    before = report("before.json", ["first", "second"])
-    after = report("after.json", details)
+    before = report("before.json", ["first", "second"], "0|1")
+    after = report("after.json", details, after_genotype)
     changes = _clinvar_section(_delta(before, after))["findings"]
     assert [(f["before"]["detail"], f["changes"]) for f in changes] == expected
 

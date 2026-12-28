@@ -6866,3 +6866,57 @@ def test_dry_run_migrates_completed_step_in_memory(
     assert path.read_text(encoding="utf-8") == original
     with StepJournal(path, workflow, ResumePolicy()) as journal:
         assert not journal.decide(step).run
+
+
+@pytest.mark.parametrize("guard", ["unc", "size"])
+def test_dry_run_keeps_journal_migration_guards(tmp_path, monkeypatch, guard):
+    from wgsextract_cli.core.command_migration import migrate_step_journal
+    from wgsextract_cli.core.step_documents import step_key
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    old_workflow = "analyze comprehensive"
+    original = json.dumps(
+        {
+            "schema": "wgsextract.steps/1",
+            "workflow": old_workflow,
+            "steps": {
+                "completed": {
+                    "status": "complete",
+                    "version": 1,
+                    "tools": {},
+                    "params": {},
+                    "inputs": [],
+                    "outputs": [],
+                    "key": step_key(old_workflow, "completed", 1, {}, {}),
+                }
+            },
+        }
+    )
+    local_path = tmp_path / "preview.steps.json"
+    local_path.write_text(original, encoding="utf-8")
+    path = Path("//server/share/preview.steps.json") if guard == "unc" else local_path
+    journal = StepJournal(path, "workflow run", ResumePolicy(dry_run=True))
+    read_text, lstat = Path.read_text, Path.lstat
+    metadata = list(local_path.lstat())
+    metadata[6] = 51 * 1024 * 1024
+
+    def read(candidate, *args, **kwargs):
+        return (
+            original
+            if candidate == journal.path
+            else read_text(candidate, *args, **kwargs)
+        )
+
+    def stat(candidate, *args, **kwargs):
+        if candidate == journal.path:
+            if guard == "unc":
+                raise AssertionError("UNC migration must not probe the filesystem")
+            return os.stat_result(metadata)
+        return lstat(candidate, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(Path, "lstat", stat)
+    migrate_step_journal(journal.path)
+    with journal:
+        assert journal.decide(Step("completed")).run
+    assert read_text(local_path, encoding="utf-8") == original

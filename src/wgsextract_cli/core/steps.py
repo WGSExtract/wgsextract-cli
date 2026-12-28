@@ -365,10 +365,12 @@ class StepJournal:
         ):
             from wgsextract_cli.core._command_migration_rewrite import (
                 _rewrite_step_journal,
+                _step_journal_needs_migration,
             )
             from wgsextract_cli.core.command_migration import RENAMED_COMMANDS
 
-            _rewrite_step_journal(document, RENAMED_COMMANDS)
+            if _step_journal_needs_migration(self.path, RENAMED_COMMANDS):
+                _rewrite_step_journal(document, RENAMED_COMMANDS)
         if (
             not isinstance(document, dict)
             or document.get("schema") != SCHEMA
