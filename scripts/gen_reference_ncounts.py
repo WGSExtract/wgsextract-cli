@@ -44,9 +44,13 @@ def main() -> int:
     parser.add_argument("--only", nargs="*", default=None)
     args = parser.parse_args()
 
+    genomes = catalog()
+    unknown = set(args.only or ()) - genomes.keys()
+    if unknown:
+        parser.error("Unknown requested reference(s): " + ", ".join(sorted(unknown)))
     entries = {e.reference: e for e in table.packaged_table()}
     missing = False
-    for final, (expected, names) in sorted(catalog().items()):
+    for final, (expected, names) in sorted(genomes.items()):
         if args.only is not None and final not in args.only:
             continue
         candidates = [
