@@ -3,22 +3,30 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX guest script")
+@pytest.mark.parametrize("malformed", [True, False])
 @pytest.mark.parametrize(
     ("platform", "function"), [("linux", "app_setup"), ("macos", "tauri_setup")]
 )
-def test_event_conversion_failure_survives_cleanup(tmp_path, platform, function):
+def test_event_conversion_failure_survives_cleanup(
+    tmp_path, platform, function, malformed
+):
     source = (
         Path(__file__).resolve().parents[1]
         / f"scripts/installlab/guest/gui-{platform}.sh"
     ).read_text()
     body = re.search(rf"^{function}\(\) \{{.*?^\}}", source, re.M | re.S).group()
     events = tmp_path / "setup-events.ndjson"
-    events.write_text('malformed\n{"type":"complete","result":{"status":"ok"}}\n')
+    events.write_text(
+        ("malformed\n" if malformed else "")
+        + '{"type":"complete","result":{"status":"ok"}}\n'
+    )
     script = (
         "app_launched() { :; }; await_setup() { :; }; close_app() { echo cleaned; }; screencapture() { :; };\n"
         + body
@@ -38,4 +46,4 @@ def test_event_conversion_failure_survives_cleanup(tmp_path, platform, function)
         text=True,
     )
     assert "cleaned" in result.stdout
-    assert result.returncode != 0
+    assert (result.returncode != 0) is malformed

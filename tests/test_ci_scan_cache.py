@@ -369,3 +369,28 @@ def test_windows_lock_errors_are_bounded(tmp_path, monkeypatch, error):
     with pytest.raises(OSError):
         with cache._exclusive(tmp_path / "entry.lock"):
             pytest.fail("unacquired lock")
+
+
+def test_windows_lock_retries_contention_then_unlocks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import ci_scan_cache as cache
+
+    calls = []
+
+    def lock(fd, operation, size):
+        calls.append(operation)
+        if len(calls) == 1:
+            raise OSError(errno.EACCES, "busy")
+
+    monkeypatch.setattr(cache.time, "monotonic", lambda: 0)
+    monkeypatch.setattr(cache.time, "sleep", lambda _: None)
+    monkeypatch.setattr(cache.sys, "platform", "win32")
+    monkeypatch.setitem(
+        cache.sys.modules,
+        "msvcrt",
+        SimpleNamespace(locking=lock, LK_LOCK=1, LK_UNLCK=0),
+    )
+    with cache._exclusive(tmp_path / "entry.lock"):
+        assert calls == [1, 1]
+    assert calls == [1, 1, 0]
