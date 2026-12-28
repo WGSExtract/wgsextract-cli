@@ -317,6 +317,8 @@ def _panel_ready(base: Path, chrom: str) -> bool:
         and marker.get("panel_sha256") == _PANEL[chrom][1]
         and (base / "panel.vcf.gz").is_file()
         and (base / "map.gmap.gz").is_file()
+        and (base / "map.plink").is_file()
+        and (base / "panel.vcf.gz.tbi").is_file()
     )
 
 

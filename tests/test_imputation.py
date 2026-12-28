@@ -1611,7 +1611,9 @@ def test_2181_imputation_check_and_list_reject_interrupted_install(
     )
     assert empty_bin.exit_code != 0
 
-    # Once the referenced chunk binary exists and is non-empty, chr21 passes check and list.
+    # Complete the consumer artifacts as well as the referenced binary chunk.
+    (chr21 / "map.plink").write_text("chr21\t.\t0\t1\n", encoding="utf-8")
+    (chr21 / "panel.vcf.gz.tbi").write_bytes(b"index")
     chunk_bin.write_bytes(b"glimpse2-chunk-binary")
     assert imputation_panel.installed("chr21", str(lib)) is True
     assert imputation_panel.installed_chromosomes(str(lib)) == ["chr21"]
