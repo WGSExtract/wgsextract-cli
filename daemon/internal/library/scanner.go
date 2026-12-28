@@ -2145,7 +2145,7 @@ func (s *Service) validateCachedTree(
 		if !ok {
 			return false
 		}
-		if entry.HitEntryLimit {
+		if entry.HitEntryLimit || entry.RetryInspection {
 			return false
 		}
 		dirMeta, err := confined.FileHandleMeta(dirFD)
@@ -2463,7 +2463,7 @@ func (s *Service) scanAndBuild(
 		s.cache.mu.Unlock()
 
 		reused := false
-		if prev != nil && !prev.IsRefFolder && !prev.HitEntryLimit && !prev.RacilyClean && sameDirStamp(prev.Stamp, dirStamp) &&
+		if prev != nil && !prev.IsRefFolder && !prev.HitEntryLimit && !prev.RacilyClean && !prev.retryInspection() && sameDirStamp(prev.Stamp, dirStamp) &&
 			s.validateSingleDir(ctx, dirFD, prev, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
 			if totalEntries+prev.EntryCount <= opts.MaxEntries && totalFiles+len(prev.Files) <= opts.MaxFiles {
 				s.cache.mu.Lock()
@@ -2654,7 +2654,7 @@ func (s *Service) scanAndBuild(
 				s.cache.mu.Lock()
 				cPrev := s.cache.dirs[childPath]
 				s.cache.mu.Unlock()
-				if cPrev != nil && !cPrev.IsRefFolder && !cPrev.HitEntryLimit && !cPrev.RacilyClean && sameDirStamp(cPrev.Stamp, cStamp) &&
+				if cPrev != nil && !cPrev.IsRefFolder && !cPrev.HitEntryLimit && !cPrev.RacilyClean && !cPrev.retryInspection() && sameDirStamp(cPrev.Stamp, cStamp) &&
 					s.validateSingleDir(ctx, childFD, cPrev, opts.IsOnlineOnlyPath != nil, isOnlineOnly) {
 					results[i].entry = cPrev
 					results[i].reused = true
@@ -3016,6 +3016,7 @@ func (s *Service) scanAndBuild(
 			HitEntryLimit:      sd.entry.HitEntryLimit,
 			IsRefFolder:        sd.entry.IsRefFolder,
 			RacilyClean:        sd.entry.RacilyClean,
+			RetryInspection:    sd.entry.retryInspection(),
 		}
 	}
 	return lib, locs, stamps, meta.externalDeps, pubDirs, nil
@@ -5739,6 +5740,7 @@ func compareLocalVCFCopy(
 
 		gz, err := gzip.NewReader(io.LimitReader(copyF, vcfCopyMaxCompressedBytes+1))
 		if err != nil {
+			completed = gzipFormatError(err)
 			return nil
 		}
 		defer gz.Close()
@@ -5760,6 +5762,7 @@ func compareLocalVCFCopy(
 			}
 			nRight, rerr := io.ReadFull(gz, rightBuf[:want])
 			if rerr != nil || nRight != nLeft {
+				completed = gzipFormatError(rerr)
 				return nil
 			}
 			if !bytes.Equal(leftBuf[:nLeft], rightBuf[:nRight]) {
@@ -5775,6 +5778,7 @@ func compareLocalVCFCopy(
 			return nil
 		}
 		if n, rerr := gz.Read(extra[:]); n != 0 || !errors.Is(rerr, io.EOF) {
+			completed = rerr == nil || gzipFormatError(rerr)
 			return nil
 		}
 

@@ -147,6 +147,7 @@ type inspectedFile struct {
 	Unaligned          bool
 	FastqUncompressed  bool
 	VariantProblem     string
+	RetryInspection    bool
 	HeaderOnlySkipped  bool
 	OnlineOnly         bool
 }
@@ -283,7 +284,7 @@ func inspectAlignment(f *os.File, kind FileKind, size int64) inspectedFile {
 	return res
 }
 
-func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspectedFile {
+func inspectVCF(f io.ReadSeeker, kind FileKind, lowerName string, size int64) inspectedFile {
 	res := inspectedFile{Kind: kind}
 	probe := probeVCFHeaderHandle(f, size)
 	if probe.OnlineOnly {
@@ -317,6 +318,8 @@ func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspect
 			return res
 		}
 		if !verified {
+			res.Indexable = false
+			res.RetryInspection = true
 			res.VariantProblem = "The VCF trailer could not be read."
 			return res
 		}

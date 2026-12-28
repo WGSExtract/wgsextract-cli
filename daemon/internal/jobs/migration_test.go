@@ -1794,37 +1794,32 @@ child = subprocess.Popen([sys.executable, "-c", "import signal,time; signal.sign
 child.stdout.readline()
 print(child.pid,flush=True)
 `
-	proc, err := StartHardenedPython(context.Background(), PythonLaunchOptions{Executable: py, Args: []string{"-c", script}, CaptureStdout: true, CaptureStderr: true, TerminationTimeout: time.Nanosecond})
-	if err != nil {
-		t.Fatal(err)
+	original := migrationStartPython
+	var proc *HardenedPythonProcess
+	migrationStartPython = func(ctx context.Context, opts PythonLaunchOptions) (*HardenedPythonProcess, error) {
+		opts.TerminationTimeout = time.Nanosecond
+		var err error
+		proc, err = StartHardenedPython(ctx, opts)
+		return proc, err
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = runner.TerminateProcessTree(ctx, proc.PID(), 0)
-		_ = proc.Terminate()
-		_ = proc.Wait()
-	}()
-	var child int
-	if _, err := fmt.Fscanln(proc.Stdout(), &child); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for runner.ProbeDirectChildLiveness(proc.PID()) != runner.ChildLivenessExited {
-		if time.Now().After(deadline) {
-			t.Fatal("leader did not exit")
+		migrationStartPython = original
+		if proc != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = runner.TerminateProcessTree(ctx, proc.PID(), 0)
+			_ = proc.Terminate()
+			_ = proc.Wait()
 		}
-		time.Sleep(time.Millisecond)
-	}
-	termErr := proc.Terminate()
-	if termErr == nil {
+	}()
+	_, err = runCommandMigrationPython(context.Background(), StartupMigrationOptions{Executable: py}, []string{"-c", script})
+	if proc == nil || proc.TerminateErr() == nil {
 		t.Fatal("fixture did not exhaust real tree-termination deadline")
 	}
-	waitErr := proc.Wait()
-	if waitErr != nil {
-		t.Fatalf("leader failed: %v", waitErr)
+	if proc.Wait() != nil {
+		t.Fatal("leader failed")
 	}
-	if err := migrationProcessError(context.Background(), waitErr, termErr, ""); err == nil {
-		t.Fatal("successful leader hid failed descendant teardown")
+	if err == nil || !strings.Contains(err.Error(), "terminate process tree") {
+		t.Fatalf("successful leader hid failed descendant teardown: %v", err)
 	}
 }

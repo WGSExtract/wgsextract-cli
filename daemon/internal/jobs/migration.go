@@ -477,6 +477,8 @@ func (w *limitedDiscardWriter) String() string {
 	return w.buf.String()
 }
 
+var migrationStartPython = StartHardenedPython // test seam for real subprocess timing
+
 func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions, args []string) (string, error) {
 	executable := strings.TrimSpace(opts.Executable)
 	effectiveEnv := opts.Env
@@ -500,7 +502,7 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 		}
 	}
 
-	proc, err := StartHardenedPython(ctx, PythonLaunchOptions{
+	proc, err := migrationStartPython(ctx, PythonLaunchOptions{
 		Executable:         executable,
 		Args:               args,
 		Env:                effectiveEnv,

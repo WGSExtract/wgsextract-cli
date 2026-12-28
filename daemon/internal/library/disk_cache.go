@@ -18,9 +18,8 @@ const (
 	// DiskCacheFilename is the versioned SSD scan cache stored strictly inside the daemon's
 	// local state directory (never inside library or NAS folders).
 	DiskCacheFilename = "library-scan-cache.v1.json"
-	// Version 2 (#2787) persists content entries only when read outside the racily-clean
-	// window; loading discards version 1 files, which may hold a racily clean entry.
-	diskCacheSchemaVersion = 2
+	// Version 3 discards VCF outcomes cached from interrupted or unverified probes.
+	diskCacheSchemaVersion = 3
 	warmScopeVersion       = 1
 	maxDiskCacheBytes      = 16 << 20 // 16 MiB fail-open ceiling
 	diskCacheFlushDebounce = 500 * time.Millisecond

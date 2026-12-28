@@ -735,7 +735,7 @@ func TestRegistryLocationExtrasRecordDependencies(t *testing.T) {
 			}
 		}
 		entries, files, truncated := 0, 0, false
-		_, _, deps := svc.resolveRegistryExtras(context.Background(), []string{root}, []string{root}, Options{MaxEntries: 100, MaxFiles: 100}, &entries, &files, &truncated, reg, nil, false, nil)
+		_, _, deps := svc.resolveRegistryExtras(context.Background(), []string{root}, []string{root}, Options{MaxEntries: 100, MaxFiles: 100}, &entries, &files, &truncated, reg, nil, false, dataless.IsOnlineOnlyPath)
 		if len(deps) != 1 || deps[0].Path != path || deps[0].Exists != exists {
 			t.Fatalf("location dependency exists=%v: %+v", exists, deps)
 		}
@@ -772,7 +772,7 @@ func TestCancelledVCFCopyComparisonDoesNotCacheInequality(t *testing.T) {
 	svc.observationClockNs = func() int64 { return time.Now().Add(time.Hour).UnixNano() }
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	svc.relateVCFCopies(ctx, files, map[string]string{"src": src, "dest": dest}, stamps, false, nil)
+	svc.relateVCFCopies(ctx, files, map[string]string{"src": src, "dest": dest}, stamps, false, dataless.IsOnlineOnlyPath)
 	key := vcfCopyCacheKey{SourcePath: src, CopyPath: dest, SourceStamp: stamps["src"], CopyStamp: stamps["dest"]}
 	if _, cached := svc.cache.getVCFCopy(key); cached {
 		t.Fatal("cancelled comparison poisoned negative cache")

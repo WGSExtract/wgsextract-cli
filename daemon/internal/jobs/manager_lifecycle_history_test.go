@@ -1401,23 +1401,36 @@ func TestPersistFinishedDoesNotResurrectRetiredRecord(t *testing.T) {
 }
 
 func TestCancelSubmittingIsNotFinished(t *testing.T) {
-	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: t.TempDir()}))
-	if err != nil {
+	mgr := newGlobalRemovalTestManager(t)
+	observed := false
+	mgr.onBatchRecordSaved = func(_ int, id string) {
+		observed = true
+		_, err := mgr.Cancel(id, true)
+		var reqErr *RequestError
+		if !errors.As(err, &reqErr) || reqErr.Code != "job_submitting" {
+			t.Errorf("admitted batch member cancellation: %v", err)
+		}
+	}
+	if _, err := mgr.SubmitBatch([]SubmitRequest{{ID: "11111111-1111-4111-8111-111111111111", Op: "info/quick", Kind: KindQuery}}); err != nil {
 		t.Fatal(err)
 	}
-	defer mgr.Close(context.Background())
-	id := "20260101-000001-aaaaaa"
-	mgr.mu.Lock()
-	mgr.submitting[id] = struct{}{}
-	mgr.mu.Unlock()
-	defer func() { mgr.mu.Lock(); delete(mgr.submitting, id); mgr.mu.Unlock() }()
+	if !observed {
+		t.Fatal("batch persistence hook not reached")
+	}
+}
+
+func TestCancelNonterminalDiskRecordIsNotFinished(t *testing.T) {
+	mgr := newGlobalRemovalTestManager(t)
+	id := "20260101-000002-bbbbbb"
 	if err := mgr.history.Save(&JobRecord{Schema: RecordSchema, ID: id, Op: "info/quick", Kind: KindQuery, Status: StatusQueued, Created: "2026-01-01T00:00:00Z"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = mgr.Cancel(id, true)
-	var reqErr *RequestError
-	if !errors.As(err, &reqErr) || reqErr.Code == "finished" {
-		t.Fatalf("submitting job reported finished: %v", err)
+	for _, strict := range []bool{false, true} {
+		_, err := mgr.Cancel(id, strict)
+		var reqErr *RequestError
+		if !errors.As(err, &reqErr) || reqErr.Code != "job_submitting" {
+			t.Fatalf("nonterminal disk fallback strict=%v: %v", strict, err)
+		}
 	}
 }
 

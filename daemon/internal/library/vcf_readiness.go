@@ -3,6 +3,7 @@ package library
 import (
 	"bufio"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -269,7 +270,7 @@ type vcfProbeResult struct {
 
 // probeVCFHeaderHandle implements core/vcf_repair.py:probe_vcf_header() on an already-open
 // regular file handle (no symlink traversal, zero cloud materialization).
-func probeVCFHeaderHandle(f *os.File, size int64) vcfProbeResult {
+func probeVCFHeaderHandle(f io.ReadSeeker, size int64) vcfProbeResult {
 	if size == 0 {
 		return vcfProbeResult{Problem: "This file is empty (0 bytes)."}
 	}
@@ -415,7 +416,7 @@ func splitLinesCompat(s string) []string {
 }
 
 // checkBGZFEOFMissing checks whether an already-open BGZF file lacks the 28-byte EOF block.
-func checkBGZFEOFMissing(f *os.File, size int64) (missing bool, onlineOnly bool, verified bool) {
+func checkBGZFEOFMissing(f io.ReadSeeker, size int64) (missing bool, onlineOnly bool, verified bool) {
 	if size < int64(len(bgzfEOFMarker)) {
 		return true, false, true
 	}
@@ -468,7 +469,7 @@ func checkAlignmentTrailerOK(f *os.File, kind FileKind, size int64) bool {
 }
 
 // checkGzipCopyHandle mirrors core/vcf_repair.py:_gzip_copy_problem().
-func checkGzipCopyHandle(f *os.File, size int64) (gzipCopyState, bool) {
+func checkGzipCopyHandle(f io.ReadSeeker, size int64) (gzipCopyState, bool) {
 	if size > vcfCopyCheckBytes {
 		return gzipCopyDeferred, false
 	}
@@ -512,14 +513,14 @@ func checkGzipCopyHandle(f *os.File, size int64) (gzipCopyState, bool) {
 }
 
 // checkVCFOrderHandle mirrors core/vcf_repair.py:vcf_order_problem().
-func checkVCFOrderHandle(f *os.File, size int64, compressed bool) (string, bool) {
+func checkVCFOrderHandle(f io.ReadSeeker, size int64, compressed bool) (string, bool) {
 	problem, online, _ := checkVCFOrderHandleResult(f, size, compressed)
 	return problem, online
 }
 
-func checkVCFOrderHandleResult(f *os.File, size int64, compressed bool) (problem string, onlineOnly bool, completed bool) {
+func checkVCFOrderHandleResult(f io.ReadSeeker, size int64, compressed bool) (problem string, onlineOnly bool, completed bool) {
 	if size > vcfCopyCheckBytes {
-		return "", false, false
+		return "", false, true
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		if isDatalessReadRefused(err) {
@@ -533,6 +534,9 @@ func checkVCFOrderHandleResult(f *os.File, size int64, compressed bool) (problem
 		if err != nil {
 			if isDatalessReadRefused(err) {
 				return "", true, false
+			}
+			if gzipFormatError(err) {
+				return "", false, true
 			}
 			return "The VCF could not be read to check its sort order.", false, false
 		}
@@ -549,7 +553,7 @@ func checkVCFOrderHandleResult(f *os.File, size int64, compressed bool) (problem
 		if len(line) > 0 {
 			remaining -= int64(len(line))
 			if remaining < 0 {
-				return "", false, false
+				return "", false, true
 			}
 			if line[0] != '#' && len(bytes.TrimSpace(line)) > 0 {
 				tab1 := bytes.IndexByte(line, '\t')
@@ -590,6 +594,9 @@ func checkVCFOrderHandleResult(f *os.File, size int64, compressed bool) (problem
 			}
 			if isDatalessReadRefused(err) {
 				return "", true, false
+			}
+			if compressed && gzipFormatError(err) {
+				return "", false, true
 			}
 			return "The VCF could not be read to check its sort order.", false, false
 		}
@@ -1090,7 +1097,7 @@ func applyVCFSortReadiness(readiness *LibraryReadiness, filePath string, normAll
 // index is missing or stale (without materializing cloud-offline files).
 func checkVCFOrderOnDisk(filePath string, expectedStamp FileStamp, compressed bool) (problem string, completed bool) {
 	if expectedStamp.Size > vcfCopyCheckBytes {
-		return "", false
+		return "", true
 	}
 	problem = "The VCF could not be read to check its sort order."
 	policyErr := dataless.WithoutMaterialization(func() error {
@@ -1116,4 +1123,10 @@ func checkVCFOrderOnDisk(filePath string, expectedStamp FileStamp, compressed bo
 		return nil
 	})
 	return problem, completed && policyErr == nil
+}
+
+// These errors describe stable compressed bytes, not a failed filesystem read.
+func gzipFormatError(err error) bool {
+	var corrupt flate.CorruptInputError
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, gzip.ErrHeader) || errors.Is(err, gzip.ErrChecksum) || errors.As(err, &corrupt)
 }

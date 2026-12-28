@@ -187,6 +187,7 @@ type publishedDirStamp struct {
 	HitEntryLimit      bool
 	IsRefFolder        bool
 	RacilyClean        bool
+	RetryInspection    bool
 }
 
 // publishedSnapshot bundles a published Library snapshot with its immutable lookup and
@@ -378,7 +379,7 @@ func (c *scanCache) getHeader(path string, stamp FileStamp) (inspectedFile, bool
 func (c *scanCache) putHeader(path string, stamp FileStamp, info inspectedFile, observedAtNs int64) {
 	c.mu.Lock()
 	c.stats.HeaderCacheMisses++
-	if stampRacilyClean(stamp, observedAtNs) {
+	if info.RetryInspection || stampRacilyClean(stamp, observedAtNs) {
 		c.mu.Unlock()
 		return
 	}
@@ -510,4 +511,13 @@ func sameOptionalStamp(a, b *FileStamp) bool {
 
 func sameDirStamp(a, b FileStamp) bool {
 	return a.metaIdentity().SameObject(b.metaIdentity()) && a.MtimeNs == b.MtimeNs && a.CtimeNs == b.CtimeNs
+}
+
+func (e *cachedDirEntry) retryInspection() bool {
+	for _, f := range e.Files {
+		if f.Inspected.RetryInspection {
+			return true
+		}
+	}
+	return false
 }
