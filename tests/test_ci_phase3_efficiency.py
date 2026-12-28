@@ -519,3 +519,62 @@ def test_2977_hosted_counts_remain_explicit_when_free_memory_varies() -> None:
     assert "--test-concurrency ${{ matrix.workers }}" in next(
         s["run"] for s in cross["steps"] if s.get("name") == "Run tests"
     )
+
+
+_STUB_PIXI = """\
+#!/bin/sh
+set -eu
+case "$1" in
+    --version) printf 'pixi 999.0.0\\n' ;;
+    install)
+        envs="$PWD/.pixi/envs"
+        if [ -f .pixi/config.toml ]; then
+            envs="$(sed -n 's/^detached-environments = "\\(.*\\)"$/\\1/p' .pixi/config.toml)"
+            envs="$envs/wgsextract-cli-1/envs"
+            ln -sfn "$envs" .pixi/envs
+        fi
+        env="$envs/default"
+        mkdir -p "$env/bin" "$env/conda-meta"
+        touch "$env/bin/python"
+        printf '"manifest_path": "%s"\\n' "$PWD/pixi.toml" > "$env/conda-meta/pixi"
+        ;;
+esac
+"""
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("git") is None,
+    reason="the POSIX installer test needs git and a POSIX shell",
+)
+def test_3156_install_sh_test_ignores_an_exported_pixi(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    for name in (
+        "scripts/test_install_sh.sh",
+        "install.sh",
+        "uninstall.sh",
+        "pixi.toml",
+        "src/wgsextract_cli/__init__.py",
+    ):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, repo / name)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    stub = tmp_path / "bin" / "pixi"
+    stub.parent.mkdir()
+    stub.write_text(_STUB_PIXI, encoding="utf-8")
+    stub.chmod(0o755)
+
+    result = subprocess.run(
+        ["sh", str(repo / "scripts" / "test_install_sh.sh")],
+        env={
+            **os.environ,
+            "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
+            "PIXI": str(stub),
+            "WGSEXTRACT_INSTALLER_TEST_DIR": str(tmp_path / "work"),
+        },
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
