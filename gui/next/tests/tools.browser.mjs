@@ -126,6 +126,26 @@ async function advanceJobPoll(page, url, pathname, expectedIntervalMs, { awaitRe
   });
 }
 
+test("busy capabilities retry without replacing the tool form with an error", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage();
+  let calls = 0;
+  await page.route("**/v1/system", (route) => {
+    calls++;
+    return calls === 1
+      ? route.fulfill({ status: 429, json: { error: { code: "busy", message: "Server busy" } } })
+      : route.fulfill({ json: { architecture: "arm64", logical_cpus: 8, memory_bytes: 16e9 } });
+  });
+  const retried = page.waitForResponse(
+    (response) => response.url().endsWith("/v1/system") && response.status() === 200
+  );
+  await page.goto(`${url}${toolTaskHref("coverage")}`);
+  await retried;
+  await page.getByRole("region", { name: "Tool actions" }).getByRole("button", { name: "Check inputs" }).waitFor();
+  assert.equal(calls, 2);
+  assert.equal(await page.getByText("Server busy", { exact: true }).count(), 0); // locator-guard: dynamic — injected server error
+});
+
 test("the mobile tool action strip leaves output details in the page and fits one row of buttons", async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ viewport: { width: 390, height: 844 } });

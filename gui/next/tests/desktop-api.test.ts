@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { system } from "../src/tools/api.ts";
 import { DesktopApiError, desktopFetch, desktopRequest, registerUnauthorizedHandler } from "../src/desktop-api.ts";
+
+test("system capabilities retry a busy response without failing the tool form", async (t) => {
+  installMockWindow(t);
+  let calls = 0;
+  globalThis.fetch = () => {
+    calls++;
+    return Promise.resolve(
+      calls === 1
+        ? Response.json({ error: { code: "busy", message: "Server busy" } }, { status: 429 })
+        : Response.json({ architecture: "arm64" })
+    );
+  };
+  const result = await system(new AbortController().signal);
+  assert.equal(result.architecture, "arm64");
+  assert.equal(calls, 2);
+});
 
 function installMockWindow(t: test.TestContext, token = "shell-secret") {
   const originalFetch = globalThis.fetch;
