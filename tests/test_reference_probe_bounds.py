@@ -7,6 +7,7 @@ Preflight runs ``ReferenceLibrary`` in probe mode
 from __future__ import annotations
 
 import builtins
+import gzip
 import os
 import stat
 import sys
@@ -74,9 +75,12 @@ def test_2291_an_unstattable_dict_counts_as_missing_in_execution(
     assert fasta_index_build(fasta) is None
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a FIFO")
+@pytest.mark.skipif(os.name == "nt", reason="needs a FIFO")
+@pytest.mark.parametrize(
+    "with_fallback", [False, True], ids=["fifo-only", "regular-fallback"]
+)
 def test_2291_probe_never_opens_a_fifo_named_like_a_known_genome(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_fallback: bool
 ) -> None:
     library = tmp_path / "reference"
     library.mkdir()
@@ -92,8 +96,15 @@ def test_2291_probe_never_opens_a_fifo_named_like_a_known_genome(
 
     monkeypatch.setattr(builtins, "open", guarded_open)
 
-    # The worker selects it by name too; reading it is the worker's problem.
-    assert resolve_metadata_reference(None, md5_sig=None).fasta == fifo
+    # Known filenames must still name regular files. A FIFO neither supplies
+    # a reference nor masks a regular FASTA in the library's genomes folder.
+    fallback = None
+    if with_fallback:
+        genomes = Path(reference_genomes_dir(library))
+        genomes.mkdir()
+        fallback = genomes / fifo.name
+        fallback.write_bytes(gzip.compress(b">chr1\nACGT\n", mtime=0))
+    assert resolve_metadata_reference(None, md5_sig=None).fasta == fallback
 
 
 def test_2291_probe_enumerates_at_most_one_entry_past_its_bound(
