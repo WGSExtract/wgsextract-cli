@@ -334,6 +334,28 @@ def _npz(path: Path, **arrays) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_regions_v2_validation_refuses_swapped_base_alleles(tmp_path: Path) -> None:
+    import numpy as np
+
+    from scripts.ancestry_reference.regions import validate_regions_v2
+
+    base = tmp_path / "base.npz"
+    sites = {"chrom_GRCh37": [1, 1], "pos_GRCh37": [100, 200]}
+    pinned = _npz(base, **sites, ref=["A", "G"], alt=["C", "T"])
+    panel = tmp_path / "regions-v2.npz"
+    _npz(
+        panel,
+        info=json.dumps(
+            {"base_sha256": pinned, "regions": [{"name": "A", "region": "EUR"}]}
+        ),
+        rows=np.array([0, 1]),
+        P=np.array([[1000], [3000]], dtype=np.uint16),
+    )
+    _npz(base, **sites, ref=["C", "G"], alt=["A", "T"])
+    with pytest.raises(SystemExit, match="was not built from base.npz"):
+        validate_regions_v2(panel, base, tmp_path, tmp_path / "sgdp.tsv", 1)
+
+
 def test_painting_continental_step_derives_the_groups_from_the_v1_files(
     tmp_path: Path,
 ) -> None:
