@@ -266,17 +266,25 @@ func startParityTestServer(
 
 func doParityRequest(t *testing.T, method, targetURL string, body any, headers map[string]string) (int, map[string]any) {
 	t.Helper()
+	status, result, err := parityRequest(method, targetURL, body, headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status, result
+}
+
+func parityRequest(method, targetURL string, body any, headers map[string]string) (int, map[string]any, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			t.Fatal(err)
+			return 0, nil, err
 		}
 		reader = strings.NewReader(string(raw))
 	}
 	req, err := http.NewRequest(method, targetURL, reader)
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -284,15 +292,15 @@ func doParityRequest(t *testing.T, method, targetURL string, body any, headers m
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, targetURL, err)
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
 	var parsed map[string]any
-	_ = json.Unmarshal(raw, &parsed)
-	return resp.StatusCode, parsed
+	err = json.NewDecoder(resp.Body).Decode(&parsed)
+	return resp.StatusCode, parsed, err
 }
 
 func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
@@ -474,10 +482,11 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	type launchOutcome struct {
 		status int
 		body   map[string]any
+		err    error
 	}
 	resCh := make(chan launchOutcome, 1)
 	go func() {
-		cst, cbody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
+		cst, cbody, requestErr := parityRequest(http.MethodPost, ts.URL+"/v1/data/downloads",
 			map[string]any{
 				"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 				"plan": planDigest, "network": "full", "allow_large_download": false, "approval": ticketWait,
@@ -486,7 +495,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 				auth.APITokenHeader: testDesktopToken,
 				"X-WGSE-Job-ID":     "77777777-7777-4777-8777-777777777777",
 			})
-		resCh <- launchOutcome{status: cst, body: cbody}
+		resCh <- launchOutcome{status: cst, body: cbody, err: requestErr}
 	}()
 	time.Sleep(40 * time.Millisecond)
 	netMu.Lock()
@@ -494,7 +503,15 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	netMu.Unlock()
 	<-ws.admissionGate
 
-	out := <-resCh
+	var out launchOutcome
+	select {
+	case out = <-resCh:
+	case <-time.After(6 * time.Second):
+		t.Fatal("download request did not finish")
+	}
+	if out.err != nil {
+		t.Fatal(out.err)
+	}
 	if out.status != http.StatusForbidden || out.body["error"].(map[string]any)["code"] != "download_network_blocked" {
 		t.Fatalf("switch to Off while waiting on admissionGate: got %d %v, want 403 download_network_blocked", out.status, out.body)
 	}
