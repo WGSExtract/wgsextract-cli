@@ -1369,6 +1369,7 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		}
 		if remaining != "" {
 			event["remainingSource"] = remaining
+			event["error"] = fmt.Sprintf("%s The original folder was kept at %s.", event["error"], remaining)
 		}
 		_ = sw.EmitTerminal(event)
 	}

@@ -3009,6 +3009,9 @@ func TestWorkspaceMoveRouteReportsLocationAndSuccessfulPersistenceRetry(t *testi
 				if terminal["type"] != "error" || !strings.Contains(terminal["error"].(string), "Moved workspace") {
 					t.Errorf("move error must say files moved: %v", terminal)
 				}
+				if !strings.Contains(terminal["error"].(string), "The original folder was kept at "+remaining+".") {
+					t.Errorf("move error must disclose the recovery folder: %v", terminal)
+				}
 			}
 		})
 	}

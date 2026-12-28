@@ -25,3 +25,14 @@ export function setupLabel(key: string, fallback: string, values: Record<string,
     (labelLocale === activeLocale() ? labels?.[key] : undefined) ?? (builtin === builtinKey ? fallback : builtin);
   return template.replace(/%\{(\w+)\}/g, (text: string, name: string) => values[name] ?? text);
 }
+
+export function setupPersistenceError(error: string | undefined): string {
+  switch (error) {
+    case "setupBundleChanged":
+      return message("app.setup.bundleChanged");
+    case "bundleStateStale":
+      return message("app.bundle.stateStale");
+    default:
+      return error ?? "";
+  }
+}

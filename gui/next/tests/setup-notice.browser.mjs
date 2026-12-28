@@ -245,3 +245,23 @@ test("#3158 Setup shows persistence errors without losing installation status", 
   await page.getByRole("alert").filter({ hasText: "Could not save setup result." }).waitFor();
   await page.getByRole("status").filter({ hasText: "Setup complete." }).waitFor();
 });
+
+for (const [key, translated] of [
+  ["setupBundleChanged", "The active app changed. Open Setup again."],
+  ["bundleStateStale", "The app changed in another window — reload to continue."],
+]) {
+  test(`#3158 Setup translates persistence key ${key}`, { timeout: 60000 }, async (t) => {
+    const { open, state } = await fixture(t);
+    const page = await open("setup");
+    await page.route("**/api/setup/stream", async (route) => {
+      state.cliRuntimeReady = true;
+      await route.fulfill({
+        contentType: "application/x-ndjson",
+        body: JSON.stringify({ type: "complete", result: { status: "ok", persistenceError: key } }) + "\n",
+      });
+    });
+    await page.getByRole("button", { name: "Run Setup", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: translated }).waitFor();
+    await page.getByRole("status").filter({ hasText: "Setup complete." }).waitFor();
+  });
+}
