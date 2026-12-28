@@ -67,7 +67,7 @@ def test_lineage_links_match_central_policy_with_yfull_hras_ftdna_parity() -> No
     assert y_links == [
         ("YFull", "https://www.yfull.com/tree/J-ZS241/"),
         ("HRAS", "https://hras.yseq.net/?dna_type=y&hg=J-ZS241"),
-        ("FTDNA", "https://discover.familytreedna.com/y-dna/J-ZS241/tree"),
+        ("FTDNA", "https://discover.familytreedna.com/y-dna/J-ZS241/classic"),
     ]
 
     mt_links = lineage_links.tree_links("H1a+152", mitochondrial=True)
@@ -78,10 +78,10 @@ def test_lineage_links_match_central_policy_with_yfull_hras_ftdna_parity() -> No
     ]
 
     assert lineage_links.tree_links_for("ftdna", "R-M269") == [
-        ("FTDNA", "https://discover.familytreedna.com/y-dna/R-M269/tree"),
+        ("FTDNA", "https://discover.familytreedna.com/y-dna/R-M269/classic"),
     ]
     assert lineage_links.tree_links_for("isogg", "R-M269") == [
-        ("HRAS", "https://hras.yseq.net/?dna_type=y&hg=R-M269"),
+        ("ISOGG", "https://isogg.org/tree/ISOGG_HapgrpR.html"),
     ]
     assert lineage_links.tree_links_for("yfull", "R-M269") == [
         ("YFull", "https://www.yfull.com/tree/R-M269/"),

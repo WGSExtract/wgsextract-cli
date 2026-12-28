@@ -78,8 +78,15 @@ def coverage_status(params: QcCoverageParams) -> None:
     than the input, so a run would show them again instead of rescanning."""
     reports: dict[str, Path] = {}
     if params.input:
+        from wgsextract_cli.core.config import output_directory as configured_outdir
+
         source = Path(params.input).expanduser()
-        folder = Path(params.outdir).expanduser() if params.outdir else source.parent
+        default_outdir = None if params.outdir else configured_outdir([str(source)])
+        folder = (
+            Path(params.outdir).expanduser()
+            if params.outdir
+            else (Path(default_outdir) if default_outdir else source.parent)
+        )
         reports = {
             role: folder / f"{source.name}{suffix}"
             for role, suffix in (

@@ -1,4 +1,4 @@
-import { configEditorControls, initialCheckedOptions, initialConfigValues, initialFieldValues } from "../../../shared/rendering.js";
+import { allControls, configEditorControls, initialCheckedOptions, initialConfigValues, initialFieldValues } from "../../../shared/rendering.js";
 import { api, setWorkspaceMoveRevision } from "./api.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
@@ -165,6 +165,15 @@ async function bootstrap(locale?: string): Promise<boolean> {
         ]));
         for (const [key, value] of Object.entries(initialCheckedOptions(bundle.manifest))) {
             state.checkedOptions[key] ??= value as Set<string>;
+        }
+        for (const control of allControls(bundle.manifest)) {
+            if (control.kind !== "checkboxGroup") continue;
+            const locked = (control.options ?? []).filter((option) => option.locked === true).map((option) => option.id);
+            if (locked.length === 0) continue;
+            state.checkedOptions[control.id] ??= new Set();
+            for (const id of locked) {
+                state.checkedOptions[control.id]!.add(id);
+            }
         }
         state.configValues = bundle.configValues ?? initialConfigValues(bundle.manifest);
         state.configFilePaths =

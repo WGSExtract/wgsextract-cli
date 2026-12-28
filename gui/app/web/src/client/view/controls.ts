@@ -1,4 +1,4 @@
-import { applyDataSourcePayload, firstPathValue, optionDisabledReason, splitPathList } from "../../../../shared/rendering.js";
+import { applyDataSourcePayload, conditionMatches, firstPathValue, optionDisabledReason, splitPathList } from "../../../../shared/rendering.js";
 import type { CommandContext, ControlSpec, ManifestLocation } from "../../../../shared/types.js";
 import { visibleOptions } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
@@ -179,9 +179,29 @@ export function renderDropdownControl(control: ControlSpec, context: CommandCont
   `;
 }
 export function renderRadioControl(control: ControlSpec, context: CommandContext) {
-    const options = control.options ?? [];
+    const options = visibleOptions(control.options, state.uiMode).filter((option) => (option.visibleWhen ?? []).every((condition) => conditionMatches(condition, context)));
     const fallback = control.value ?? options.find((option) => option.selected)?.id ?? options[0]?.id ?? "";
-    const value = String(state.fieldValues[control.id] ?? fallback);
+    const rawValue = String(context.fieldValues?.[control.id] ?? state.fieldValues[control.id] ?? fallback);
+    const value = options.some((option) => option.id === rawValue) ? rawValue : String(fallback);
+    if (control.layout === "tabs") {
+        const activeOption = options.find((option) => option.id === value);
+        const description = typeof activeOption?.description === "string" ? activeOption.description.trim() : "";
+        return `
+    <div class="section-tabs-control">
+      <div class="page-tabs section-tabs" role="tablist" aria-label="${escapeAttribute(control.label)}">
+        ${options
+        .map((option) => {
+        const disabled = optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
+        const active = option.id === value;
+        const tip = disabled || (typeof option.tooltip === "string" ? option.tooltip : "");
+        return `<button type="button" role="tab" class="page-tab${active ? " active" : ""}" aria-selected="${active}" data-radio-tab="${escapeAttribute(control.id)}" data-option-id="${escapeAttribute(option.id)}"${tip ? ` data-tooltip="${escapeAttribute(tip)}" title="${escapeAttribute(tip)}"` : ""}${disabled ? " disabled" : ""}>${escapeHTML(displayOption(option))}</button>`;
+    })
+        .join("")}
+      </div>
+      ${description ? `<p class="section-tab-description">${escapeHTML(description)}</p>` : ""}
+    </div>
+  `;
+    }
     return `
     <div class="checkbox-group checkbox-group-inline" role="radiogroup" aria-label="${escapeAttribute(control.label)}">
       <div class="control-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</div>

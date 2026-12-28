@@ -212,7 +212,7 @@ test("#1984 DNA-test files shows only the chosen input and keeps the output over
   assert.doesNotMatch(vcfInputs, /data-field-id="(?:bam_path|out_dir)"/);
 
   state.uiMode = "advanced";
-  assert.match(renderSection(inputs, page), /data-field-id="out_dir"/);
+  assert.doesNotMatch(renderSection(inputs, page), /data-field-id="out_dir"/);
   const refinements = page.sections.find(({ id }) => id === "microarray-refinements");
   assert.match(renderSection(refinements, page), /data-field-id="microarray_sample"/);
   state.fieldValues.microarray_input_source = "bam_path";

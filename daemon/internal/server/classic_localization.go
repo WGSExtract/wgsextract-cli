@@ -498,7 +498,7 @@ func localizeControlMap(cm map[string]any, table map[string]string) {
 	if opts, ok := cm["options"].([]any); ok {
 		for _, o := range opts {
 			if om, ok := o.(map[string]any); ok && om != nil {
-				localizeStringField(om, table, "title", "tooltip", "group", "category", "groupTooltip", "categoryTooltip", "disabledTooltip")
+				localizeStringField(om, table, "title", "tooltip", "description", "group", "category", "groupTooltip", "categoryTooltip", "disabledTooltip")
 			}
 		}
 	}
@@ -554,7 +554,7 @@ func localizeControlMap(cm map[string]any, table map[string]string) {
 				if opts, ok := stm["options"].([]any); ok {
 					for _, o := range opts {
 						if om, ok := o.(map[string]any); ok && om != nil {
-							localizeStringField(om, table, "title", "tooltip", "group", "category", "groupTooltip", "categoryTooltip", "disabledTooltip")
+							localizeStringField(om, table, "title", "tooltip", "description", "group", "category", "groupTooltip", "categoryTooltip", "disabledTooltip")
 						}
 					}
 				}

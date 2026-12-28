@@ -345,6 +345,9 @@ def analyze_cfasta_file(
     haplotype_tag = meta.get("haplotype") or None
     assembly_date = meta.get("assembly_date") or None
     caller = meta.get("caller") or None
+    source_file = meta.get("source") or None
+    source_ard = meta.get("ard") or None
+    source_gbases = meta.get("gbases") or None
     uncalled = meta.get("uncalled") or None
     min_dp = _parse_optional_int(meta.get("min_dp"))
     min_gq = _parse_optional_int(meta.get("min_gq"))
@@ -437,6 +440,9 @@ def analyze_cfasta_file(
             target=target_tag,
             haplotype=haplotype_tag,
             contig_names=tuple(contig_lengths),
+            source_file=source_file,
+            source_ard=source_ard,
+            source_gbases=source_gbases,
         )
 
     # Detailed single-pass scan.
@@ -620,18 +626,57 @@ def analyze_cfasta_file(
         else:
             ins_per_acc[owner_idx] = ins_per_acc.get(owner_idx, 0) + 1
 
+    explicit_ref = Path(ref).expanduser() if ref else None
     ref_md5s: dict[tuple[str, int, int | None], str] | None = None
+    resolved_ref_path: str | None = None
     if verify_md5:
-        explicit_ref = Path(ref).expanduser() if ref else None
         if explicit_ref is not None and not explicit_ref.exists():
             raise WGSExtractError(f"Reference FASTA not found: {explicit_ref}")
-        ref_path = resolve_ref_for_cfa(explicit_ref, str(target))
-        if not ref_path or not Path(ref_path).is_file():
+        resolved_ref_path = resolve_ref_for_cfa(explicit_ref, str(target))
+        if not resolved_ref_path or not Path(resolved_ref_path).is_file():
             raise WGSExtractError(
                 "Reference FASTA required for --verify-md5; pass --ref or install "
                 "the reference named in [reference=...]."
             )
-        ref_md5s = _compute_reference_md5s(ref_path, accums)
+        ref_md5s = _compute_reference_md5s(resolved_ref_path, accums)
+
+    # Compute reference N counts for whole-contig entries so called % adjusts
+    # for uncallable reference N gaps (may exceed 100% near N boundaries).
+    whole_contig_lens = {
+        acc.base_chrom: acc.length
+        for acc in accums
+        if acc.start1 == 1 and acc.end1 is None and acc.length > 0
+    }
+    from wgsextract_cli.core.alignment.metrics import contig_key
+
+    ref_n_lengths: dict[str, int] = {}
+    if whole_contig_lens:
+        n_ref_path: str | None = None
+        if explicit_ref is not None and explicit_ref.is_file():
+            n_ref_path = str(explicit_ref)
+        else:
+            header_ref_code = (meta.get("reference") or "").strip().lower()
+            if header_ref_code:
+                cand_ref = resolved_ref_path
+                if cand_ref is None:
+                    try:
+                        cand_ref = resolve_ref_for_cfa(explicit_ref, str(target))
+                    except (WGSExtractError, OSError):
+                        cand_ref = None
+                if cand_ref and Path(cand_ref).is_file():
+                    from wgsextract_cli.core.ref_library.assets import input_stem
+
+                    if input_stem(cand_ref).lower() == header_ref_code:
+                        n_ref_path = cand_ref
+        if n_ref_path:
+            from wgsextract_cli.core.alignment.ncounts import reference_n_lengths
+
+            ref_n_info = reference_n_lengths(
+                whole_contig_lens,
+                None,
+                n_ref_path,
+            )
+            ref_n_lengths = dict(ref_n_info.n_lengths)
 
     contig_stats: list[ContigStats] = []
     any_md5_declared = False
@@ -679,6 +724,11 @@ def analyze_cfasta_file(
                     )
 
         called = acc.called
+        ref_n_bases = (
+            ref_n_lengths.get(contig_key(acc.base_chrom), 0)
+            if acc.start1 == 1 and acc.end1 is None
+            else 0
+        )
         contig_stats.append(
             ContigStats(
                 name=acc.header.name,
@@ -701,6 +751,7 @@ def analyze_cfasta_file(
                     if is_haploid
                     else _contig_ploidy(acc.base_chrom, called, inferred_sex)
                 ),
+                ref_n_bases=ref_n_bases,
             )
         )
 
@@ -740,6 +791,7 @@ def analyze_cfasta_file(
         md5_declared=None,
         md5_ok=totals_md5_ok,
         ploidy=None,
+        ref_n_bases=sum(c.ref_n_bases for c in contig_stats),
     )
 
     return CfastaInfoSummary(
@@ -775,4 +827,7 @@ def analyze_cfasta_file(
         target=target_tag,
         haplotype=haplotype_tag,
         contig_names=tuple(c.name for c in contig_stats),
+        source_file=source_file,
+        source_ard=source_ard,
+        source_gbases=source_gbases,
     )

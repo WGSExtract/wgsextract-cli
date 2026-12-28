@@ -142,9 +142,9 @@ def test_2171_personal_report_html_includes_yfull_and_hras_links(
         link["label"]: link["url"] for link in findings["mtDNA haplogroup"]["links"]
     }
 
-    assert y_urls["YFull"] == "https://www.yfull.com/tree/M-leaf/"
-    assert y_urls["HRAS"] == "https://hras.yseq.net/?dna_type=y&hg=M-leaf"
-    assert y_urls["FTDNA"] == "https://discover.familytreedna.com/y-dna/M-leaf/tree"
+    assert y_urls["YFull"] == "https://www.yfull.com/tree/R1b1/"
+    assert y_urls["HRAS"] == "https://hras.yseq.net/?dna_type=y&hg=R1b1"
+    assert y_urls["FTDNA"] == "https://discover.familytreedna.com/y-dna/M-leaf/classic"
     assert "YFull mtDNA" not in mt_urls
     assert mt_urls["PhyloTree"] == "https://www.phylotree.org/tree/R0.htm"
     assert mt_urls["HRAS mtDNA"] == "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152"
@@ -157,11 +157,11 @@ def test_2171_personal_report_html_includes_yfull_and_hras_links(
     assert '<meta name="referrer" content="no-referrer">' in html_text
     assert "<td>R1b1<br>" in html_text
     assert (
-        '<a href="https://www.yfull.com/tree/M-leaf/" target="_blank" '
+        '<a href="https://www.yfull.com/tree/R1b1/" target="_blank" '
         'rel="noopener noreferrer">YFull</a>'
     ) in html_text
     assert (
-        '<a href="https://hras.yseq.net/?dna_type=y&amp;hg=M-leaf" target="_blank" '
+        '<a href="https://hras.yseq.net/?dna_type=y&amp;hg=R1b1" target="_blank" '
         'rel="noopener noreferrer">HRAS</a>'
     ) in html_text
     assert (
@@ -283,7 +283,7 @@ def test_2314_personal_report_falls_back_when_marker_has_lone_surrogate(
     y_urls = {link["label"]: link["url"] for link in finding["links"]}
     assert y_urls["YFull"] == "https://www.yfull.com/tree/J-ZS241/"
     assert y_urls["HRAS"] == "https://hras.yseq.net/?dna_type=y&hg=J-ZS241"
-    assert y_urls["FTDNA"] == "https://discover.familytreedna.com/y-dna/J-ZS241/tree"
+    assert y_urls["FTDNA"] == "https://discover.familytreedna.com/y-dna/J-ZS241/classic"
 
     outdir = tmp_path / "out"
     result = api.report.make(api.ReportMakeParams(workspace=folder, outdir=outdir))

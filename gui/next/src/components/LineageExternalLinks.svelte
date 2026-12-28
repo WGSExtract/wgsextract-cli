@@ -23,6 +23,7 @@
     if (id === "theytree") return message("next.lineage.links.theytree");
     if (id === "phylotree") return "PhyloTree";
     if (id === "mitoleaf") return "mitoLEAF";
+    if (id === "isogg") return "ISOGG";
     return message("next.lineage.links.hras");
   }
 
@@ -30,6 +31,7 @@
     if (id === "hras") return message("next.lineage.links.hrasTitle", { haplogroup: value });
     if (id === "phylotree") return `PhyloTree Build 17 (${value})`;
     if (id === "mitoleaf") return `mitoLEAF (${value})`;
+    if (id === "isogg") return `ISOGG Y-DNA Tree (${value})`;
     if (id === "ftdna") {
       return kind === "mt"
         ? message("next.lineage.links.ftdnaMtTitle", { haplogroup: value })

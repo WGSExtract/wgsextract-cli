@@ -347,8 +347,8 @@ def test_cli_clade_finder_tree_links_use_terminal_marker(
             *(["--tree-links"] if tree_links else []),
         )  # fmt: skip
     assert result.metrics["haplogroup"] == "R1b1"
-    assert ("https://www.yfull.com/tree/M-leaf/" in result.text) is tree_links
-    assert "https://www.yfull.com/tree/R1b1/" not in result.text
+    assert ("https://www.yfull.com/tree/R1b1/" in result.text) is tree_links
+    assert "https://www.yfull.com/tree/M-leaf/" not in result.text
 
 
 @pytest.mark.parametrize(

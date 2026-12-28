@@ -726,11 +726,11 @@ def test_full_coverage_reuses_only_fresh_results(tmp_path, monkeypatch):
     stale = sample.stat().st_mtime - 10
     os.utime(out, (stale, stale))  # results older than the input
     assert render.run_full_coverage(str(sample), None, str(out)) == {
-        "1": "50 %",
-        "TOTAL_EST": "50 %",
+        "1": "50.00 %",
+        "TOTAL_EST": "50.00 %",
     }
     assert len(commands) == 1
-    assert render.run_full_coverage(str(sample), None, str(out))["1"] == "50 %"
+    assert render.run_full_coverage(str(sample), None, str(out))["1"] == "50.00 %"
     assert len(commands) == 1
 
 
@@ -779,7 +779,7 @@ def test_full_coverage_accepts_fresh_legacy_bincvg(tmp_path, monkeypatch):
             str(tmp_path / "s.bam_coverage.tsv"),
             legacy_p=str(legacy),
         )
-    assert result["1"] == "75 %"
+    assert result["1"] == "75.00 %"
     # The manifest names the file the numbers came from, not the unwritten TSV.
     assert [record.path for record in collected.outputs] == [str(legacy)]
 
@@ -840,21 +840,21 @@ def test_coverage_commands_against_real_samtools(tiny_bam, tmp_path):
     full = render.run_full_coverage(
         str(tiny_bam), None, str(tmp_path / "full.tsv"), region="chr1"
     )
-    assert full == {"1": "50 %"}
+    assert full == {"1": "50.00 %"}
 
     sampled = render.run_sampled_coverage(
         str(tiny_bam), None, idx_stats, str(tmp_path / "s.json"), region="chr1"
     )
-    assert sampled == {"1": "~50 %"}
+    assert sampled == {"1": "~50.00 %"}
     assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8")) == sampled
 
     exact = render.run_sampled_coverage(
         str(tiny_bam), None, idx_stats, str(tmp_path / "r.json"), "chr1:4901-5100"
     )
-    assert exact == {"1": "~50 %"}
+    assert exact == {"1": "~50.00 %"}
     assert render.run_sampled_coverage(
         str(tiny_bam), None, idx_stats, str(tmp_path / "c2.json"), "chr2"
-    ) == {"2": "~0 %"}
+    ) == {"2": "~0.00 %"}
 
 
 @pytest.mark.parametrize("platform_mode", ["native", "cloud-capable"])
@@ -1079,16 +1079,16 @@ def test_breadth_leaves_reference_ns_out_of_the_length(tmp_path, tmp_path_factor
     assert _table_breadth(tmp_path / "s.bam_chromosomes.tsv") == {
         "chr1": "100",
         "chr2": "50",
-        "Total": "93",  # 5,400 read of the 5,800 non-N bases
+        "Total": "93.1",  # 5,400 read of the 5,800 non-N bases
     }
 
     sampled = _run_info(
         bam, "qc", "coverage", "--quick", "--ref", str(ref), "-r", "chr1"
     )
-    assert "~100 %" in sampled
+    assert "~100.00 %" in sampled
     # A partial span's share of the Ns is unknown, so it is a plain fraction.
     part = _run_info(bam, "qc", "coverage", "--ref", str(ref), "-r", "chr1:1-6000")
-    assert "83 %" in part
+    assert "83.33 %" in part
 
 
 def test_detailed_coverage_bins_leave_ns_out_and_feed_detailed_info(
@@ -1145,7 +1145,7 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
         )
     )
     assert "n_counts_unavailable" in {w["code"] for w in manifest["warnings"]}
-    assert _table_breadth_from_cache(tmp_path)["chr1"] == "50 %"
+    assert _table_breadth_from_cache(tmp_path)["chr1"] == "50.00 %"
 
     ncnt.write_text(counts, encoding="utf-8")
     status = json.loads(_run_info(bam, "--json", "qc", "coverage", "--status"))
@@ -1158,7 +1158,7 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
     report = tmp_path / "s.bam_coverage_bins.tsv"
     rows = [ln for ln in report.read_text(encoding="utf-8").splitlines() if not ln.startswith("#")]  # fmt: skip
     assert next(csv.DictReader(rows, delimiter="\t"))["Model N Len"] == "5000"
-    assert _table_breadth_from_cache(tmp_path)["chr1"] == "100 %"
+    assert _table_breadth_from_cache(tmp_path)["chr1"] == "100.00 %"
 
 
 def _table_breadth_from_cache(folder: Path) -> dict[str, str]:

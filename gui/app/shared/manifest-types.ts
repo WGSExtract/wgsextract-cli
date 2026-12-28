@@ -6,9 +6,11 @@ export interface ControlOption {
     title?: string;
     label?: string;
     tooltip?: string;
+    description?: string;
     iconName?: string;
     textIcon?: string;
     selected?: boolean;
+    visibleWhen?: ConditionSpec[];
     /** A checkbox option can't be chosen while any of these match, and commands see it unchecked. */
     disabledWhen?: ConditionSpec[];
     disabledTooltip?: string;

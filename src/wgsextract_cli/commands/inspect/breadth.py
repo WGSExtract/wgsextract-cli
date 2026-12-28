@@ -26,7 +26,7 @@ def breadth_map(
         # bases (samtools reports covered positions, not covered non-N ones).
         counts[name] = (min(cov, callable_bp), callable_bp)
     result = {
-        contig_key(name): f"{prefix}{cov / total * 100:.0f} %"
+        contig_key(name): f"{prefix}{cov / total * 100:.2f} %"
         for name, (cov, total) in counts.items()
         if total > 0
     }
@@ -35,7 +35,7 @@ def breadth_map(
         total_bp = sum(total for _cov, total in primary)
         if total_bp:
             covered_bp = sum(cov for cov, _total in primary)
-            result["TOTAL_EST"] = f"{prefix}{covered_bp / total_bp * 100:.0f} %"
+            result["TOTAL_EST"] = f"{prefix}{covered_bp / total_bp * 100:.2f} %"
     return result
 
 

@@ -73,13 +73,6 @@
               "equals": "cfasta_path"
             }
           ]
-        },
-        {
-          "id": "out_dir",
-          "label": "controls.info-bam.inputs.out_dir.label",
-          "kind": "path",
-          "tooltip": "controls.info-bam.inputs.out_dir.tooltip",
-          "advancedOnly": true
         }
       ]
     },

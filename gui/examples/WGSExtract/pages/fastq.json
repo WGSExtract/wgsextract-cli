@@ -29,13 +29,6 @@
           "kind": "path",
           "defaultDirectory": "{{mygenomes_library}}",
           "tooltip": "controls.fastq.fastq-inputs.fastq_r2.tooltip"
-        },
-        {
-          "id": "out_dir",
-          "label": "controls.fastq.fastq-inputs.out_dir.label",
-          "kind": "path",
-          "tooltip": "controls.fastq.fastq-inputs.out_dir.tooltip",
-          "advancedOnly": true
         }
       ]
     },

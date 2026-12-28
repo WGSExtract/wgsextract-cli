@@ -255,7 +255,7 @@ test("Slice 2 GUI modules read network links, lineage parity, and allowlists fro
   assert.deepEqual(lineageExternalLinks("y", "R-M269"), [
     { id: "yfull", href: "https://www.yfull.com/tree/R-M269/", haplogroup: "R-M269" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=y&hg=R-M269", haplogroup: "R-M269" },
-    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/R-M269/tree", haplogroup: "R-M269" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/y-dna/R-M269/classic", haplogroup: "R-M269" },
   ]);
   assert.deepEqual(lineageExternalLinks("mt", "H1a+152"), [
     { id: "phylotree", href: "https://www.phylotree.org/tree/R0.htm", haplogroup: "H1a+152" },
@@ -263,10 +263,10 @@ test("Slice 2 GUI modules read network links, lineage parity, and allowlists fro
     { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a%2B152/classic", haplogroup: "H1a+152" },
   ]);
   assert.equal(
-    lineageLinkUrl("https://discover.familytreedna.com/y-dna/R-M269/tree")?.href,
-    "https://discover.familytreedna.com/y-dna/R-M269/tree",
+    lineageLinkUrl("https://discover.familytreedna.com/y-dna/R-M269/classic")?.href,
+    "https://discover.familytreedna.com/y-dna/R-M269/classic",
   );
-  assert.equal(lineageLinkUrl("https://discover.familytreedna.com/y-dna/R-M269/tree?extra=1"), undefined);
+  assert.equal(lineageLinkUrl("https://discover.familytreedna.com/y-dna/R-M269/classic?extra=1"), undefined);
 
   // Network modes & ranking.
   assert.deepEqual(orderedNetworkModes, networkLinks.network_modes.ordered_modes);

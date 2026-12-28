@@ -448,7 +448,7 @@ def test_reversed_mt_deletion_is_not_an_empty_mutation() -> None:
 def test_2772_theytree_outbound_links_and_result_card() -> None:
     assert link_target("O-M122*(xO-F36)", marker="M122", tree_id="theytree") == "O-M122"
     assert link_target("O", marker="M175", tree_id="theytree") == "O"
-    assert link_target("R-M269", marker="M269", tree_id="yfull") == "M269"
+    assert link_target("R-M269", marker="M269", tree_id="yfull") == "R-M269"
 
     assert tree_links_for("theytree", "O-M122") == [
         ("TheYtree", "https://www.theytree.com/tree/O-M122")

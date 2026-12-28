@@ -141,7 +141,7 @@ This applies to automatic update checks as well as manual downloads:
   `https://www.yfull.com/mtree/<haplogroup>/` for MTree), `hras.yseq.net`
   (`https://hras.yseq.net/?dna_type=y|mt&hg=<haplogroup>`), or
   `discover.familytreedna.com`
-  (`https://discover.familytreedna.com/y-dna/<haplogroup>/tree` or
+  (`https://discover.familytreedna.com/y-dna/<haplogroup>/classic` or
   `https://discover.familytreedna.com/mtdna/<haplogroup>/tree`). Each button
   discloses the destination host and haplogroup before you click. Nothing is
   fetched in the background, and no sample name, file path, or variant data is

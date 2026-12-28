@@ -618,12 +618,12 @@ def _lineage_tree_links(result: CommandResult) -> str:
                 f"<tbody>{''.join(rows_html)}</tbody></table></div></section>"
             )
 
-    target = link_target(
-        result.metrics.get("haplogroup"),
+    raw_hg = result.metrics.get("haplogroup")
+    links = tree_links(
+        str(raw_hg) if raw_hg is not None else "",
         marker=result.metrics.get("haplogroup_marker"),
         mitochondrial=mitochondrial,
     )
-    links = tree_links(target, mitochondrial=mitochondrial)
     if not links:
         return ""
     anchors = " · ".join(
