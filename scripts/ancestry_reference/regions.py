@@ -336,7 +336,8 @@ def build_regions_v2(
     }
     geno = aadr_dir / "v66.p1_HO.aadr.patch.PUB.geno"
     for name, region, groups in NEW_REGIONS:
-        picked = [order[gid] for g in groups for gid in available[g] if gid in order]
+        matched = {g: [gid for gid in available[g] if gid in order] for g in groups}
+        picked = [order[gid] for g in groups for gid in matched[g]]
         if len(picked) < MIN_PER_REGION:
             raise SystemExit(
                 f"{name}: only {len(picked)} individuals in the genotype file"
@@ -347,7 +348,7 @@ def build_regions_v2(
         regions.append({
             "name": name,
             "region": region,
-            "populations": {g: len(available[g]) for g in groups},
+            "populations": {g: len(matched[g]) for g in groups},
             "source": "aadr-ho-v66.p1",
         })  # fmt: skip
         print(f"  {name:36s} n={len(picked):4d}  {', '.join(groups)}")
