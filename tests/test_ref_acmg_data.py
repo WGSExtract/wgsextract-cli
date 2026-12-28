@@ -51,7 +51,7 @@ from wgsextract_cli.core import (
     acmg_data,
 )
 from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "acmg"
 GENE = Path(__file__).parent / "fixtures" / "vep_rs"
@@ -549,6 +549,20 @@ def _per_run_no_spliceai_template(
         )
         server.drain()
         return lib, None, server.url_for("")
+
+
+def test_gnomad_resume_rejects_an_earlier_range(publishers, tmp_path):
+    path = "gnomad/chr1.vcf.bgz"
+    size = len(publishers.files[path])
+    publishers.drop_paths = {path}
+    publishers.headers[path] = {
+        "Content-Range": f"bytes 0-{size - size // 2 - 1}/{size}"
+    }
+    dest = tmp_path / "reduced.vcf.gz"
+
+    with pytest.raises(WGSExtractError, match="Content-Range"):
+        _acmg_data_tools.stream_reduced(publishers.url_for(path), size, dest, None)
+    assert not dest.exists()
 
 
 @needs_fastvep

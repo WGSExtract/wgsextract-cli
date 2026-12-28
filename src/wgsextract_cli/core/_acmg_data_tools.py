@@ -126,6 +126,14 @@ def stream_reduced(
                                 f"{location} ignored a byte-range request, so its "
                                 "stream can't resume."
                             )
+                        if done and (
+                            r.headers.get("Content-Range", "").strip().lower()
+                            != f"bytes {done}-{size - 1}/{size}"
+                        ):
+                            raise WGSExtractError(
+                                f"{location} returned an unexpected Content-Range "
+                                f"when resuming at byte {done}."
+                            )
                         while chunk := r.read(1 << 20):
                             if cancel and cancel.is_set():
                                 raise WGSExtractError("Cancelled.")
