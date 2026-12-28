@@ -1,0 +1,3 @@
+## Fixes
+
+- ACMG SpliceAI data builds now stop and reap the tabix process if compression fails ([#3157, core module fixes](https://github.com/WGSExtract/wgsextract-cli/issues/3157)).

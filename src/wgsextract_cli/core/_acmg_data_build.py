@@ -676,10 +676,16 @@ class _Build:
             tabix = popen(
                 ["tabix", "-h", str(self.spliceai), contig], stdout=subprocess.PIPE
             )
-            bgzip = popen(["bgzip", "-c"], stdin=tabix.stdout, stdout=out)
             assert tabix.stdout is not None
-            tabix.stdout.close()
-            ok = wait_with_cancel(bgzip, self.cancel) and tabix.wait() == 0
+            try:
+                bgzip = popen(["bgzip", "-c"], stdin=tabix.stdout, stdout=out)
+                tabix.stdout.close()
+                ok = wait_with_cancel(bgzip, self.cancel) and tabix.wait() == 0
+            finally:
+                tabix.stdout.close()
+                if tabix.poll() is None:
+                    tabix.kill()
+                tabix.wait()
         if not ok:
             cut.unlink(missing_ok=True)
             raise WGSExtractError(f"Cutting {contig} out of {self.spliceai} failed.")

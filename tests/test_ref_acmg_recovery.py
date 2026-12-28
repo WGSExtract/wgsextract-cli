@@ -207,3 +207,44 @@ def test_1844_build_prefers_cancellation_over_transfer_failure(
     with pytest.raises(Cancelled):
         build(plan, workers=1, cancel=cancel, on_output=lambda _path: None)
     assert "gff3 failed" not in caplog.text
+
+
+@pytest.mark.parametrize("spawn_failure", [True, False])
+def test_3157_spliceai_cut_reaps_producer_on_compressor_failure(
+    tmp_path, monkeypatch, spawn_failure
+):
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import _acmg_data_build as module
+
+    producer = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdout=subprocess.PIPE,
+    )
+    compressor = SimpleNamespace()
+
+    def launch(argv, **kwargs):
+        if argv[0] == "tabix":
+            return producer
+        if spawn_failure:
+            raise OSError("compressor cannot start")
+        return compressor
+
+    monkeypatch.setattr(module, "popen", launch)
+    monkeypatch.setattr(module, "tabix_contigs", lambda path: ["chr1"])
+    monkeypatch.setattr(module, "wait_with_cancel", lambda proc, cancel: False)
+    builder = SimpleNamespace(
+        spliceai=tmp_path / "input.vcf.gz", staging=tmp_path, cancel=None
+    )
+    step = SimpleNamespace(chromosome="chr1", name="cut")
+    try:
+        with pytest.raises((OSError, WGSExtractError)):
+            module._Build.step_spliceai(builder, step)
+        assert producer.poll() is not None
+        assert producer.stdout.closed
+    finally:
+        producer.kill()
+        producer.wait()
+        producer.stdout.close()
