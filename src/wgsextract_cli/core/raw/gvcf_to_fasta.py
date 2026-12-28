@@ -401,14 +401,17 @@ def _apply_records_to_contig(
             and _span_in_merged_intervals(rec_start0, rec_end0, merged_haploid)
         ):
             # Diploid heterozygous call inside a strictly haploid interval
-            # (chrY, chrM, or male non-PAR chrX): mask to unread 'N'.
+            # (chrY, chrM, or male non-PAR chrX): mask actual span to unread 'N'
+            # and advance variant_end0 so later overlapping ref blocks cannot
+            # overwrite the masked span.
             _mask_span_unread(
                 buf,
-                max(rec_start0, variant_end0),
+                rec_start0,
                 rec_end0,
                 region_start0,
                 region_end0,
             )
+            variant_end0 = max(variant_end0, rec_end0)
             stats.records_applied += 1
             continue
 
@@ -708,6 +711,25 @@ def _apply_records_to_contig(
                 f"Insertion at {chrom}:{anchor_pos1} could not be anchored on '{anchor_ch}' and was dropped.",
             )
             stats.warnings.append(f"unanchored_insertion_dropped:{chrom}:{anchor_pos1}")
+
+    # Reapply masks after boundary-N insertion fill so an insertion starting at
+    # an N immediately before a masked region (such as chrY PAR) can never fill
+    # into or relocate an anchor inside a masked interval.
+    if mask_intervals:
+        for start0, end0 in mask_intervals:
+            _mask_span_unread(buf, start0, end0, region_start0, region_end0)
+        if encoded_insertions:
+            merged = merge_intervals(mask_intervals)
+            iv_idx = 0
+            for anchor_pos1 in sorted(encoded_insertions):
+                pos0 = anchor_pos1 - 1
+                while iv_idx < len(merged) and merged[iv_idx][1] <= pos0:
+                    iv_idx += 1
+                if (
+                    iv_idx < len(merged)
+                    and merged[iv_idx][0] <= pos0 < merged[iv_idx][1]
+                ):
+                    del encoded_insertions[anchor_pos1]
 
     _tally_contig_stats(
         buf, safe_ref, len(encoded_insertions), stats, ref_sanitized=True

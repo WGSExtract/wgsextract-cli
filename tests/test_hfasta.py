@@ -1339,3 +1339,52 @@ def test_cfasta_het_symbolic_del_crossing_male_chrx_par_boundary(
         assert seq[3] == "V"  # pos 4 (T/-) in PAR1 stays diploid
         assert seq[4:7] == "NNN"  # pos 5..7 in male non-PAR masked to N
         assert seq[7:] == "TAC"
+
+
+@needs_htslib
+def test_cfasta_haploid_overlap_and_boundary_n_par_mask_reapplication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify haploid het masking handles overlapping deletions/ref-blocks and
+    reapplies chrY PAR masks after boundary-N insertion fill."""
+    from wgsextract_cli.core import par_regions
+    from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_consensus_fasta
+
+    # chrY PAR2 starts at pos 7 (0-based 6..10); pos 6 is reference N immediately before PAR2.
+    monkeypatch.setattr(
+        par_regions,
+        "y_par_mask_intervals_0based",
+        lambda y_length, **_kw: [(6, 10)],
+    )
+    ref = _write_ref(
+        tmp_path / "edge.fa",
+        {"chrY": "ACGTANACGT", "chrM": "ACGTACGTAC"},
+    )
+    body = (
+        # chrY: insertion anchored on ref N at pos 6 right before PAR2 (pos 7..10)
+        "chrY\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=5\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrY\t6\t.\tN\tNGGGG\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+        # chrM: hom deletion pos 2..5, overlapping het SNV at pos 4 -> pos 4 must be N;
+        # het deletion pos 7..9 followed by overlapping ref block pos 8..10 -> pos 7..9 stay N.
+        "chrM\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=10\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrM\t2\t.\tCGTA\tC\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+        "chrM\t4\t.\tT\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        "chrM\t7\t.\tGTA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        "chrM\t8\t.\tT\t<NON_REF>\t50\tPASS\tEND=10\tGT:MIN_DP:GQ\t0/0:40:60\n"
+    )
+    gvcf = _write_gvcf(tmp_path / "edge.g.vcf.gz", body, {"chrY": 10, "chrM": 10})
+    out = io.StringIO()
+    gvcf_to_consensus_fasta(str(gvcf), str(ref), out, sample_sex="Male")
+    cfa = tmp_path / "edge.cfa"
+    cfa.write_text(out.getvalue(), encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", str(cfa)], capture_output=True)
+    with ConsensusFastaReader(cfa) as reader:
+        y_reg = reader.fetch_region("chrY", 1, 10, include_insertions=True)
+        # PAR2 (pos 7..10) must stay all N and carry no insertion anchors inside PAR2.
+        assert y_reg.sequence[6:10] == "NNNN"
+        assert not any(pos1 >= 7 for pos1 in y_reg.insertions)
+
+        m_seq = reader.fetch_region("chrM", 1, 10).sequence
+        assert m_seq[3] == "N"  # pos 4 het SNV over hom deletion masked to N
+        assert m_seq[6:9] == "NNN"  # pos 7..9 het deletion stays N despite ref block
+        assert m_seq[9] == "C"  # pos 10 ref block preserved

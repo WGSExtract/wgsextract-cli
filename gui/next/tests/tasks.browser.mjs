@@ -1197,7 +1197,7 @@ test(
     await selectPerson("Alex McDonald").check();
     await selectPerson("Helen McDonald").check();
     await selectPerson("Gordon McDonald").check();
-    await bar.getByRole("link", { name: "Trio-phase cFASTA (.hfna)", exact: true }).click();
+    await bar.getByRole("link", { name: "Trio-phase cFASTA (.cfa)", exact: true }).click();
     await page.waitForURL(
       (next) =>
         next.pathname === "/next/task/cfasta" &&
@@ -1463,7 +1463,7 @@ test(
     await selectPerson("Ada").check();
     await selectPerson("Maya").check();
     await selectPerson("Cam").check();
-    await bar.getByRole("link", { name: "Trio-phase cFASTA (.hfna)", exact: true }).click();
+    await bar.getByRole("link", { name: "Trio-phase cFASTA (.cfa)", exact: true }).click();
     await page.waitForURL((next) => next.pathname === "/next/task/cfasta");
     const samePhaseUrl = page.url();
     await main.getByRole("combobox", { name: "Child", exact: true }).waitFor();
