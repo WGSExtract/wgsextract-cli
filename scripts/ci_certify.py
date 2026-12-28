@@ -11,6 +11,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -417,7 +418,19 @@ def run_layer_result(
                 raise
             finally:
                 if basetemp is not None and sys.platform == "win32":
-                    shutil.rmtree(basetemp)
+
+                    def writable_retry(
+                        function: Any, path: str, error: BaseException
+                    ) -> None:
+                        os.chmod(path, stat.S_IWRITE)
+                        function(path)
+
+                    try:
+                        shutil.rmtree(basetemp, onexc=writable_retry)
+                    except OSError as error:
+                        stream.write(
+                            f"WARNING: could not clean pytest directory {basetemp}: {error}\n"
+                        )
             for report in optional_reports:
                 count += sum(1 for _ in ET.parse(report).iter("testcase"))
             if no_skips:
