@@ -25,6 +25,7 @@ from wgsextract_cli import api
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.raw.cfasta_phase import phase_cfasta_trio
 from wgsextract_cli.core.raw.consensus_codes import CONSENSUS_FASTA_FORMAT_VERSION
 from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 
@@ -349,6 +350,33 @@ def test_raw_phase_full_trio_autosome_indels_and_sex_chromosomes(tmp_path: Path)
         assert r.metadata["proband"] == "KID"
         assert r.metadata["mother"] == "MOM"
         assert r.metadata["father"] == "DAD"
+
+
+def test_phase_uses_same_y_sample_before_and_after_indexing(tmp_path: Path) -> None:
+    kid = tmp_path / "kid.cfa"
+    kid.write_text(
+        f">chrX [format={CONSENSUS_FASTA_FORMAT_VERSION}]\nR\n>chrY\n"
+        + "N" * 50_000
+        + "A" * 10_000
+        + "\n",
+        encoding="utf-8",
+    )
+    mom = _write_cfa(tmp_path / "mom.cfa", {"chrX": "A"}, sample="MOM", compress=False)
+
+    def x_mode() -> str:
+        result = phase_cfasta_trio(
+            kid,
+            mother_path=mom,
+            region="chrX",
+            maternal_out=tmp_path / "maternal.hfna",
+            paternal_out=tmp_path / "paternal.hfna",
+            compress=False,
+        )
+        return result.contigs[0].mode
+
+    unindexed = x_mode()
+    build_fasta_indexes(kid)
+    assert unindexed == x_mode() == "diploid"
 
 
 def test_raw_phase_duo_mother_only_and_unphased_n_masking(tmp_path: Path):
