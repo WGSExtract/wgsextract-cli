@@ -1265,7 +1265,8 @@ def test_main_push_warms_current_main_in_one_serial_workflow() -> None:
     checkout = job["steps"][0]
     assert checkout["with"]["ref"] == "main"
     assert [step["uses"] for step in job["steps"][1:]] == [
-        "./.github/actions/setup-pixi", "./.github/actions/setup-wgsextractd"
+        "./.github/actions/setup-pixi",
+        "./.github/actions/setup-wgsextractd",
     ]
     assert all(step["with"]["writer"] == "true" for step in job["steps"][1:])
 
@@ -1275,7 +1276,12 @@ def test_main_push_seeds_matching_cli_pixi_environments() -> None:
     workflow = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))
     assert set(workflow[True]) == {"push"}
     assert workflow[True]["push"]["branches"] == ["main"]
-    for path in ("pixi.lock", "pixi.toml", ".github/actions/setup-pixi/action.yml", "daemon/go.mod"):
+    for path in (
+        "pixi.lock",
+        "pixi.toml",
+        ".github/actions/setup-pixi/action.yml",
+        "daemon/go.mod",
+    ):
         assert filename in triggered_workflows([path])
     assert filename not in triggered_workflows(["docs/ci_routing.md"])
     job = workflow["jobs"]["cli"]
@@ -1338,3 +1344,24 @@ def test_2871_site_jobs_run_learn_inventory_with_vite(workflow: str, job: str) -
     assert install < runs.index(check)
     assert "--junitxml=out/learn-inventory.xml" in shlex.split(check)
     assert "require_executed" in check
+
+
+def test_chromium_cache_key_is_shared_with_node_only_bugfix_replay() -> None:
+    keys = []
+    for filename, names in (
+        ("gui-ci.yml", ("checks", "next-browser", "next-browser-daemon")),
+        ("pr_ci.yml", ("bugfix-red-green",)),
+    ):
+        workflow = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))
+        for name in names:
+            steps = workflow["jobs"][name]["steps"]
+            plan = next(step for step in steps if step.get("id") == "chromium-key")
+            assert (
+                plan["run"]
+                == 'python3 scripts/ci_chromium_cache.py >> "$GITHUB_OUTPUT"'
+            )
+            for step in steps:
+                if step.get("with", {}).get("path") == "~/.cache/ms-playwright":
+                    assert steps.index(plan) < steps.index(step)
+                    keys.append(step["with"]["key"])
+    assert keys == ["${{ steps.chromium-key.outputs.key }}"] * 5
