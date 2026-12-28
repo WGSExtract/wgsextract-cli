@@ -13,6 +13,7 @@ CombinedKit calling ``program/microarray.py:643-644,683-692`` and mtDNA VCF
 import copy
 import gzip
 import hashlib
+import io
 import itertools
 import json
 import random
@@ -607,3 +608,29 @@ def test_synthetic_corpus_fails_when_a_completed_fix_did_not_run(
     )
     assert [c["outcome"] for c in evidence["cases"]] == ["passed"]
     assert [f["outcome"] for f in evidence["completed_fixes"]] == ["skipped"]
+
+
+def test_3156_stalled_download_times_out_and_removes_the_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import v4_differential_corpus as corpus
+
+    class StalledResponse(io.BytesIO):
+        def read(self, size: int | None = -1, /) -> bytes:
+            if data := super().read(size):
+                return data
+            raise TimeoutError("timed out")
+
+    timeouts: list[float | None] = []
+
+    def urlopen(url: str, timeout: float | None = None) -> StalledResponse:
+        timeouts.append(timeout)
+        return StalledResponse(b"partial")
+
+    monkeypatch.setattr(corpus.urllib.request, "urlopen", urlopen)
+
+    with pytest.raises(TimeoutError):
+        corpus.download("https://example.invalid/x.gz", tmp_path / "x.gz")
+
+    assert list(tmp_path.iterdir()) == []
+    assert timeouts[0]
