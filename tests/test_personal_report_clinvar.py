@@ -808,6 +808,20 @@ def test_gene_list_from_the_flag_or_config_is_a_tsv_or_bed(
     assert served_lists.downloads == []
 
 
+def test_named_gene_keeps_intervals_across_symbol_case_variants(tmp_path: Path) -> None:
+    path = tmp_path / "genes.tsv"
+    path.write_text(
+        "gene\tchrom\tstart\tend\tcategory\tinheritance\n"
+        "BRCA1\tchr17\t10\t20\tfirst\tAD\n"
+        "brca1\tchr17\t40\t50\tsecond\tAR\n",
+        encoding="utf-8",
+    )
+    genes = gene_lists.load(path)
+    (gene,) = genes.named(["Brca1"])
+    assert genes.genes_at(None, "17", 15) == genes.genes_at(None, "17", 45) == [gene]
+    assert (gene.symbol, gene.category, gene.inheritance) == ("BRCA1", "first", "AD")
+
+
 def test_a_bed_gene_keeps_every_interval(sample, tmp_path):
     # Review of #477: a PAR gene (on chrX and chrY) stopped the report, and a
     # symbol repeated far apart merged into one span over the genes between.
