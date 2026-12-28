@@ -18,7 +18,7 @@
 
 - BAM metadata uses the binary sequence dictionary when textual sequence headers are absent, avoiding false index mismatches.
 
-- Existing GERP and PhyloP tracks without checksum records must be readable before installation reports success.
+- Existing GERP and PhyloP tracks without checksum records must be readable before installation reports success. A missing pyBigWig package is reported without advising replacement of the file.
 
 - gnomAD data builds accept an unknown-length stream only with a matching published checksum or a BGZF end-of-file block. Otherwise they attempt to resume and fail if completion cannot be verified. Resumed streams still require an exact Content-Range; receipts record the actual byte count.
 

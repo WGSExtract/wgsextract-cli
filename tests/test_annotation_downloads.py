@@ -564,7 +564,7 @@ def test_1901_gnomad_download_is_checked_on_offline_reuse(
 
 
 def test_1901_bigwig_download_rejects_another_valid_bigwig_on_reuse(
-    tmp_path, monkeypatch, server
+    tmp_path, monkeypatch, server, caplog
 ):
     pybigwig = pytest.importorskip("pyBigWig")
     from wgsextract_cli.core.bigwig_resources import PHYLOP_URLS
@@ -588,6 +588,8 @@ def test_1901_bigwig_download_rejects_another_valid_bigwig_on_reuse(
     with network_options("off", allow_large=False), pytest.raises(api.CommandFailed):
         api.data.get(params)
     assert server.get_paths == requested
+    assert "aside and rerun" in caplog.text
+    assert str(dest) in caplog.text
 
 
 def test_3157_index_check_drains_verbose_tabix_diagnostics(tmp_path, monkeypatch):
@@ -657,3 +659,20 @@ def test_3157_unverified_existing_gerp_track_must_be_readable(
     if not readable:
         assert "Move" in caplog.text and "aside and rerun" in caplog.text
         assert str(target) in caplog.text
+
+
+def test_3157_missing_pybigwig_does_not_advise_moving_existing_track(
+    tmp_path, monkeypatch, caplog
+):
+    from wgsextract_cli.core.bigwig_resources import download_gerp
+
+    target = tmp_path / "downloads" / "gerp_hg19.bw"
+    target.parent.mkdir()
+    target.write_bytes(b"preserve this track")
+    monkeypatch.setitem(sys.modules, "pyBigWig", None)
+    with network_options("off", allow_large=False):
+        assert download_gerp(str(tmp_path), build="hg19") is False
+    assert "needs the pyBigWig Python package" in caplog.text
+    assert "Move" not in caplog.text
+    assert "aside" not in caplog.text
+    assert target.read_bytes() == b"preserve this track"

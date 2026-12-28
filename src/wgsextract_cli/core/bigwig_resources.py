@@ -107,6 +107,11 @@ def _download_bigwig(
                 target, url
             )
             if not verified:
+                try:
+                    _pybigwig()
+                except WGSExtractError as exc:
+                    logging.error("%s", exc)
+                    return False
                 open_bigwig(dest).close()
         except OnlineOnlyError:
             raise
