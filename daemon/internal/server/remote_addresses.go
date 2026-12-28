@@ -65,17 +65,16 @@ func formatHostToken(address string) string {
 	return address
 }
 
-// FormatServerURL formats an http://<host>:<port>/ URL with IPv6 bracketing.
-func FormatServerURL(host string, port int) string {
-	return fmt.Sprintf("http://%s:%d/", formatHostToken(host), port)
-}
-
 // FormatRemoteAccessURLs formats discovered targets with the active listening port.
-func FormatRemoteAccessURLs(targets []AddressTarget, port int) []RemoteAccessURL {
+func FormatRemoteAccessURLs(targets []AddressTarget, port int, secure bool) []RemoteAccessURL {
+	scheme := "http"
+	if secure {
+		scheme = "https"
+	}
 	urls := make([]RemoteAccessURL, 0, len(targets))
 	for _, t := range targets {
 		urls = append(urls, RemoteAccessURL{
-			URL:  FormatServerURL(t.Host, port),
+			URL:  fmt.Sprintf("%s://%s:%d/", scheme, formatHostToken(t.Host), port),
 			Kind: t.Kind,
 		})
 	}

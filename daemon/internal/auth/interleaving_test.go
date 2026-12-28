@@ -238,7 +238,7 @@ func TestInterleavingSessionStoreTrackStreamVsSetSuppressed(t *testing.T) {
 		StorePath: func() string { return storePath },
 	})
 
-	sess, _, err := store.CreateSession(fp, "Mozilla/5.0")
+	sess, _, err := store.CreateSession(fp, "Mozilla/5.0", false)
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -351,11 +351,11 @@ func TestInterleavingSessionPersistLastSeenNeverResurrectsRevokedSession(t *test
 		Now:       func() time.Time { return nowVal },
 	})
 
-	sess1, cookie1, err := storeA.CreateSession(fp, "Device-1")
+	sess1, cookie1, err := storeA.CreateSession(fp, "Device-1", false)
 	if err != nil {
 		t.Fatalf("CreateSession sess1: %v", err)
 	}
-	sess2, _, err := storeA.CreateSession(fp, "Device-2")
+	sess2, _, err := storeA.CreateSession(fp, "Device-2", false)
 	if err != nil {
 		t.Fatalf("CreateSession sess2: %v", err)
 	}
@@ -369,10 +369,10 @@ func TestInterleavingSessionPersistLastSeenNeverResurrectsRevokedSession(t *test
 	storeA.persistLastSeen(storePath, sess1.ID, nowVal.Add(5*time.Minute))
 
 	cookieHdr := RemoteSessionCookie + "=" + cookie1
-	if _, ok := storeA.AuthenticateCookieHeader(cookieHdr, fp); ok {
+	if _, ok := storeA.AuthenticateCookieHeader(cookieHdr, fp, false); ok {
 		t.Fatal("revoked sess1 was resurrected by persistLastSeen")
 	}
-	if _, ok := storeB.AuthenticateCookieHeader(cookieHdr, fp); ok {
+	if _, ok := storeB.AuthenticateCookieHeader(cookieHdr, fp, false); ok {
 		t.Fatal("revoked sess1 visible in storeB after persistLastSeen")
 	}
 
@@ -417,7 +417,7 @@ func TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream(t *testing
 			lateErr           error
 		)
 		storeA.onBeforeRevokeAllLock = func() {
-			sessB, _, err := storeB.CreateSession(fp, "External-Device")
+			sessB, _, err := storeB.CreateSession(fp, "External-Device", false)
 			if err != nil {
 				lateErr = err
 				return
@@ -494,7 +494,7 @@ func TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream(t *testing
 			lateErr      error
 		)
 		storeA.onBeforeRevokeAllLock = func() {
-			sessB, _, err := storeB.CreateSession(fp, "External-Device")
+			sessB, _, err := storeB.CreateSession(fp, "External-Device", false)
 			if err != nil {
 				lateErr = err
 				return
@@ -536,7 +536,7 @@ func TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream(t *testing
 		})
 		defer store.Close()
 
-		sess, cookie, err := store.CreateSession(fp, "Logout-Device")
+		sess, cookie, err := store.CreateSession(fp, "Logout-Device", false)
 		if err != nil {
 			t.Fatalf("CreateSession: %v", err)
 		}
@@ -555,7 +555,7 @@ func TestInterleavingSessionStoreRevokeAllCancelsMidFlightTrackStream(t *testing
 		}
 		defer rel()
 
-		if err := store.RevokeFromCookieHeader(RemoteSessionCookie+"="+cookie, fp); err != nil {
+		if err := store.RevokeFromCookieHeader(RemoteSessionCookie+"="+cookie, fp, false); err != nil {
 			t.Fatalf("RevokeFromCookieHeader: %v", err)
 		}
 		if !canceled.Load() || !reentrantFinished.Load() || reentrantErr != nil {
@@ -579,11 +579,11 @@ func TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit(t *test
 		})
 		defer store.Close()
 
-		old1, cookie1, err := store.CreateSession(fpOld, "Old-1")
+		old1, cookie1, err := store.CreateSession(fpOld, "Old-1", false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		old2, _, err := store.CreateSession(fpOld, "Old-2")
+		old2, _, err := store.CreateSession(fpOld, "Old-2", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -612,12 +612,12 @@ func TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit(t *test
 		go func() {
 			defer wg.Done()
 			<-start
-			newSess, newCookie, createErr = store.CreateSession(fpNew, "Rotated-Device")
+			newSess, newCookie, createErr = store.CreateSession(fpNew, "Rotated-Device", false)
 		}()
 		go func() {
 			defer wg.Done()
 			<-start
-			if _, ok := store.AuthenticateCookieHeader(RemoteSessionCookie+"="+cookie1, fpNew); ok {
+			if _, ok := store.AuthenticateCookieHeader(RemoteSessionCookie+"="+cookie1, fpNew, false); ok {
 				authOK.Store(true)
 			}
 		}()
@@ -641,7 +641,7 @@ func TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit(t *test
 		if !c1.Load() || !c2.Load() {
 			t.Fatalf("expected both old-password streams canceled on rotation: c1=%v c2=%v", c1.Load(), c2.Load())
 		}
-		if got, ok := store.AuthenticateCookieHeader(RemoteSessionCookie+"="+newCookie, fpNew); !ok || got.ID != newSess.ID {
+		if got, ok := store.AuthenticateCookieHeader(RemoteSessionCookie+"="+newCookie, fpNew, false); !ok || got.ID != newSess.ID {
 			t.Fatalf("new-password session must remain valid after rotation: ok=%v got=%+v", ok, got)
 		}
 	})
@@ -665,7 +665,7 @@ func TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit(t *test
 
 		var oldestID string
 		for i := range maxActiveSessions {
-			s, _, err := store.CreateSession(fp, "Seed")
+			s, _, err := store.CreateSession(fp, "Seed", false)
 			if err != nil {
 				t.Fatalf("seed CreateSession %d: %v", i, err)
 			}
@@ -689,7 +689,7 @@ func TestInterleavingSessionStorePasswordRotationCapEvictionAndRateLimit(t *test
 			go func(idx int) {
 				defer wg.Done()
 				<-start
-				_, _, errs[idx] = store.CreateSession(fp, "Burst")
+				_, _, errs[idx] = store.CreateSession(fp, "Burst", false)
 			}(i)
 		}
 		close(start)

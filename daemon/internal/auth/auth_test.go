@@ -185,7 +185,7 @@ func TestLoopbackCookieTrustBoundary2647(t *testing.T) {
 	fwdReq.Host = "127.0.0.1:48120"
 	fwdReq.RemoteAddr = "127.0.0.1:54323"
 	fwdReq.Header.Set("X-Forwarded-Proto", "https")
-	fwdReq.AddCookie(BuildSessionCookie(cookieVal, false, false))
+	fwdReq.AddCookie(BuildSessionCookie(cookieVal, true, false))
 	fwdReq = WithLocalPort(fwdReq, desktopPort)
 
 	if IsLocalDesktopRequest(fwdReq, desktopPort) || IsTrustedDesktopRequest(fwdReq, desktopPort) {
@@ -277,7 +277,7 @@ func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 	})
 
 	// 1. Create session -> persists atomically with 0600 perms.
-	sess, cookieVal, err := store.CreateSession(fp, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/605.1")
+	sess, cookieVal, err := store.CreateSession(fp, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/605.1", false)
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -300,12 +300,12 @@ func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 		Now:       clock,
 	})
 	cookieHeader := RemoteSessionCookie + "=" + cookieVal
-	got, ok := reloaded.AuthenticateCookieHeader(cookieHeader, fp)
+	got, ok := reloaded.AuthenticateCookieHeader(cookieHeader, fp, false)
 	if !ok || got.ID != sess.ID {
 		t.Fatalf("reloaded AuthenticateCookieHeader failed: ok=%v got=%+v", ok, got)
 	}
 	// Duplicate cookie header must be rejected.
-	if _, ok := reloaded.AuthenticateCookieHeader(cookieHeader+"; "+cookieHeader, fp); ok {
+	if _, ok := reloaded.AuthenticateCookieHeader(cookieHeader+"; "+cookieHeader, fp, false); ok {
 		t.Fatal("duplicate wgse_session cookie must be rejected")
 	}
 
@@ -322,7 +322,7 @@ func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 	if !canceled.Load() {
 		t.Fatal("TrackStream callback was not invoked on RevokeSession")
 	}
-	if _, ok := reloaded.AuthenticateCookieHeader(cookieHeader, fp); ok {
+	if _, ok := reloaded.AuthenticateCookieHeader(cookieHeader, fp, false); ok {
 		t.Fatal("revoked session must not authenticate")
 	}
 
@@ -358,7 +358,7 @@ func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 		StorePath: func() string { return corruptFile },
 		Now:       clock,
 	})
-	if _, _, err := corruptStore.CreateSession(fp, "Chrome/130"); err == nil {
+	if _, _, err := corruptStore.CreateSession(fp, "Chrome/130", false); err == nil {
 		t.Fatal("CreateSession must fail closed on corrupt sessions file")
 	}
 	if corruptStore.ActiveStoreReadError() == nil {
@@ -376,7 +376,7 @@ func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 	if corruptStore.ActiveStoreReadError() != nil {
 		t.Fatalf("expected read error cleared after RevokeAll, got %v", corruptStore.ActiveStoreReadError())
 	}
-	if _, _, err := corruptStore.CreateSession(fp, "Chrome/130"); err != nil {
+	if _, _, err := corruptStore.CreateSession(fp, "Chrome/130", false); err != nil {
 		t.Fatalf("CreateSession after RevokeAll recovery failed: %v", err)
 	}
 }
@@ -556,11 +556,11 @@ func TestSessionStoreMultiInstanceRevocationAndDurability(t *testing.T) {
 	storeA := NewSessionStore(SessionStoreOptions{StorePath: func() string { return storeFile }, Now: clock})
 	storeB := NewSessionStore(SessionStoreOptions{StorePath: func() string { return storeFile }, Now: clock})
 
-	sess1, cookie1, err := storeA.CreateSession(fp, "Chrome/130")
+	sess1, cookie1, err := storeA.CreateSession(fp, "Chrome/130", false)
 	if err != nil {
 		t.Fatalf("storeA CreateSession 1: %v", err)
 	}
-	sess2, cookie2, err := storeA.CreateSession(fp, "Firefox/130")
+	sess2, cookie2, err := storeA.CreateSession(fp, "Firefox/130", false)
 	if err != nil {
 		t.Fatalf("storeA CreateSession 2: %v", err)
 	}
@@ -568,7 +568,7 @@ func TestSessionStoreMultiInstanceRevocationAndDurability(t *testing.T) {
 	// Store B authenticates session 1 (warms its cache).
 	hdr1 := RemoteSessionCookie + "=" + cookie1
 	hdr2 := RemoteSessionCookie + "=" + cookie2
-	if got, ok := storeB.AuthenticateCookieHeader(hdr1, fp); !ok || got.ID != sess1.ID {
+	if got, ok := storeB.AuthenticateCookieHeader(hdr1, fp, false); !ok || got.ID != sess1.ID {
 		t.Fatalf("storeB failed initial auth of sess1: ok=%v got=%+v", ok, got)
 	}
 
@@ -578,7 +578,7 @@ func TestSessionStoreMultiInstanceRevocationAndDurability(t *testing.T) {
 	}
 
 	// Store B MUST immediately reject session 1 and not list it!
-	if _, ok := storeB.AuthenticateCookieHeader(hdr1, fp); ok {
+	if _, ok := storeB.AuthenticateCookieHeader(hdr1, fp, false); ok {
 		t.Fatal("storeB accepted session revoked by storeA")
 	}
 	for _, s := range storeB.ListSessions(fp) {
@@ -588,14 +588,14 @@ func TestSessionStoreMultiInstanceRevocationAndDurability(t *testing.T) {
 	}
 
 	// Store B creates session 3 and updates lastSeen on session 2 -> MUST NOT resurrect session 1!
-	if _, _, err := storeB.CreateSession(fp, "Safari/18"); err != nil {
+	if _, _, err := storeB.CreateSession(fp, "Safari/18", false); err != nil {
 		t.Fatalf("storeB CreateSession 3: %v", err)
 	}
 	now = now.Add(time.Minute)
-	if _, ok := storeB.AuthenticateCookieHeader(hdr2, fp); !ok {
+	if _, ok := storeB.AuthenticateCookieHeader(hdr2, fp, false); !ok {
 		t.Fatal("storeB failed auth on sess2")
 	}
-	if _, ok := storeA.AuthenticateCookieHeader(hdr1, fp); ok {
+	if _, ok := storeA.AuthenticateCookieHeader(hdr1, fp, false); ok {
 		t.Fatal("session 1 was resurrected on disk by storeB")
 	}
 
@@ -642,10 +642,10 @@ func TestMultiHeaderCookieParsingAndGuardNonLoopbackTokenRejection(t *testing.T)
 	req := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48121/api/next/library", nil)
 	req.Header.Add("Cookie", "theme=dark")
 	req.Header.Add("Cookie", RemoteSessionCookie+"="+validVal)
-	if !HasSessionCookie(req) {
+	if !HasSessionCookie(CookieHeaderValue(req), false) {
 		t.Fatal("HasSessionCookie missed wgse_session in second Cookie header field")
 	}
-	id, _, ok := ParseSessionCookie(CookieHeaderValue(req))
+	id, _, ok := ParseSessionCookie(CookieHeaderValue(req), false)
 	if !ok || id != "0123456789abcdef0123456789abcdef" {
 		t.Fatalf("ParseSessionCookie failed on multi-header Cookie: ok=%v id=%q", ok, id)
 	}
@@ -654,7 +654,7 @@ func TestMultiHeaderCookieParsingAndGuardNonLoopbackTokenRejection(t *testing.T)
 	dupReq := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48121/api/next/library", nil)
 	dupReq.Header.Add("Cookie", RemoteSessionCookie+"="+validVal)
 	dupReq.Header.Add("Cookie", RemoteSessionCookie+"="+validVal)
-	if _, _, ok := ParseSessionCookie(CookieHeaderValue(dupReq)); ok {
+	if _, _, ok := ParseSessionCookie(CookieHeaderValue(dupReq), false); ok {
 		t.Fatal("ParseSessionCookie must reject duplicate wgse_session across multiple Cookie headers")
 	}
 
@@ -671,5 +671,46 @@ func TestMultiHeaderCookieParsingAndGuardNonLoopbackTokenRejection(t *testing.T)
 	})
 	if err == nil || err.Status != http.StatusUnauthorized || err.Code != "unauthorized" {
 		t.Fatalf("expected 401 unauthorized for non-loopback desktop token, got %+v", err)
+	}
+}
+
+func TestSessionTransportBindingOnLogout(t *testing.T) {
+	for _, persistent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("persistent=%t", persistent), func(t *testing.T) {
+			var opts SessionStoreOptions
+			if persistent {
+				path := filepath.Join(t.TempDir(), "sessions.json")
+				opts.StorePath = func() string { return path }
+			}
+			s := NewSessionStore(opts)
+			defer s.Close()
+			fp := PasswordFingerprint("password")
+			_, value, err := s.CreateSession(fp, "browser", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrong := BuildSessionCookie(value, false, false).Name + "=" + value
+			if _, ok := s.AuthenticateCookieHeader(wrong, fp, false); ok {
+				t.Fatal("HTTP authenticated an HTTPS session")
+			}
+			if err := s.RevokeFromCookieHeader(wrong, fp, false); err != nil {
+				t.Fatal(err)
+			}
+			cookie := BuildSessionCookie(value, true, false)
+			header := cookie.Name + "=" + value
+			if _, ok := s.AuthenticateCookieHeader(header, fp, true); !ok {
+				t.Fatal("HTTP logout revoked an HTTPS session")
+			}
+			if err := s.RevokeFromCookieHeader(header, fp, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := s.AuthenticateCookieHeader(header, fp, true); ok {
+				t.Fatal("HTTPS logout left the session active")
+			}
+			clear := BuildSessionCookie("", true, true)
+			if clear.Name != cookie.Name || !clear.Secure || clear.MaxAge >= 0 {
+				t.Fatal("logout did not clear the Secure cookie")
+			}
+		})
 	}
 }

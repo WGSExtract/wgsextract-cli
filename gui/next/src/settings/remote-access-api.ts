@@ -45,6 +45,8 @@ export interface DesktopRemoteAccessStatus {
   remoteListening?: boolean;
   remotePort?: number;
   remoteUrls?: RemoteAccessUrl[];
+  remoteTLS?: boolean;
+  remoteErrorCode?: string;
   remoteError?: string;
 }
 
@@ -141,6 +143,8 @@ export async function updateRemoteAccessConfig(
   remoteListening?: boolean;
   remotePort?: number;
   remoteUrls?: RemoteAccessUrl[];
+  remoteTLS?: boolean;
+  remoteErrorCode?: string;
   remoteError?: string;
 }> {
   const response = await desktopRequest("/api/remote-access/config", {

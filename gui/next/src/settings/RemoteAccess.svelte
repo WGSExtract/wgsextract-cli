@@ -27,6 +27,8 @@
   let sessionsUnreadable = $state(false);
   let remoteListening = $state(false);
   let remoteUrls = $state<RemoteAccessUrl[]>([]);
+  let remoteTLS = $state(false);
+  let remoteErrorCode = $state("");
   let remoteError = $state("");
   let copiedUrl = $state("");
   let formMode = $state<"none" | "enable" | "change">("none");
@@ -47,6 +49,8 @@
     sessionsUnreadable?: boolean;
     remoteListening?: boolean;
     remoteUrls?: RemoteAccessUrl[];
+    remoteTLS?: boolean;
+    remoteErrorCode?: string;
     remoteError?: string;
   }) {
     loaded = true;
@@ -56,6 +60,8 @@
     sessionsUnreadable = data.sessionsUnreadable ?? false;
     remoteListening = data.remoteListening ?? false;
     remoteUrls = data.remoteUrls ?? [];
+    remoteTLS = data.remoteTLS ?? false;
+    remoteErrorCode = data.remoteErrorCode ?? "";
     remoteError = data.remoteError ?? "";
   }
 
@@ -134,6 +140,7 @@
 
   function configErrorMessage(error: unknown): string {
     const code = error instanceof RemoteAccessConfigError ? error.code : undefined;
+    if (code === "remote_tls_invalid") return t.tlsError;
     if (code === "password_too_short") return t.passwordTooShort(MIN_REMOTE_PASSWORD_LENGTH);
     if (code === "password_too_long") return t.passwordTooLong(MAX_REMOTE_PASSWORD_LENGTH);
     if (code === "remote_access_rollback_failed") return t.rollbackFailed;
@@ -364,7 +371,9 @@
           <h3>{t.connectTitle}</h3>
           <p class="remote-hint">{t.connectHelp}</p>
           {#if remoteError || !remoteListening}
-            <p role="alert" class="remote-warning">{t.listenerError}</p>
+            <p role="alert" class="remote-warning">
+              {remoteErrorCode === "remote_tls_invalid" ? t.tlsError : t.listenerError}
+            </p>
           {:else if remoteUrls.length > 0}
             <ul class="remote-url-list">
               {#each remoteUrls as entry (entry.url)}
@@ -382,7 +391,11 @@
           {:else}
             <p class="remote-empty">{t.noUrls}</p>
           {/if}
-          <p class="remote-warning" role="note">{t.httpWarning}</p>
+          {#if remoteTLS}
+            <p class="remote-hint" role="note">{t.tlsActive}</p>
+          {:else if remoteListening}
+            <p class="remote-warning" role="note">{t.httpWarning}</p>
+          {/if}
         </div>
       {/if}
 

@@ -67,6 +67,8 @@ type storedSession struct {
 	ExpiresAt           string `json:"expiresAt"`
 	SecretHash          string `json:"secretHash"`
 	PasswordFingerprint string `json:"passwordFingerprint"`
+	// Legacy sessions have no transport field and remain valid only over HTTP.
+	HTTPS bool `json:"https,omitempty"`
 
 	lastPersistedSeen time.Time
 }
@@ -413,6 +415,7 @@ func serializeSessions(sessions map[string]*storedSession) ([]byte, error) {
 			ExpiresAt:           item.ExpiresAt,
 			SecretHash:          item.SecretHash,
 			PasswordFingerprint: item.PasswordFingerprint,
+			HTTPS:               item.HTTPS,
 		})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
@@ -695,7 +698,7 @@ func (s *SessionStore) ListSessions(currentPasswordFingerprint string) []Session
 
 // CreateSession generates, stores, and durably persists a new session under the shared file lock.
 // Fails closed with ErrSessionStoreUnreadable if the store file could not be read.
-func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent string) (SessionSummary, string, error) {
+func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent string, https bool) (SessionSummary, string, error) {
 	idBytes := make([]byte, 16)
 	secretBytes := make([]byte, 32)
 	if _, err := rand.Read(idBytes); err != nil {
@@ -734,6 +737,7 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 			ExpiresAt:           now.Add(s.lifetime).Format(time.RFC3339Nano),
 			SecretHash:          hex.EncodeToString(secretSum[:]),
 			PasswordFingerprint: currentPasswordFingerprint,
+			HTTPS:               https,
 			lastPersistedSeen:   now,
 		}
 		s.sessions[id] = stored
@@ -786,6 +790,7 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 			ExpiresAt:           now.Add(s.lifetime).Format(time.RFC3339Nano),
 			SecretHash:          hex.EncodeToString(secretSum[:]),
 			PasswordFingerprint: currentPasswordFingerprint,
+			HTTPS:               https,
 			lastPersistedSeen:   now,
 		}
 		s.sessions[id] = stored
@@ -814,9 +819,9 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 	return summary, id + "." + secret, nil
 }
 
-// ParseSessionCookie extracts a single valid wgse_session cookie value, rejecting duplicates.
-func ParseSessionCookie(cookieHeader string) (id, secret string, ok bool) {
-	values := ExtractNamedCookies(cookieHeader, RemoteSessionCookie)
+// ParseSessionCookie extracts a single valid session cookie for this transport, rejecting duplicates.
+func ParseSessionCookie(cookieHeader string, https bool) (id, secret string, ok bool) {
+	values := ExtractNamedCookies(cookieHeader, sessionCookieName(https))
 	if len(values) != 1 {
 		return "", "", false
 	}
@@ -866,17 +871,9 @@ func (s *SessionStore) persistLastSeen(target, id string, seenAt time.Time) {
 	})
 }
 
-// AuthenticateCookieHeader validates a Cookie header against the live store and currentPasswordFingerprint.
-func (s *SessionStore) AuthenticateCookieHeader(cookieHeader, currentPasswordFingerprint string) (SessionSummary, bool) {
-	id, secret, ok := ParseSessionCookie(cookieHeader)
-	if !ok {
-		return SessionSummary{}, false
-	}
-	suppliedSum := sha256.Sum256([]byte(secret))
-	target := s.currentStorePath()
-
-	s.mu.Lock()
-	cancels := s.reloadFromDiskLocked(target)
+// Both authentication and logout must check the stored transport, not just
+// the cookie name. A client can present a value under a different name.
+func (s *SessionStore) sessionForCookieLocked(id string, suppliedSum [sha256.Size]byte, https bool) *storedSession {
 	candidate, exists := s.sessions[id]
 	storedBytes := dummySecretHash
 	if exists {
@@ -885,7 +882,25 @@ func (s *SessionStore) AuthenticateCookieHeader(cookieHeader, currentPasswordFin
 		}
 	}
 	matches := subtle.ConstantTimeCompare(suppliedSum[:], storedBytes) == 1
-	if !exists || !matches {
+	if !exists || !matches || candidate.HTTPS != https {
+		return nil
+	}
+	return candidate
+}
+
+// AuthenticateCookieHeader validates a Cookie header against the live store and currentPasswordFingerprint.
+func (s *SessionStore) AuthenticateCookieHeader(cookieHeader, currentPasswordFingerprint string, https bool) (SessionSummary, bool) {
+	id, secret, ok := ParseSessionCookie(cookieHeader, https)
+	if !ok {
+		return SessionSummary{}, false
+	}
+	suppliedSum := sha256.Sum256([]byte(secret))
+	target := s.currentStorePath()
+
+	s.mu.Lock()
+	cancels := s.reloadFromDiskLocked(target)
+	candidate := s.sessionForCookieLocked(id, suppliedSum, https)
+	if candidate == nil {
 		s.mu.Unlock()
 		invokeCancels(cancels)
 		return SessionSummary{}, false
@@ -1113,23 +1128,17 @@ func (s *SessionStore) RevokeSession(id string) (bool, error) {
 // resolves + revokes any session matching cookieHeader in one locked store operation.
 // Returns an error if the store remains unreadable or persistence fails, preventing logout
 // from reporting success while a persisted session remains valid.
-func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFingerprint string) error {
+func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFingerprint string, https bool) error {
 	target := s.currentStorePath()
-	id, secret, validCookie := ParseSessionCookie(cookieHeader)
+	id, secret, validCookie := ParseSessionCookie(cookieHeader, https)
 
 	if target == "" {
 		s.mu.Lock()
 		var cancels []func()
 		if validCookie && currentPasswordFingerprint != "" {
 			suppliedSum := sha256.Sum256([]byte(secret))
-			candidate, exists := s.sessions[id]
-			storedBytes := dummySecretHash
-			if exists {
-				if decoded, err := hex.DecodeString(candidate.SecretHash); err == nil && len(decoded) == len(suppliedSum) {
-					storedBytes = decoded
-				}
-			}
-			if exists && subtle.ConstantTimeCompare(suppliedSum[:], storedBytes) == 1 && candidate.PasswordFingerprint == currentPasswordFingerprint {
+			candidate := s.sessionForCookieLocked(id, suppliedSum, https)
+			if candidate != nil && candidate.PasswordFingerprint == currentPasswordFingerprint {
 				s.removeSessionLocked(id)
 				cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
 			}
@@ -1163,14 +1172,8 @@ func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFinge
 			return nil
 		}
 		suppliedSum := sha256.Sum256([]byte(secret))
-		candidate, exists := s.sessions[id]
-		storedBytes := dummySecretHash
-		if exists {
-			if decoded, derr := hex.DecodeString(candidate.SecretHash); derr == nil && len(decoded) == len(suppliedSum) {
-				storedBytes = decoded
-			}
-		}
-		if !exists || subtle.ConstantTimeCompare(suppliedSum[:], storedBytes) != 1 || candidate.PasswordFingerprint != currentPasswordFingerprint {
+		candidate := s.sessionForCookieLocked(id, suppliedSum, https)
+		if candidate == nil || candidate.PasswordFingerprint != currentPasswordFingerprint {
 			return nil
 		}
 

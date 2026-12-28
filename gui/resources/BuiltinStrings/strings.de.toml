@@ -4977,6 +4977,8 @@
 "next.settings.remoteAccess.signedOutAllNotice" = "Alle angemeldeten Geräte wurden abgemeldet."  # i18n-source-hash:49ff9836
 "next.settings.remoteAccess.signedOutNotice" = "Gerät abgemeldet."  # i18n-source-hash:7b73be24
 "next.settings.remoteAccess.title" = "Fernzugriff"  # i18n-source-hash:d78a6045
+"next.settings.remoteAccess.tlsActive" = "Remoteverbindungen verwenden HTTPS (TLS)."  # i18n-source-hash:6dcb29c4
+"next.settings.remoteAccess.tlsError" = "TLS-Zertifikat und Schlüssel konnten nicht geladen werden. Prüfen Sie server.remote_tls_cert und server.remote_tls_key in config.toml. Die Dateien müssen lesbar sein, zusammenpassen und ein gültiges Zertifikat und einen unverschlüsselten Schlüssel enthalten."  # i18n-source-hash:4013ca91
 "next.settings.remoteAccess.urlKindHostname" = "Lokaler Name"  # i18n-source-hash:4d900651
 "next.settings.remoteAccess.urlKindLan" = "Lokales Netzwerk"  # i18n-source-hash:0a1fc0d3
 "next.settings.remoteAccess.urlKindTailscale" = "Tailscale"  # i18n-ignore

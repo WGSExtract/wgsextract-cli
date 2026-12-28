@@ -1512,7 +1512,7 @@ func TestStreamRegistrationOverlappingSuppressionOnPrimaryListener(t *testing.T)
 	defer srv.Close()
 
 	fp := auth.PasswordFingerprint(hash)
-	sess, cookieVal, err := srv.sessions.CreateSession(fp, "Chrome/130")
+	sess, cookieVal, err := srv.sessions.CreateSession(fp, "Chrome/130", false)
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
@@ -1617,7 +1617,7 @@ func TestLogoutRevokesSessionAfterStoreRecoveryAndMultiHeaderCookie(t *testing.T
 		t.Fatalf("expected 200 on recovered logout, got %d %s", rec.Code, rec.Body.String())
 	}
 	// Persisted session MUST be revoked on disk!
-	if _, ok := srv.sessions.AuthenticateCookieHeader(cookie.Name+"="+cookie.Value, auth.PasswordFingerprint(cfg.PasswordHash)); ok {
+	if _, ok := srv.sessions.AuthenticateCookieHeader(cookie.Name+"="+cookie.Value, auth.PasswordFingerprint(cfg.PasswordHash), false); ok {
 		t.Fatal("logout returned 200 without revoking recovered session on disk")
 	}
 
