@@ -86,13 +86,17 @@ test("#2977: the chosen count is printed once, and vm_stat is bounded", (t) => {
   testConcurrencyArgs([], { cores: 4, available: 8 * GiB }, quiet);
   assert.equal(messages.mock.callCount(), 1);
   assert.match(messages.mock.calls[0].arguments[0], /Node test workers: 3 \(automatic\)/);
-  testResources({ platform: "darwin", query: (command, args, options) => {
-    assert.equal(command, "/usr/bin/vm_stat");
-    assert.deepEqual(args, []);
-    assert.equal(options.timeout, 1000);
-    assert.equal(options.maxBuffer, 65536);
+  const calls = [];
+  testResources({ platform: "darwin", query: (...args) => {
+    calls.push(args);
     return "invalid";
   } });
+  assert.equal(calls.length, 1);
+  const [command, args, options] = calls[0];
+  assert.equal(command, "/usr/bin/vm_stat");
+  assert.deepEqual(args, []);
+  assert.equal(options.timeout, 1000);
+  assert.equal(options.maxBuffer, 65536);
 });
 
 test("#2977: v2 file-cache headroom replaces native limit-minus-usage", () => {

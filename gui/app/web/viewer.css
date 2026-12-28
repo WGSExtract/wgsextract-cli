@@ -547,6 +547,24 @@ body {
   margin-inline-start: auto;
 }
 
+:root[data-viewer-scoped] .viewer-resource-bar {
+  flex-wrap: wrap;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: 0;
+}
+
+.viewer-resource-notice {
+  flex: 1 1 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
 .viewer-resource-pill {
   position: relative;
   appearance: none;

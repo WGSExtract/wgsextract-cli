@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
+import { startWgsextractd } from "../scripts/wgsextractd-bin.mjs";
 
 function listen(server) {
   return new Promise((resolve, reject) => {
@@ -17,24 +16,6 @@ function listen(server) {
   });
 }
 
-function waitForStartupLine(child) {
-  return new Promise((resolve, reject) => {
-    let buf = "";
-    const timer = setTimeout(() => reject(new Error(`wgsextractd startup timed out; stdout=${buf}`)), 20_000);
-    child.stdout.on("data", (chunk) => {
-      buf += chunk.toString("utf8");
-      const match = /WGS Extract GUI Web UI: (http:\/\/127\.0\.0\.1:\d+\/)/.exec(buf);
-      if (match) {
-        clearTimeout(timer);
-        resolve(match[1]);
-      }
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`wgsextractd exited early (${code}); stdout=${buf}`));
-    });
-  });
-}
 
 test("#2810 native picker /api/path/pick includes canonicalPath when newRoot is true", async () => {
   const work = await mkdtemp(path.join(tmpdir(), "wgse-2810-"));
@@ -58,22 +39,18 @@ test("#2810 native picker /api/path/pick includes canonicalPath when newRoot is 
   let daemon;
   try {
     const pickerPort = await listen(mockPicker);
-    const bin = ensureWgsextractd();
-    daemon = spawn(bin, [
+    daemon = await startWgsextractd({ args: [
       "--host", "127.0.0.1",
       "--port", "0",
       "--picker-port", String(pickerPort),
       "--workspace-dir", work,
       "--app-support-dir", supportDir,
-    ], {
-      env: { ...process.env, GFC_API_TOKEN: token },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    ], apiToken: token, stdio: "ignore", timeoutMs: 20_000 });
 
-    const baseUrl = await waitForStartupLine(daemon);
+    const baseUrl = daemon.url;
     const response = await fetch(new URL("/api/path/pick", baseUrl), {
       method: "POST",
+      signal: AbortSignal.timeout(10_000),
       headers: {
         "Content-Type": "application/json",
         "X-GFC-Token": token,
@@ -86,10 +63,12 @@ test("#2810 native picker /api/path/pick includes canonicalPath when newRoot is 
     assert.equal(payload.path, chosenDir);
     assert.equal(payload.canonicalPath, expectedCanonical);
   } finally {
-    if (daemon && daemon.exitCode === null) {
-      daemon.kill("SIGTERM");
+    try {
+      await daemon?.close();
+    } finally {
+      mockPicker.closeAllConnections();
+      await new Promise(resolve => mockPicker.close(resolve));
+      await rm(work, { recursive: true, force: true });
     }
-    mockPicker.close();
-    await rm(work, { recursive: true, force: true });
   }
 });

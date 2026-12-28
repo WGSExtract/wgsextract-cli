@@ -7315,6 +7315,7 @@
 "viewer.ideogram" = "Idéogramme"  # i18n-source-hash:9d7bf32b
 "viewer.ideogramTooltip" = "Afficher ou masquer l’aperçu de l’idéogramme chromosomique."  # i18n-source-hash:684d403f
 "viewer.indexMissing" = "Index manquant pour %{file}. Sélectionnez aussi son BAI/CSI, CRAI ou TBI/CSI. Créez d’abord l’index si nécessaire."  # i18n-source-hash:f6375924
+"viewer.installNotStarted" = "L’installation n’a pas démarré. Réessayez depuis Données de référence."  # i18n-source-hash:33537b0b
 "viewer.invalidLocus" = "Saisissez chromosome:début-fin, avec des coordonnées en base 1 et bornes incluses (par exemple chr1:1000-2000). La recherche de gènes et de rsID n’est pas disponible."  # i18n-source-hash:391ccefc
 "viewer.libraryHelp" = "Saisissez le chemin complet d’un BAM, CRAM ou VCF/gVCF bgzip indexé sur cet ordinateur. La référence installée est choisie d’après son en-tête. Laissez la position vide pour zoomer sur une région cartographiée de 100 pb du premier chromosome."  # i18n-source-hash:fc72741c
 "viewer.libraryPath" = "Chemin du fichier local"  # i18n-source-hash:ee9c8b77
@@ -7367,6 +7368,7 @@
 "viewer.remoteReferenceSelected" = "Référence distante choisie : %{file}."  # i18n-source-hash:e81a22f0
 "viewer.remoteTitle" = "Consulter des fichiers sur un serveur distant"  # i18n-source-hash:9766f53f
 "viewer.remoteUnavailable" = "La visualisation à distance a échoué. Vérifiez l’URL du serveur, le jeton, les dossiers autorisés et le réglage de visualisation à distance, puis choisissez à nouveau la configuration."  # i18n-source-hash:7f756055
+"viewer.resourceMissing" = "Non installé"  # i18n-source-hash:1aab9f18
 "viewer.rowIndexMissing" = "%{file} n’a pas d’index à côté de lui. Indexez-le (samtools index pour BAM/CRAM, tabix pour VCF), puis relancez cette étape."  # i18n-source-hash:8a7045d3
 "viewer.rowNoLocus" = "Aucune position unique dans le génome pour cette ligne."  # i18n-source-hash:ceacc8d8
 "viewer.rowNoTrack" = "Cette exécution n’indique aucun fichier BAM, CRAM ou VCF à afficher dans le visualiseur."  # i18n-source-hash:12e91f03

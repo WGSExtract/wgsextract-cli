@@ -4,12 +4,13 @@ import { parseJsonWithComments } from "../dist/shared/json-comments.js";
 import { localizationLabels, localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
 import { allControls, configEditorControls, persistsFieldValue } from "../dist/shared/rendering.js";
 
+// Fallbacks from daemon/internal/server/classic_localization.go:effectiveExitCodeReference.
 const defaultExitCodeReference = [
-  { code: 0, title: "Success", summary: "Command succeeded.", severity: "info" },
-  { code: 2, title: "Usage error", summary: "Invalid or missing command arguments.", severity: "error" },
-  { code: 126, title: "Not executable", summary: "Command could not be executed.", severity: "error" },
-  { code: 127, title: "Command not found", summary: "Executable was not found.", severity: "error" },
-  { code: 130, title: "Cancelled", summary: "Command was interrupted.", severity: "warning" },
+  { code: 1, title: "General command failure", summary: "The command reported a generic failure. Review the output for details.", severity: "error" },
+  { code: 2, title: "Command-line usage error", summary: "The command arguments were not accepted. Check required inputs, paths, and selected options before running again.", severity: "error" },
+  { code: 126, title: "Command found but not executable", summary: "The command or script exists but could not be executed. Check file permissions and whether setup completed successfully.", severity: "error" },
+  { code: 127, title: "Command not found", summary: "The command runner could not find the executable. Run setup for this bundle and verify the runtime workspace exists.", severity: "error" },
+  { code: 130, title: "Command cancelled", summary: "The command was interrupted by the user. Any partial output or temporary files may need to be cleaned up before retrying.", severity: "warning" },
 ];
 
 /**
@@ -39,7 +40,7 @@ export async function loadManifestFromRoot(bundleRoot) {
   manifest.exitCodeReference = [
     ...(manifest.exitCodeReference ?? []),
     ...defaultExitCodeReference.filter((entry) => !existingCodes.has(entry.code)),
-  ];
+  ].sort((a, b) => a.code - b.code);
   return manifest;
 }
 
@@ -75,6 +76,11 @@ export async function loadLocalizedBundleFixture(locale, repoRoot, bundleRoot) {
       : readOptionalStrings(path.join(bundleRoot, "strings", `strings.${locale}.toml`)),
   ]);
   const merged = { ...builtinBase, ...builtinOverlay, ...bundleBase, ...bundleOverlay };
+  rawManifest.exitCodeReference = rawManifest.exitCodeReference.map((entry) => defaultExitCodeReference.includes(entry) ? {
+    ...entry,
+    title: merged[`exitCodes.default.${entry.code}.title`] ?? entry.title,
+    summary: merged[`exitCodes.default.${entry.code}.summary`] ?? entry.summary,
+  } : entry);
   const manifest = localizeManifest(rawManifest, merged);
   const configValues = Object.fromEntries(
     configEditorControls(manifest).flatMap((control) =>

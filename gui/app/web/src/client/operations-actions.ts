@@ -134,7 +134,7 @@ export async function runAction(
         return;
     }
     if (action.quiet === true) {
-        await runQuietly(action, context, reference, bundle);
+        await runQuietly(action, context, reference, bundle, options.forceRerun);
         return;
     }
     // Only the latest run of an action (or row action) may set its notice; an older run can finish later.
@@ -158,14 +158,14 @@ export async function runAction(
  * Runs a `quiet` action, a small edit such as removing a file from a list: no Jobs entry or Run history, only the
  * refreshed page. A failure still opens an error tab (outside the Jobs list) with the command's output.
  */
-async function runQuietly(action: ActionSpec, context: CommandContext, reference: ActionReference, bundle: BundleToken) {
+async function runQuietly(action: ActionSpec, context: CommandContext, reference: ActionReference, bundle: BundleToken, forceRerun = false) {
     const pageID = state.activePageID;
     let output = "";
     const run: { result?: { exitCode: number | null; command: string } } = {};
     try {
         await apiStream<ActionStreamEvent>(
             "/api/run/stream",
-            { action: reference, context },
+            { action: reference, context, ...(forceRerun ? { force: true } : {}) },
             (event) => {
                 if (event.type === "output" && event.text) output += event.text;
                 if (event.type === "complete") run.result = event.result;
@@ -246,6 +246,22 @@ export async function streamCommand(
     runningJobControls.set(runningID, runControl);
     scheduleRender();
     let exitCode: number | null = null;
+    let savingFields = false;
+    const saveSuccessfulFields = async (): Promise<number | null> => {
+        if (!isBundleTokenCurrent(bundle)) return null;
+        if (exitCode === 0 && action.afterSuccessSetFields) {
+            savingFields = true;
+            try {
+                const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
+                await setFieldValues(values, bundle);
+            } catch (error) {
+                if (!isBundleTokenCurrent(bundle)) return null;
+                appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
+                throw error;
+            }
+        }
+        return exitCode;
+    };
     try {
         await apiStream<ActionStreamEvent>(
             endpoint,
@@ -276,23 +292,17 @@ export async function streamCommand(
                 },
             },
         );
-        if (isBundleTokenCurrent(bundle) && exitCode === 0 && action.afterSuccessSetFields) {
-            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
-            await setFieldValues(values, bundle);
-        }
-        return exitCode;
+        return await saveSuccessfulFields();
     }
     catch (error) {
         if (!isBundleTokenCurrent(bundle)) {
             return null;
         }
+        // A persistence failure is not a stream failure and must not replay the save.
+        if (savingFields) throw error;
         const existing = findTerminalEntry(runningID);
         if (existing?.kind !== "command") {
-            if (isBundleTokenCurrent(bundle) && exitCode === 0 && action.afterSuccessSetFields) {
-            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
-            await setFieldValues(values, bundle);
-        }
-        return exitCode;
+            return await saveSuccessfulFields();
         }
         const unconfirmedID = existing.serverJobID ?? existing.pendingJobID;
         if (unconfirmedID !== undefined) {

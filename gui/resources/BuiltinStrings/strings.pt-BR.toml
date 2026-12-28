@@ -7315,6 +7315,7 @@
 "viewer.ideogram" = "Ideograma"  # i18n-source-hash:9d7bf32b
 "viewer.ideogramTooltip" = "Ativar ou desativar a visão geral do ideograma cromossômico."  # i18n-source-hash:684d403f
 "viewer.indexMissing" = "Índice ausente para %{file}. Selecione também seu BAI/CSI, CRAI ou TBI/CSI correspondente. Crie um índice primeiro se necessário."  # i18n-source-hash:f6375924
+"viewer.installNotStarted" = "A instalação não foi iniciada. Tente novamente em Dados de referência."  # i18n-source-hash:33537b0b
 "viewer.invalidLocus" = "Digite cromossomo:início-fim, com coordenadas de base 1 inclusivas (por exemplo chr1:1000-2000). A busca por gene e rsID não está disponível."  # i18n-source-hash:391ccefc
 "viewer.libraryHelp" = "Digite o caminho completo de um BAM, CRAM ou VCF/gVCF bgzip indexado neste computador. A referência instalada é escolhida pelo cabeçalho. Deixe a posição vazia para ampliar uma região mapeada de 100 pb no primeiro cromossomo."  # i18n-source-hash:fc72741c
 "viewer.libraryPath" = "Caminho do arquivo local"  # i18n-source-hash:ee9c8b77
@@ -7367,6 +7368,7 @@
 "viewer.remoteReferenceSelected" = "Referência remota escolhida: %{file}."  # i18n-source-hash:e81a22f0
 "viewer.remoteTitle" = "Ver arquivos em um servidor remoto"  # i18n-source-hash:9766f53f
 "viewer.remoteUnavailable" = "A visualização remota falhou. Verifique a URL do servidor, o token, as pastas permitidas e a configuração de visualização remota e escolha a configuração novamente."  # i18n-source-hash:7f756055
+"viewer.resourceMissing" = "Não instalado"  # i18n-source-hash:1aab9f18
 "viewer.rowIndexMissing" = "%{file} não tem um índice ao lado. Indexe-o (samtools index para BAM/CRAM, tabix para VCF) e execute esta etapa novamente."  # i18n-source-hash:8a7045d3
 "viewer.rowNoLocus" = "Esta linha não tem uma posição única no genoma."  # i18n-source-hash:ceacc8d8
 "viewer.rowNoTrack" = "Esta execução não indica nenhum BAM, CRAM ou VCF para mostrar no visualizador."  # i18n-source-hash:12e91f03

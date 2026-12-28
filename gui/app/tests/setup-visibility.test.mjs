@@ -135,7 +135,12 @@ for (const outcome of ["ok", "failed", "cancel", "refresh-failed"]) {
     await running;
     assert.equal(refreshes, 1);
     assert.equal(state.setupRun.status, outcome === "failed" || outcome === "cancel" ? "failed" : "ok");
-    if (outcome === "refresh-failed") assert.ok(saved.every(patch => patch.setupRun?.status !== "failed"));
+    if (outcome === "refresh-failed") {
+      const setupWrites = saved.flatMap(patch => patch.state?.setupRun ? [patch.state.setupRun] : []);
+      assert.ok(setupWrites.length > 0, "Setup must persist its result");
+      assert.ok(setupWrites.every(setup => setup.status !== "failed"));
+      assert.equal(setupWrites.at(-1).status, "ok");
+    }
     else assert.equal(state.cliRuntimeError, undefined);
     if (state.setupRun.status === "failed") assert.doesNotMatch(renderSetupStatusSection(), /Réparez|English API/);
   });
