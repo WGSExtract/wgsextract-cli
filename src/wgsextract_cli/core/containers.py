@@ -65,9 +65,10 @@ def docker(setup: str) -> str:
 
 def docker_info(setup: str, field: str = "{{json .ServerVersion}}") -> str:
     """`docker info --format <field>`, raising when the daemon isn't usable."""
-    info = run_command(
-        [docker(setup), "info", "--format", field], capture_output=True, check=False
-    )
+    try:
+        info = engine_call([docker(setup), "info", "--format", field])
+    except subprocess.TimeoutExpired as error:
+        raise MissingDependencyError(f"Docker readiness timed out. {setup}") from error
     if info.returncode != 0:
         raise MissingDependencyError(
             f"Docker isn't usable: {(info.stderr or '').strip()}. Start the Docker "
@@ -78,7 +79,13 @@ def docker_info(setup: str, field: str = "{{json .ServerVersion}}") -> str:
 
 def require_image(image: str, missing: str) -> None:
     inspect = [docker(missing), "image", "inspect", image]
-    if run_command(inspect, capture_output=True, check=False).returncode != 0:
+    try:
+        result = engine_call(inspect)
+    except subprocess.TimeoutExpired as error:
+        raise MissingDependencyError(
+            f"Docker readiness timed out. {missing}"
+        ) from error
+    if result.returncode != 0:
         raise MissingDependencyError(missing)
 
 
@@ -109,13 +116,15 @@ def inspect_image(image: str) -> dict[str, Any] | None:
     docker_path = get_tool_path("docker")
     if not docker_path:
         return None
-    inspected = run_command(
-        [docker_path, "image", "inspect", image], capture_output=True, check=False
-    )
     try:
-        found = (
-            json.loads(inspected.stdout or "")[0] if inspected.returncode == 0 else None
+        inspected = engine_call([docker_path, "image", "inspect", image])
+    except subprocess.TimeoutExpired:
+        return None
+    try:
+        records = (
+            json.loads(inspected.stdout or "") if inspected.returncode == 0 else None
         )
+        found = records[0] if isinstance(records, list) and records else None
     except (ValueError, IndexError, TypeError):
         return None
     return found if isinstance(found, dict) else None
