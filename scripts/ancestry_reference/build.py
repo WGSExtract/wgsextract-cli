@@ -251,6 +251,15 @@ def prepare(work: Path) -> None:
     print(f"sites: {sum(1 for _ in open(sets / 'train.snplist', encoding='utf-8'))}")
 
 
+def _validate_fit_outputs(work: Path, name: str, k: int, outputs: list[Path]) -> None:
+    for path, suffix in zip(outputs, ("bim", "fam"), strict=True):
+        with (work / "sets" / f"{name}.{suffix}").open() as handle:
+            rows = sum(1 for _ in handle)
+        values = np.loadtxt(path, ndmin=2)
+        if values.shape != (rows, k) or not np.isfinite(values).all():
+            raise ValueError(f"Incomplete fit output: {path}")
+
+
 def train(work: Path, ks: list[int], threads: int, which: list[str]) -> None:
     for name in which:
         for k in ks:
@@ -261,18 +270,20 @@ def train(work: Path, ks: list[int], threads: int, which: list[str]) -> None:
             if complete.is_file() and all(path.is_file() for path in outputs):
                 continue
             complete.unlink(missing_ok=True)
+            try:
+                _validate_fit_outputs(work, name, k, outputs)
+            except (OSError, ValueError):
+                pass  # Missing or partial legacy outputs must be fitted again.
+            else:
+                complete.write_text("complete\n", encoding="utf-8")
+                continue
             subprocess.run(
                 ["adamixture", "--data_path", str(work / "sets" / f"{name}.bed"),
                  "--save_dir", str(out), "--name", name, "-k", str(k),
                  "-t", str(threads), "--seed", str(SEED), "--n_inits", "3"],
                 check=True,
             )  # fmt: skip
-            for path, suffix in zip(outputs, ("bim", "fam"), strict=True):
-                with (work / "sets" / f"{name}.{suffix}").open() as handle:
-                    rows = sum(1 for _ in handle)
-                values = np.loadtxt(path, ndmin=2)
-                if values.shape != (rows, k) or not np.isfinite(values).all():
-                    raise ValueError(f"Incomplete fit output: {path}")
+            _validate_fit_outputs(work, name, k, outputs)
             complete.write_text("complete\n", encoding="utf-8")
 
 

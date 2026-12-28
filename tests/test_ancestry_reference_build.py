@@ -378,7 +378,9 @@ def test_bucket_listing_gives_up_on_a_stalled_response(
         build._list("prefix/")
 
 
-@pytest.mark.parametrize("leftover", ["P", "Q", "short-Q", "complete"])
+@pytest.mark.parametrize(
+    "leftover", ["P", "Q", "short-Q", "complete", "nonnumeric-P", "nonfinite-Q"]
+)
 def test_train_reruns_a_partly_restored_fit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leftover: str
 ) -> None:
@@ -395,6 +397,10 @@ def test_train_reruns_a_partly_restored_fit(
         p_file.write_text(row * 2, encoding="utf-8")
     if leftover != "P":
         q_file.write_text(row * (1 if leftover == "short-Q" else 3), encoding="utf-8")
+    if leftover == "nonnumeric-P":
+        p_file.write_text("broken\n", encoding="utf-8")
+    if leftover == "nonfinite-Q":
+        q_file.write_text((" ".join(["nan"] * 7) + "\n") * 3, encoding="utf-8")
     fits: list[list[str]] = []
 
     def fit(argv: list[str], *, check: bool) -> None:
@@ -406,7 +412,7 @@ def test_train_reruns_a_partly_restored_fit(
     build.train(tmp_path, [7], 1, ["train"])
     build.train(tmp_path, [7], 1, ["train"])
 
-    assert len(fits) == 1
+    assert len(fits) == (leftover != "complete")
     assert (out / "train.7.complete").is_file()
 
 
