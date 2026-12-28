@@ -47,8 +47,7 @@ def main(argv: list[str]) -> int:
         print(f"The bundle already uses {new_tag}.")
         return 0
     old, new = old_tag[1:], new_tag[1:]
-    # Prepare every change before writing any, so a failure leaves the tree as it
-    # was; the tag file goes last, since a rerun compares against it.
+    # The tag file goes last, since a rerun compares against it.
     # Generated from the workspace: the shipped bundle has no CLI manifest yet.
     changes: dict[Path, str] = {minimum_file: requirement[2:] + "\n"}
     # The version alone, not inside another (10.4.3, 0.4.30).
@@ -61,8 +60,27 @@ def main(argv: list[str]) -> int:
             return 1
         changes[path] = text
     changes[TAG_FILE] = new_tag + "\n"
-    for path, text in changes.items():
-        path.write_text(text)
+    originals = {path: path.read_bytes() if path.exists() else None for path in changes}
+    staged = {path: path.with_name(path.name + ".bump") for path in changes}
+    replaced: list[Path] = []
+    try:
+        for path, text in changes.items():
+            staged[path].write_text(text)
+        for path in changes:
+            staged[path].replace(path)
+            replaced.append(path)
+    except OSError as error:
+        for path in replaced:
+            original = originals[path]
+            if original is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(original)
+        print(f"Could not update bundle pins: {error}", file=sys.stderr)
+        return 1
+    finally:
+        for temporary in staged.values():
+            temporary.unlink(missing_ok=True)
     print(f"Bundle now uses wgsextract-cli {new_tag} (was {old_tag}).")
     return 0
 
