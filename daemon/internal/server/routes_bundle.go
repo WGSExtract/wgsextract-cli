@@ -28,10 +28,7 @@ const (
 	maxBundleStateBytes      = 8 << 20 // 8 MiB
 )
 
-var (
-	localeFilePattern = regexp.MustCompile(`^strings\.([A-Za-z0-9_-]+)\.toml$`)
-	bundleArchiveExts = []string{".tar.gz", ".tgz", ".tar", ".zip"}
-)
+var localeFilePattern = regexp.MustCompile(`^strings\.([A-Za-z0-9_-]+)\.toml$`)
 
 type localeOption struct {
 	Code           string `json:"code"`
