@@ -78,9 +78,12 @@ def test_failed_measurement_does_not_report_success(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux benchmark harness")
+@pytest.mark.parametrize("existing_directory", [False, True])
 def test_reference_symlink_keeps_its_library_context(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing_directory: bool
 ) -> None:
+    if existing_directory:
+        (tmp_path / "output").mkdir()
     actual = tmp_path / "elsewhere" / "genome.fa"
     actual.parent.mkdir()
     actual.write_text(">chr20\nA\n", encoding="utf-8", newline="\n")
