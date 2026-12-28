@@ -277,3 +277,7 @@ def test_read_microarray_mt_applies_corrections_tsv_and_detects_collisions(
     assert calls_col.called_positions == (14487,)
     assert calls_col.variants == ()
     assert calls_col.positions["duplicate_conflict"] == 1
+    # All-rCRS (0-variant) HSD keeps the 4th tab-separated Polymorphisms column.
+    hsd_lines = calls_col.to_hsd().splitlines()
+    assert len(hsd_lines) == 2
+    assert hsd_lines[1].split("\t") == ["v4_mt_collision", "14487", "?", ""]

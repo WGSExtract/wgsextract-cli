@@ -35,7 +35,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 RCRS_LENGTH = 16569
 RCRS_N_POSITION = 3107
 MIN_RCRS_MATCH_RATE = 0.80
-MIN_SITES_FOR_MATCH_CHECK = 50
+MIN_SITES_FOR_MATCH_CHECK = 10
 
 MICROARRAY_LINEAGE_WARNING = (
     "Microarray RAW result files contain far fewer Y-DNA and mtDNA markers "
@@ -67,11 +67,7 @@ class MicroarrayMtCalls:
         sample_id = _sanitize_hsd_field(self.sample) or "sample"
         range_field = self.format_range()
         polys = "\t".join(self.variants)
-        row = (
-            f"{sample_id}\t{range_field}\t?\t{polys}"
-            if polys
-            else f"{sample_id}\t{range_field}\t?"
-        )
+        row = f"{sample_id}\t{range_field}\t?\t{polys}"
         return f"SampleID\tRange\tHaplogroup\tPolymorphisms\n{row}\n"
 
     def record(self) -> dict[str, object]:
@@ -204,6 +200,15 @@ def read_microarray_mt(
             f"Only {match_rate:.1%} of {called:,} called mtDNA positions in "
             f"{raw.filename} match the rCRS ({rcrs_matches:,} of {called:,}). "
             "The file may use non-rCRS mitochondrial coordinates or reverse-strand calls."
+        )
+    if called < MIN_SITES_FOR_MATCH_CHECK:
+        from wgsextract_cli.core.results import warn
+
+        warn(
+            "mt_microarray_few_sites",
+            f"Only {called} usable mtDNA position(s) were found in {raw.filename} "
+            f"(fewer than {MIN_SITES_FOR_MATCH_CHECK}); rCRS coordinate agreement "
+            "could not be verified.",
         )
 
     called_positions.sort()
