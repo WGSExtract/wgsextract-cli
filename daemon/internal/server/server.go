@@ -988,18 +988,23 @@ func (s *Server) ensureManagedJobServerForGen(ctx context.Context, expectedBundl
 	if err != nil {
 		return nil, err
 	}
+	return s.publishManagedJobServer(jm, addr, expectedBundleGen)
+}
+
+func (s *Server) publishManagedJobServer(jm *jobserver.Manager, addr *jobserver.Address, expectedBundleGen int64) (*jobserver.Address, error) {
 	if addr == nil || addr.BaseURL == nil || addr.Token == "" {
 		return nil, jobserver.ErrJobServerUnavailable
 	}
-	// Verify bundle generation and manager identity before installing into workspace snapshot.
+	// A bundle switch must mark setupContextChanging before stopping the
+	// manager, so keep the generation pinned through the workspace swap.
 	s.bundleMu.RLock()
-	stale := s.setupContextChanging || s.bundleGeneration != expectedBundleGen
-	s.bundleMu.RUnlock()
-	if stale || s.currentJobManager() != jm {
+	if s.setupContextChanging || s.bundleGeneration != expectedBundleGen || s.currentJobManager() != jm {
+		s.bundleMu.RUnlock()
 		_ = jm.Stop(context.Background(), addr)
 		return nil, jobserver.ErrJobServerStopping
 	}
 	gen, err := s.updateWorkspaceManaged(addr.BaseURL, addr.Token, true, false)
+	s.bundleMu.RUnlock()
 	if err != nil {
 		return nil, err
 	}

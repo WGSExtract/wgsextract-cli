@@ -22,6 +22,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -2577,6 +2578,45 @@ func TestInterleavingBundleLoadCancelsAndDrainsAdmittedRunsAndPreservesGenOnFail
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestBundleSwitchCannotOvertakeManagedWorkspacePublication(t *testing.T) {
+	mgr := jobserver.NewManager(jobserver.Options{})
+	srv, err := New(Config{APIToken: testDesktopToken, JobServerManager: mgr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	u, _ := url.Parse("http://127.0.0.1:8080")
+	addr := &jobserver.Address{BaseURL: u, Token: "old"}
+	srv.workspaceMu.RLock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := srv.publishManagedJobServer(mgr, addr, 0)
+		done <- err
+	}()
+	// A pending writer blocks new readers, placing startup at the workspace swap.
+	deadline := time.Now().Add(5 * time.Second)
+	for srv.workspaceMu.TryRLock() {
+		srv.workspaceMu.RUnlock()
+		if time.Now().After(deadline) {
+			srv.workspaceMu.RUnlock()
+			t.Fatal("managed startup did not reach workspace publication")
+		}
+		runtime.Gosched()
+	}
+	if srv.bundleMu.TryLock() {
+		srv.setupContextChanging = true
+		srv.bundleMu.Unlock()
+	}
+	srv.workspaceMu.RUnlock()
+	err = <-done
+	if srv.setupContextChanging && srv.snapshotWorkspace().upstream != nil {
+		t.Fatal("published an old managed address after the bundle switch began")
+	}
+	if !srv.setupContextChanging && err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestSubmissionDeadlineDoesNotRetryLocally(t *testing.T) {
 	srv, err := New(Config{AppSupportDir: t.TempDir(), APIToken: testDesktopToken})
