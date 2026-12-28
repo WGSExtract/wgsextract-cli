@@ -357,6 +357,10 @@ func saveArtifactStream(ctx context.Context, destination string, src io.Reader, 
 		cleanupPartial()
 		return herr
 	}
+	if ctx != nil && ctx.Err() != nil {
+		cleanupPartial()
+		return &auth.HTTPError{Status: http.StatusRequestTimeout, Message: "The file save was cancelled."}
+	}
 	if err := os.Rename(partial, destination); err != nil {
 		cleanupPartial()
 		return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "The file could not be saved."}
