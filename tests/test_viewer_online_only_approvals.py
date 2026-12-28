@@ -27,6 +27,18 @@ _CHR1 = 248_956_422
 _ONLINE_ONLY = (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, _CLOUD_REPARSE_TAG)
 
 
+@pytest.fixture(autouse=True)
+def viewer_scripts_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    scripts = (
+        Path(__file__).resolve().parents[1]
+        / "gui"
+        / "examples"
+        / "WGSExtract"
+        / "scripts"
+    )
+    monkeypatch.syspath_prepend(str(scripts))
+
+
 def _reference(genomes: Path, name: str) -> tuple[Path, Path]:
     fasta = genomes / name
     fasta.write_text(">chr1\n" + "ACGT" * 25 + "\n", encoding="utf-8")

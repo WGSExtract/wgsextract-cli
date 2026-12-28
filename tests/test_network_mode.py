@@ -6,6 +6,8 @@ import hashlib
 import json
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -163,7 +165,10 @@ def test_1741_local_alignment_command_does_not_read_an_http_input(tmp_path):
         assert not http.requests
 
 
-def test_1591_server_worker_cannot_relax_operator_mode(tmp_path: Path) -> None:
+def test_1591_server_worker_cannot_relax_operator_mode(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("PYTHONVERBOSE", "2")
     with serving(data=b"reference") as http:
         catalog = [
             {
@@ -197,34 +202,46 @@ def test_1591_server_worker_cannot_relax_operator_mode(tmp_path: Path) -> None:
                 "network": "off",
             }
         )
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-c",
-                "from wgsextract_cli.commands.ref import core_commands\n"
-                "from wgsextract_cli.server.worker import main\n"
-                f"core_commands.get_available_genomes = lambda: {catalog!r}\n"
-                "raise SystemExit(main())",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
-        try:
-            assert proc.stdin is not None and proc.stdout is not None
-            proc.stdin.write(worker_req + "\n")
-            proc.stdin.flush()
-            out_lines = list(proc.stdout)
-            proc.stdin.close()
-            rc = proc.wait(timeout=15)
-        finally:
-            if proc.stdin is not None:
-                proc.stdin.close()
-            if proc.poll() is None:
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as diagnostics:
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    "from wgsextract_cli.commands.ref import core_commands\n"
+                    "from wgsextract_cli.server.worker import main\n"
+                    f"core_commands.get_available_genomes = lambda: {catalog!r}\n"
+                    "raise SystemExit(main())",
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=diagnostics,
+                text=True,
+                encoding="utf-8",
+            )
+            timed_out = threading.Event()
+
+            def expire():
+                timed_out.set()
                 proc.kill()
-                proc.wait(timeout=5)
+
+            watchdog = threading.Timer(15, expire)
+            watchdog.start()
+            try:
+                assert proc.stdin is not None and proc.stdout is not None
+                proc.stdin.write(worker_req + "\n")
+                proc.stdin.flush()
+                out_lines = list(proc.stdout)
+                proc.stdin.close()
+                rc = proc.wait(timeout=15)
+            finally:
+                watchdog.cancel()
+                watchdog.join()
+                if proc.stdin is not None:
+                    proc.stdin.close()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            assert not timed_out.is_set(), "worker did not finish within 15 seconds"
         assert rc == 0
         messages = [json.loads(line) for line in out_lines if line.strip()]
         result_msg = next(msg for msg in messages if msg.get("event") == "result")

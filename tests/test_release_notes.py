@@ -1,5 +1,6 @@
 """scripts/release_notes.py: per-change fragments replace the shared notes file (#1281)."""
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -230,7 +231,21 @@ def test_1281_assemble_without_fragments_writes_nothing(tmp_path: Path) -> None:
 
 def git(repository: Path, *args: str) -> None:
     subprocess.run(
-        ["git", "-C", str(repository), "-c", "user.name=t", "-c", "user.email=t@t"]
+        [
+            "git",
+            "-C",
+            str(repository),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            "-c",
+            "core.hooksPath=" + os.devnull,
+        ]
         + list(args),
         check=True,
         capture_output=True,

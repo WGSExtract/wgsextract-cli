@@ -69,7 +69,13 @@ def python_waits(source: str) -> set[int]:
                 found.add(node.lineno)
         elif isinstance(node, ast.Call):
             parts = [
-                part for child in [node.func, *node.args] for part in ast.walk(child)
+                part
+                for child in [
+                    node.func,
+                    *node.args,
+                    *(kw.value for kw in node.keywords),
+                ]
+                for part in ast.walk(child)
             ]
             sleeps = any(
                 isinstance(part, ast.Constant)
@@ -147,6 +153,7 @@ def test_guard_finds_sleep_over_ssh(command: str) -> None:
     "source",
     [
         "subprocess.run([*ssh, 'sync && sleep 5'])",
+        "subprocess.run(args=['ssh', 'host', 'sleep 5'])",
         "subprocess.run(['ssh', host, 'sleep 5; tail log'])",
         "self.ssh('sleep 5')",
     ],

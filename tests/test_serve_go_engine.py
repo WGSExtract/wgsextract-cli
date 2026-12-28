@@ -12,6 +12,8 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -109,13 +111,19 @@ def _http_request(
     return status, data
 
 
+class ServeProcess(subprocess.Popen[str]):
+    def __init__(self, *args: Any, stderr_log: Path, **kwargs: Any) -> None:
+        self.stderr_log = stderr_log
+        super().__init__(*args, **kwargs)
+
+
 def _spawn_serve(
     config: Path,
     serve_args: list[str],
     *,
     tmp_path: Path,
     binary: Path | None = None,
-) -> subprocess.Popen[str]:
+) -> ServeProcess:
     env = {
         **os.environ,
         **isolated_home_env(tmp_path / "home"),
@@ -127,21 +135,30 @@ def _spawn_serve(
         if sys.platform == "win32"
         else 0
     )
-    return subprocess.Popen(
-        [
-            *get_cli_command(),
-            "--config",
-            str(config),
-            "serve",
-            *serve_args,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
+    with tempfile.NamedTemporaryFile(
+        mode="w",
         encoding="utf-8",
-        env=env,
-        creationflags=creationflags,
-    )
+        prefix="serve-stderr-",
+        suffix=".log",
+        dir=tmp_path,
+        delete=False,
+    ) as diagnostics:
+        return ServeProcess(
+            [
+                *get_cli_command(),
+                "--config",
+                str(config),
+                "serve",
+                *serve_args,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=diagnostics,
+            stderr_log=Path(diagnostics.name),
+            text=True,
+            encoding="utf-8",
+            env=env,
+            creationflags=creationflags,
+        )
 
 
 def _signal_stop_serve(proc: subprocess.Popen[str]) -> None:
@@ -156,12 +173,28 @@ def _stop_serve_gracefully(proc: subprocess.Popen[str]) -> int:
     return proc.wait(timeout=15)
 
 
-def _read_ready_json(proc: subprocess.Popen[str]) -> dict[str, Any]:
+def _read_ready_json(proc: ServeProcess, *, timeout: float = 15) -> dict[str, Any]:
     assert proc.stdout is not None
-    ready_line = proc.stdout.readline()
+    timed_out = threading.Event()
+
+    def expire():
+        timed_out.set()
+        proc.kill()
+
+    watchdog = threading.Timer(timeout, expire)
+    watchdog.start()
+    try:
+        ready_line = proc.stdout.readline()
+    finally:
+        watchdog.cancel()
+        watchdog.join()
+    assert not timed_out.is_set(), (
+        f"serve did not become ready within {timeout:g} seconds: "
+        + proc.stderr_log.read_text(encoding="utf-8")
+    )
     assert ready_line, (
         f"serve exited early (rc={proc.poll()}): "
-        f"{proc.stderr.read() if proc.stderr else ''}"
+        + proc.stderr_log.read_text(encoding="utf-8")
     )
     data = json.loads(ready_line)
     assert isinstance(data, dict)
@@ -833,39 +866,48 @@ def test_serve_engine_go_honors_job_history_retention_flags(
 
     # High --job-history-min-jobs protects history even with max-bytes=1, while
     # explicit --job-history-min-jobs 0 --job-history-max-bytes 0 prunes old jobs.
-    proc_keep = _spawn_serve(
-        keep_config,
-        [
-            "--allow",
-            str(keep_work),
-            "--job-history-min-jobs",
-            "5",
-            "--job-history-max-bytes",
-            "1",
-            "--port",
-            "0",
-            "--ready-json",
-        ],
-        tmp_path=keep_dir,
-        binary=wgsextractd_binary,
-    )
-    proc_prune = _spawn_serve(
-        prune_config,
-        [
-            "--allow",
-            str(prune_work),
-            "--job-history-min-jobs",
-            "0",
-            "--job-history-max-bytes",
-            "0",
-            "--port",
-            "0",
-            "--ready-json",
-        ],
-        tmp_path=prune_dir,
-        binary=wgsextractd_binary,
-    )
-    try:
+    def stop(proc):
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        if proc.stdout is not None:
+            proc.stdout.close()
+
+    with contextlib.ExitStack() as stack:
+        proc_keep = _spawn_serve(
+            keep_config,
+            [
+                "--allow",
+                str(keep_work),
+                "--job-history-min-jobs",
+                "5",
+                "--job-history-max-bytes",
+                "1",
+                "--port",
+                "0",
+                "--ready-json",
+            ],
+            tmp_path=keep_dir,
+            binary=wgsextractd_binary,
+        )
+        stack.callback(stop, proc_keep)
+        proc_prune = _spawn_serve(
+            prune_config,
+            [
+                "--allow",
+                str(prune_work),
+                "--job-history-min-jobs",
+                "0",
+                "--job-history-max-bytes",
+                "0",
+                "--port",
+                "0",
+                "--ready-json",
+            ],
+            tmp_path=prune_dir,
+            binary=wgsextractd_binary,
+        )
+        stack.callback(stop, proc_prune)
         info_keep = _read_ready_json(proc_keep)
         info_prune = _read_ready_json(proc_prune)
 
@@ -891,11 +933,6 @@ def test_serve_engine_go_honors_job_history_retention_flags(
         _signal_stop_serve(proc_prune)
         assert proc_keep.wait(timeout=15) == 0
         assert proc_prune.wait(timeout=15) == 0
-    finally:
-        for proc in (proc_keep, proc_prune):
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
 
 
 def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
@@ -1283,3 +1320,39 @@ def test_remove_discovery_preserves_non_object_replacement(tmp_path, replacement
     path.write_text(replacement)
     _remove_discovery(path)
     assert path.read_text() == replacement
+
+
+@pytest.mark.parametrize("stalled", [False, True], ids=["early-exit", "timeout"])
+def test_ready_failure_includes_child_diagnostics(tmp_path, monkeypatch, stalled):
+    diagnostic = "serve startup diagnostic"
+    script = (
+        f"import sys, time; print({diagnostic!r}, file=sys.stderr, flush=True); "
+        + ("time.sleep(60)" if stalled else "sys.exit(3)")
+    )
+    monkeypatch.setattr(
+        "tests.test_serve_go_engine.get_cli_command",
+        lambda: [sys.executable, "-c", script],
+    )
+    proc = _spawn_serve(tmp_path / "config.toml", [], tmp_path=tmp_path)
+    try:
+        with pytest.raises(AssertionError, match=diagnostic):
+            _read_ready_json(proc, timeout=5)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        proc.stdout.close()
+
+
+def test_serve_spawns_keep_separate_diagnostic_logs(tmp_path, monkeypatch):
+    for diagnostic in ("first diagnostic", "second diagnostic"):
+        script = f"import sys; print({diagnostic!r}, file=sys.stderr, flush=True)"
+        monkeypatch.setattr(
+            "tests.test_serve_go_engine.get_cli_command",
+            lambda script=script: [sys.executable, "-c", script],
+        )
+        with _spawn_serve(tmp_path / "config.toml", [], tmp_path=tmp_path) as proc:
+            assert proc.wait(timeout=5) == 0
+    assert sorted(
+        path.read_text().strip() for path in tmp_path.glob("serve-stderr*.log")
+    ) == ["first diagnostic", "second diagnostic"]
