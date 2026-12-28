@@ -90,10 +90,6 @@ test(
     import assert from "node:assert/strict";
     import { startPreview } from ${JSON.stringify(helper)};
     const caller = () => ({ signal: new AbortController().signal, after() {} });
-    await assert.rejects(
-      startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts: 1 }),
-      /Preview did not start:/
-    );
     const nativeFetch = globalThis.fetch;
     const nonOkStatuses = [];
     let previewUrl = null;
@@ -106,15 +102,18 @@ test(
       return response;
     };
     try {
-      await assert.rejects(
-        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts: 5 }),
-        /Preview did not start:/
-      );
+      for (const attempts of [1, 5]) {
+        const before = nonOkStatuses.length;
+        await assert.rejects(
+          startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts }),
+          /Preview did not start:/
+        );
+        assert.equal(nonOkStatuses.length - before, attempts, "Each readiness attempt must observe the denied response");
+        assert.equal(await nativeFetch(\`\${previewUrl}/v1/library\`).catch(() => null), null);
+      }
     } finally {
       globalThis.fetch = nativeFetch;
     }
-    assert.ok(nonOkStatuses.length > 0, "Expected second startPreview to receive a non-OK HTTP response");
-    assert.equal(await nativeFetch(\`\${previewUrl}/v1/library\`).catch(() => null), null);
     console.log("cleaned");
   `,
       ],

@@ -154,7 +154,7 @@ async function waitForPreviewReady(url, headers, child, closed, getLogs, signal,
   const maxAttempts = attempts === 100 ? 400 : attempts;
   const readinessSignal = globalThis.AbortSignal.any([
     signal,
-    globalThis.AbortSignal.timeout(maxAttempts * intervalMs),
+    globalThis.AbortSignal.timeout(Math.max(maxAttempts * intervalMs, 15_000)),
   ]);
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (readinessSignal.aborted) break;

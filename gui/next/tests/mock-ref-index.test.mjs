@@ -167,19 +167,24 @@ test("#3159: pet aligned reads remain library outputs", () => {
   }
 });
 
-test("#3159: gtex chain plans its summary or pairs TSV", () => {
+test("#3159: gtex chain plans its summary or pairs TSV", async (t) => {
   const { mock } = createMockServer();
-  for (const pairs of [null, "Whole_Blood"]) {
-    const reply = mock.handle("POST", "/v1/ops/annotate/chain", {
-      input: "/data/sample.vcf.gz",
-      annotations: "gtex",
-      pairs,
-    });
-    assert.equal(reply.status, 202);
-    assert.ok(
-      reply.body.ui.outputs.some((output) =>
-        output.path.endsWith(pairs ? "/chain_gtex_eqtl_pairs.tsv" : "/chain_gtex_eqtl.tsv")
-      )
-    );
+  for (const annotations of ["gtex", " GTEx "]) {
+    for (const pairs of [null, "Whole_Blood"]) {
+      await t.test(`${annotations} / ${pairs ?? "summary"}`, () => {
+        const reply = mock.handle("POST", "/v1/ops/annotate/chain", {
+          input: "/data/sample.vcf.gz",
+          annotations,
+          pairs,
+        });
+        assert.equal(reply.status, 202);
+        const plan = mock.doc().jobs.find((job) => job.id === reply.body.id).plan;
+        const output = plan.outputs.find((output) =>
+          output.path.endsWith(pairs ? "/chain_gtex_eqtl_pairs.tsv" : "/chain_gtex_eqtl.tsv")
+        );
+        assert.ok(output, "Expected GTEx associations TSV");
+        assert.equal(output.role, "gtex_eqtl_associations");
+      });
+    }
   }
 });

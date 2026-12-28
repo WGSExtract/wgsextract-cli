@@ -308,8 +308,8 @@
       if (p.to_table) chain.push(
         { path: dir + "/chain_annotated_variants." + format, gb: 0.4 * sizeHint, kind: format, role: "variant_table" },
         { path: dir + "/chain_annotated_variants.sqlite", gb: 0.4 * sizeHint, kind: "sqlite", role: "variant_database" });
-      if (String(p.annotations || "").split(",").map(function (track) { return track.trim(); }).indexOf("gtex") >= 0) chain.push(
-        { path: dir + "/chain_gtex_eqtl" + (p.pairs ? "_pairs" : "") + ".tsv", gb: 0.01 * sizeHint, kind: "tsv", role: "report" });
+      if (String(p.annotations || "").toLowerCase().split(",").map(function (track) { return track.trim(); }).indexOf("gtex") >= 0) chain.push(
+        { path: dir + "/chain_gtex_eqtl" + (p.pairs ? "_pairs" : "") + ".tsv", gb: 0.01 * sizeHint, kind: "tsv", role: "gtex_eqtl_associations" });
       return chain;
     }
     var names = { "vcf/filter": "filtered", "annotate/custom": "annotated", "health/acmg": "acmg_annotated",

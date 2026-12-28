@@ -297,7 +297,9 @@ async function moveBrokenSeedAside(seedDir, { rename, isReady, wait, deadline, p
           tryRemoveEntry(quarantineDir);
           break;
         }
-        if (signal?.aborted || !isWindowsBusy(error, platform) || Date.now() >= deadline) throw error;
+        if (signal?.aborted) throw error;
+        // Keep this good copy, but let the caller publish its own staging seed.
+        if (!isWindowsBusy(error, platform) || Date.now() >= deadline) return false;
         await wait(Math.min(delayMs, Math.max(0, deadline - Date.now())));
         delayMs = Math.min(delayMs * 2, PUBLISH_MAX_DELAY_MS);
       }
