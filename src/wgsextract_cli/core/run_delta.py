@@ -116,19 +116,19 @@ def _build(
     reference = (document.get("provenance") or {}).get("reference") or {}
     found.append(("reference", reference.get("build")))
     found += [(f"resource {r.id}", r.build) for r in resources]
-    builds = {
-        where: build
+    builds = [
+        (where, build)
         for where, value in found
         if isinstance(value, str) and (build := canonical_build(value))
-    }
-    if len(set(builds.values())) > 1:
-        evidence = ", ".join(f"{where} {build}" for where, build in builds.items())
+    ]
+    if len({build for _, build in builds}) > 1:
+        evidence = ", ".join(f"{where} {build}" for where, build in builds)
         raise CodedError(
             "delta_build_mismatch",
             f"{path} mixes reference builds ({evidence}); its positions can't be "
             "compared with another run's.",
         )
-    return next(iter(builds.values()), None)
+    return builds[0][1] if builds else None
 
 
 def _run(
