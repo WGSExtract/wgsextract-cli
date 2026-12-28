@@ -4125,19 +4125,24 @@ def _package_attribute_lines(text: bytes, relative: str, package: str) -> set[in
                 a for a in scope.aliases if a.partition(".")[0] in scope.globals
             )
 
+    published_names = {alias.partition(".")[0] for alias in global_aliases}
+
     class Bindings(ast.NodeVisitor):
         def __init__(self, aliases, deferred=None):
             self.aliases = set(aliases)
             self.deferred = set(aliases if deferred is None else deferred)
             self.conditional = 0
 
-        def unbind(self, name):
-            if not self.conditional:
+        def unbind(self, name, *, shadow=False):
+            # A loader may publish this binding again before its next use.
+            if shadow or (not self.conditional and name not in published_names):
                 self.aliases = {a for a in self.aliases if a.partition(".")[0] != name}
 
         def visit_Import(self, node):
-            for name, receiver, module in imports(node):
-                self.unbind(name)
+            for index, (name, receiver, module) in enumerate(imports(node)):
+                # Unaliased imports extend the existing root package binding.
+                if not isinstance(node, ast.Import) or node.names[index].asname:
+                    self.unbind(name)
                 if module == package:
                     self.aliases.add(receiver)
 
@@ -4152,22 +4157,32 @@ def _package_attribute_lines(text: bytes, relative: str, package: str) -> set[in
                 lines.add(node.lineno)
             self.generic_visit(node)
 
-        def visit_Assign(self, node):
-            self.visit(node.value)
-            for target in node.targets:
+        def assigned_value(self, value, targets):
+            self.visit(value)
+            # Calls such as reload(alias) may return the same package. An
+            # unresolved assignment that uses the receiver is not a proven shadow.
+            referenced = {
+                node.id
+                for node in ast.walk(value)
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+            }
+            possible = {a for a in self.aliases if a.partition(".")[0] in referenced}
+            for target in targets:
                 self.visit(target)
+            self.aliases.update(possible)
+
+        def visit_Assign(self, node):
+            self.assigned_value(node.value, node.targets)
 
         def visit_AugAssign(self, node):
-            self.visit(node.value)
-            self.visit(node.target)
+            self.assigned_value(node.value, [node.target])
 
         visit_NamedExpr = visit_AugAssign
 
         def visit_AnnAssign(self, node):
             self.visit(node.annotation)
             if node.value is not None:
-                self.visit(node.value)
-                self.visit(node.target)
+                self.assigned_value(node.value, [node.target])
 
         def visit_FunctionDef(self, node):
             args = [
@@ -4188,7 +4203,7 @@ def _package_attribute_lines(text: bytes, relative: str, package: str) -> set[in
                 if expr is not None:
                     self.visit(expr)
             scope = ScopeNames(node.body)
-            shadows = scope.locals - scope.globals
+            shadows = scope.locals - scope.globals - published_names
             aliases = {a for a in self.deferred if a.partition(".")[0] not in shadows}
             aliases.update(scope.aliases)
             aliases = {
@@ -4197,7 +4212,9 @@ def _package_attribute_lines(text: bytes, relative: str, package: str) -> set[in
                 if a.partition(".")[0]
                 not in {arg.arg for arg in args if arg is not None}
             }
-            child = Bindings(aliases)
+            # A parameter may be replaced by an import before a nested function
+            # or lambda runs, even though it shadows the alias on function entry.
+            child = Bindings(aliases, aliases | scope.aliases)
             for statement in node.body:
                 child.visit(statement)
             self.unbind(node.name)
@@ -4232,13 +4249,18 @@ def _package_attribute_lines(text: bytes, relative: str, package: str) -> set[in
                 node.args.kwarg,
             ]:
                 if arg is not None:
-                    child.unbind(arg.arg)
+                    child.unbind(arg.arg, shadow=True)
             child.visit(node.body)
 
         def visit_ListComp(self, node):
             child = Bindings(self.aliases)
             for index, generator in enumerate(node.generators):
                 (self if index == 0 else child).visit(generator.iter)
+                for target in ast.walk(generator.target):
+                    if isinstance(target, ast.Name) and isinstance(
+                        target.ctx, ast.Store
+                    ):
+                        child.unbind(target.id, shadow=True)
                 child.visit(generator.target)
                 for condition in generator.ifs:
                     child.visit(condition)
@@ -4440,6 +4462,38 @@ def test_2836_clair3_consumers_use_task_modules() -> None:
         (
             "scripts/consumer.py",
             "from wgsextract_cli.commands import vcf as former\nresult = (former := former.clair3)",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nformer = importlib.reload(former)\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nformer: object = importlib.reload(former)\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nresult = (former := importlib.reload(former))\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "former = None\ndef load():\n global former\n from wgsextract_cli.commands import vcf as former\nload()\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "def outer():\n former = None\n def load():\n  nonlocal former\n  from wgsextract_cli.commands import vcf as former\n load()\n return former.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "def outer(former=None):\n from wgsextract_cli.commands import vcf as former\n def inner():\n  return former.clair3\n return inner",
+        ),
+        (
+            "scripts/consumer.py",
+            "def outer(former=None):\n from wgsextract_cli.commands import vcf as former\n return lambda: former.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf\nimport wgsextract_cli.core.config\nwgsextract_cli.commands.vcf.clair3",
         ),
     ],
 )
