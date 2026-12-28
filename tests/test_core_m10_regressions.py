@@ -330,7 +330,9 @@ def test_drive_speed_invalid_lsblk_encoding(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "data", [b"#contig\tchr1\toops\n", gzip.compress(b"model")[:-3], b"\xff"]
+    "data",
+    [b"#contig\tchr1\toops\n", gzip.compress(b"model", mtime=0)[:-3], b"\xff"],
+    ids=["invalid-contig-length", "truncated-gzip", "invalid-utf8"],
 )
 def test_exon_callability_malformed_model(data):
     from wgsextract_cli.core.errors import UsageError
