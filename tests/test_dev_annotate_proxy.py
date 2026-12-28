@@ -1952,6 +1952,7 @@ def test_proxy_bind_failure_closes_upstream(tmp_path, monkeypatch):
 
     monkeypatch.setattr(http.server, "ThreadingHTTPServer", record_server)
     monkeypatch.setattr(proxy, "create_proxy_server", occupied_proxy)
+    monkeypatch.setattr(proxy.DevAnnotateServer, "allow_reuse_address", False)
     try:
         with pytest.raises(OSError):
             with _running_proxy(tmp_path):

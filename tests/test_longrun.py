@@ -95,7 +95,9 @@ def _process_state(pid: int) -> str:
     ).stdout.strip()
 
 
-def _driver(root: Path, body: str, *args: str) -> subprocess.CompletedProcess[str]:
+def _driver(
+    root: Path, body: str, *args: str, timeout: float = 10
+) -> subprocess.CompletedProcess[str]:
     source = (
         "import sys\nfrom pathlib import Path\nfrom scripts.longrun import LongRun\n"
         "root = Path(sys.argv[1])\n"
@@ -108,7 +110,7 @@ def _driver(root: Path, body: str, *args: str) -> subprocess.CompletedProcess[st
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=10,
+        timeout=timeout,
     )
 
 
@@ -281,13 +283,22 @@ def test_2142_sigterm_before_wait_stops_worker_without_waiting_for_exit(
     def delayed_return_popen(*args, **kwargs):
         proc = real_popen(*args, **kwargs)
         subprocess.Popen = real_popen
-        deadline = time.monotonic() + 2.0
-        while not ready.exists() and time.monotonic() < deadline:
-            time.sleep(0.001)
-        assert ready.exists(), "worker did not start"
-        os.kill(os.getpid(), signal.SIGTERM)
-        assert run._pending_signal == signal.SIGTERM
-        return proc
+        try:
+            deadline = time.monotonic() + 10.0
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.001)
+            assert ready.exists(), "worker did not start"
+            os.kill(os.getpid(), signal.SIGTERM)
+            assert run._pending_signal == signal.SIGTERM
+            return proc
+        except BaseException:
+            # LongRun cannot own the worker until Popen returns it.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=5)
+            raise
     subprocess.Popen = delayed_return_popen
     try:
         run.stage(
@@ -304,6 +315,8 @@ def test_2142_sigterm_before_wait_stops_worker_without_waiting_for_exit(
         subprocess.Popen = real_popen
 """,
         str(ready),
+        # Leave time for group cleanup after the inner 10-second startup wait.
+        timeout=20,
     )
     assert interrupted.returncode == 143
     assert not (root / "benchmark" / "PASS").exists()

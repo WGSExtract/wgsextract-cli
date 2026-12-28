@@ -325,10 +325,20 @@ def test_2753_config_show_origin_reports_effective_source_including_y_trees(
     assert "[DEFAULT/UNSET]" in explicit_rows["output_directory"]
 
 
-def _run_worker_request(request: dict[str, object]) -> list[dict[str, object]]:
+def _run_worker_request(
+    request: dict[str, object], *, data_root: Path
+) -> list[dict[str, object]]:
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stderr_file:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "wgsextract_cli.server.worker"],
+            [
+                sys.executable,
+                "-c",
+                "import runpy, sys; from pathlib import Path; "
+                "from wgsextract_cli.core import runtime; "
+                "runtime.shared_data_root = lambda: Path(sys.argv[1]); "
+                "runpy.run_module('wgsextract_cli.server.worker', run_name='__main__')",
+                str(data_root),
+            ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=stderr_file,
@@ -367,8 +377,6 @@ def _run_worker_request(request: dict[str, object]) -> list[dict[str, object]]:
 def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
     tmp_path: Path,
 ) -> None:
-    from wgsextract_cli.core.ref_library.assets import default_reference_library
-
     legacy, workspace_config = _clear_default_configs()
     legacy_ref = tmp_path / "legacy-ref"
     ws_ref = tmp_path / "workspace-ref"
@@ -426,7 +434,8 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
             "params": {},
             "config": None,
             "allowed": [str(tmp_path)],
-        }
+        },
+        data_root=tmp_path,
     )
     ws_finish = next(ev for ev in ws_events if ev.get("event") == "result")
     ws_result = ws_finish["result"]
@@ -442,7 +451,8 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
             "params": {},
             "config": None,
             "allowed": [str(tmp_path)],
-        }
+        },
+        data_root=tmp_path,
     )
     layered_finish = next(ev for ev in layered_events if ev.get("event") == "result")
     assert json.dumps(str(legacy_ref)) in json.dumps(layered_finish["result"])
@@ -454,7 +464,8 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
             "params": {},
             "config": str(explicit_cfg),
             "allowed": [str(tmp_path)],
-        }
+        },
+        data_root=tmp_path,
     )
     explicit_finish = next(ev for ev in explicit_events if ev.get("event") == "result")
     assert json.dumps(str(explicit_ref)) in json.dumps(explicit_finish["result"])
@@ -468,13 +479,14 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
             "op": "ref/status",
             "params": {},
             "config": str(explicit_empty),
-            "allowed": [str(tmp_path), default_reference_library()],
-        }
+            "allowed": [str(tmp_path)],
+        },
+        data_root=tmp_path,
     )
     empty_finish = next(ev for ev in empty_events if ev.get("event") == "result")
     assert json.dumps(str(legacy_ref)) not in json.dumps(empty_finish["result"])
 
-    assert json.dumps(default_reference_library()) in json.dumps(empty_finish["result"])
+    assert json.dumps(str(tmp_path / "reference")) in json.dumps(empty_finish["result"])
 
 
 def test_2764_dev_only_workspace_location_discovered_without_explicit_flags(
