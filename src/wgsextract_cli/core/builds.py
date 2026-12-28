@@ -401,6 +401,8 @@ def build_from_chry_length(
     allowed: Collection[str] | None = None,
 ) -> str | None:
     """Identify the human assembly from an exact chrY length that chr1 (if any) agrees with."""
+    if has_contig_build_conflict(contig_lengths):
+        return None
     y_builds = _chry_builds(contig_lengths, chromosome=chromosome)
     if len(y_builds) != 1:
         return None
