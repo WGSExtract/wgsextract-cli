@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -19,7 +20,7 @@ def store(
         tuple[str, str, str, str | None, int | None, int | None, int | None]
     ],
 ) -> None:
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.executescript(
             """CREATE TABLE sessions (id, repository, cwd, created_at);
             CREATE TABLE assistant_usage_events (
