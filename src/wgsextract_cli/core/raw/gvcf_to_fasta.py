@@ -14,7 +14,7 @@ from typing import IO, TYPE_CHECKING
 from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
 from wgsextract_cli.core.par_regions import (
     non_par_x_intervals_0based,
-    y_par_mask_intervals_0based,
+    resolve_chry_par_masks,
 )
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.sample_ploidy import normalize_sex_label, ploidy_contig_kind
@@ -265,7 +265,7 @@ def _contig_ploidy_and_masks(
         haploid_intervals = [(0, contig_length)]
     elif kind == "Y":
         haploid_intervals = [(0, contig_length)]
-        y_par = y_par_mask_intervals_0based(
+        y_par = resolve_chry_par_masks(
             contig_length,
             contig_lengths=ref_lengths,
             reference_code=reference_code,
@@ -464,6 +464,13 @@ def _apply_records_to_contig(
             for abs_i in range(lo_abs, hi_abs):
                 offset = abs_i - rec_start0
                 local_i = abs_i - region_start0
+                if (
+                    is_het_record
+                    and merged_haploid
+                    and _pos_in_merged_intervals(abs_i, merged_haploid)
+                ):
+                    buf[local_i] = _N_ORD
+                    continue
                 ref_ch = chr(safe_ref[local_i])
                 if a1 == "<DEL>":
                     b1 = ref_u[0] if offset == 0 else "-"
@@ -485,7 +492,11 @@ def _apply_records_to_contig(
                 buf[local_i] = ord(code)
             if ins1 is not None:
                 anchor_pos1 = pos1 + ins1[0]
-                if region_start0 <= anchor_pos1 - 1 < region_end0:
+                if region_start0 <= anchor_pos1 - 1 < region_end0 and not (
+                    is_het_record
+                    and merged_haploid
+                    and _pos_in_merged_intervals(anchor_pos1 - 1, merged_haploid)
+                ):
                     had = anchor_pos1 in raw_insertions
                     _merge_insertions(raw_insertions, anchor_pos1, ins1[1], "")
                     b1_a = slots1_head[ins1[0]] if slots1_head else ref_u[0]
@@ -496,7 +507,11 @@ def _apply_records_to_contig(
                         anchor_pairings.pop(anchor_pos1, None)
             if ins2 is not None:
                 anchor_pos1 = pos1 + ins2[0]
-                if region_start0 <= anchor_pos1 - 1 < region_end0:
+                if region_start0 <= anchor_pos1 - 1 < region_end0 and not (
+                    is_het_record
+                    and merged_haploid
+                    and _pos_in_merged_intervals(anchor_pos1 - 1, merged_haploid)
+                ):
                     had = anchor_pos1 in raw_insertions
                     _merge_insertions(raw_insertions, anchor_pos1, "", ins2[1])
                     b1_a = ref_u[0] if ins2[0] == 0 else "-"

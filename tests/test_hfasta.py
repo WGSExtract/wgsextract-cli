@@ -1152,11 +1152,11 @@ def test_chry_par_regions_masked_in_gvcf_and_cfasta_hfasta(
 ) -> None:
     """chrY PAR1/PAR2 are always masked to N and insertions inside them dropped,
     even when the reference FASTA is unmasked (e.g. T2T-CHM13v2.0)."""
-    from wgsextract_cli.core.raw import gvcf_to_hfasta as hf_mod
+    from wgsextract_cli.core import par_regions
 
     # Patch PAR resolution on a compact 30 bp synthetic chrY: PAR1=[1..6], PAR2=[25..30].
     monkeypatch.setattr(
-        hf_mod,
+        par_regions,
         "y_par_mask_intervals_0based",
         lambda y_length, **_kw: [(0, 6), (24, 30)],
     )
@@ -1223,12 +1223,13 @@ def test_cfasta_ploidy_rules_y_mt_haploid_y_par_masked_x_par_diploid(
     - chrX PAR1/PAR2 are always diploid (for both male and female).
     - chrX non-PAR is haploid for male samples, diploid for female samples.
     """
+    from wgsextract_cli.core import par_regions
     from wgsextract_cli.core.raw import gvcf_to_fasta as cfa_mod
     from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_consensus_fasta
 
     # Synthetic PAR intervals on 20 bp chrX/chrY: PAR1=[1..4], non-PAR=[5..16], PAR2=[17..20].
     monkeypatch.setattr(
-        cfa_mod,
+        par_regions,
         "y_par_mask_intervals_0based",
         lambda y_length, **_kw: [(0, 4), (16, 20)],
     )
@@ -1300,3 +1301,41 @@ def test_cfasta_ploidy_rules_y_mt_haploid_y_par_masked_x_par_diploid(
 
         m_seq = reader.fetch_region("chrM", 1, 20).sequence
         assert m_seq[5] == "N"  # chrM always haploid
+
+
+@needs_htslib
+def test_cfasta_het_symbolic_del_crossing_male_chrx_par_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A heterozygous symbolic <DEL> crossing the male chrX PAR1/non-PAR boundary
+    must keep PAR1 bases diploid (B/D/H/V) and mask non-PAR bases to 'N'."""
+    from wgsextract_cli.core.raw import gvcf_to_fasta as cfa_mod
+    from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_consensus_fasta
+
+    # PAR1=[1..4] (0-based 0..4), non-PAR=[5..10] (0-based 4..10).
+    monkeypatch.setattr(
+        cfa_mod,
+        "non_par_x_intervals_0based",
+        lambda x_length, **_kw: [(4, 10)],
+    )
+    ref = _write_ref(tmp_path / "x.fa", {"chrX": "ACGTACGTAC"})
+    # Het <DEL> spanning pos 2..7 (0-based 1..7): pos 2 anchor C, pos 3..4 in PAR1 (G->H, T->V),
+    # pos 5..7 in male non-PAR -> must be masked to 'N', not diploid B/D/H/V.
+    body = (
+        "chrX\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=10\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrX\t2\t.\tC\t<DEL>\t50\tPASS\tEND=7\tGT:DP:GQ\t0/1:40:60\n"
+    )
+    gvcf = _write_gvcf(tmp_path / "x_del.g.vcf.gz", body, {"chrX": 10})
+    out = io.StringIO()
+    gvcf_to_consensus_fasta(str(gvcf), str(ref), out, sample_sex="Male")
+    cfa = tmp_path / "x_del.cfa"
+    cfa.write_text(out.getvalue(), encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", str(cfa)], capture_output=True)
+    with ConsensusFastaReader(cfa) as reader:
+        seq = reader.fetch_region("chrX", 1, 10).sequence
+        assert seq[0] == "A"
+        assert seq[1] == "C"  # pos 2 anchor in PAR1
+        assert seq[2] == "H"  # pos 3 (G/-) in PAR1 stays diploid
+        assert seq[3] == "V"  # pos 4 (T/-) in PAR1 stays diploid
+        assert seq[4:7] == "NNN"  # pos 5..7 in male non-PAR masked to N
+        assert seq[7:] == "TAC"

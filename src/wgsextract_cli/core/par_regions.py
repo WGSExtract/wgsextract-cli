@@ -248,6 +248,42 @@ def y_par_mask_intervals_0based(
     return intervals
 
 
+_MIN_HUMAN_CHRY_PAR_LENGTH = 1_000_000
+
+
+def resolve_chry_par_masks(
+    y_length: int,
+    *,
+    build: str | None = None,
+    contig_lengths: Mapping[str, int] | None = None,
+    reference_code: str | None = None,
+) -> list[Interval]:
+    """Return 0-based half-open chrY PAR1/PAR2 mask intervals for a chrY contig.
+
+    For human-scale chrY contigs (>= 1 Mb), raises ``WGSExtractError`` when the
+    reference build cannot be determined so Y PAR regions are never emitted
+    unmasked. Small synthetic test contigs without a recognized build return
+    an empty list.
+    """
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    par_masks = y_par_mask_intervals_0based(
+        y_length,
+        build=build,
+        contig_lengths=contig_lengths,
+        reference_code=reference_code,
+    )
+    if par_masks is None:
+        if y_length >= _MIN_HUMAN_CHRY_PAR_LENGTH:
+            raise WGSExtractError(
+                f"Cannot mask chrY PAR1/PAR2 for unknown reference build "
+                f"(chrY length {y_length:,} bp). Use a recognized human "
+                "reference (NCBI36, GRCh37, GRCh38, or T2T-CHM13v2.0)."
+            )
+        return []
+    return par_masks
+
+
 def non_par_x_intervals_0based(
     x_length: int,
     *,

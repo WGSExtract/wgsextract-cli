@@ -985,3 +985,31 @@ def test_haploid_fasta_writer_non_ascii_str_wrap_state_and_invalid_bytes(
         + "\n"
         + "GGG\n"
     )
+
+
+def test_raw_phase_refuses_overwriting_parent_or_proband_input(tmp_path: Path) -> None:
+    """Phasing must refuse when maternal/paternal .cfa outputs would overwrite an input."""
+    out_dir = tmp_path / "results"
+    out_dir.mkdir()
+    kid = tmp_path / "kid.cfa"
+    mom = out_dir / "kid_maternal.cfa"
+    content = (
+        f">chr1 [format={CONSENSUS_FASTA_FORMAT_VERSION}] "
+        "[assembly_type=diploid] [LN=4]\nACGT\n"
+    )
+    kid.write_text(content, encoding="utf-8")
+    mom.write_text(content, encoding="utf-8")
+
+    res = api.consensus.phase(
+        api.ConsensusPhaseParams(
+            input=kid,
+            mother=mom,
+            compress=False,
+            outdir=out_dir,
+        ),
+        check=False,
+    )
+    assert res.exit_code != 0
+    assert res.error is not None
+    assert "would overwrite mother input" in res.error.message
+    assert mom.read_text(encoding="utf-8") == content

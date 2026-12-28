@@ -163,9 +163,9 @@ def _mask_y_par_haploid(
     reference_code: str | None = None,
 ) -> tuple[str, list[tuple[int, str]]]:
     """Mask chrY PAR1/PAR2 intervals to ``N`` and drop insertions anchored inside them."""
-    from wgsextract_cli.core.par_regions import y_par_mask_intervals_0based
+    from wgsextract_cli.core.par_regions import resolve_chry_par_masks
 
-    par_masks = y_par_mask_intervals_0based(
+    par_masks = resolve_chry_par_masks(
         len(seq),
         contig_lengths=contig_lengths,
         reference_code=reference_code,
@@ -464,7 +464,7 @@ def y_mt_from_gvcf(
         format_tags = detect_format_tags(prepared_vcf)
         stats = GvcfToFastaStats()
 
-        from wgsextract_cli.core.par_regions import y_par_mask_intervals_0based
+        from wgsextract_cli.core.par_regions import resolve_chry_par_masks
 
         selected_data: list[tuple[str, str, str, list[tuple[int, str]]]] = []
         ref_code = input_stem(ref_fasta)
@@ -478,7 +478,7 @@ def y_mt_from_gvcf(
                 region=format_bcftools_region(vcf_chrom),
             )
             y_masks = (
-                y_par_mask_intervals_0based(
+                resolve_chry_par_masks(
                     len(ref_bytes),
                     contig_lengths=ref_lengths,
                     reference_code=ref_code,

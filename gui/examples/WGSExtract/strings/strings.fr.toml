@@ -1664,8 +1664,8 @@
 "controls.cli.cfasta_compare_region.tooltip" = "Chromosome ou intervalle facultatif pour restreindre la comparaison, par ex. chr21 ou chr1:1000000-2000000."  # i18n-source-hash:1c454f21
 "actions.cli.raw-compare.title" = "Comparer les fichiers cFASTA"  # i18n-source-hash:f952eb98
 "actions.cli.raw-compare.tooltip" = "Comparer deux fichiers .cfa ou un .cfa avec un fichier RAW de puce ADN, afficher la concordance, enregistrer un rapport HTML et écrire les divergences en TSV."  # i18n-source-hash:4c0b1fa4
-"sections.cli.cfasta-phase.title" = "Phasage trio/duo cFASTA -> FASTA haploïdes (.hfna.gz)"  # i18n-source-hash:6cb15f9f
-"sections.cli.cfasta-phase.subtitle" = "Phasez le FASTA consensus diploïde (.cfa) d'un enfant en fichiers FASTA haploïdes maternel et paternel (.hfna.gz) par transmission mendélienne à partir d'un ou des deux fichiers .cfa parentaux."  # i18n-source-hash:f1b29f3b
+"sections.cli.cfasta-phase.title" = "Phasage trio/duo cFASTA -> cFASTA haploïdes (.cfa.gz)"  # i18n-source-hash:9ca1fe7a
+"sections.cli.cfasta-phase.subtitle" = "Phasez le FASTA consensus diploïde (.cfa) d'un enfant en fichiers cFASTA haploïdes maternel et paternel (.cfa.gz) par transmission mendélienne à partir d'un ou des deux fichiers .cfa parentaux."  # i18n-source-hash:9135b355
 "controls.cli.cfa_phase_child.label" = "cFASTA de l'enfant (.cfa)"  # i18n-source-hash:cc6e01da
 "controls.cli.cfa_phase_child.tooltip" = "Le fichier FASTA consensus diploïde (.cfa ou .cfa.gz) de l'enfant (proband) à phaser."  # i18n-source-hash:1bfd30f6
 "controls.cli.cfa_phase_mother.label" = "cFASTA de la mère (facultatif si le père est fourni)"  # i18n-source-hash:c1fa0347
@@ -1679,7 +1679,7 @@
 "controls.cli.cfa_phase_region.label" = "Région (facultative)"  # i18n-source-hash:aaa401fd
 "controls.cli.cfa_phase_region.tooltip" = "Limiter le phasage en trio à un chromosome ou un intervalle, par ex. chr21 ou chr21:30000000-31000000."  # i18n-source-hash:d3497da9
 "actions.cli.raw-phase.title" = "Phaser cFASTA -> FASTA haploïdes"  # i18n-source-hash:7b270d3d
-"actions.cli.raw-phase.tooltip" = "Phaser le .cfa de l'enfant à l'aide du .cfa de la mère et/ou du père en fichiers .hfna.gz maternel et paternel avec rapports TSV et HTML."  # i18n-source-hash:e8395479
+"actions.cli.raw-phase.tooltip" = "Phaser le .cfa de l'enfant à l'aide du .cfa de la mère et/ou du père en fichiers .cfa.gz maternel et paternel avec rapports TSV et HTML."  # i18n-source-hash:a7249bf4
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip" = "FamilyTreeDNA Y-DNA Haplotree — usage non commercial uniquement (politique de droits d’auteur FamilyTreeDNA)."  # i18n-source-hash:dcf9782b
 "options.cli.value.mitotree-rcrs.tooltip" = "FTDNA Mitotree — usage non commercial uniquement (CC-BY-NC-ND-4.0)."  # i18n-source-hash:0bf6dc7d
 "options.cli.value.yfull-mtree-rcrs.title" = "YFull MTree"  # i18n-ignore
