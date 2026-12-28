@@ -151,6 +151,12 @@ def read_microarray_mt(
             f"{raw.filename} does not establish its genome build. Use the file as the "
             "vendor exported it, or pass --build from the vendor's documentation."
         ) from error
+    if source not in ("hg19", "hg38"):
+        raise UsageError(
+            f"{raw.filename} uses {source}, whose mitochondrial coordinates are "
+            "not established as the rCRS. Use a GRCh37/hg19 or GRCh38/hg38 "
+            "microarray file."
+        )
     if not is_forward_strand_raw(raw):
         raise UsageError(
             f"{raw.filename} does not establish forward-strand genotypes, so its "

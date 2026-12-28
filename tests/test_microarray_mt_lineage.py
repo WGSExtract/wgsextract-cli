@@ -116,6 +116,15 @@ def test_read_microarray_mt_refuses_reverse_strand_header(tmp_path: Path) -> Non
         read_microarray_mt(raw)
 
 
+def test_read_microarray_mt_refuses_t2t_build(tmp_path: Path) -> None:
+    header = (
+        "# Reference assembly T2T-CHM13v2.0\n# rsid\tchromosome\tposition\tgenotype\n"
+    )
+    raw = _write_raw(tmp_path, "chm13_kit.txt", ["rs_mt1\tMT\t73\tA"], header=header)
+    with pytest.raises(UsageError, match="rCRS"):
+        read_microarray_mt(raw, build="t2t")
+
+
 def test_lineage_mt_refuses_closest_and_contamination_on_microarray(
     tmp_path: Path,
 ) -> None:
