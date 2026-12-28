@@ -2375,6 +2375,9 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 			AdmittedFolder: resp.Error.AdmittedFolder,
 		}
 	}
+	if waitErr != nil {
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_unavailable", Message: "Python preflight exited unsuccessfully."}
+	}
 	return resp.Data, nil
 }
 

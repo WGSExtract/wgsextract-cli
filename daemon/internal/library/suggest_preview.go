@@ -264,7 +264,7 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 		return cur, nil
 	}
 
-	_ = dataless.WithoutMaterialization(func() error {
+	policyErr := dataless.WithoutMaterialization(func() error {
 		for head := 0; head < len(queue); head++ {
 			if err := ctx.Err(); err != nil {
 				walkErr = err
@@ -590,6 +590,9 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 		return nil
 	})
 
+	if policyErr != nil {
+		return nil, policyErr
+	}
 	if walkErr != nil {
 		return nil, walkErr
 	}

@@ -954,7 +954,9 @@ func TestDiskCacheDiscardsVersion1EntriesWrittenBeforeRacilyCleanChecks(t *testi
 	if headers, fps := loadedEntries(t, writePayload(t, diskCacheSchemaVersion)); headers != 1 || fps != 1 {
 		t.Fatalf("current-version cache should load, got headers=%d fingerprints=%d", headers, fps)
 	}
-	if headers, fps := loadedEntries(t, writePayload(t, 1)); headers != 0 || fps != 0 {
-		t.Fatalf("version 1 cache entries must be discarded, got headers=%d fingerprints=%d", headers, fps)
+	for _, oldVersion := range []int{1, 2} {
+		if headers, fps := loadedEntries(t, writePayload(t, oldVersion)); headers != 0 || fps != 0 {
+			t.Fatalf("version %d cache entries must be discarded, got headers=%d fingerprints=%d", oldVersion, headers, fps)
+		}
 	}
 }

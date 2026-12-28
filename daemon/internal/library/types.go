@@ -714,7 +714,7 @@ func writePythonJSONString(buf *bytes.Buffer, s string) {
 		default:
 			if r < 0x20 {
 				fmt.Fprintf(buf, `\u%04x`, r)
-			} else if r < 0x80 {
+			} else if r < 0x7f {
 				buf.WriteByte(byte(r))
 			} else if r <= 0xFFFF {
 				fmt.Fprintf(buf, `\u%04x`, r)

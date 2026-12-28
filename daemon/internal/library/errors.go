@@ -14,6 +14,7 @@ var defaultLibraryPolicy = policy.Default()
 // APIError maps native library errors directly to the Python server's RequestError
 // HTTP status codes and wire error codes.
 type APIError struct {
+	cause   error
 	Status  int
 	Code    string
 	Message string
@@ -168,4 +169,12 @@ func errRegistrySaveFailed(cause error) *APIError {
 		Code:    "registry_save_failed",
 		Message: fmt.Sprintf("Could not save library state: %v", cause),
 	}
+}
+
+// Unwrap preserves filesystem causes for saved-entry diagnostics without changing wire errors.
+func (e *APIError) Unwrap() error { return e.cause }
+func errBrowseIO(cause error) *APIError {
+	e := errPathNotAllowed("This location is not available.")
+	e.cause = cause
+	return e
 }
