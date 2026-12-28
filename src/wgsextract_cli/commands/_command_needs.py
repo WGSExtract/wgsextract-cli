@@ -171,7 +171,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             optional="ExpansionHunter LongTR strkit bcftools",
         ),
         "health pgs": _n(MINUTES, "bcftools", optional="plink2"),
-        "health panel bed": _n(INSTANT),
+        "health panel bed": _n(INSTANT, optional="samtools"),
         "health panel check": _n(INSTANT),
         "health panel audit": _n(SECONDS, "bcftools", optional="samtools"),
         # call
