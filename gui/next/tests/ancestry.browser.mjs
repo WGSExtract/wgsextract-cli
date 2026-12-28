@@ -2162,7 +2162,7 @@ test(
               content: ".lineage-external-links .ui-button { font-size: calc(var(--fs-xs) * 1.25) !important; }",
             });
             for (const [hg, names] of [
-              ["L26", ["YFull", "HRAS", "FTDNA"]],
+              ["J-L26", ["YFull", "HRAS", "FTDNA"]],
               ["H1a+152", ["PhyloTree", "HRAS", "FTDNA"]],
             ]) {
               const group = summary.getByRole("group", { name: `External links for ${hg}`, exact: true }); // locator-guard: dynamic — fixture haplogroup label
