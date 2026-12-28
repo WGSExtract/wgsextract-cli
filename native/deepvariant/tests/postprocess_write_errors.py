@@ -73,6 +73,11 @@ def main() -> None:
                     count = sum(not line.startswith("#") for line in stream)
                 if count != 2000:
                     raise AssertionError(f"{name}: {count} records instead of 2000")
+            elif failure == "transient" and (
+                "INJECTED_VCF_WRITE_EINVAL" not in text
+                or "bcf_write call failed" not in text
+            ):
+                raise AssertionError(f"{name}: missing injected VCF write failure")
             elif not result.returncode or "postprocess_variants done:" in text:
                 raise AssertionError(f"{name}: did not stop on VCF write failure")
             print(f"{name}: exit {result.returncode}", flush=True)

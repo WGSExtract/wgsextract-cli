@@ -313,3 +313,58 @@ def test_check_rejects_a_sampler_without_gpu_power(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "no GPU energy" in result.stderr
+
+
+def test_3161_sampler_exec_format_failure_runs_command(tmp_path):
+    sampler = tmp_path / "invalid-sampler"
+    sampler.write_text("not an executable format\n")
+    sampler.chmod(0o755)
+    marker = tmp_path / "command-ran"
+    out = tmp_path / "out"
+    result = _run_power_in_process(
+        "run",
+        "--cmd",
+        str(sampler),
+        "--out",
+        str(out),
+        "--",
+        sys.executable,
+        "-c",
+        f"from pathlib import Path; Path({str(marker)!r}).touch()",
+    )
+    assert result.returncode == 0
+    assert marker.is_file()
+    assert "status=failed" in (out / "power.txt").read_text()
+
+
+def test_3161_batched_samples_have_consecutive_intervals(tmp_path):
+    import os
+    import threading
+    from types import SimpleNamespace
+
+    module = _power_module()
+    payload = b"".join(
+        plistlib.dumps(
+            {
+                "elapsed_ns": 1_000_000_000,
+                "processor": {"cpu_energy": energy, "gpu_energy": 0},
+            }
+        )
+        + b"\0"
+        for energy in (1000, 3000)
+    )
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, payload)
+    os.close(write_fd)
+    sampler = module.Sampler.__new__(module.Sampler)
+    sampler.samples = []
+    sampler.error = None
+    sampler._changed = threading.Condition()
+    sampler._stopping = threading.Event()
+    sampler._process = SimpleNamespace(stdout=os.fdopen(read_fd, "rb"))
+    sampler._read()
+    first, second = sampler.samples
+    assert first.end == pytest.approx(second.start, rel=0, abs=1e-6)
+    assert module.integrate(
+        sampler.samples, second.start, second.end
+    ).cpu_mj == pytest.approx(3000)

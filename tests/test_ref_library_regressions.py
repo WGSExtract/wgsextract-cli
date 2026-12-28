@@ -863,3 +863,15 @@ def test_bgz_legacy_dictionary_and_ncounts_remain_readable(tmp_path):
         str(tmp_path / "outputs/ref_ncnt.csv"),
         str(tmp_path / "outputs/ref_nbin.csv"),
     )
+
+
+def test_3161_default_fasta_skips_directory(tmp_path):
+    from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
+    from wgsextract_cli.core.ref_library.resolver import default_reference_fasta
+
+    name = next(iter(REF_GENOME_FILENAMES.values()))
+    (tmp_path / name).mkdir()
+    fasta = tmp_path / "genomes" / name
+    fasta.parent.mkdir()
+    fasta.write_text(">chr1\nACGT\n")
+    assert default_reference_fasta(tmp_path) == str(fasta)

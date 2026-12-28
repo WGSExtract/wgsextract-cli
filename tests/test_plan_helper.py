@@ -2649,3 +2649,50 @@ def test_2181_prepare_public_download_binds_reference_library_distinct_from_fast
         Path(folder).resolve().is_relative_to(mygenomes.resolve())
         for folder in tg_folders
     )
+
+
+@pytest.mark.parametrize(
+    "job,code",
+    [
+        ({"op": "qc/coverage"}, "coverage_source_unverified"),
+        ({"op": {}}, "no_coverage_result"),
+    ],
+)
+def test_3161_malformed_coverage_receipt(tmp_path, job, code):
+    response = plan_helper.handle_request(
+        {"action": "job_coverage", "job": job, "context": {"allowed": [str(tmp_path)]}}
+    )
+    assert response["error"]["code"] == code
+
+
+def test_3161_restricted_action_is_not_hashable():
+    output = io.StringIO()
+    assert (
+        plan_helper.run_stream(
+            io.StringIO('{"action":[]}'),
+            output,
+            allowed_actions=frozenset({"library_import"}),
+        )
+        == 0
+    )
+    assert json.loads(output.getvalue())["error"]["code"] == "usage"
+
+
+def test_3161_invalid_scan_context_emits_event():
+    output = io.StringIO()
+    assert plan_helper.run_scan_stream(io.StringIO('{"context":[]}\n'), output) == 0
+    event = json.loads(output.getvalue())
+    assert event["event"] == "error"
+    assert event["error"]["code"] == "usage"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX trailing-space directory")
+def test_3161_scan_preserves_trailing_space(tmp_path):
+    from wgsextract_cli.server.library_scan_helper import _match_root_for_path
+
+    for name in ("sample", "sample "):
+        (tmp_path / name).mkdir()
+    assert _match_root_for_path(str(tmp_path / "sample "), (tmp_path,), ()) == (
+        tmp_path,
+        ("sample ",),
+    )

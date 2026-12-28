@@ -203,7 +203,13 @@ class Sampler:
                 arrived = time.monotonic()
                 plists = stream.feed(data) if data else stream.finish()
                 with self._changed:
-                    self.samples.extend(to_sample(plist, arrived) for plist in plists)
+                    batch = []
+                    end = arrived
+                    for plist in reversed(plists):
+                        sample = to_sample(plist, end)
+                        batch.append(sample)
+                        end = sample.start
+                    self.samples.extend(reversed(batch))
                     self._changed.notify_all()
                 if not data:
                     break
@@ -331,12 +337,14 @@ def run(args: argparse.Namespace) -> int:
     interval = args.interval / 1000
     fields: dict[str, str] = {"cmd": args.cmd, "interval_ms": str(args.interval)}
     with open(out / "power.log", "wb") as log:
-        sampler = Sampler(parse_command(args.cmd), args.interval, log)
+        sampler = None
         try:
             try:
+                sampler = Sampler(parse_command(args.cmd), args.interval, log)
                 idle, quiet, waited_from = wait_idle(sampler, args)
-            except SamplerFailed as error:
-                sampler.stop()
+            except (SamplerFailed, OSError) as error:
+                if sampler is not None:
+                    sampler.stop()
                 print(f"power.py: {error}; running without power data", file=sys.stderr)
                 fields["load1"] = f"{os.getloadavg()[0]:.2f}"
                 started = time.monotonic()
@@ -356,7 +364,8 @@ def run(args: argparse.Namespace) -> int:
             ended = time.monotonic()
             sampler.wait_for(lambda s: s[-1].end >= ended, 5 + 5 * interval)
         finally:
-            sampler.stop()
+            if sampler is not None:
+                sampler.stop()
     samples = sampler.samples
     energy = integrate(samples, started, ended)
     fields.update(report(energy, ended - started, idle))
