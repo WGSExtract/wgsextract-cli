@@ -4917,3 +4917,10 @@ def test_2836_vcf_qc_engines_select_consumers(expected: str) -> None:
     )
     assert isinstance(selected, list)
     assert expected in selected
+
+
+def test_dispatch_import_verifier_constants_are_not_runtime_imports() -> None:
+    edges = import_graph().edges["scripts._ci_select_verifiers"]
+    package = "wgsextract_cli"
+    assert f"{package}.cli.parser" not in edges
+    assert f"{package}.cli.dispatch" not in edges

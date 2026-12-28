@@ -937,7 +937,7 @@ def _is_verified_child_command(tree: ast.Module) -> bool:
 def _is_verified_dispatch_imports(
     imports: list[ast.ImportFrom], body: list[ast.stmt]
 ) -> bool:
-    expected = {("wgsextract_cli.cli.parser", "parse_args")}
+    expected = {(CLI_PARSER, "parse_args")}
     if any(
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
@@ -945,7 +945,7 @@ def _is_verified_dispatch_imports(
         for stmt in body
         for node in ast.walk(stmt)
     ):
-        expected.add(("wgsextract_cli.cli.dispatch", "dispatch_command"))
+        expected.add((APP_PREFIX + "cli.dispatch", "dispatch_command"))
     if any(stmt.level or alias.asname for stmt in imports for alias in stmt.names):
         return False
     return {
