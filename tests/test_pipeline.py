@@ -41,7 +41,7 @@ def test_run_pipeline_reports_failed_upstream_stage_with_stderr():
                 [PY, "-c", "import sys; sys.stderr.write('bad input\\n'); sys.exit(3)"],
                 [PY, "-c", "import sys; sys.stdin.read()"],
             ],
-            stdout=open(os.devnull, "wb"),  # noqa: SIM115
+            stdout=subprocess.DEVNULL,
             description="Test pipeline",
         )
     message = str(excinfo.value)

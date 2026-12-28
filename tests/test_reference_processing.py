@@ -1752,7 +1752,15 @@ def test_template_matches_bcftools_definition(alias):
     def rules(text):
         return [line.split() for line in text.splitlines() if line.strip()]
 
-    assert rules(rp._ploidy_content(alias)) == rules(rp._PLOIDY_TEMPLATES[alias])
+    result = rp.run_command(
+        ["bcftools", "call", "--ploidy", f"{alias}?"],
+        capture_output=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+    )
+    external = (result.stdout or "") + (result.stderr or "")
+    assert "chrX" in external and "*" in external, external
+    assert rules(external) == rules(rp._PLOIDY_TEMPLATES[alias])
 
 
 @needs_htslib

@@ -12,6 +12,7 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.smoke_utils import check_tool, ensure_fake_data
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.utils import run_command
 
 pytestmark = [
     pytest.mark.shared_fake_data,
@@ -203,31 +204,33 @@ class TestVcfTrioSmoke:
         pysam = _get_pysam()
         bgzip_tool = get_tool_path("bgzip")
         tabix_tool = get_tool_path("tabix")
+        if pysam is None and bgzip_tool is None:
+            self.child_vcf, self.mom_vcf, self.dad_vcf = (
+                p.removesuffix(".gz")
+                for p in (self.child_vcf, self.mom_vcf, self.dad_vcf)
+            )
         for n, gt, p in [
             ("PROBAND", "0/1", self.child_vcf),
             ("MOTHER", "0/0", self.mom_vcf),
             ("FATHER", "0/0", self.dad_vcf),
         ]:
-            raw = p.replace(".gz", "")
+            raw = p.removesuffix(".gz")
             content = f"{vcf_header}\t{n}\nchrM\t100\t.\tA\tG\t100\tPASS\t.\tGT\t{gt}\n"
-            if bgzip_tool is not None:
-                if pysam is not None:
-                    with _PYSAM_LOCK:
-                        with pysam.BGZFile(p, "wb") as sink:
-                            sink.write(content.encode("utf-8"))
-                        if tabix_tool is not None:
-                            prev = pysam.set_verbosity(0)
-                            try:
-                                pysam.tabix_index(p, preset="vcf", force=True)
-                            finally:
-                                pysam.set_verbosity(prev)
-                else:
-                    Path(raw).write_bytes(content.encode("utf-8"))
-                    subprocess.run(["bgzip", "-f", raw], check=True)
-                    if tabix_tool is not None:
-                        subprocess.run(["tabix", "-f", "-p", "vcf", p], check=True)
+            if pysam is not None:
+                with _PYSAM_LOCK:
+                    with pysam.BGZFile(p, "wb") as sink:
+                        sink.write(content.encode("utf-8"))
+                    prev = pysam.set_verbosity(0)
+                    try:
+                        pysam.tabix_index(p, preset="vcf", force=True)
+                    finally:
+                        pysam.set_verbosity(prev)
             else:
                 Path(raw).write_bytes(content.encode("utf-8"))
+                if bgzip_tool is not None:
+                    run_command(["bgzip", "-f", raw], check=True)
+                    if tabix_tool is not None:
+                        run_command(["tabix", "-f", "-p", "vcf", p], check=True)
 
     @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_trio_denovo(self):

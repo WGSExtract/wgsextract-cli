@@ -12,6 +12,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -127,21 +128,22 @@ def _spawn_serve(
         if sys.platform == "win32"
         else 0
     )
-    return subprocess.Popen(
-        [
-            *get_cli_command(),
-            "--config",
-            str(config),
-            "serve",
-            *serve_args,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        env=env,
-        creationflags=creationflags,
-    )
+    with (tmp_path / "serve-stderr.log").open("w", encoding="utf-8") as diagnostics:
+        return subprocess.Popen(
+            [
+                *get_cli_command(),
+                "--config",
+                str(config),
+                "serve",
+                *serve_args,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=diagnostics,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            creationflags=creationflags,
+        )
 
 
 def _signal_stop_serve(proc: subprocess.Popen[str]) -> None:
@@ -158,7 +160,20 @@ def _stop_serve_gracefully(proc: subprocess.Popen[str]) -> int:
 
 def _read_ready_json(proc: subprocess.Popen[str]) -> dict[str, Any]:
     assert proc.stdout is not None
-    ready_line = proc.stdout.readline()
+    timed_out = threading.Event()
+
+    def expire():
+        timed_out.set()
+        proc.kill()
+
+    watchdog = threading.Timer(15, expire)
+    watchdog.start()
+    try:
+        ready_line = proc.stdout.readline()
+    finally:
+        watchdog.cancel()
+        watchdog.join()
+    assert not timed_out.is_set(), "serve did not become ready within 15 seconds"
     assert ready_line, (
         f"serve exited early (rc={proc.poll()}): "
         f"{proc.stderr.read() if proc.stderr else ''}"
@@ -833,39 +848,48 @@ def test_serve_engine_go_honors_job_history_retention_flags(
 
     # High --job-history-min-jobs protects history even with max-bytes=1, while
     # explicit --job-history-min-jobs 0 --job-history-max-bytes 0 prunes old jobs.
-    proc_keep = _spawn_serve(
-        keep_config,
-        [
-            "--allow",
-            str(keep_work),
-            "--job-history-min-jobs",
-            "5",
-            "--job-history-max-bytes",
-            "1",
-            "--port",
-            "0",
-            "--ready-json",
-        ],
-        tmp_path=keep_dir,
-        binary=wgsextractd_binary,
-    )
-    proc_prune = _spawn_serve(
-        prune_config,
-        [
-            "--allow",
-            str(prune_work),
-            "--job-history-min-jobs",
-            "0",
-            "--job-history-max-bytes",
-            "0",
-            "--port",
-            "0",
-            "--ready-json",
-        ],
-        tmp_path=prune_dir,
-        binary=wgsextractd_binary,
-    )
-    try:
+    def stop(proc):
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        if proc.stdout is not None:
+            proc.stdout.close()
+
+    with contextlib.ExitStack() as stack:
+        proc_keep = _spawn_serve(
+            keep_config,
+            [
+                "--allow",
+                str(keep_work),
+                "--job-history-min-jobs",
+                "5",
+                "--job-history-max-bytes",
+                "1",
+                "--port",
+                "0",
+                "--ready-json",
+            ],
+            tmp_path=keep_dir,
+            binary=wgsextractd_binary,
+        )
+        stack.callback(stop, proc_keep)
+        proc_prune = _spawn_serve(
+            prune_config,
+            [
+                "--allow",
+                str(prune_work),
+                "--job-history-min-jobs",
+                "0",
+                "--job-history-max-bytes",
+                "0",
+                "--port",
+                "0",
+                "--ready-json",
+            ],
+            tmp_path=prune_dir,
+            binary=wgsextractd_binary,
+        )
+        stack.callback(stop, proc_prune)
         info_keep = _read_ready_json(proc_keep)
         info_prune = _read_ready_json(proc_prune)
 
@@ -891,11 +915,6 @@ def test_serve_engine_go_honors_job_history_retention_flags(
         _signal_stop_serve(proc_prune)
         assert proc_keep.wait(timeout=15) == 0
         assert proc_prune.wait(timeout=15) == 0
-    finally:
-        for proc in (proc_keep, proc_prune):
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
 
 
 def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(

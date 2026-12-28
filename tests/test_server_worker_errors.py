@@ -297,25 +297,36 @@ def test_worker_subprocess_emits_structured_error_on_lost_workspace_lease(
     assert "Traceback (most recent call last):" in stderr
 
 
-def test_worker_subprocess_observes_queued_cancel_before_workspace_use(
-    tmp_path: Path,
-) -> None:
-    env = dict(os.environ)
-    env["XDG_DATA_HOME"] = str(tmp_path / "xdg-data")
-    env["LOCALAPPDATA"] = str(tmp_path / "local-app-data")
-    returncode, events, stderr = _run_worker_subprocess(
-        {
-            "op": "inspect",
-            "params": {},
-            "workspace_lease": "use-999999-00000000-0000-4000-8000-000000000000",
-        },
-        env=env,
-        cancel_after_request=True,
-    )
-    assert returncode == 0, stderr
-    assert len(events) == 1
-    assert events[0]["event"] == "result"
-    result = events[0]["result"]
-    assert result["status"] == "cancelled"
-    assert result["exit_code"] == 130
-    assert result["error"]["kind"] == "cancelled"
+@pytest.mark.parametrize(
+    "cancel_first", [False, True], ids=["lease-first", "cancel-first"]
+)
+def test_worker_lost_lease_respects_observed_cancellation(tmp_path, cancel_first):
+    from wgsextract_cli.core.workspace_activity import workspace_use
+
+    latch = worker._CancelLatch()
+    out = io.StringIO()
+    if cancel_first:
+        # Drive the real control-stream watcher, not a fabricated cancellation state.
+        worker._watch(io.StringIO("cancel\n"), latch)
+    try:
+        with workspace_use("use-999999-00000000-0000-4000-8000-000000000000"):
+            pytest.fail("the missing lease was accepted")
+    except Exception as error:
+        rc = worker._handle_exception(
+            out, threading.Lock(), "inspect", error, token=latch
+        )
+    if not cancel_first:
+        worker._watch(io.StringIO("cancel\n"), latch)
+    assert rc == 0
+    [event] = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert event["event"] == "result"
+    result = event["result"]
+    if cancel_first:
+        assert result["status"] == "cancelled"
+        assert result["exit_code"] == 130
+        assert result["error"]["kind"] == "cancelled"
+    else:
+        assert result["status"] == "failed"
+        assert result["exit_code"] == 1
+        assert result["error"]["code"] == "failure"
+        assert "workspace lease" in result["error"]["message"].lower()

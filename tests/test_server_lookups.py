@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import time
 import urllib.parse
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -145,12 +146,13 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
 ):
     path = work / "sample.manifest.json"
     path.write_text("{}", encoding="utf-8")
-    secret = "private operating system detail"
+    secret = "File is not a zip file"
     real_open = queries.open_lookup_file
 
     def failing_open(value, *args, **kwargs):
         if os.fspath(value) == str(path):
-            raise RuntimeError(secret)
+            # A real parser failure, rather than a mocked exception.
+            return zipfile.ZipFile(value)
         return real_open(value, *args, **kwargs)
 
     monkeypatch.setattr(queries, "open_lookup_file", failing_open)
@@ -164,6 +166,7 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
     )
     assert reply["ok"] is False
     assert (reply["error"]["status"], reply["error"]["code"]) == (500, "internal")
+    assert secret not in json.dumps(reply)
 
 
 def _pharmcat_run(sample: Path, folder: Path) -> None:
@@ -383,10 +386,13 @@ def test_a_server_report_reads_no_evidence_outside_the_allowed_folders(
         job = mcp.call("job_status", job_id=started["id"], wait_seconds=120)
         return genes(job["structuredContent"])
 
-    assert over_mcp() == set()
-    _pharmcat_run(sample, sample)
-    assert over_mcp() == {"CYP2C19"}
-    assert mcp.close() == 0
+    try:
+        assert over_mcp() == set()
+        _pharmcat_run(sample, sample)
+        assert over_mcp() == {"CYP2C19"}
+    finally:
+        returncode = mcp.close()
+    assert returncode == 0
 
 
 def test_a_server_report_never_touches_a_refused_recorded_path(

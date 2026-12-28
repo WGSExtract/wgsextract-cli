@@ -8,6 +8,7 @@ import os
 import shutil
 import sqlite3
 from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -394,7 +395,7 @@ def test_1093_region_table_keeps_original_name_provenance_and_default_outputs(
     assert result["status"] == "ok", result["error"]
     output = source.parent / "WGSEv6"
     assert (output / "sample_variants.tsv").is_file()
-    with sqlite3.connect(output / "sample_variants.sqlite") as db:
+    with closing(sqlite3.connect(output / "sample_variants.sqlite")) as db:
         assert db.execute("SELECT pos FROM variants").fetchall() == [(10,)]
         metadata = dict(db.execute("SELECT key, value FROM metadata"))
     assert metadata["input"] == str(source)

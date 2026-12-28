@@ -843,6 +843,7 @@ _ACTION_HANDLERS: dict[str, _ActionHandler] = {
 
 def handle_request(req: Mapping[str, Any]) -> HelperResponse:
     """Dispatch one decoded JSON preflight request and return the response envelope."""
+    action = None
     try:
         ctx = parse_context(req.get("context"))
         if ctx.config_path or ctx.workspace_dir:
@@ -875,6 +876,8 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
             response["error"]["admitted_folder"] = err.admitted_folder
         return response
     except Exception as exc:
+        if action == ACTION_LOOKUP:
+            return _error_response(500, "internal", "Lookup failed.")
         return _error_response(500, "internal", f"Preflight failed: {exc}")
 
 
