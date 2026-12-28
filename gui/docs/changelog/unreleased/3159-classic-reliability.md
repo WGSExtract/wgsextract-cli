@@ -15,3 +15,5 @@
   install buttons. Classic viewers recover when an install request is not accepted.
 - Classic restores terminal output only for the same bundle and workspace.
   Older session logs without a workspace identity are discarded.
+- Screenshot and viewer verification scripts release resources on failure,
+  use the generated reference tables, and check the job's reported result.

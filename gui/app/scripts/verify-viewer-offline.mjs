@@ -28,7 +28,7 @@ const cli = path.resolve(values["cli-root"]);
 const pixiEnvDir = path.join(cli, ".pixi/envs/default");
 const fixtures = await prepareViewerFixtures(root, output, path.join(pixiEnvDir, process.platform === "win32" ? "Library/bin" : "bin"), values.genes || values.cytobands, values.memory);
 if (values.cytobands) {
-    await writeFile(path.join(output, "reference/ref/cytobands_hg38.tsv"),
+    await writeFile(path.join(fixtures.resources, "cytobands_hg38.tsv"),
         "chr1\t0\t121700000\tp11.1\tgneg\nchr1\t121700000\t123400000\tp11.2\tacen\n"
         + "chr1\t123400000\t125100000\tq11.1\tacen\n"
         + [...cytobandChromosomeLengths("hg38")].filter(([chr]) => chr !== "chr1")
@@ -96,8 +96,8 @@ try {
         "--reference-name", "reference.fa", "--locus", "1:200-400", "--next-locus", "1:240-300",
         ...(values.next ? ["--next"] : []),
         ...(!values.genes && !values.cytobands ? ["--tracks", "--track-regressions"] : []),
-        ...(values.genes ? ["--gene-map", path.join(output, "reference/ref/genes_hg38.tsv")] : []),
-        ...(values.cytobands ? ["--cytobands", path.join(output, "reference/ref/cytobands_hg38.tsv")] : []),
+        ...(values.genes ? ["--gene-map", fixtures.geneMap] : []),
+        ...(values.cytobands ? ["--cytobands", path.join(fixtures.resources, "cytobands_hg38.tsv")] : []),
         ...(values.chromium ? ["--chromium", values.chromium] : []),
     ], { env: browserEnvironment, stdio: "inherit", windowsHide: true });
     const code = await new Promise((resolve, reject) => {

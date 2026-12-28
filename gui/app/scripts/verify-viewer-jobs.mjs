@@ -46,9 +46,16 @@ export async function verifyViewerJobs(browser, fixtures, output) {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  let completionTimer;
   try {
     const url = `${daemon.url}/classic/`;
     await page.goto(url);
+    const completion = Promise.race([
+      page.waitForResponse(response => new URL(response.url()).pathname === "/api/run/stream"
+        && response.request().postDataJSON()?.action?.actionID === "wait", { timeout: 15_000 }).then(response => response.text()),
+      new Promise((_, reject) => { completionTimer = setTimeout(() => reject(new Error("Job terminal stream timed out")), 15_000); }),
+    ]);
+    void completion.catch(() => {});
     await page.locator('[data-action-id="wait"]').click();
     await page.waitForFunction(() => document.querySelector(".terminal-log")?.textContent?.includes("viewer-job-tick"));
     await page.getByRole("button", { name: "Genome viewer", exact: true }).click();
@@ -68,13 +75,22 @@ export async function verifyViewerJobs(browser, fixtures, output) {
     await page.locator('[data-action-id="wait"]').waitFor();
     assert.equal(await page.locator(".genome-viewer-shell").count(), 0, "Returning closes the selected files.");
     await page.waitForFunction(() => (document.querySelector(".terminal-log")?.textContent?.match(/viewer-job-tick/g) ?? []).length >= 50);
+    const terminalEvents = (await completion).trim().split("\n").filter(Boolean).map(line => JSON.parse(line))
+      .filter(event => ["complete", "cancelled", "error"].includes(event.type));
+    assert.equal(terminalEvents.length, 1, "The matching job stream must have one terminal result.");
+    const terminal = terminalEvents[0];
+    const cancelled = terminal.type === "cancelled";
+    assert.equal(terminal.type, "complete", "The job terminal result must complete normally.");
+    const exitCode = terminal.result?.exitCode;
+    assert.equal(exitCode, 0, "The job must report success, not only its final output tick.");
     assert.deepEqual(errors, [], "Read actual browser console errors from the in-app flow.");
-    await writeFile(path.join(output, "viewer-job-proof.json"), JSON.stringify({ exitCode: 0, cancelled: false, ticks: 50, errors }, null, 2));
+    await writeFile(path.join(output, "viewer-job-proof.json"), JSON.stringify({ exitCode, cancelled, ticks: 50, errors }, null, 2));
   } catch (error) {
     await page.screenshot({ path: path.join(output, "viewer-job-failure.png"), fullPage: true });
     await writeFile(path.join(output, "viewer-job-errors.json"), JSON.stringify(errors, null, 2));
     throw error;
   } finally {
+    clearTimeout(completionTimer);
     await context.close();
     await daemon.close();
   }
