@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
+from tests.cli_helpers import run_cli, run_wgsextract
 from tests.htslib_helpers import needs_tools
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
@@ -825,7 +825,10 @@ def test_fastp_paths_with_json_metacharacters(tmp_path, paired, character):
     if paired:
         r2 = _fastq(tmp_path / f"sample{character}_R2.fq", NAMES, 2)
         args.extend(["--r2", r2])
-    run_wgsextract(*args)
+    # A byte filename must cross the real CLI's encoding boundary, not leak raw
+    # surrogates from in-process log records into xdist's UTF-8 report transport.
+    code, stdout, stderr = run_cli(["--debug", *args])
+    assert code == 0, repr((stdout, stderr))
     stem = commands.fastp_stem(r1, r2)
     report = json.loads((outdir / f"{stem}_fastp.json").read_text())
     assert report["summary"]["after_filtering"]["total_reads"] == len(NAMES) * (
