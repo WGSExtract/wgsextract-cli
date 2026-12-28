@@ -261,7 +261,10 @@ def _pack_covered_by(
 
 
 def reusable_existing_catalog(
-    existing: Mapping[str, Any] | None, current: Mapping[str, Any]
+    existing: Mapping[str, Any] | None,
+    current: Mapping[str, Any],
+    *,
+    app_version: str = __version__,
 ) -> bool:
     """Return True if ``existing`` already covers every pack and genome in ``current``."""
     if not existing:
@@ -274,8 +277,10 @@ def reusable_existing_catalog(
         return False
     for pack_id, cur_pack in current_packs.items():
         ext_pack = existing_packs.get(pack_id)
-        if not isinstance(ext_pack, Mapping) or not _pack_covered_by(
-            ext_pack, cur_pack
+        if (
+            not isinstance(ext_pack, Mapping)
+            or not data_catalog.is_app_compatible(ext_pack, app_version=app_version)
+            or not _pack_covered_by(ext_pack, cur_pack)
         ):
             return False
 
@@ -291,7 +296,9 @@ def reusable_existing_catalog(
         ext_genome = existing_by_pair.get(pair)
         if not isinstance(ext_genome, Mapping):
             return False
-        if not _genome_covered_by(ext_genome, cur_genome):
+        if not data_catalog.is_app_compatible(
+            ext_genome, app_version=app_version
+        ) or not _genome_covered_by(ext_genome, cur_genome):
             return False
     return True
 
@@ -302,6 +309,7 @@ def merge_for_new_release(
     *,
     catalog_version: str,
     generated_at: str | None = None,
+    app_version: str = __version__,
 ) -> dict[str, Any]:
     """Create a new catalog for an app release while preserving newer out-of-band entries."""
     packs: dict[str, dict[str, Any]] = {
@@ -309,6 +317,8 @@ def merge_for_new_release(
     }
     if existing and isinstance(existing.get("data_packs"), Mapping):
         for pack_id, ext_pack in existing["data_packs"].items():
+            if not data_catalog.is_app_compatible(ext_pack, app_version=app_version):
+                continue
             if pack_id not in packs:
                 packs[pack_id] = dict(ext_pack)
             elif data_catalog.is_newer_version(
@@ -322,6 +332,7 @@ def merge_for_new_release(
             (str(g["code"]).upper(), str(g["source"]).upper()): g
             for g in existing["genomes"]
             if isinstance(g, Mapping)
+            and data_catalog.is_app_compatible(g, app_version=app_version)
         }
 
     genomes: list[dict[str, Any]] = []
@@ -340,6 +351,8 @@ def merge_for_new_release(
         seen_pairs.add(pair)
     if existing and isinstance(existing.get("genomes"), list):
         for ext_genome in existing["genomes"]:
+            if not data_catalog.is_app_compatible(ext_genome, app_version=app_version):
+                continue
             pair = (str(ext_genome["code"]).upper(), str(ext_genome["source"]).upper())
             if pair not in seen_pairs:
                 genomes.append(dict(ext_genome))
@@ -377,11 +390,15 @@ def sync_release_catalog(
     if (
         existing is not None
         and existing_bytes is not None
-        and reusable_existing_catalog(existing, current)
+        and reusable_existing_catalog(existing, current, app_version=app_ver)
     ):
         return "reuse", existing, existing_bytes
     created = merge_for_new_release(
-        existing, current, catalog_version=tag, generated_at=generated_at
+        existing,
+        current,
+        catalog_version=tag,
+        generated_at=generated_at,
+        app_version=app_ver,
     )
     payload = (json.dumps(created, indent=2, sort_keys=True) + "\n").encode("utf-8")
     return "create", created, payload
