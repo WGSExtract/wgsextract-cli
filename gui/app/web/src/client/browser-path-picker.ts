@@ -1,7 +1,7 @@
 import type { BrowseLocation, BrowsePickerListing, PathPickResponse } from "../../../shared/types.js";
 
 export type BrowserPathSelection = BrowseLocation | BrowseLocation[] | string | string[];
-export const bundlePickerFile = (name: string) => name === "manifest.json" || /\.(?:zip|tar|tgz|gz|gzip)$/i.test(name);
+export const bundlePickerFile = (name: string) => name === "manifest.json";
 export const viewerConnectionFile = (name: string) => /\.toml$/i.test(name);
 
 type PickerOptions = {
