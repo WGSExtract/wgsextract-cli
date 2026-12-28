@@ -50,10 +50,14 @@ def config_path_from_argv(argv: Sequence[str]) -> str | None:
     for index, token in enumerate(argv):
         if token == "--":
             break
-        if token == "--config" and index + 1 < len(argv):
+        option, separator, value = token.partition("=")
+        # --co and longer are the unambiguous global prefixes of --config.
+        if option not in {"--co", "--con", "--conf", "--confi", "--config"}:
+            continue
+        if not separator and index + 1 < len(argv):
             found = argv[index + 1]
-        elif token.startswith("--config="):
-            found = token.split("=", 1)[1]
+        elif separator:
+            found = value
     return found
 
 
