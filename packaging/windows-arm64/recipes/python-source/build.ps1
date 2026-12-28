@@ -61,10 +61,22 @@ if ($LASTEXITCODE) { throw "Native CPython semaphore value regression failed" }
 & "$env:PREFIX\python.exe" -m pip --version
 if ($LASTEXITCODE) { throw "Native CPython pip qualification failed" }
 $native = Start-Process -FilePath "$env:PREFIX\python.exe" `
-    -ArgumentList @("-c", '"import ssl, sqlite3, bz2, lzma, ctypes, time; time.sleep(60)"') -PassThru
+    -ArgumentList @("-u", "-c", '"import ssl, sqlite3, bz2, lzma, ctypes, time; print(''ready'', flush=True); time.sleep(60)"') -PassThru `
+    -RedirectStandardOutput "$evidence/python-ready.txt"
 try {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (-not (Select-String -LiteralPath "$evidence/python-ready.txt" -Pattern '^ready$' -Quiet)) {
+        if ($native.HasExited) { throw "CPython exited before extension imports completed" }
+        if ([DateTime]::UtcNow -ge $deadline) { throw "CPython extension imports timed out" }
+        Start-Sleep -Milliseconds 50
+    }
     & "$repo\scripts\audit_windows_arm64.ps1" -Prefix $env:PREFIX `
         -ProcessIds @($native.Id) -Report "$evidence\pe.json"
+    $snapshot = Get-Content -Raw "$evidence\pe.json" | ConvertFrom-Json
+    $loaded = @($snapshot.processes[0].modules | ForEach-Object { Split-Path -Leaf $_.path })
+    foreach ($extension in @('_ssl.pyd', '_sqlite3.pyd', '_bz2.pyd', '_lzma.pyd', '_ctypes.pyd')) {
+        if ($extension -notin $loaded) { throw "CPython audit did not observe $extension" }
+    }
 } finally {
     if (-not $native.HasExited) { Stop-Process -Id $native.Id }
 }

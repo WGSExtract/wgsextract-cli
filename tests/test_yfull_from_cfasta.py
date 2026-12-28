@@ -126,3 +126,14 @@ def test_y_mt_from_gvcf_fills_uncalled_with_n_and_preserves_coordinates(
         m_reg = reader.fetch_region("chrM", 1, 8)
         # Positions 1-3 ref-block T, pos 4 alt C, pos 5-8 uncalled -> NNNN
         assert m_reg.sequence == "TTTCNNNN"
+
+
+def test_unindexed_ln_header_does_not_hide_y_mt(tmp_path):
+    src = tmp_path / "sample.cfa"
+    src.write_text(
+        ">chr1 [LN=4] [format=wgse-consensus-fasta/1]\nAAAA\n>chrY [LN=4]\nACGT\n>chrM [LN=4]\nTGCA\n"
+    )
+    out = tmp_path / "out"
+    y_mt_from_cfasta(str(src), str(out))
+    with ConsensusFastaReader(out / "sample_Y_MT.cfa.gz") as reader:
+        assert set(reader.main_contigs) == {"chrY", "chrM"}

@@ -42,12 +42,16 @@ class _BgzfWriter:
         self.path = path
         self.lines = 0
         self._file = open(path, "wb")
-        self._proc = popen(
-            ["bgzip", "-c", "-@", threads],
-            stdin=subprocess.PIPE,
-            stdout=self._file,
-            stderr=subprocess.PIPE,
-        )
+        try:
+            self._proc = popen(
+                ["bgzip", "-c", "-@", threads],
+                stdin=subprocess.PIPE,
+                stdout=self._file,
+                stderr=subprocess.PIPE,
+            )
+        except BaseException:
+            self._file.close()
+            raise
         assert self._proc.stdin is not None
         self._stdin: IO[bytes] = self._proc.stdin
 
@@ -56,14 +60,27 @@ class _BgzfWriter:
         self._stdin.write(data)
 
     def close(self) -> None:
-        self._stdin.close()
-        error = self._proc.stderr.read() if self._proc.stderr else b""
-        code = self._proc.wait()
-        self._file.close()
-        if code != 0:
-            raise WGSExtractError(
-                f"bgzip failed writing {self.path.name}: {error.decode(errors='replace')}"
-            )
+        close_error: OSError | None = None
+        try:
+            try:
+                self._stdin.close()
+            except OSError as exc:
+                close_error = exc  # Collect the compressor diagnostic first.
+            error = self._proc.stderr.read() if self._proc.stderr else b""
+            code = self._proc.wait()
+            if code != 0:
+                raise WGSExtractError(
+                    f"bgzip failed writing {self.path.name}: {error.decode(errors='replace')}"
+                )
+            if close_error is not None:
+                raise close_error
+        finally:
+            if self._proc.poll() is None:
+                self._proc.kill()
+            self._proc.wait()
+            if self._proc.stderr:
+                self._proc.stderr.close()
+            self._file.close()
 
     @property
     def reads(self) -> int:
@@ -88,8 +105,16 @@ def _copy_text(path: Path, writer: _BgzfWriter) -> None:
             return
     proc = popen(["bgzip", "-dc", str(path)], stdout=subprocess.PIPE)
     assert proc.stdout is not None
-    copy(proc.stdout)
-    if proc.wait() != 0:
+    try:
+        copy(proc.stdout)
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+        raise
+    finally:
+        proc.stdout.close()
+        proc.wait()
+    if proc.returncode != 0:
         raise WGSExtractError(f"Could not decompress {path.name}.")
 
 

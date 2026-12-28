@@ -215,7 +215,12 @@ def fastq_records(handle: IO[str], path: PathInput) -> Iterator[list[str]]:
         if not header:
             return
         record = [header, handle.readline(), handle.readline(), handle.readline()]
-        if not header.startswith("@") or not record[3] or not record[2].startswith("+"):
+        if (
+            not header.startswith("@")
+            or not header[1:].split()
+            or not record[3]
+            or not record[2].startswith("+")
+        ):
             raise WGSExtractError(
                 f"{Path(path).name} is not a valid FASTQ near read "
                 f"{header.strip()[:60]!r}."

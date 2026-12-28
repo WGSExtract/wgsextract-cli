@@ -19,11 +19,29 @@ def value(bits: str) -> float:
     return float(struct.unpack(">d", int(bits, 16).to_bytes(8, "big"))[0])
 
 
+def match_cases(
+    candidate: list[dict[str, str]],
+    reference: list[dict[str, str]],
+    keys: tuple[str, ...],
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    def indexed(data: list[dict[str, str]]) -> dict[tuple[str, ...], dict[str, str]]:
+        result = {tuple(row[key] for key in keys): row for row in data}
+        if not result or len(result) != len(data):
+            raise ValueError("Empty or duplicate case identities")
+        return result
+
+    left, right = indexed(candidate), indexed(reference)
+    if left.keys() != right.keys():
+        raise ValueError("Case identities differ")
+    return list(left.values()), [right[key] for key in left]
+
+
 def pairhmm(
     candidate: list[dict[str, str]], reference: list[dict[str, str]]
 ) -> dict[str, Any]:
-    if len(candidate) != len(reference):
-        raise ValueError("PairHMM case counts differ")
+    candidate, reference = match_cases(
+        candidate, reference, ("source", "index", "read_len", "hap_len")
+    )
     result: dict[str, Any] = {"cases": len(candidate)}
     for column in ["native_float", "native_double", "java"]:
         diffs = [
@@ -45,8 +63,7 @@ def pairhmm(
 def smithwaterman(
     candidate: list[dict[str, str]], reference: list[dict[str, str]]
 ) -> dict[str, Any]:
-    if len(candidate) != len(reference):
-        raise ValueError("Smith-Waterman pair counts differ")
+    candidate, reference = match_cases(candidate, reference, ("strategy", "index"))
     key = ("native_cigar", "native_offset")
     different = [
         c["strategy"] + ":" + c["index"]

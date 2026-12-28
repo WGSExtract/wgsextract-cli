@@ -496,3 +496,23 @@ def test_issue_1374_real_ref_mismatch_outside_par_still_aborts(
     assert result.status == "failed"
     assert "Reference allele mismatch at chrY:11 " in str(result.error)
     assert not output.exists()
+
+
+def test_faidx_read_error_reaps_child(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from wgsextract_cli.commands.reads import _ybrowse
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], stdout=subprocess.PIPE
+    )
+    proc.stdout.close()
+    monkeypatch.setattr(_ybrowse, "popen", lambda *a, **kw: proc)
+    try:
+        with pytest.raises(ValueError):
+            _ybrowse._n_runs("ref.fa", "chrY", tmp_path)
+        assert proc.poll() is not None
+    finally:
+        proc.kill() if proc.poll() is None else None
+        proc.wait()

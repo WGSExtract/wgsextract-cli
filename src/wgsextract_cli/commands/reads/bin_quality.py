@@ -477,6 +477,7 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
         if path is not None
     )
     _validate_sources(sources)
+    source_states = [p.stat() for p in sources]
     fastq = is_fastq_path(sources[0])
     if not fastq and sources[0].suffix.lower() not in (".bam", ".cram"):
         raise WGSExtractError("Input must be BAM, CRAM or FASTQ.")
@@ -650,6 +651,21 @@ def run_bin_quality(params: ReadsBinQualityParams) -> None:
                         _rewrite_alignment(*arguments)
                     except _FloatAuxTags:
                         _rewrite_alignment_binary(*arguments)
+            for path, before in zip(sources, source_states, strict=True):
+                after_stat = path.stat()
+                if any(
+                    getattr(before, name) != getattr(after_stat, name)
+                    for name in (
+                        "st_dev",
+                        "st_ino",
+                        "st_size",
+                        "st_mtime_ns",
+                        "st_ctime_ns",
+                    )
+                ):
+                    raise WGSExtractError(
+                        f"Input changed during quality binning: {path}"
+                    )
     except (OSError, EOFError, zlib.error, ValueError) as exc:
         raise WGSExtractError(f"Quality binning failed: {exc}") from exc
     before_size = sum(path.stat().st_size for path in sources)

@@ -652,3 +652,92 @@ def test_reads_merge_multiple_positional_fastqs_verifies_every_named_file(tmp_pa
     assert result.error is not None
     assert "s_S16_L003_R1_001.fastq.gz" in result.error.message
     assert not (tmp_path / "o").exists() or not list((tmp_path / "o").glob("*.gz"))
+
+
+def test_record_parser_rejects_bare_marker():
+    import io
+
+    from wgsextract_cli.core.fastq_reads import fastq_records
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    with pytest.raises(WGSExtractError, match="FASTQ"):
+        list(fastq_records(io.StringIO("@\nA\n+\nI\n"), "bad.fq"))
+
+
+def test_bgzf_launch_failure_closes_destination(tmp_path, monkeypatch):
+    import builtins
+    import subprocess
+
+    from wgsextract_cli.commands.reads import fastq_sets
+
+    handles = []
+
+    def tracked_open(*a, **kw):
+        handle = builtins.open(*a, **kw)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(fastq_sets, "open", tracked_open, raising=False)
+    monkeypatch.setattr(
+        fastq_sets,
+        "popen",
+        lambda *a, **kw: subprocess.Popen([str(tmp_path / "missing")], **kw),
+    )
+    with pytest.raises(OSError):
+        fastq_sets._BgzfWriter(tmp_path / "out.gz", "1")
+    assert handles[0].closed
+
+
+def test_bgzf_flush_failure_closes_destination(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from wgsextract_cli.commands.reads import fastq_sets
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    monkeypatch.setattr(
+        fastq_sets,
+        "popen",
+        lambda *a, **kw: subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('compressor failed'); sys.exit(1)",
+            ],
+            **kw,
+        ),
+    )
+    writer = fastq_sets._BgzfWriter(tmp_path / "out.gz", "1")
+    writer._proc.wait(timeout=10)
+    writer.write(b"buffered")
+    with pytest.raises(WGSExtractError, match="compressor failed"):
+        writer.close()
+    assert writer._file.closed
+    assert writer._stdin.closed
+    assert writer._proc.stderr.closed
+
+
+def test_copy_text_reaps_child_on_downstream_failure(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from wgsextract_cli.commands.reads import fastq_sets
+
+    path = tmp_path / "in.gz"
+    path.write_bytes(b"\x1f\x8b")
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'x' * 10000000)"],
+        stdout=subprocess.PIPE,
+    )
+    monkeypatch.setattr(fastq_sets, "popen", lambda *a, **kw: proc)
+    with open(tmp_path / "closed", "wb") as writer:
+        pass
+    try:
+        with pytest.raises(ValueError):
+            fastq_sets._copy_text(path, writer)
+        assert proc.stdout.closed
+        assert proc.poll() is not None
+    finally:
+        proc.stdout.close()
+        proc.kill() if proc.poll() is None else None
+        proc.wait()
