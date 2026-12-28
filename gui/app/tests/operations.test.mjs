@@ -3045,8 +3045,9 @@ test("#3159 item 71: quiet actions forward Force Run Again", async (t) => {
   assert.equal(Object.hasOwn(bodies[1], "force"), false);
 });
 
-test("#3159 item 72: a failed post-run save is attempted only once", async (t) => {
+test("#3159 item 72: a failed post-run save is attempted only once and shown in Jobs", async (t) => {
   resetState();
+  state.labels.terminalProcessErrorTitle = "Process error";
   let saves = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
     if (url === "/api/state/save") {
@@ -3062,4 +3063,49 @@ test("#3159 item 72: a failed post-run save is attempted only once", async (t) =
   await assert.rejects(runAction({ title: "Run", command: { executable: "tool" }, afterSuccessSetFields: { sample: "done" } },
     {}, actionReference, { prerequisitesChecked: true }), /save failed/);
   assert.equal(saves, 1);
+  const errors = state.terminalEntries.filter(entry => entry.kind === "error");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].title, "Process error");
+  assert.match(errors[0].body, /save failed/);
+});
+
+test("#3159 item 72: a stale post-run save failure neither rejects nor appears in the replacement bundle", async (t) => {
+  const { beginBundleSwitch } = await import("../dist/web/src/client/operations-state.js");
+  const { streamCommand } = await import("../dist/web/src/client/operations-actions.js");
+  resetState();
+  const saving = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let saves = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "/api/state/save") {
+      saves += 1;
+      saving.resolve();
+      await release.promise;
+      return Response.json({ error: "old bundle save failed" }, { status: 500 });
+    }
+    assert.equal(url, "/api/run/stream");
+    const stream = setupStreamResponse();
+    stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    stream.close();
+    return stream.response;
+  });
+  const outcome = streamCommand({ title: "Run", command: { executable: "tool" }, afterSuccessSetFields: { sample: "done" } },
+    {}, "/api/run/stream", { action: actionReference }).then(
+    value => ({ status: "fulfilled", value }), error => ({ status: "rejected", error }),
+  );
+  await saving.promise;
+  const guard = beginBundleSwitch();
+  guard.commit();
+  Object.assign(state, {
+    bundleRootPath: "/replacement", bundleGeneration: state.bundleGeneration + 1,
+    terminalEntries: [], jobHistory: [], fieldValues: { sample: "replacement" },
+  });
+  guard.finish();
+  release.resolve();
+  assert.deepEqual(await outcome, { status: "fulfilled", value: null });
+  assert.equal(saves, 1);
+  assert.deepEqual(state.terminalEntries, []);
+  assert.deepEqual(state.jobHistory, []);
+  assert.deepEqual(state.fieldValues, { sample: "replacement" });
 });

@@ -285,10 +285,13 @@ export async function streamCommand(
         return exitCode;
     }
     catch (error) {
-        // A persistence failure is not a stream failure and must not replay the save.
-        if (savingFields) throw error;
         if (!isBundleTokenCurrent(bundle)) {
             return null;
+        }
+        // A persistence failure is not a stream failure and must not replay the save.
+        if (savingFields) {
+            appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
+            throw error;
         }
         const existing = findTerminalEntry(runningID);
         if (existing?.kind !== "command") {
