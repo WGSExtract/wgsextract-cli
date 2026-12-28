@@ -4,43 +4,94 @@
 PR 1 runs it in Python; the native library migration will add a Go runner.
 No production caller uses this contract yet.
 
+## File observations
+
 Each file is an object with `path`, `role`, `family` and `origin` (`lab` or
 `generated`). Optional `identity` is an observed same-file identifier; null
 means identity is unknown, not proof of distinct files. Optional `availability`
 is `available` (default), `missing` (including an unmounted drive), `online_only`
 (a cloud placeholder), or `unknown`. `folder` supplies observed directory
 identity explicitly for linked-folder cases. If omitted, derive it lexically
-from the POSIX-style fixture path. `extension` defaults to all path suffixes.
-These defaults do not access the filesystem. Returned paths keep their spelling.
+from the POSIX-style fixture path.
+
+`extension` defaults to the longest recognised read-file suffix, matched
+case-insensitively and returned in lowercase: `.fastq.gz`, `.fq.gz`, `.fastq.bgz`,
+`.fq.bgz`, `.fastq`, `.fq`, `.subreads.bam`, `.ccs.bam`, `.bam`, `.cram`, or `.sam`.
+An unrecognised suffix (including stream names) gives an empty string. Dots in
+sample names or mate markers are not part of the extension: `s.R1.fq` and
+`s.R2.fq` both have `.fq`. These defaults do not access the filesystem. Returned
+paths keep their original spelling.
+
+The `family` key retains sample, run, lane and chunk distinctions and is supplied
+by the inventory adapter. PR 3 must add shared filename-to-role/family fixtures
+for Python, Go and the UI matcher before wiring those adapters. PR 1 does not
+claim to validate filename parsing beyond this fixture extension default.
+
+## Choices and exclusions
 
 `saved` and `explicit` are optional `[r1_path, r2_path]` choices; null is an
-absent slot. Paths must reference the file objects. Case-level `excluded`
+absent slot. Adapters must omit `explicit` when neither per-run flag is supplied,
+rather than passing an empty explicit override as a discovery request.
+Paths must reference the file objects. Case-level `excluded`
 lists catalogue exclusions: they filter inferred mates, not explicit inputs.
 An empty saved choice, or a saved choice with every named file excluded, is
 absent for selection. Discovery can select another set, or return `none` if no
 eligible input remains. This applies to R1-only, R2-only and paired choices.
 
-Every `expected` object specifies `status`, `reason`, `selected` (a path pair
-or null), `candidates` and `suggestions` (lists of path pairs). The runner
-compares every field and checks choice origin and original file observations,
-including identity and availability. Optional expected `origin` overrides the
-request-derived default when a discarded saved choice falls back to `inferred`
-discovery. A suggestion does not prevent an R1-only
-choice from remaining single-end. Removed saved R1 is cleared in the result;
-`r2_excluded` records the unresolved removed-R2 decision without declaring an
-intentional single-end choice. Ambiguous discovery keeps cross-folder matches
-in `suggestions`, separate from its incomplete `candidates`; it does not select
-the suggested pair. Suggestions keep their anchor's origin, which is not proof
-of user confirmation.
+Removing saved R1 clears that slot and immediately resolves the surviving R2
+as an anchor. A replacement pair, ambiguity, unavailable input or cross-folder
+suggestion is reported on the first call, not only after saving. When no mate
+or suggestion exists, `r1_excluded` explains the removal; a subsequent saved
+R2-only choice instead reports `r1_missing`. A successful replacement is stable
+across save/reload. `r2_excluded` still records the unresolved removed-R2 decision
+when R1 remains, without declaring intentional single-end input.
 
-The shared cases include aliases, identity observations, unavailable inputs,
-exclusions, duplicate mates, lane separation, precedence and read-input kinds.
-Python-only tests exercise filesystem non-use and a multi-step arrival/restore
-sequence; their individual resolution states are also in the shared cases.
+Pairs are formed before alias handling. Equivalent complete pairs (both file
+identities agree) merge, retaining the first original spelling. A partial R1
+alias already used in a complete pair is not a second read set. R2 files already
+represented as pair members are not repeated as orphan choices. Unknown identity
+never establishes alias equivalence between differently spelled paths.
 
-The `family` key retains sample, run, lane and chunk distinctions and is supplied
-by the inventory adapter. PR 3 must add shared filename-to-role/family fixtures
-for Python, Go and the UI matcher before wiring those adapters. PR 1 does not
-claim to validate filename parsing. Diagnostic improvements for unknown file
-identity or mismatched saved names remain separate review notes; these fixtures
-currently assert the existing reason values rather than inventing a policy.
+## Results and diagnostics
+
+Every `expected` object specifies `status`, `reason`, `warnings`, `selected`
+(a path pair or null), `candidates` and `suggestions` (lists of path pairs).
+The runner compares every field, including original file observations and choice
+origin. Optional expected `origin` overrides the request-derived default when a
+discarded saved choice falls back to `inferred` discovery.
+
+`reason` is the status-determining cause. Non-blocking diagnostics for a usable
+selected pair go in `warnings`, a tuple of codes in fixed sorted order, with no
+duplicates. It is empty when none apply:
+
+- `identity_unverified`: either file lacks an observed identity. Streams may
+  legitimately lack identity; the pair remains usable, not rejected.
+- `names_unverified`: the two supplied family keys differ. Explicit/saved pairs
+  remain usable; differing names are not proof of mismatched read content.
+
+Both warnings may apply together, in the order above. Other statuses have no
+pair warnings: their blocking reason or incomplete selection takes precedence.
+Warnings do not change selected paths. Suggestions are not selected, validated
+pairs and do not acquire these selected-pair warnings.
+
+An R1 with only cross-folder matches remains usable as single-end and carries
+suggestions separately. Unanchored discovery can be ambiguous while retaining
+those suggestions alongside incomplete candidates; it never selects the
+suggested pair. Suggestions inherit their anchor's origin (even `explicit_run`),
+which is not proof of user confirmation.
+
+## Ordering and coverage
+
+Inventory ordering is lexical by original path spelling. Anchored matches keep
+that order after same-folder and same-extension preferences. Discovery lists
+non-R2 choices by path first, then orphan R2 files by path. Suggestions follow
+the originating non-R2 resolution order and then mate path order. Identity-based
+deduplication retains the first equivalent choice; it does not re-sort results.
+The runner checks candidate/suggestion order exactly, including a shuffled-input
+case. Warning codes have their own sorted order, independent of file order.
+
+Shared cases cover alias handling, all warning combinations, availability,
+exclusions, duplicate mates, lane separation, precedence, generated-only inputs,
+read-input kinds and invalid paired alignment inputs. Python-only tests also
+check filesystem non-use, recognised extensions and arrival/save/restore
+sequences; the resolution states are represented in the shared cases.

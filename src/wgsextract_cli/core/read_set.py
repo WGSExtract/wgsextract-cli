@@ -1,7 +1,7 @@
 """Pure read-set selection over an observed inventory; no filesystem or config I/O.
 
 Adapters supply a family key retaining sample/run/lane/chunk tokens, folder
-identity, extension and optional same-file identity. Paths keep their original
+identity, recognised read-file extension and optional same-file identity. Paths keep their original
 spelling. Availability includes streams; it does not imply a regular file.
 This module is not wired into discovery or read consumers yet.
 """
@@ -14,6 +14,7 @@ from typing import Literal
 ReadRole = Literal["r1", "r2", "unlabelled", "alignment", "pacbio_reads"]
 Availability = Literal["available", "missing", "online_only", "unknown"]
 ChoiceOrigin = Literal["explicit_run", "saved_legacy", "explicit_default", "inferred"]
+ReadSetWarning = Literal["identity_unverified", "names_unverified"]
 ReadSetStatus = Literal[
     "complete_pair",
     "single_end",
@@ -59,6 +60,7 @@ class ReadSetResolution:
     candidates: tuple[ReadChoice, ...] = ()
     suggestions: tuple[ReadChoice, ...] = ()
     reason: str = ""
+    warnings: tuple[ReadSetWarning, ...] = ()
 
 
 def _same_file(a: ReadCandidate | None, b: ReadCandidate | None) -> bool:
@@ -99,7 +101,13 @@ def _check_choice(choice: ReadChoice, excluded: frozenset[str]) -> ReadSetResolu
             return ReadSetResolution("invalid", choice, reason="same_file")
         if any(f.role in {"alignment", "pacbio_reads"} for f in files):
             return ReadSetResolution("invalid", choice, reason="paired_alignment_input")
-        return ReadSetResolution("complete_pair", choice)
+        # Non-blocking diagnostics for a usable pair, in sorted code order.
+        warnings: list[ReadSetWarning] = []
+        if choice.r1.identity is None or choice.r2.identity is None:
+            warnings.append("identity_unverified")
+        if choice.r1.family != choice.r2.family:
+            warnings.append("names_unverified")
+        return ReadSetResolution("complete_pair", choice, warnings=tuple(warnings))
     if choice.r1 is not None:
         return ReadSetResolution("single_end", choice)
     return ReadSetResolution("missing_mate", choice, reason="r1_missing")
@@ -109,10 +117,16 @@ def _anchored(
     choice: ReadChoice, inventory: tuple[ReadCandidate, ...], excluded: frozenset[str]
 ) -> ReadSetResolution:
     checked = _check_choice(choice, excluded)
-    if checked.status not in {"single_end", "missing_mate"} or checked.reason in {
-        "r1_excluded",
-        "r2_excluded",
-    }:
+    if checked.reason == "r1_excluded":
+        # Resolve the surviving R2 now, not only after saving the cleared slot.
+        resolved = _anchored(replace(choice, r1=None), inventory, excluded)
+        if resolved.reason == "r1_missing":
+            return replace(resolved, reason="r1_excluded")
+        return resolved
+    if (
+        checked.status not in {"single_end", "missing_mate"}
+        or checked.reason == "r2_excluded"
+    ):
         return checked
     anchor = choice.r1 or choice.r2
     expected_role = "r1" if choice.r1 is not None else "r2"
@@ -176,6 +190,23 @@ def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
         _anchored(ReadChoice(f, origin="inferred"), inventory, request.excluded)
         for f in inventory
         if f.role != "r2"
+    ]
+    paired_r1 = [
+        result.selected.r1
+        for result in resolutions
+        if result.status == "complete_pair" and result.selected is not None
+    ]
+    # A different spelling of an already paired R1 is not another read set.
+    # Suppress only partial alias choices, after complete pairs are formed.
+    resolutions = [
+        result
+        for result in resolutions
+        if not (
+            result.selected is not None
+            and result.selected.r1 is not None
+            and result.selected.r2 is None
+            and any(_same_file(result.selected.r1, mate) for mate in paired_r1)
+        )
     ]
     pairs = [
         c
