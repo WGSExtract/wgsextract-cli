@@ -218,7 +218,7 @@ class SitesTable:
                 terminate_trees([query])
             finally:
                 close_pipes(query)
-        rows.sort()
+        rows.sort(key=lambda row: (row[0], row[1]))
         self._name, self._data = name, _Contig([r[0] for r in rows], rows)
         return self._data
 

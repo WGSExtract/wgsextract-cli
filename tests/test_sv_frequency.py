@@ -750,3 +750,14 @@ def test_catalogue_parse_error_closes_and_reaps_query(monkeypatch):
                 process.wait()
             if process.stdout is not None:
                 process.stdout.close()
+
+
+def test_tied_catalogue_coordinates_allow_missing_sv_length(tmp_path):
+    from wgsextract_cli.core.sv_frequency import MatchRule, SitesTable, SvCall
+
+    path = _bgzip_tabix_tsv(
+        tmp_path / "ties.tsv.gz",
+        "#CHROM\tPOS\tEND\tSVTYPE\tSVLEN\tAF\tPOPMAX_AF\tID\n1\t100\t100\tINS\t.\t0.1\t.\tunknown\n1\t100\t100\tINS\t300\t0.2\t.\tknown\n",
+    )
+    match = SitesTable(str(path)).best("1", SvCall("INS", 100, 100, 300), MatchRule())
+    assert match is not None and match.af == 0.2
