@@ -5,9 +5,13 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from .constants import BUILTIN_REQUIRED_KEYS, LOCALE_METADATA_KEYS, VALID_LAYOUT_DIRECTIONS
+from .constants import (
+    BUILTIN_REQUIRED_KEYS,
+    LOCALE_METADATA_KEYS,
+    VALID_LAYOUT_DIRECTIONS,
+)
 from .models import Finding, LocaleReport, ParsedEntry, ParsedFile
-from .parser import extract_source_hash, parse_toml_file, split_value_and_comment, unquote_key
+from .parser import parse_toml_file, split_value_and_comment
 
 
 def lint_locale(
@@ -52,7 +56,13 @@ def lint_locale(
     for entry in target.entries:
         if not entry.value.strip():
             findings.append(
-                Finding("error", "empty-value", entry.line, entry.key, "Empty translation value")
+                Finding(
+                    "error",
+                    "empty-value",
+                    entry.line,
+                    entry.key,
+                    "Empty translation value",
+                )
             )
 
         if entry.key == "language.layoutDirection":
@@ -135,7 +145,9 @@ def lint_locale(
                 )
             )
 
-    return LocaleReport(bundle_name, locale_code, target.path, len(target.entries), findings)
+    return LocaleReport(
+        bundle_name, locale_code, target.path, len(target.entries), findings
+    )
 
 
 def lint_source(source: ParsedFile, requires_builtin: bool) -> list[Finding]:
@@ -156,7 +168,13 @@ def lint_source(source: ParsedFile, requires_builtin: bool) -> list[Finding]:
     for entry in source.entries:
         if not entry.value.strip():
             findings.append(
-                Finding("error", "empty-value", entry.line, entry.key, "Empty value in source file")
+                Finding(
+                    "error",
+                    "empty-value",
+                    entry.line,
+                    entry.key,
+                    "Empty value in source file",
+                )
             )
         if entry.key == "language.layoutDirection":
             normalized = entry.value.strip().lower()
@@ -173,7 +191,9 @@ def lint_source(source: ParsedFile, requires_builtin: bool) -> list[Finding]:
     return findings
 
 
-def common_file_findings(parsed: ParsedFile, *, requires_builtin: bool) -> list[Finding]:
+def common_file_findings(
+    parsed: ParsedFile, *, requires_builtin: bool
+) -> list[Finding]:
     findings: list[Finding] = []
     for line, message in parsed.parse_errors:
         findings.append(Finding("error", "parse-error", line, None, message))
@@ -244,7 +264,9 @@ def update_source_hashes(source: ParsedFile, target_path: Path) -> int:
     if original_ends_with_newline and lines and lines[-1] == "":
         lines.pop()
 
-    entries_by_line = {entry.line: entry for entry in parse_toml_file(target_path).entries}
+    entries_by_line = {
+        entry.line: entry for entry in parse_toml_file(target_path).entries
+    }
     updated = 0
     multiline_delimiter = ""
     for idx, line in enumerate(lines):
@@ -258,31 +280,34 @@ def update_source_hashes(source: ParsedFile, target_path: Path) -> int:
         eq = trimmed.find("=")
         if eq < 0:
             continue
-        key = unquote_key(trimmed[:eq].strip())
-        source_value = source.value_for(key)
-        if source_value is None:
-            continue
         rest = trimmed[eq + 1 :].strip()
-        delimiter = next((token for token in ('"""', "'''") if rest.startswith(token)), None)
+        delimiter = next(
+            (token for token in ('"""', "'''") if rest.startswith(token)), None
+        )
         if delimiter is not None:
             if rest.count(delimiter) < 2:
                 multiline_delimiter = delimiter
             continue
-        value_part, comment_part = split_value_and_comment(line)
-        if not value_part.strip().endswith('"'):
+        entry = entries_by_line.get(idx + 1)
+        if entry is None or entry.multiline or entry.bare_literal:
             continue
-        recorded = extract_source_hash(comment_part)
+        source_value = source.value_for(entry.key)
+        if source_value is None:
+            continue
+        recorded = entry.recorded_source_hash
         source_hash = short_source_hash(source_value)
         if recorded == source_hash:
             continue
         # Existing hashes are refreshed; a hashless line is only stamped when it
         # is a real translation, never an i18n-ignore, TODO or verbatim copy.
-        entry = entries_by_line.get(idx + 1)
-        if recorded is None and (entry is None or not is_translated(entry, source_value)):
+        if recorded is None and not is_translated(entry, source_value):
             continue
+        value_part, comment_part = split_value_and_comment(line)
         new_comment = merge_source_hash(comment_part, source_hash)
         stripped_value = value_part.rstrip(" \t")
-        rebuilt = stripped_value if not new_comment else f"{stripped_value}  {new_comment}"
+        rebuilt = (
+            stripped_value if not new_comment else f"{stripped_value}  {new_comment}"
+        )
         if rebuilt != line:
             lines[idx] = rebuilt
             updated += 1
@@ -300,6 +325,8 @@ def merge_source_hash(comment: str, hash_hex: str) -> str:
         return f"# i18n-source-hash:{hash_hex}"
     body = trimmed[1:].strip() if trimmed.startswith("#") else trimmed
     pieces = [piece for piece in body.split(" ") if piece]
-    kept = [piece for piece in pieces if not piece.lower().startswith("i18n-source-hash:")]
+    kept = [
+        piece for piece in pieces if not piece.lower().startswith("i18n-source-hash:")
+    ]
     kept.append(f"i18n-source-hash:{hash_hex}")
     return "# " + " ".join(kept)
