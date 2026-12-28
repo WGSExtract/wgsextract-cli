@@ -64,6 +64,35 @@ def test_missing_or_reordered_reads_are_an_error(right: list[str]) -> None:
 INDEX = [f"index.{part}" for part in "amb ann bwt bwt.2bit.64 pac sa".split()]
 
 
+@pytest.mark.parametrize("regions", [[], ["chrX:2-7"]])
+def test_truth_assessment_uses_only_called_intervals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, regions: list[str]
+) -> None:
+    from scripts import bwa_mem3_qualification as driver
+
+    chroms = [*(f"chr{i}" for i in range(1, 23)), "chrX", "chrY"]
+    (tmp_path / "ref.fai").write_text(
+        "".join(f"{chrom}\t9\n" for chrom in chroms), encoding="ascii"
+    )
+    bed = tmp_path / "truth.bed"
+    bed.write_text("chr1\t0\t9\nchrX\t0\t9\nchrY\t0\t9\n", encoding="ascii")
+    plan = {
+        "fasta": str(tmp_path / "ref"),
+        "regions": regions,
+        "truth_bed": str(bed),
+        "truth_vcf": "truth.vcf.gz",
+        "modes": [],
+    }
+    (tmp_path / "compare").mkdir()
+    (tmp_path / "compare/result.json").write_text("[]", encoding="ascii")
+    monkeypatch.setattr(driver, "normalized", lambda *_: 0)
+    driver.calls(plan, tmp_path, tmp_path)
+    assessed = (tmp_path / "assessed.bed").read_text(encoding="ascii")
+    assert assessed == ("chrX\t1\t7\n" if regions else "chr1\t0\t9\n")
+    chunks = driver.call_chunks(plan)
+    assert chunks == (regions or [f"chr{i}:1-9" for i in range(1, 23)])
+
+
 def digest_of(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 

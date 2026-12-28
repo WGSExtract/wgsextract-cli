@@ -23,6 +23,7 @@ from typing import IO, Any
 assert sys.platform != "win32", "The driver needs Linux (or WSL) or macOS"
 
 from scripts.giab_qualification import (  # noqa: E402
+    Bed,
     intersect,
     read_bed,
     select_scope,
@@ -355,13 +356,17 @@ def normalized(
     return int(output("bcftools", "index", "-n", target))
 
 
-def call_chunks(plan: dict[str, Any]) -> list[str]:
+def call_scope(plan: dict[str, Any]) -> Bed:
     fai = Path(plan["fasta"] + ".fai").read_text(encoding="utf-8").splitlines()
     lengths = {row.split("\t")[0]: int(row.split("\t")[1]) for row in fai}
     regions = plan["regions"] or [f"{c}:1-{lengths[c]}" for c in AUTOSOMES]
+    return select_scope(lengths, regions, autosomes=True)
+
+
+def call_chunks(plan: dict[str, Any]) -> list[str]:
     return [
         f"{chrom}:{start + 1}-{min(start + CALL_CHUNK, end)}"
-        for chrom, spans in select_scope(lengths, regions, autosomes=True).items()
+        for chrom, spans in call_scope(plan).items()
         for lo, end in spans
         for start in range(lo, end, CALL_CHUNK)
     ]
@@ -452,9 +457,7 @@ def call_groups(plan: dict[str, Any], steps: Path) -> dict[str, str]:
 
 
 def calls(plan: dict[str, Any], steps: Path, out: Path) -> None:
-    fai = Path(plan["fasta"] + ".fai").read_text(encoding="utf-8").splitlines()
-    lengths = {row.split("\t")[0]: int(row.split("\t")[1]) for row in fai}
-    scope = select_scope(lengths, plan["regions"], autosomes=True)
+    scope = call_scope(plan)
     bed = write_bed(
         out / "assessed.bed", intersect(read_bed(Path(plan["truth_bed"]), scope), scope)
     )

@@ -26,6 +26,8 @@ stays Experimental until a full genome passes (#3052).
   from BWA-MEM2). `result.json` keeps the first 20 examples.
 - **Calls.** bcftools with the default caller's SNP and indel settings,
   scored by position and allele inside the truth BED, not by genotype.
+  Calling and scoring cover chr1 through chr22 by default. With `--region`,
+  both use only the requested intervals.
   Duplicates are not marked. A slice calls every distinct record set. A full
   run calls once for modes whose records agree in all columns before the
   tags.
