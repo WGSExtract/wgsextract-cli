@@ -850,37 +850,41 @@ func TestRemoteViewer_ConnectionConcurrency_Redirects_ChunkingAndRevocation(t *t
 		req.Header.Set("Range", fmt.Sprintf("bytes=4-%d", largeSize-1))
 		return http.DefaultClient.Do(req)
 	}
-	resp, err := readLarge()
-	if err != nil {
-		t.Fatalf("readLarge: %v", err)
-	}
-	if resp.StatusCode != http.StatusPartialContent {
-		t.Fatalf("large status=%d want 206", resp.StatusCode)
-	}
-	var gotLen int64
-	var tail [4]byte
-	buf := make([]byte, 64<<10)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			gotLen += int64(n)
-			if n >= 4 {
-				copy(tail[:], buf[n-4:n])
-			} else {
-				copy(tail[:], append(tail[n:], buf[:n]...))
+	func() {
+		resp, err := readLarge()
+		if err != nil {
+			t.Fatalf("readLarge: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusPartialContent {
+			t.Fatalf("large status=%d want 206", resp.StatusCode)
+		}
+		var gotLen int64
+		var tail [4]byte
+		buf := make([]byte, 64<<10)
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				gotLen += int64(n)
+				if n >= 4 {
+					copy(tail[:], buf[n-4:n])
+				} else {
+					copy(tail[:], append(tail[n:], buf[:n]...))
+				}
+			}
+			if rerr == io.EOF {
+				break
+			}
+			if rerr != nil {
+				t.Fatalf("readLarge body: %v", rerr)
 			}
 		}
-		if rerr == io.EOF {
-			break
+
+		if gotLen != int64(largeSize-4) || string(tail[:]) != "last" {
+			t.Fatalf("large stream mismatch: len=%d tail=%q", gotLen, string(tail[:]))
 		}
-		if rerr != nil {
-			t.Fatalf("readLarge body: %v", rerr)
-		}
-	}
-	_ = resp.Body.Close()
-	if gotLen != int64(largeSize-4) || string(tail[:]) != "last" {
-		t.Fatalf("large stream mismatch: len=%d tail=%q", gotLen, string(tail[:]))
-	}
+
+	}()
 
 	// Mid-stream ETag replacement aborts the chunked transfer so client never gets mixed versions!
 	replaceAfterRead.Store(true)
