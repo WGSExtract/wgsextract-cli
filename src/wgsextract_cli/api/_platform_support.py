@@ -110,7 +110,6 @@ _WINDOWS_SMALL_CALLERS = {
 _WINDOWS_HEALTH_TOOLS = {
     "cyp2d6": "Cyrius",
     "smn": "SMNCopyNumberCaller",
-    "hla": "T1K",
     "repeats": "ExpansionHunter",
 }
 _BACKEND_SMALL_CALLERS = {

@@ -595,7 +595,6 @@ def test_hla_release_is_not_read_through_a_symlink_out_of_the_read_scope(
     assert result.metrics.get("ipd_imgt_hla_release") != "outside"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="T1K is not supported on Windows")
 def test_hla_streams_t1k_output_only_with_debug(
     tmp_path, mhc_bam, hla_setup, monkeypatch, capfd
 ):
@@ -684,7 +683,6 @@ def test_hla_extraction_uses_hg19_mhc_and_numeric_names(tmp_path, hla_setup):
     assert (tmp_path / "WGSEv6" / "s.hla.pharmcat.tsv").exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="T1K is not supported on Windows")
 def test_report_shows_the_hla_calls_with_t1k_quality(tmp_path, mhc_bam, hla_setup):
     # Issue #398: `report` shows `health hla` like the CYP2D6 call.
     hla_setup.genotype.write_text(
@@ -835,6 +833,17 @@ def test_hla_index_needs_a_reference_library(monkeypatch):
     settings.pop("reference_library", None)
     with pytest.raises(WGSExtractError, match="pass --hla-index"):
         hla.hla_index(api.HealthHlaParams(input=Path("s.bam")))
+
+
+def test_hla_is_enabled_on_windows_dispatch_and_tool_catalog(monkeypatch):
+    from wgsextract_cli.api import _platform_support
+    from wgsextract_cli.core import tool_catalog
+
+    monkeypatch.setattr(_platform_support.sys, "platform", "win32")
+    _platform_support.verify_platform_support(api.HealthHlaParams(input=Path("s.bam")))
+    for tool in ("fastq-extractor", "genotyper", "analyzer"):
+        assert "win32" in tool_catalog.PLATFORM_ONLY_TOOLS[tool]
+        assert tool not in tool_catalog.UNAVAILABLE_WHY
 
 
 # --- health cyp2d6 ------------------------------------------------------------

@@ -160,6 +160,11 @@ bwa-mem3 = "0.16.*"
 [feature.t1k.target.unix.dependencies]
 t1k = ">=1.0.10,<2"
 
+[feature.t1k.target.win-64.dependencies]
+# t1k-windows-tools-begin
+t1k = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-18/t1k-1.0.10-wgse_0.conda", sha256 = "704a68b8ec3daaa4558db92ae83b086b63f9377156e76fcf0de2b396d70fb5ff" }
+# t1k-windows-tools-end
+
 [feature.expansionhunter.target.unix.dependencies]
 expansionhunter = ">=5.0.0,<6"
 

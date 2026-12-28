@@ -446,7 +446,8 @@ It is not a diagnosis.
 
 `health cyp2d6` (Cyrius), `health hla` (T1K) and `health repeats`
 (ExpansionHunter) need indexed whole-genome BAM/CRAM (~30x).
-Install `cyrius`, `t1k` or `expansionhunter` explicitly on Linux/macOS.
+Install `cyrius` or `expansionhunter` explicitly on Linux/macOS, and `t1k` on
+Linux, macOS or Windows x64.
 Cyrius 1.1.1 also runs natively on Linux ARM64.
 Cyrius is PolyForm Strict: noncommercial only, no distribution/modification;
 it is not bundled. If its index is missing, `health hla --download` explicitly
