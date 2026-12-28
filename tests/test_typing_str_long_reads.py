@@ -240,6 +240,10 @@ def test_issue_3151_verified_motifs_reach_caller_in_reference_phase_and_strand(
     rows = [
         {"LocusId": "myHTT", "ReferenceRegion": "chr4:3074876-3074933",
          "LocusStructure": "(AGC)*", "VariantType": "Repeat"},
+        {"LocusId": "myRFC1", "ReferenceRegion": "chr4:39348424-39348479",
+         "LocusStructure": "(AAGGG)*", "VariantType": "Repeat"},
+        {"LocusId": "myPHOX2B", "ReferenceRegion": "chr4:41745972-41746032",
+         "LocusStructure": "(GCG)*", "VariantType": "Repeat"},
         {"LocusId": "myFXN", "ReferenceRegion": "chr9:69037286-69037304",
          "LocusStructure": "(TTC)*", "VariantType": "Repeat"},
         {"LocusId": "HTT", "ReferenceRegion": "chr1:3074876-3074933",
@@ -274,12 +278,16 @@ pathlib.Path(vcf).write_text("##fileformat=VCFv4.2\\n")
     if caller == "expansionhunter":
         assert [row["LocusStructure"] for row in json.loads(text)] == [
             "(CAG)*",
+            "(AAGGG)*",
+            "(GCN)*",
             "(GAA)*",
             "(AGC)*",
         ]
     else:
         assert text.splitlines() == [
             "chr4\t3074876\t3074933\tID=myHTT;MOTIF=CAG",
+            "chr4\t39348424\t39348479\tID=myRFC1;MOTIF=AAGGG",
+            "chr4\t41745972\t41746032\tID=myPHOX2B;MOTIF=GCG",
             "chr9\t69037286\t69037304\tID=myFXN;MOTIF=GAA",
             "chr1\t3074876\t3074933\tID=HTT;MOTIF=AGC",
         ]
@@ -556,9 +564,23 @@ def test_custom_rfc1_uses_the_verified_motif_and_keeps_the_length_caveat(
     assert row["status"] == status
 
 
+def test_issue_3151_longtr_deduplicates_aliases_but_keeps_distinct_motifs():
+    htt = "chr4\t3074877\t3074933\tCAG,CTG\tmyHTT"
+    rfc1 = "chr4\t39348425\t39348479\tAAGGG,AAAAG,CCCTT\tmyRFC1"
+    assert repeats._canonical_bed_row(htt, "longtr", "hg38") == (
+        "chr4\t3074877\t3074933\tCAG\tmyHTT"
+    )
+    assert repeats._canonical_bed_row(rfc1, "longtr", "hg38") == (
+        "chr4\t39348425\t39348479\tAAGGG,AAAAG\tmyRFC1"
+    )
+
+
 @needs_longtr
-def test_custom_longtr_rotated_htt_uses_the_reference_motif(tmp_path, ref, catalog):
-    catalog.write_text(CATALOG_ROW.replace("CAG", "AGC"), encoding="utf-8")
+@pytest.mark.parametrize("motifs", ["AGC", "CAG,CTG"])
+def test_custom_longtr_rotated_htt_uses_the_reference_motif(
+    tmp_path, ref, catalog, motifs
+):
+    catalog.write_text(CATALOG_ROW.replace("CAG", motifs), encoding="utf-8")
     reads = [_read(f"n{i}", 35) for i in range(15)]
     result = _run(_sample(tmp_path, reads), ref, catalog, tmp_path / "out")
     [row] = result.details["repeat_calls"]

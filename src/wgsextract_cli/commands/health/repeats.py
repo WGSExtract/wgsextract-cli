@@ -129,7 +129,7 @@ _COMPLEMENT = str.maketrans("ACGTRYSWKMBDHVN", "TGCAYRSWMKVHDBN")
 
 @dataclass(frozen=True)
 class _VerifiedRepeat:
-    threshold: Threshold
+    name: str
     motifs: dict[str, str]  # Alias to reference-strand unit at the tract start.
 
 
@@ -151,7 +151,7 @@ def _verified_repeats(build: str) -> dict[str, _VerifiedRepeat]:
                     units[strand[i:] + strand[:i]] = motif
         # LongTR starts are one-based. A partial overlap can change the count.
         region = f"{strip_chr_prefix(chrom)}:{int(start) - 1}-{end}"
-        verified[region] = _VerifiedRepeat(THRESHOLDS[name], units)
+        verified[region] = _VerifiedRepeat(name, units)
     return verified
 
 
@@ -162,11 +162,17 @@ def _verified_locus(region: str, build: str) -> _VerifiedRepeat | None:
     return _verified_repeats(build).get(f"{strip_chr_prefix(chrom)}:{span}")
 
 
-def _canonical_motif(region: str, motif: str, build: str) -> str:
+def _canonical_motif(region: str, motif: str, build: str, caller: str) -> str:
     # The callers can count a different number of repeats if the motif does
     # not tile the reference tract from its first base, even for a rotation.
     match = _verified_locus(region, build)
-    return match.motifs.get(motif.upper(), motif) if match else motif
+    if not match or motif.upper() not in match.motifs:
+        return motif
+    # PHOX2B contains several alanine codons. ExpansionHunter undercounts
+    # them with literal GCG (HG002: 15/20 instead of 20/20 with GCN).
+    if caller == "expansionhunter" and match.name == "PHOX2B":
+        return "GCN"
+    return match.motifs[motif.upper()]
 
 
 def _canonical_eh_row(row: EHRow, build: str) -> EHRow:
@@ -182,7 +188,7 @@ def _canonical_eh_row(row: EHRow, build: str) -> EHRow:
     for group, region in zip(reversed(groups), reversed(regions), strict=True):
         if not group[2]:
             continue
-        motif = _canonical_motif(str(region), group[1], build)
+        motif = _canonical_motif(str(region), group[1], build, "expansionhunter")
         structure = structure[: group.start(1)] + motif + structure[group.end(1) :]
     return {**row, "LocusStructure": structure}
 
@@ -195,10 +201,11 @@ def _canonical_bed_row(row: str, caller: str, build: str) -> str:
         motifs = fields[3].split(",")
         match = _verified_locus(region, build)
         if match and all(m.upper() in match.motifs for m in motifs):
-            fields[3] = ",".join(match.motifs[m.upper()] for m in motifs)
+            units = dict.fromkeys(match.motifs[m.upper()] for m in motifs)
+            fields[3] = ",".join(units)
     else:
         motif = bed_motif(row, caller)
-        canonical = _canonical_motif(region, motif, build)
+        canonical = _canonical_motif(region, motif, build, caller)
         if canonical != motif:
             fields[-1] = (
                 canonical
@@ -218,7 +225,7 @@ def _custom_threshold(call: RepeatCall, build: str) -> Threshold | None:
         m.upper() not in match.motifs for m in (call.repeat_unit, *call.catalog_motifs)
     ):
         return None
-    return match.threshold
+    return THRESHOLDS[match.name]
 
 
 def parse_expansionhunter(json_path: str) -> list[RepeatCall]:

@@ -64,10 +64,18 @@ list the versions of ExpansionHunter and STRchive used to build it.
   match. Every motif in a LongTR list must match a known motif for that
   repeat. Ambiguity codes match the catalog's codes, not arbitrary bases.
 
-Before sizing a match, `health repeats` gives the caller the bundled motif
-on the reference strand, starting at the first base of the repeat. For
-example, it sends `CAG` for `AGC` at HTT and `GAA` for `TTC` at FXN.
-Otherwise the caller can count the wrong number of repeats.
+Before sizing a match, `health repeats` writes the motif on the reference
+strand, starting at the first base of the repeat. For example, it sends
+`CAG` for `AGC` at HTT and `GAA` for `TTC` at FXN. Otherwise the caller can
+count the wrong number of repeats. LongTR gets each distinct motif once,
+so `CAG,CTG` at HTT becomes `CAG`.
+
+- At PHOX2B, a portable `GCG` motif becomes `GCN` for ExpansionHunter so
+  it counts all four alanine codons. LongTR and STRkit keep `GCG`.
+- At RFC1, the choice of motif matters. If you specify `AAGGG`, the caller
+  gets `AAGGG`, not the broader `AARRG` or `MMRRG` used in the default
+  catalogs. The result still reports expansion length only: the repeat
+  count does not confirm which motif expanded.
 
 If the repeat does not match or has no disease thresholds, the result shows
 its measured sizes and `unclassified`. It does not count as normal or as
