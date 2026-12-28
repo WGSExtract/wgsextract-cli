@@ -124,6 +124,12 @@ function unescapeTomlString(value: string, lineNumber: number, rawLine: string):
         }
         const escaped = value[index];
         switch (escaped) {
+            case "b":
+                result += "\b";
+                break;
+            case "f":
+                result += "\f";
+                break;
             case "n":
                 result += "\n";
                 break;
@@ -147,6 +153,9 @@ function unescapeTomlString(value: string, lineNumber: number, rawLine: string):
                     throw new Error(`Invalid icon map TOML at line ${lineNumber}: ${rawLine}`);
                 }
                 const codePoint = Number.parseInt(hex, 16);
+                if (codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+                    throw new Error(`Invalid icon map TOML at line ${lineNumber}: ${rawLine}`);
+                }
                 result += String.fromCodePoint(codePoint);
                 index += length;
                 break;

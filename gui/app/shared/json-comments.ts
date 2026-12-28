@@ -62,5 +62,8 @@ export function stripJsonComments(source: string): string {
         }
     }
 
+    if (inBlockComment) {
+        throw new SyntaxError("Unterminated JSON block comment");
+    }
     return output.join("");
 }
