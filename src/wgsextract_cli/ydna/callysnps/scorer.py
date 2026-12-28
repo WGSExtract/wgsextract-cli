@@ -451,9 +451,19 @@ class _ScorerState:
         if common:
             self.scores[common] = self.scores[tied[0]] + 1
 
+    def _path_is_age_excluded(self, path: str) -> bool:
+        if self.cfg.sample_age <= 0:
+            return False
+        formed = self._find_formed_date(path)
+        return formed > 0 and self.cfg.sample_age > formed
+
     def run(self, calls: Iterable[SnpCall]) -> list[HaplogroupScore]:
         sorted_calls = sorted(
-            (c for c in calls if c.state != "?"),
+            (
+                c
+                for c in calls
+                if c.state != "?" and not self._path_is_age_excluded(c.path)
+            ),
             key=lambda c: tuple(c.path.split(">")),
         )
         if not sorted_calls:

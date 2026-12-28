@@ -102,7 +102,12 @@ def calls_to_snp_calls(
         if not path:
             continue
         call = calls.get(marker.pos)
-        if call is None or call.assumed_reference or call.description:
+        if (
+            call is None
+            or call.assumed_reference
+            or call.description
+            or call.reads < min_reads
+        ):
             continue
 
         anc = marker.ancestral.upper()
@@ -119,8 +124,6 @@ def calls_to_snp_calls(
                 continue
             geno = der if derived_reads >= ancestral_reads else anc
         else:
-            if call.reads < min_reads:
-                continue
             geno = observed
             total_reads = call.reads
             primary_reads = int(round(total_reads * (call.percentage / 100.0)))

@@ -332,3 +332,51 @@ def test_unknown_only_nodes_do_not_blacklist_descendants() -> None:
     top = top_scoring_haplogroups(scored, top=1)
     assert top[0].haplogroup == "C"
     assert top[0].score == 2
+
+
+def test_age_excluded_branch_does_not_blacklist_eligible_sibling() -> None:
+    calls = [
+        SnpCall("R", "R", "+", "A", "G", "A", 0, 5),
+        SnpCall("R-L51", "R>R-L51", "+", "C", "A", "C", 0, 5),
+        # Age-excluded child under R-A (TMRCA 5000 < sample_age 6000)
+        SnpCall("R-YOUNG", "R>R-L51>R-A>R-YOUNG", "+", "G", "T", "G", 0, 5),
+        # Eligible sibling under R-L51 (TMRCA 8000 >= sample_age 6000)
+        SnpCall("R-Z", "R>R-L51>R-Z", "+", "T", "A", "T", 0, 5),
+    ]
+    tmrca = {"R": 28000, "R-L51": 8000, "R-A": 5000, "R-YOUNG": 1500, "R-Z": 6500}
+    scored = score_haplogroups(
+        calls, tmrca=tmrca, config=ScoringConfig(sample_age=6000)
+    )
+    top = top_scoring_haplogroups(scored, top=1)
+    assert top[0].haplogroup == "R-Z"
+    assert top[0].score == 3
+
+
+def test_adapter_enforces_dp_capped_reads_threshold(tmp_path: Path) -> None:
+    from wgsextract_cli.ydna.yleaf_native.vcf_calls import _call as vcf_record_call
+
+    tree = _write_mini_tree(tmp_path)
+    markers = [
+        Marker("chrY", "M207", "R", 100, "G->A", "G", "A"),
+        Marker("chrY", "M269", "R-M269", 200, "A->C", "A", "C"),
+    ]
+    # DP=0 with AD=0,1 must be rejected even at min_reads=1
+    dp0 = vcf_record_call(
+        ["chrY", "100", ".", "G", "A", "40", "PASS", ".", "GT:AD:DP", "1:0,1:0"],
+        block=False,
+        quality=20,
+    )
+    # DP=1 with AD=0,10 must be rejected at min_reads=5
+    dp1 = vcf_record_call(
+        ["chrY", "200", ".", "A", "C", "40", "PASS", ".", "GT:AD:DP", "1:0,10:1"],
+        block=False,
+        quality=20,
+    )
+    assert (
+        prediction(tree, markers, {100: dp0}, min_reads=1)["status"]
+        == "no_positive_evidence"
+    )
+    assert (
+        prediction(tree, markers, {200: dp1}, min_reads=5)["status"]
+        == "no_positive_evidence"
+    )
