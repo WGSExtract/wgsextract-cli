@@ -393,3 +393,16 @@ def test_dispatch_setup_failure_removes_log_collector(monkeypatch):
         with pytest.raises(OSError, match="stdout flush failed"):
             dispatch_command(Namespace(func=lambda args: None, json=True), set())
     assert logging.getLogger().handlers == handlers
+
+
+def test_main_joins_parent_monitor_after_command():
+    import threading
+
+    before = set(threading.enumerate())
+    cli_main.main(["--parent-pid", str(os.getpid()), "config"])
+    monitors = [
+        thread
+        for thread in threading.enumerate()
+        if thread not in before and "monitor_parent" in thread.name
+    ]
+    assert not monitors, "parent monitor outlived main"

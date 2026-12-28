@@ -84,7 +84,7 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
 
     configure_logging(debug=args.debug, quiet=args.quiet)
     shutdown.enter_context(signal_handlers())
-    start_parent_monitor(args.parent_pid)
+    shutdown.callback(start_parent_monitor(args.parent_pid))
 
     # The desktop starts its server before submitting a job and keeps it idle
     # between jobs. The app guards submissions; each worker owns its own lease.
