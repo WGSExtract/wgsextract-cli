@@ -899,7 +899,7 @@ def test_clade_finder_lineage_primary_candidate_links_match_result_card(
     assert y["confidence_reasons"] == []
     assert y["confidence_basis"] == "Clade Finder-style scoring"
     targets = [
-        c["haplogroup"] if tree_id == "theytree" else c["derived_markers"][0]
+        c["derived_markers"][0] if tree_id == "ftdna" else c["haplogroup"]
         for c in candidates
     ]
     expected_links = [
