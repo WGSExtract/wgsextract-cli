@@ -412,7 +412,6 @@ def _check_cli_argv(tokens: list[str]) -> set[str]:
 
 
 def _split_shell_tokens(rest: str) -> list[str]:
-    rest = re.split(r"\s+#", rest, maxsplit=1)[0]
     try:
         lex = shlex.shlex(rest, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
