@@ -256,14 +256,24 @@ def train(work: Path, ks: list[int], threads: int, which: list[str]) -> None:
         for k in ks:
             out = work / "adamixture" / name
             out.mkdir(parents=True, exist_ok=True)
-            if (out / f"{name}.{k}.P").is_file():
+            complete = out / f"{name}.{k}.complete"
+            outputs = [out / f"{name}.{k}.{suffix}" for suffix in ("P", "Q")]
+            if complete.is_file() and all(path.is_file() for path in outputs):
                 continue
+            complete.unlink(missing_ok=True)
             subprocess.run(
                 ["adamixture", "--data_path", str(work / "sets" / f"{name}.bed"),
                  "--save_dir", str(out), "--name", name, "-k", str(k),
                  "-t", str(threads), "--seed", str(SEED), "--n_inits", "3"],
                 check=True,
             )  # fmt: skip
+            for path, suffix in zip(outputs, ("bim", "fam"), strict=True):
+                with (work / "sets" / f"{name}.{suffix}").open() as handle:
+                    rows = sum(1 for _ in handle)
+                values = np.loadtxt(path, ndmin=2)
+                if values.shape != (rows, k) or not np.isfinite(values).all():
+                    raise ValueError(f"Incomplete fit output: {path}")
+            complete.write_text("complete\n", encoding="utf-8")
 
 
 def read_bed(prefix: Path) -> tuple[np.ndarray, list[str], list[list[str]]]:
