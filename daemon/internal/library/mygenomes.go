@@ -2361,7 +2361,7 @@ func migrateLegacyRegistryToMyGenomes(
 	}
 	reg := regRes.File
 	loadedRev := reg.Revision
-	if len(reg.Assignments) == 0 && len(reg.People) == 0 {
+	if len(reg.Assignments) == 0 && len(reg.People) == 0 && len(reg.Visibility) == 0 {
 		return
 	}
 
@@ -2586,6 +2586,26 @@ func migrateLegacyRegistryToMyGenomes(
 		reg.People[canonicalID] = existing
 	}
 	modified := false
+	// Older migrations may have consumed the person while leaving held defaults
+	// under its legacy ID. The persisted folder marker supplies the canonical ID.
+	for fid, visibility := range reg.Visibility {
+		if visibility.Primary == nil {
+			continue
+		}
+		folder, ok := folderByLegacyID[visibility.Primary.PersonID]
+		if !ok {
+			continue
+		}
+		canonicalID := PathID(folder)
+		if visibility.Primary.PersonID == canonicalID {
+			continue
+		}
+		held := *visibility.Primary
+		held.PersonID = canonicalID
+		visibility.Primary = &held
+		reg.Visibility[fid] = visibility
+		modified = true
+	}
 	// 1. Migrate person metadata edits for existing MyGenomes folders without assignments.
 	for personID, edit := range reg.People {
 		if deferred[personID] || (len(grouped[personID]) > 0 && !edit.Removed) {

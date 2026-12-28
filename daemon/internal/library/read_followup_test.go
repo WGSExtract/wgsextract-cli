@@ -2,10 +2,13 @@ package library
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -71,75 +74,109 @@ func TestReadFollowupRegisterPairBeyondLimit(t *testing.T) {
 }
 
 func TestReadFollowupLegacyHeldChoicesFollowMigration(t *testing.T) {
-	for _, batchRestore := range []bool{false, true} {
-		name := "one-at-a-time"
-		if batchRestore {
-			name = "together"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newReadReviewFixture(t, false)
-			legacy := newHexToken16()
-			f.person = legacy
-			assignments := map[string]RegistryAssignment{}
-			for _, p := range []string{f.a1, f.a2, f.b1, f.b2} {
-				writeFile(t, p, []byte("@"+filepath.Base(p)+"\nACGT\n+\nIIII\n"))
-				dir, err := os.Open(filepath.Dir(p))
-				if err != nil {
-					t.Fatal(err)
+	for _, mode := range []string{"reads", "alignment", "visibility-only"} {
+		t.Run(mode, func(t *testing.T) {
+			for _, batchRestore := range []bool{false, true} {
+				name := "one-at-a-time"
+				if batchRestore {
+					name = "together"
 				}
-				fp, _, err := computeBrowseFingerprintWithBuffer(dir, filepath.Base(p), nil)
-				_ = dir.Close()
-				if err != nil {
-					t.Fatal(err)
-				}
-				assignments[PathID(p)] = RegistryAssignment{Person: legacy, Name: "Imported", Location: p, Fingerprint: fp}
-			}
-			f.store(t, &RegistryFile{People: map[string]RegistryPerson{legacy: {Name: "Imported", Created: true, Primary: map[string]string{"fastq_r1": PathID(f.a1), "fastq_r2": PathID(f.a2)}}}, Assignments: assignments, Visibility: map[string]RegistryVisEntry{}})
-			f.visibility(t, false, f.a1, f.a2)
-			held := f.read(t).Visibility[PathID(f.a1)].Primary
-			if held == nil || held.PersonID != legacy {
-				t.Fatalf("fixture lost legacy held choice: %#v", f.read(t))
-			}
-			migrateLegacyRegistryToMyGenomes(context.Background(), f.root, f.registry, nil)
-			folder := filepath.Join(f.root, "Imported")
-			canonical := PathID(folder)
-			for _, vis := range f.read(t).Visibility {
-				if vis.Primary != nil && vis.Primary.PersonID != canonical {
-					t.Fatalf("held choice still uses legacy ID %s", vis.Primary.PersonID)
-				}
-			}
-			_ = f.svc.Close()
-			f.svc = NewService(Options{AllowedRoots: []string{f.root}, MyGenomesRoot: f.root, RegistryPath: f.registry})
-			defer f.svc.Close()
-			f.person = canonical
-			snap := f.snapshot(t)
-			if _, err := f.svc.SetPrimary(t.Context(), canonical, SetPrimaryRequest{Version: snap.Version, FileID: PathID(f.b1), MateFileID: PathID(f.b2)}); err != nil {
-				t.Fatal(err)
-			}
-			if batchRestore {
-				f.visibility(t, true, f.a1, f.a2)
-			} else {
-				f.visibility(t, true, f.a1)
-				f.visibility(t, true, f.a2)
-			}
-			migrateLegacyRegistryToMyGenomes(context.Background(), f.root, f.registry, nil)
-			data, err := os.ReadFile(filepath.Join(folder, GenomeConfigFileName))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var doc map[string]any
-			if err := toml.Unmarshal(data, &doc); err != nil {
-				t.Fatal(err)
-			}
-			for slot, want := range map[string]string{"fastq_r1": f.b1, "fastq_r2": f.b2} {
-				value, _ := doc[slot].(string)
-				if value == "" || PathKey(resolveCatalogPath(folder, value)) != PathKey(want) {
-					t.Fatalf("old held choice overwrote new default: %s", data)
-				}
-			}
-			reg := f.read(t)
-			if len(reg.People[legacy].Primary) > 0 || len(reg.People[canonical].Primary) > 0 {
-				t.Fatal("old registry choice survived")
+				t.Run(name, func(t *testing.T) {
+					f := newReadReviewFixture(t, false)
+					paths := []string{f.a1, f.a2, f.b1, f.b2}
+					oldPaths := []string{f.a1, f.a2}
+					oldSlots := map[string]string{"fastq_r1": PathID(f.a1), "fastq_r2": PathID(f.a2)}
+					wantSlots := map[string]string{"fastq_r1": f.b1, "fastq_r2": f.b2}
+					newDefault := SetPrimaryRequest{FileID: PathID(f.b1), MateFileID: PathID(f.b2)}
+					if mode == "alignment" {
+						oldBAM, newBAM := filepath.Join(f.folder, "old.bam"), filepath.Join(f.folder, "new.bam")
+						paths = []string{oldBAM, newBAM}
+						oldPaths = []string{oldBAM}
+						oldSlots = map[string]string{"alignment": PathID(oldBAM)}
+						wantSlots = map[string]string{"alignment": newBAM}
+						newDefault = SetPrimaryRequest{FileID: PathID(newBAM)}
+					}
+					legacy := newHexToken16()
+					f.person = legacy
+					assignments := map[string]RegistryAssignment{}
+					for _, p := range paths {
+						writeFile(t, p, []byte("@"+filepath.Base(p)+"\nACGT\n+\nIIII\n"))
+						dir, err := os.Open(filepath.Dir(p))
+						if err != nil {
+							t.Fatal(err)
+						}
+						fp, _, err := computeBrowseFingerprintWithBuffer(dir, filepath.Base(p), nil)
+						_ = dir.Close()
+						if err != nil {
+							t.Fatal(err)
+						}
+						assignments[PathID(p)] = RegistryAssignment{Person: legacy, Name: "Imported", Location: p, Fingerprint: fp}
+					}
+					f.store(t, &RegistryFile{People: map[string]RegistryPerson{legacy: {Name: "Imported", Created: true, Primary: oldSlots}}, Assignments: assignments, Visibility: map[string]RegistryVisEntry{}})
+					f.visibility(t, false, oldPaths...)
+					held := f.read(t).Visibility[PathID(oldPaths[0])].Primary
+					if held == nil || held.PersonID != legacy {
+						t.Fatalf("fixture lost legacy held choice: %#v", f.read(t))
+					}
+					migrateLegacyRegistryToMyGenomes(context.Background(), f.root, f.registry, nil)
+					folder := filepath.Join(f.root, "Imported")
+					canonical := PathID(folder)
+					if mode == "visibility-only" {
+						// An older migration removed people/assignments but left held IDs unchanged.
+						reg := f.read(t)
+						if len(reg.People) != 0 || len(reg.Assignments) != 0 {
+							t.Fatalf("fixture still has migration work: %#v", reg)
+						}
+						for id, vis := range reg.Visibility {
+							if vis.Primary != nil {
+								vis.Primary.PersonID = legacy
+								reg.Visibility[id] = vis
+							}
+						}
+						f.store(t, reg)
+						migrateLegacyRegistryToMyGenomes(context.Background(), f.root, f.registry, nil)
+					}
+					for _, vis := range f.read(t).Visibility {
+						if vis.Primary != nil && vis.Primary.PersonID != canonical {
+							t.Errorf("held choice still uses legacy ID %s", vis.Primary.PersonID)
+						}
+					}
+					_ = f.svc.Close()
+					f.svc = NewService(Options{AllowedRoots: []string{f.root}, MyGenomesRoot: f.root, RegistryPath: f.registry})
+					defer f.svc.Close()
+					f.person = canonical
+					snap := f.snapshot(t)
+					newDefault.Version = snap.Version
+					if _, err := f.svc.SetPrimary(t.Context(), canonical, newDefault); err != nil {
+						t.Fatal(err)
+					}
+					if batchRestore {
+						f.visibility(t, true, oldPaths...)
+					} else {
+						for _, p := range oldPaths {
+							f.visibility(t, true, p)
+						}
+					}
+					migrateLegacyRegistryToMyGenomes(context.Background(), f.root, f.registry, nil)
+					data, err := os.ReadFile(filepath.Join(folder, GenomeConfigFileName))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var doc map[string]any
+					if err := toml.Unmarshal(data, &doc); err != nil {
+						t.Fatal(err)
+					}
+					for slot, want := range wantSlots {
+						value, _ := doc[slot].(string)
+						if value == "" || PathKey(resolveCatalogPath(folder, value)) != PathKey(want) {
+							t.Errorf("old held choice overwrote new %s default: %s", slot, data)
+						}
+					}
+					reg := f.read(t)
+					if len(reg.People[legacy].Primary) > 0 || len(reg.People[canonical].Primary) > 0 {
+						t.Fatal("old registry choice survived")
+					}
+				})
 			}
 		})
 	}
@@ -216,6 +253,48 @@ func TestReadFollowupCatalogueObservationsKeepScannerBoundaries(t *testing.T) {
 				}
 			} else if got != nil {
 				t.Fatalf("ineligible catalogue path observed: %#v", got)
+			}
+		})
+	}
+}
+
+func TestReadFollowupCatalogueObservationsWithoutMaterialization(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			path := filepath.Join(realTempDir(t), "mate_R2.fq")
+			writeFile(t, path, []byte("@r\nA\n+\nI\n"))
+			entry := &MyGenomesEntry{Files: []CatalogFileRecord{{Path: path, Role: "fastq", Origin: OriginLab}}}
+			sentinel := errors.New("cannot disable materialization")
+			protected, calls, probes := false, 0, 0
+			defer dataless.SetThreadPolicyHookForTest(func(policy int32, fn func() error) error {
+				calls++
+				if policy != dataless.IOPolMaterializeDatalessFilesOff {
+					t.Errorf("unexpected materialization policy: %d", policy)
+				}
+				if fail {
+					return sentinel
+				}
+				protected = true
+				defer func() { protected = false }()
+				return fn()
+			})()
+			inv := &mutationInventory{lib: &Library{Truncated: true}, isOnlineOnly: func(context.Context, string) (bool, error) {
+				probes++
+				if !protected {
+					t.Error("mate metadata probed outside no-materialization scope")
+				}
+				return false, nil
+			}}
+			observations, err := inv.readObservationsForEntry(t.Context(), entry)
+			if calls != 1 {
+				t.Errorf("no-materialization scope calls=%d, want 1", calls)
+			}
+			if fail {
+				if !errors.Is(err, sentinel) || observations != nil || probes != 0 {
+					t.Errorf("policy failure not propagated before probing: err=%v observations=%v probes=%d", err, observations, probes)
+				}
+			} else if err != nil || observations[PathKey(path)] == nil || probes != 1 {
+				t.Fatalf("protected observation failed: %v %#v probes=%d", err, observations, probes)
 			}
 		})
 	}

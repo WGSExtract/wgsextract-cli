@@ -1400,8 +1400,13 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 					edit.Primary = map[string]string{}
 				}
 				catalog := map[string]string{}
+				var catalogSlots map[string]string
 				if pair, exists := inv.personFolders[held.PersonID]; exists {
-					catalog = entryReadPaths(inv.catalogByFolder[PathKey(pair[0])])
+					entry := inv.catalogByFolder[PathKey(pair[0])]
+					catalog = entryReadPaths(entry)
+					if entry != nil {
+						catalogSlots = entry.PrimaryBySlot
+					}
 				}
 				paths := map[string]string{}
 				if person := findPerson(inv.lib, held.PersonID); person != nil {
@@ -1422,7 +1427,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 				}
 				edit.Primary, pending = restoreRegistryReadDefaults(catalog, edit.Primary, held, fid, paths)
 				for _, slot := range held.Slots {
-					if !isReadSlot(slot) && edit.Primary[slot] == "" {
+					if !isReadSlot(slot) && edit.Primary[slot] == "" && catalogSlots[slot] == "" {
 						edit.Primary[slot] = fid
 					}
 				}

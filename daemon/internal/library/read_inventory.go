@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 var readSlotNames = []string{"fastq_r1", "fastq_r2"}
@@ -89,38 +90,44 @@ func (inv *mutationInventory) readObservationsForEntry(ctx context.Context, entr
 	if !inv.lib.Truncated {
 		return observations, nil
 	}
-	for _, file := range entry.Files {
-		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
+	err := dataless.WithoutMaterialization(func() error {
+		for _, file := range entry.Files {
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if file.Role != "fastq" || file.Hidden || file.Archive || file.Path == "" || IsNetworkPath(file.Path) || !filepath.IsAbs(file.Path) {
+				continue
+			}
+			key := PathKey(file.Path)
+			if _, excluded := entry.ExcludedPathKeys[key]; excluded {
+				continue
+			}
+			if observations[key] != nil {
+				continue
+			}
+			name := filepath.Base(file.Path)
+			if !IsVisibleName(name) {
+				continue
+			}
+			parent, err := confined.OpenDirNoFollow(filepath.Dir(file.Path))
+			if err != nil {
+				continue
+			}
+			meta, err := confined.StatChildNoFollow(parent, name)
+			_ = parent.Close()
+			if err != nil || meta.IsSymlink || !meta.IsRegular {
+				continue
+			}
+			if !meta.IsOnlineOnly && inv.isOnlineOnly != nil {
+				online, err := inv.isOnlineOnly(ctx, file.Path)
+				meta.IsOnlineOnly = online || err != nil
+			}
+			observations[key] = readCandidateFromMeta(file.Path, file.Origin, meta)
 		}
-		if file.Role != "fastq" || file.Hidden || file.Archive || file.Path == "" || IsNetworkPath(file.Path) || !filepath.IsAbs(file.Path) {
-			continue
-		}
-		key := PathKey(file.Path)
-		if _, excluded := entry.ExcludedPathKeys[key]; excluded {
-			continue
-		}
-		if observations[key] != nil {
-			continue
-		}
-		name := filepath.Base(file.Path)
-		if !IsVisibleName(name) {
-			continue
-		}
-		parent, err := confined.OpenDirNoFollow(filepath.Dir(file.Path))
-		if err != nil {
-			continue
-		}
-		meta, err := confined.StatChildNoFollow(parent, name)
-		_ = parent.Close()
-		if err != nil || meta.IsSymlink || !meta.IsRegular {
-			continue
-		}
-		if !meta.IsOnlineOnly && inv.isOnlineOnly != nil {
-			online, err := inv.isOnlineOnly(ctx, file.Path)
-			meta.IsOnlineOnly = online || err != nil
-		}
-		observations[key] = readCandidateFromMeta(file.Path, file.Origin, meta)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return observations, nil
 }
