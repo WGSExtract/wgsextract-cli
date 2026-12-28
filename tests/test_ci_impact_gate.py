@@ -820,8 +820,16 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
             "        args=('forkserver_first', child_coverage_env()),\n"
             "    )\n"
             "    proc.start()\n"
-            "    proc.join(10)\n"
-            "    assert proc.exitcode == 0\n",
+            "    try:\n"
+            "        proc.join(10)\n"
+            "        assert proc.exitcode == 0\n"
+            "    finally:\n"
+            "        if proc.is_alive():\n"
+            "            proc.terminate()\n"
+            "            proc.join(1)\n"
+            "            if proc.is_alive():\n"
+            "                proc.kill()\n"
+            "                proc.join()\n",
             encoding="utf-8",
         )
         (tests_dir / "test_forkserver_second.py").write_text(
@@ -839,8 +847,16 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
             "        args=('forkserver_second', child_coverage_env()),\n"
             "    )\n"
             "    proc.start()\n"
-            "    proc.join(10)\n"
-            "    assert proc.exitcode == 0\n",
+            "    try:\n"
+            "        proc.join(10)\n"
+            "        assert proc.exitcode == 0\n"
+            "    finally:\n"
+            "        if proc.is_alive():\n"
+            "            proc.terminate()\n"
+            "            proc.join(1)\n"
+            "            if proc.is_alive():\n"
+            "                proc.kill()\n"
+            "                proc.join()\n",
             encoding="utf-8",
         )
         compute_tests.append("tests/test_zygote_child.py")
