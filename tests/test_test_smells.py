@@ -393,3 +393,27 @@ def test_ts003_scopes_timer_taint_per_function_and_clears_on_reassignment(
         "tests/test_scoped.py:21: TS003 asserts wall-clock elapsed time against a fixed threshold",
         "tests/test_scoped.py:25: TS003 asserts wall-clock elapsed time against a fixed threshold",
     ]
+
+
+def _ts003_lines(tmp_path: Path, source: str) -> list[int]:
+    path = tmp_path / "test_x.py"
+    path.write_text(source, encoding="utf-8")
+    return [
+        line
+        for line, code, _ in test_smells_script.smells(path, None)
+        if code == "TS003"
+    ]
+
+
+@pytest.mark.parametrize("loop", ["for _ in range(3)", "while pending()"])
+def test_3156_loop_else_sees_timers_set_in_the_loop(tmp_path: Path, loop: str) -> None:
+    source = (
+        "import time\n"
+        "def test_loop():\n"
+        "    start = time.time()\n"
+        f"    {loop}:\n"
+        "        elapsed = time.time() - start\n"
+        "    else:\n"
+        "        assert elapsed < 5\n"
+    )
+    assert _ts003_lines(tmp_path, source) == [7]

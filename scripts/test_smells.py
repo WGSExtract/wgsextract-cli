@@ -402,7 +402,7 @@ def _ts003_in_body(
             loop_tainted = set(tainted)
             _apply_assignment(stmt.target, stmt.iter, loop_tainted)
             _ts003_in_body(stmt.body, loop_tainted, method_base, should_check, found)
-            else_tainted = set(tainted)
+            else_tainted = tainted | loop_tainted
             _ts003_in_body(stmt.orelse, else_tainted, method_base, should_check, found)
             tainted.clear()
             tainted.update(loop_tainted | else_tainted)
@@ -410,7 +410,7 @@ def _ts003_in_body(
             _update_walrus_taint(stmt.test, tainted)
             body_tainted = set(tainted)
             _ts003_in_body(stmt.body, body_tainted, method_base, should_check, found)
-            else_tainted = set(tainted)
+            else_tainted = tainted | body_tainted
             _ts003_in_body(stmt.orelse, else_tainted, method_base, should_check, found)
             tainted.clear()
             tainted.update(body_tainted | else_tainted)
