@@ -2281,7 +2281,7 @@ func validSettingValue(key string, value any) bool {
 		return ok && (s == "auto" || s == "always" || s == "never")
 	case "working_copy_max_size", "working_copy_idle_hours":
 		f, ok := value.(float64)
-		return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0
+		return ok && f >= 0 && f < 1<<63
 	default:
 		s, ok := value.(string)
 		return ok && !strings.ContainsRune(s, 0)
