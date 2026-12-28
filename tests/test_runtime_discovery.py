@@ -1,5 +1,6 @@
 """Runtime discovery must not mistake a Store alias for a working runtime."""
 
+import json
 import os
 import time
 from pathlib import Path
@@ -100,20 +101,22 @@ def test_runtime_discovery_timeout_is_inconclusive_and_retried(
         tmp_path,
         "python",
         f"""from pathlib import Path
-import subprocess, sys, time
+import json, psutil, subprocess, sys, time
 p = Path({str(calls)!r})
 if not p.exists():
     child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)'])
-    p.write_text(str(child.pid))
+    p.write_text(json.dumps([child.pid, psutil.Process(child.pid).create_time()]))
     time.sleep(10)
 p.write_text('ready')
 """,
     )
     monkeypatch.setenv("PATH", str(tmp_path))
     assert find_runtime(tool.name) == str(tool)
-    pid = int(calls.read_text())
+    pid, created = json.loads(calls.read_text())
     try:
-        assert psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+        child = psutil.Process(pid)
+        # Cleanup can free this PID for another process before we observe it.
+        assert child.create_time() != created or child.status() == psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
         pass
     assert find_runtime(tool.name) == str(tool)
