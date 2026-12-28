@@ -289,7 +289,11 @@ func (s *Server) handleNativeV1Browse(w http.ResponseWriter, r *http.Request, li
 		}, true)
 		return
 	}
-	q := r.URL.Query()
+	q, queryErr := url.ParseQuery(r.URL.RawQuery)
+	if queryErr != nil {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Invalid browse query."}, true)
+		return
+	}
 	for key, vals := range q {
 		switch key {
 		case "root", "path":

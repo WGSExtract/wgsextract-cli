@@ -26,8 +26,10 @@ const (
 type DiskUsageOptions struct {
 	ExcludePaths []string
 	SeenInodes   map[string]struct{}
-	MaxDepth     int
-	MaxEntries   int
+	// HardlinkSizes receives the unique hardlinks included in this walk's total.
+	HardlinkSizes map[string]int64
+	MaxDepth      int
+	MaxEntries    int
 }
 
 func isUnsafeFSPath(p string) bool {
@@ -174,6 +176,16 @@ func (w *diskUsageWalk) directoryBytes(rootPath string, opts *DiskUsageOptions, 
 		seenInodes = make(map[string]struct{})
 	}
 
+	countSize := func(meta confined.FileMeta) int64 {
+		size := countMetaSize(meta, seenInodes)
+		if size > 0 && opts != nil && opts.HardlinkSizes != nil {
+			if id, ok := meta.CompleteID(); meta.Nlink > 1 && ok && (id.Ino != 0 || id.Ino128 != "") {
+				opts.HardlinkSizes[fmt.Sprintf("%d:%s", id.Dev, meta.FileIDText())] = size
+			}
+		}
+		return size
+	}
+
 	resolvedRoot := CanonicalPath(rootPath)
 	if resolvedRoot == "" {
 		w.failed(os.ErrInvalid)
@@ -204,7 +216,7 @@ func (w *diskUsageWalk) directoryBytes(rootPath string, opts *DiskUsageOptions, 
 				if perr == nil {
 					defer p.Close()
 					if meta, merr := confined.StatChildNoFollow(p, base); merr == nil && meta.IsRegular {
-						total = countMetaSize(meta, seenInodes)
+						total = countSize(meta)
 						return nil
 					}
 				}
@@ -300,7 +312,7 @@ func (w *diskUsageWalk) directoryBytes(rootPath string, opts *DiskUsageOptions, 
 					w.failed(errors.New("disk walk depth limit reached"))
 				}
 			} else if meta.IsRegular {
-				total += countMetaSize(meta, seenInodes)
+				total += countSize(meta)
 			}
 		}
 		if visited == maxEntries {

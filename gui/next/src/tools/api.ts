@@ -90,7 +90,17 @@ async function request<T>(
 const opPath = (op: string) => `ops/${op.split("/").map(encodeURIComponent).join("/")}`;
 export const readOperations = (signal: AbortSignal) => request<{ ops: Operation[] }>("ops", signal);
 export const describe = (op: string, signal: AbortSignal) => request<Description>(opPath(op), signal);
-export const system = (signal: AbortSignal) => request<Capabilities>("system", signal);
+export async function system(signal: AbortSignal): Promise<Capabilities> {
+  try {
+    return await request<Capabilities>("system", signal);
+  } catch (error) {
+    if (!(error instanceof DesktopApiError) || error.status !== 429) throw error;
+    // Hardware hints are optional; retry a saturated preflight slot once.
+    await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    signal.throwIfAborted();
+    return request<Capabilities>("system", signal);
+  }
+}
 type PlannedRun = { id: string; origin: SubmissionOrigin };
 export const estimate = (op: string, params: Params, signal: AbortSignal, run?: PlannedRun) =>
   request<Estimate>("estimate", signal, { op, params }, run?.id, run?.origin);

@@ -8,6 +8,14 @@ const {
 } = await import("../dist/web/src/client/bundle-picker-memory.js");
 const { pathPickerDefaultPath } = await import("../dist/web/src/client/path-picker-defaults.js");
 
+test("bundle picker offers only the extracted manifest", async () => {
+  const { bundlePickerFile } = await import("../dist/web/src/client/browser-path-picker.js");
+  assert.equal(bundlePickerFile("manifest.json"), true);
+  for (const name of ["bundle.zip", "bundle.tar", "bundle.tgz", "bundle.tar.gz", "bundle.gzip", "other.json"]) {
+    assert.equal(bundlePickerFile(name), false, name);
+  }
+});
+
 test("uses configured genome library as the default picker directory", () => {
   assert.equal(
     pathPickerDefaultPath(

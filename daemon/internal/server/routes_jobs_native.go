@@ -603,7 +603,7 @@ func slicePage[T any](items []T, offset, limit int, paged bool) ([]T, bool) {
 		return []T{}, false
 	}
 	end := total
-	if limit > 0 && offset+limit < end {
+	if limit > 0 && limit < total-offset {
 		end = offset + limit
 	}
 	return items[offset:end], end < total

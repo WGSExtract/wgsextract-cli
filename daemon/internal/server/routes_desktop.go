@@ -1151,6 +1151,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var updatedRoots []string
+	var committedAccessOnly bool
 	var changed bool
 	err = auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
 		if lockedTarget != expectedTarget {
@@ -1164,7 +1165,9 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml."}
 		}
-		current := extractAllowedRoots(mergeConfigTOMLDocs(baseDoc, doc))
+		mergedDoc := mergeConfigTOMLDocs(baseDoc, doc)
+		current := extractAllowedRoots(mergedDoc)
+		committedAccessOnly = extractAllowedRootsAccessOnly(mergedDoc)
 		if len(current) != len(body.Expected) {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "allowedRootsChanged", Code: "allowedRootsChanged"}
 		}
@@ -1219,6 +1222,9 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 			return werr
 		}
 		updatedRoots = next
+		if body.AccessOnly != nil {
+			committedAccessOnly = *body.AccessOnly
+		}
 		return nil
 	})
 	if err != nil {
@@ -1230,7 +1236,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		lib := s.workspace.nativeLibrary
 		s.workspaceMu.RUnlock()
 		if lib != nil {
-			lib.SetAllowedRootsAccessOnly(*body.AccessOnly)
+			lib.SetAllowedRootsAccessOnly(committedAccessOnly)
 		}
 	}
 
@@ -1471,8 +1477,9 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 	}
 
 	type externalCandidate struct {
-		canon string
-		bytes int64
+		canon     string
+		bytes     int64
+		hardlinks map[string]int64
 	}
 	folders := make(map[string]storageUsageEntry, len(items))
 	var externalCandidates []externalCandidate
@@ -1483,7 +1490,8 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 				nested = append(nested, other.canon)
 			}
 		}
-		b := classic.RecursiveDirectoryBytes(item.canon, &classic.DiskUsageOptions{ExcludePaths: nested})
+		hardlinks := make(map[string]int64)
+		b := classic.RecursiveDirectoryBytes(item.canon, &classic.DiskUsageOptions{ExcludePaths: nested, HardlinkSizes: hardlinks})
 		folders[item.key] = storageUsageEntry{Path: item.resolved, Bytes: b}
 		insideCore := false
 		for _, core := range coreCanons {
@@ -1493,7 +1501,7 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 			}
 		}
 		if !insideCore && item.canon != "" {
-			externalCandidates = append(externalCandidates, externalCandidate{canon: item.canon, bytes: b})
+			externalCandidates = append(externalCandidates, externalCandidate{canon: item.canon, bytes: b, hardlinks: hardlinks})
 		}
 	}
 
@@ -1537,13 +1545,24 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 			}
 		}
 		if containsCore {
-			externalBytes += classic.RecursiveDirectoryBytes(folder.canon, &classic.DiskUsageOptions{ExcludePaths: coreCanons})
-		} else {
-			for _, cand := range uniqueExternal {
-				if classic.PathContains(folder.canon, cand.canon) {
-					externalBytes += cand.bytes
+			// The display includes core files, so only this overlapping layout
+			// needs another walk to exclude them from the external contribution.
+			externalBytes += classic.RecursiveDirectoryBytes(folder.canon, &classic.DiskUsageOptions{ExcludePaths: coreCanons, SeenInodes: seen})
+			continue
+		}
+		for _, cand := range uniqueExternal {
+			if !classic.PathContains(folder.canon, cand.canon) {
+				continue
+			}
+			contribution := cand.bytes
+			for id, size := range cand.hardlinks {
+				if _, duplicate := seen[id]; duplicate {
+					contribution -= size
+				} else {
+					seen[id] = struct{}{}
 				}
 			}
+			externalBytes += contribution
 		}
 	}
 

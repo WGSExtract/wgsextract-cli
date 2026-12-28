@@ -724,18 +724,10 @@ type pathPickRequest struct {
 	Selection   json.RawMessage `json:"selection,omitempty"`
 }
 
+const bundlePickerSelectionMessage = "Select a bundle folder or manifest.json. Extract bundle archives first."
+
 func isPickedBundleFile(p string) bool {
-	base := filepath.Base(p)
-	if base == "manifest.json" {
-		return true
-	}
-	lower := strings.ToLower(base)
-	for _, ext := range []string{".zip", ".tar", ".tgz", ".gz", ".gzip"} {
-		if strings.HasSuffix(lower, ext) {
-			return true
-		}
-	}
-	return false
+	return filepath.Base(p) == "manifest.json"
 }
 
 func (s *Server) handleBrowserPathPickSelection(
@@ -819,7 +811,7 @@ func (s *Server) handleBrowserPathPickSelection(
 
 	selected := strings.Join(resolvedPaths, "\n")
 	if kind == "bundle" && !isPickedBundleFile(selected) {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Choose a bundle manifest or archive.", Code: "usage"}, false)
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: bundlePickerSelectionMessage, Code: "usage"}, false)
 		return
 	}
 	if kind == "bundle" {
@@ -926,6 +918,10 @@ func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info req
 			cancelled, _ := picked["cancelled"].(bool)
 			pickedPath, _ := picked["path"].(string)
 			if !cancelled && pickedPath != "" {
+				if kind == "bundle" && !isBundleFileOrDir(pickedPath) {
+					writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: bundlePickerSelectionMessage}, false)
+					return
+				}
 				if kind == "directory" || kind == "folder" || isBundleFileOrDir(pickedPath) {
 					s.RememberPickedBundle(pickedPath)
 				}
