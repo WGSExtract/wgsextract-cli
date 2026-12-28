@@ -17,7 +17,7 @@ from tests.fast_htslib_queries import (
     _pysam,
     install_fast_htslib_queries,
 )
-from tests.htslib_helpers import needs_htslib
+from tests.htslib_helpers import caller_output_names, needs_htslib
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
@@ -34,6 +34,7 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
 )
+from wgsextract_cli.commands.vcf import filter_trio
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
@@ -343,7 +344,7 @@ def test_trio_modes_report_their_inheritance_patterns(tmp_path):
     assert _ids(out / "trio_recessive.vcf.gz") == ["recessive"]
     assert _ids(out / "trio_comphet.vcf.gz") == ["comphet_mother", "comphet_father"]
     # The VCF path neither clusters nor leaves its merge behind.
-    assert sorted(p.name for p in out.iterdir()) == [
+    assert caller_output_names(out) == [
         f"trio_{m}.vcf.gz{s}"
         for m in (
             "comphet",
@@ -470,6 +471,31 @@ def test_rerunning_trio_replaces_the_old_output_and_index(tmp_path):
     # A stale index would still point into the first run's file.
     denovo = tmp_path / "out" / "trio_denovo.vcf.gz"
     assert _ids(denovo, "chr1:89000-91000") == ["second"]
+
+
+def test_trio_failed_inconclusive_write_preserves_prior_pairs(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    parents = ["100 . A . 0/0:99"]
+    files = _trio(tmp_path, ["100 first A G 0/1:99"], parents, parents)
+    _run_trio(files, out)
+    before = {p: p.read_bytes() for p in out.glob("trio_denovo*.vcf.gz*")}
+    second_dir = tmp_path / "second"
+    second_dir.mkdir()
+    rerun = _trio(second_dir, ["100 second A G 0/1:99"], parents, parents)
+    run = filter_trio.run_command
+
+    def fail_inconclusive(cmd, **options):
+        if cmd[:3] == ["bcftools", "view", "-i"]:
+            path = Path(cmd[cmd.index("-o") + 1])
+            if path.name.endswith("_inconclusive.vcf.gz"):
+                path.write_bytes(b"partial")
+                raise OSError("disk full")
+        return run(cmd, **options)
+
+    monkeypatch.setattr(filter_trio, "run_command", fail_inconclusive)
+    with pytest.raises((OSError, WGSExtractError), match="disk full"):
+        _run_trio(rerun, out)
+    assert {p: p.read_bytes() for p in out.glob("trio_denovo*.vcf.gz*")} == before
 
 
 def test_trio_needs_all_three_and_samples(tmp_path):
