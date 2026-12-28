@@ -142,7 +142,7 @@ def sex_dependent_ploidy(
     contigs: set[str] | None = None,
 ) -> bool:
     """Whether the ploidy distinguishes the sexes: a predefined assembly or a
-    file with M lines. bcftools rejects a samples file declaring a sex the
+    file with M or F lines. bcftools rejects a samples file declaring a sex the
     ploidy doesn't (a numeric --ploidy 1 or 2)."""
     contigs = _region_contigs(region) if region else contigs
     if "--ploidy" in ploidy_args:
@@ -166,7 +166,7 @@ def sex_dependent_ploidy(
             for line in lines
             if line.strip() and not line.lstrip().startswith("#")
         ]
-        if not any(row[3:4] == ["M"] for row in rows):
+        if not any(len(row) >= 4 and row[3] in {"M", "F"} for row in rows):
             return False
         if contigs is None:
             contigs = {row[0] for row in rows if row}

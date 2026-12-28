@@ -350,6 +350,17 @@ def test_accession_named_chrx_refuses_unknown_sex(tmp_path, region):
             pass
 
 
+def test_female_only_chry_rule_requires_known_sex(tmp_path):
+    _ref, bam = _snp_bam(tmp_path / "sample", "chrY")
+    table = tmp_path / "custom.ploidy"
+    table.write_text("chrY 1 100 F 0\n* * * * 2\n", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="refusing sex-dependent ploidy"):
+        with sample_ploidy.sex_samples_args(
+            bam, str(tmp_path), ["--ploidy-file", str(table)], region="chrY"
+        ):
+            pass
+
+
 def test_only_the_male_assignment_is_recorded_as_male(tmp_path):
     for sex, male in (("Male", True), ("Female", False)):
         _ref, bam = _cached_snp_bam(tmp_path / sex, ("NC_000024.10",), sex=sex)
