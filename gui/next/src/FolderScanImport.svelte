@@ -383,6 +383,10 @@
     try {
       const library = await refresh();
       if (own.signal.aborted) return;
+      if (!library?.version) {
+        notice = text.librarySavedRefreshRequired;
+        return;
+      }
       omittedImportedFiles = importedFilesNotListed(imported ?? [], library);
       notice = "";
     } catch {
@@ -411,6 +415,10 @@
       }
       const library = await refresh();
       if (own.signal.aborted) return;
+      if (!library?.version) {
+        notice = text.librarySavedRefreshRequired;
+        return;
+      }
       omittedImportedFiles = importedFilesNotListed(result.imported, library);
     } catch (reason) {
       if (own.signal.aborted) return;

@@ -742,7 +742,7 @@ func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T
 	}
 	defer func() { _ = os.Chmod(cacheDir, 0o700) }()
 
-	// 3. Invalidation reports the error; a committed external mutation reports refresh required.
+	// 3. Invalidation reports the error; an import cannot start without a fresh guard.
 	//    and retain dirty=true while the stale warm file remains on disk.
 	svc2 := NewService(opts)
 	defer func() {
@@ -755,10 +755,12 @@ func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T
 	if !svc2.cache.isDirty() {
 		t.Fatal("expected dirty=true after failed durable invalidation")
 	}
+	callbackRan := false
 	if receipt, err := svc2.RunExternalMutation(context.Background(), SnapshotOptions{IncludeUnlisted: true}, func(_ ExternalMutationContext) error {
+		callbackRan = true
 		return nil
-	}); err != nil || receipt == nil || !receipt.RefreshRequired || receipt.Version == "" {
-		t.Fatalf("expected saved receipt after failed durable invalidation: %+v, %v", receipt, err)
+	}); err == nil || receipt != nil || callbackRan {
+		t.Fatalf("import started without a fresh guard: %+v, %v, callback=%t", receipt, err, callbackRan)
 	}
 
 	// 4. Restore 0700 -> durable invalidation now succeeds and clears persisted last_snapshot cleanly.

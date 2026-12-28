@@ -27,6 +27,13 @@ Status = Literal["queued", "running", "succeeded", "failed", "cancelled", "inter
 Timestamp = Annotated[str, Constraints(format="date-time")]
 LIBRARY_VERSION_PATTERN = "^[a-f0-9]{64}$"
 LibraryVersion = Annotated[str, Constraints(pattern=LIBRARY_VERSION_PATTERN)]
+LibraryMutationVersion = Annotated[
+    str,
+    Constraints(
+        pattern=LIBRARY_VERSION_PATTERN,
+        description="Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
+    ),
+]
 
 
 class ErrorDetail(TypedDict):
@@ -374,7 +381,7 @@ class LibraryRegistrationIds(TypedDict):
 
 
 class LibraryRegistration(LibraryRegistrationIds, total=False):
-    version: LibraryVersion
+    version: LibraryMutationVersion
     refresh_required: bool
 
 
@@ -418,13 +425,7 @@ class LibraryPersonCreate(LibraryPersonCreateRequired, total=False):
 
 
 class _LibraryMutationRequired(TypedDict):
-    version: Annotated[
-        str,
-        Constraints(
-            pattern=LIBRARY_VERSION_PATTERN,
-            description="Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
-        ),
-    ]
+    version: LibraryMutationVersion
 
 
 class LibraryMutationResult(_LibraryMutationRequired, total=False):

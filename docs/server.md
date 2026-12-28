@@ -881,13 +881,23 @@ must appear in the regular scan for the server to update it.
 
 Library mutations, including direct output deletion and folder-scan import,
 return `refresh_required: true` when the write completed but the following
-inventory refresh or cache invalidation failed. Committed details (`deleted`,
+inventory refresh or cache invalidation failed. Direct output deletion also
+returns this saved result if the subsequent registry cleanup fails: the files
+are already deleted even though metadata cleanup could not finish. Committed details (`deleted`,
 `imported`, person and file IDs as applicable) are retained. The required
 `version` field then contains the **stale pre-commit inventory version**, not
 proof of a fresh scan or a version for another write. Do not replay the saved
 mutation or use this receipt for undo: refresh the inventory and review it.
 Following guarded edits and deletes reject that stale version with 409
 `library_changed`.
+
+Folder imports reserve a new guarded registry revision before starting their
+callback, including merges invisible in a truncated inventory. A failed import
+attempt also consumes its reviewed version; refresh before trying again. If the
+registry reservation fails, no import callback runs and the request fails rather
+than claiming a saved result. All shipped native server modes configure a registry
+(explicitly, or under the workspace/app-support directory); constructing a native
+library service without one does not support imports.
 
 Otherwise, person and visibility edits return the resulting `{version}`, which
 can also be used for an immediate undo of unlisting. Edits can write the private

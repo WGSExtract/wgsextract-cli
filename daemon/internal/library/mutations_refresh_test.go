@@ -432,3 +432,208 @@ func TestRegistrationSavedWhenReplayReceiptFails(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalMutationTruncatedMergeRejectsReviewedVersion(t *testing.T) {
+	svc, root, _, _ := newMutationTestFixture(t, true, false)
+	svc.opts.MaxFiles = 1
+	folder := filepath.Join(root, "Bob")
+	catalog := filepath.Join(folder, GenomeConfigFileName)
+	original := "[entry]\nname = \"Bob\"\nkind = \"genome\"\n"
+	writeFile(t, catalog, []byte(original))
+	bam := buildTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n")
+	writeFile(t, filepath.Join(folder, "one.bam"), bam)
+	writeFile(t, filepath.Join(folder, "two.bam"), bam)
+	external := filepath.Join(realTempDir(t), "merged.bam")
+	writeFile(t, external, bam)
+	before, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil || !before.Truncated || len(before.People) != 1 {
+		t.Fatalf("expected truncated person: %+v, %v", before, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	receipt, err := svc.RunExternalMutation(ctx, SnapshotOptions{}, func(mctx ExternalMutationContext) error {
+		if mctx.Version != before.Version {
+			t.Fatalf("callback lost reviewed version: %s", mctx.Version)
+		}
+		writeFile(t, catalog, []byte(original+"\n[[files]]\npath = \""+filepath.ToSlash(external)+"\"\nrole = \"alignment\"\norigin = \"lab\"\n"))
+		cancel()
+		return nil
+	})
+	if err != nil || receipt == nil || !receipt.RefreshRequired || receipt.Version != before.Version {
+		t.Fatalf("missing saved merge receipt: %+v, %v", receipt, err)
+	}
+	opts, _ := svc.snapshotConfigWithGen()
+	restarted := NewService(opts)
+	after, err := restarted.Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Version == before.Version {
+		t.Fatal("committed truncated import left the reviewed version valid")
+	}
+	// The catalog merge must be invisible to the bounded inventory, not a change
+	// to a listed person or file that happens to advance the ordinary hash.
+	oldVersion, newVersion := before.Version, after.Version
+	before.Version, after.Version = "", ""
+	oldJSON, _ := json.Marshal(before)
+	newJSON, _ := json.Marshal(after)
+	if string(oldJSON) != string(newJSON) {
+		t.Fatalf("fixture changed visible inventory: %s != %s", oldJSON, newJSON)
+	}
+	before.Version, after.Version = oldVersion, newVersion
+	if _, err := restarted.EditPerson(context.Background(), before.People[0].ID, EditPersonRequest{Version: receipt.Version, Name: "Must not save"}); err == nil {
+		t.Fatal("stale import version allowed an edit")
+	} else if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" {
+		t.Fatalf("expected version conflict: %v", err)
+	}
+	if _, err := restarted.RunExternalMutation(context.Background(), SnapshotOptions{}, func(mctx ExternalMutationContext) error {
+		if mctx.Version != receipt.Version {
+			return errLibraryChanged("")
+		}
+		t.Fatal("stale import receipt passed a following import guard")
+		return nil
+	}); err == nil {
+		t.Fatal("stale import receipt accepted")
+	} else if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" {
+		t.Fatalf("expected import version conflict: %v", err)
+	}
+
+}
+
+func TestDeleteOutputsSavedWhenRegistryCleanupCancelled(t *testing.T) {
+	ctx := context.Background()
+	svc, root, state, _ := newMutationTestFixture(t, true, true)
+	snap, err := svc.Snapshot(ctx, SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := svc.CreatePerson(ctx, CreatePersonRequest{Version: snap.Version, Name: "Bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(root, "Bob", "wgse", "bob_sorted.bam")
+	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, output, buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n"))
+	preview, err := svc.PreviewRemovableOutputs(ctx, created.PersonID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Files) != 1 {
+		t.Fatalf("expected removable BAM: %+v", preview)
+	}
+	registry := filepath.Join(state, "library.json")
+	before, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	svc.opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+		_, err := os.ReadFile(registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, outputErr := os.Stat(output)
+		if path == registry && os.IsNotExist(outputErr) {
+			cancel()
+		}
+		return false, nil
+	}
+	receipt, err := svc.DeleteOutputs(editCtx, DeleteOutputsRequest{
+		Version: preview.Version, Confirmed: true, PersonID: created.PersonID, FileIDs: []string{PathID(output)},
+	})
+	if err != nil {
+		t.Fatalf("committed removal reported as failure: %v", err)
+	}
+	if !receipt.RefreshRequired || receipt.Version == "" || len(receipt.Deleted) != 1 || receipt.Deleted[0] != output {
+		t.Fatalf("missing committed details: %+v", receipt)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatalf("output not deleted: %v", err)
+	}
+	svc.opts.IsOnlineOnlyPath = nil
+	opts, _ := svc.snapshotConfigWithGen()
+	fresh, err := NewService(opts).Snapshot(ctx, SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fresh.People) != 1 || len(fresh.People[0].Files) != 0 {
+		t.Fatalf("removed person reappeared: %+v", fresh.People)
+	}
+	savedRegistry, err := os.ReadFile(registry)
+	if err != nil || string(savedRegistry) != string(before) {
+		t.Fatalf("registry cleanup did not fail before its write: %v", err)
+	}
+
+}
+
+func TestExternalMutationRequiresWritableRegistryBeforeCallback(t *testing.T) {
+	for _, mode := range []string{"unconfigured", "non_regular"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, _, state, _ := newMutationTestFixture(t, true, false)
+			if mode == "unconfigured" {
+				svc.opts.RegistryPath = ""
+			} else {
+				if err := os.Mkdir(filepath.Join(state, "library.json"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			callbackRan := false
+			receipt, err := svc.RunExternalMutation(context.Background(), SnapshotOptions{}, func(ExternalMutationContext) error { callbackRan = true; return nil })
+			if err == nil || receipt != nil || callbackRan {
+				t.Fatalf("import ran without writable registry: %+v, %v, callback=%t", receipt, err, callbackRan)
+			}
+		})
+	}
+}
+
+func TestExternalMutationFailedCallbackConsumesReviewedVersion(t *testing.T) {
+	svc, _, _, _ := newMutationTestFixture(t, true, false)
+	before, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callbackErr := errUsage("Invalid import plan.")
+	receipt, err := svc.RunExternalMutation(context.Background(), SnapshotOptions{}, func(mctx ExternalMutationContext) error {
+		if mctx.Version != before.Version {
+			t.Fatalf("callback lost reviewed version: %s", mctx.Version)
+		}
+		return callbackErr
+	})
+	if receipt != nil || err != callbackErr {
+		t.Fatalf("failed import claimed success: %+v, %v", receipt, err)
+	}
+	after, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil || after.Version == before.Version || len(after.People) != 0 {
+		t.Fatalf("failed attempt did not consume version: %+v, %v", after, err)
+	}
+}
+
+func TestExternalMutationSavedWhenPostCommitCacheInvalidationFails(t *testing.T) {
+	svc, root, state, _ := newMutationTestFixture(t, true, false)
+	svc.opts.CacheDir = filepath.Join(state, "cache")
+	blocked := filepath.Join(svc.opts.CacheDir, DiskCacheFilename)
+	receipt, err := svc.RunExternalMutation(context.Background(), SnapshotOptions{}, func(ExternalMutationContext) error {
+		writeFile(t, filepath.Join(root, "Saved", GenomeConfigFileName), []byte("[entry]\nname = \"Saved\"\nkind = \"genome\"\n"))
+		if err := os.Remove(blocked); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return os.MkdirAll(blocked, 0o700)
+	})
+	if err != nil || receipt == nil || !receipt.RefreshRequired {
+		t.Fatalf("missing saved receipt: %+v, %v", receipt, err)
+	}
+	if !svc.cache.isDirty() {
+		t.Fatal("failed invalidation cleared dirty state")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	opts, _ := svc.snapshotConfigWithGen()
+	after, err := NewService(opts).Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil || after.Version == receipt.Version || len(after.People) != 1 {
+		t.Fatalf("lost committed import: %+v, %v", after, err)
+	}
+}

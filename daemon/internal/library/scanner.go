@@ -599,10 +599,15 @@ func (s *Service) RunExternalMutation(
 		}
 	}
 
-	full, _, _, _, opts, _, _, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+	opts, _ := s.snapshotConfigWithGen()
+	if strings.TrimSpace(opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library imports require a configured library state path.")
+	}
+	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
 	}
+	full, opts := inv.lib, inv.opts
 	browse := opts.BrowseRoots
 	if browse == nil {
 		browse = opts.AllowedRoots
@@ -614,7 +619,17 @@ func (s *Service) RunExternalMutation(
 		MyGenomesRoot: opts.MyGenomesRoot,
 		RegistryPath:  opts.RegistryPath,
 	}
+	// Reserve the guard before invoking code that can commit an invisible merge
+	// or cancel its context. A failed attempt consumes this version too: no
+	// post-commit failure may leave the reviewed token usable for another write.
+	inv.reg.Registration = nil
+	inv.reg.Revision = newHexToken16()
+	if err := inv.writeRegistry(ctx); err != nil {
+		_ = s.invalidateCacheDurable()
+		return nil, err
+	}
 	if err := fn(mctx); err != nil {
+		_ = s.invalidateCacheDurable()
 		return nil, err
 	}
 	if ierr := s.invalidateCacheDurable(); ierr != nil {

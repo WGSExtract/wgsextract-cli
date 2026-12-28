@@ -2716,7 +2716,7 @@ func TestWorkspaceMoveRelocatesConcurrentFinishedJob(t *testing.T) {
 }
 
 func TestRootPublicationAllowsWorkspaceCheckDuringLibraryMutation(t *testing.T) {
-	lib := library.NewService(library.Options{AllowedRoots: []string{realServerTempDir(t)}})
+	lib := library.NewService(library.Options{AllowedRoots: []string{realServerTempDir(t)}, RegistryPath: filepath.Join(realServerTempDir(t), "library.json")})
 	defer lib.Close()
 	srv, err := New(Config{APIToken: testDesktopToken, NativeLibrary: lib})
 	if err != nil {

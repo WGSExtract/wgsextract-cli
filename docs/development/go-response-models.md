@@ -76,6 +76,12 @@ the removable-output listing handler. Their required slice fields retain null
 versus empty-array serialization. `DeleteOutputsRequest` remains a request;
 `DeleteOutputsResult` is not present in the checked-in response schema.
 
+Mutation receipts retain a required `version`. When `refresh_required` is true,
+it is the stale pre-commit inventory token, not a freshly scanned version.
+Clients refresh rather than replaying the committed mutation. Request records
+continue to use `LibraryRevision` in the schema; the response-only
+`LibraryMutationResult` supplies the generated Go `LibraryRevision` type.
+
 Library `CoverageChromosome`, `CoverageSummary` and `LibrarySex` are generated
 separately from their jobs-package counterparts. Existing clone methods stay in
 `types.go`. The generator's package-specific field-order metadata preserves the
@@ -655,9 +661,3 @@ shipped helper sends such a page.
 Alphabetical fields keep the former map writer's bytes, and row numbers stay
 float64 as before. `disclaimer` is a pointer, so an explicitly empty string is
 still written. Tests compare local and remote replies with the former bytes.
-
-Mutation receipts retain a required `version`. When `refresh_required` is true,
-it is the stale pre-commit inventory token, not a freshly scanned version.
-Clients refresh rather than replaying the committed mutation. Request records
-continue to use `LibraryRevision` in the schema; the response-only
-`LibraryMutationResult` supplies the generated Go `LibraryRevision` type.

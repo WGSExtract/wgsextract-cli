@@ -106,6 +106,7 @@ function createFixture({ people = [], onLibraryGet, onQuickScan, onDeepScan } = 
     importRefusals: [],
     importedItems: [],
     refreshRequired: false,
+    libraryFailures: 0,
     truncated: false,
     race: undefined,
     raceHeld: false,
@@ -140,6 +141,10 @@ async function handleFixtureRequest(fixture, request, response) {
   if (request.method === "GET" && url.pathname === "/v1/") return send(200, { name: "wgsextract", version: "fixture" });
   if (request.method === "GET" && url.pathname === "/v1/library") {
     onLibraryGet?.();
+    if (state.libraryFailures > 0) {
+      state.libraryFailures--;
+      return send(500, { error: { code: "internal" } });
+    }
     return send(200, { people, unassigned: [], unlisted: [], truncated: state.truncated, version: version() });
   }
   if (request.method === "GET" && url.pathname === "/v1/disks") return send(200, { disks: [] });
@@ -683,24 +688,40 @@ test("#2251: a library refresh while a folder scan is pending blocks import unti
   assert.equal(state.imports[1].version, state.scanVersions.at(-1));
 });
 
-test("#3171: saved folder import preserves its result and refreshes without replay", async (t) => {
-  const fixture = await startFixtureServer(t);
-  const { state } = fixture;
-  state.refreshRequired = true;
-  state.importedItems = [{ id: "a".repeat(64), name: "Saved", created: true, added: ["/data/family/alice.bam"] }];
-  const page = await openScan(t, fixture);
-  await page.getByRole("button", { name: "Import selected (1)" }).click();
-  await page
-    .getByText(
-      "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
-    )
-    .waitFor();
-  await page.getByText("Imported 1 file(s) into the library.").waitFor();
-  assert.equal(await page.getByRole("button", { name: "Import selected (1)" }).count(), 0);
-  await page.getByRole("button", { name: "Refresh library", exact: true }).click();
-  await page.getByRole("button", { name: "Refresh library", exact: true }).waitFor({ state: "hidden" });
-  assert.equal(state.imports.length, 1);
-});
+for (const refreshRequired of [true, false]) {
+  test(`#3171: saved folder import keeps retrying reads (refresh_required=${refreshRequired})`, async (t) => {
+    const fixture = await startFixtureServer(t);
+    const { state } = fixture;
+    state.refreshRequired = refreshRequired;
+    state.importedItems = [{ id: "a".repeat(64), name: "Saved", created: true, added: ["/data/family/alice.bam"] }];
+    const page = await openScan(t, fixture);
+    if (!refreshRequired) state.libraryFailures = 1;
+    await page.getByRole("button", { name: "Import selected (1)" }).click();
+    await page
+      .getByText(
+        "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
+      )
+      .waitFor();
+    await page.getByText("Imported 1 file(s) into the library.").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Import selected (1)" }).count(), 0);
+    state.libraryFailures = 1;
+    const failedRefresh = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/v1/library" && response.status() === 500
+    );
+    await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+    await failedRefresh;
+    await page.waitForFunction(() => !document.querySelector(".scan-done button")?.disabled);
+    assert.equal(await page.getByRole("button", { name: "Refresh library", exact: true }).count(), 1);
+    await page
+      .getByText(
+        "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
+      )
+      .waitFor();
+    await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh library", exact: true }).waitFor({ state: "hidden" });
+    assert.equal(state.imports.length, 1);
+  });
+}
 
 test("#2309: an import refused as stale scans again instead of resending its decisions", async (t) => {
   const fixture = await startFixtureServer(t);
