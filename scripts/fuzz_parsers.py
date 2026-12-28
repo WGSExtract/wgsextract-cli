@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import http.client
 import io
 import random
 import signal
@@ -81,23 +80,8 @@ from wgsextract_cli.core.raw.reader import (  # noqa: E402
     parse_fai,
 )
 from wgsextract_cli.core.utils import WGSExtractError  # noqa: E402
-from wgsextract_cli.server.http_request import (  # noqa: E402
-    body_length,
-    check_http_singletons,
-    decode_body,
-    require_empty_body,
-    require_json,
-)
-from wgsextract_cli.server.library_registry import LibraryRegistry  # noqa: E402
-from wgsextract_cli.server.listener import (  # noqa: E402
-    check_headers,
-    exact_headers,
-    local_hosts,
-    parse_listener,
-)
-from wgsextract_cli.server.path_guard import RequestError  # noqa: E402
 
-TARGETS: tuple[str, ...] = ("cfasta", "microarray", "bgzf", "http", "mygenomes")
+TARGETS: tuple[str, ...] = ("cfasta", "microarray", "bgzf", "mygenomes")
 
 _INTERESTING_BYTES: tuple[bytes, ...] = (
     b"\x00",
@@ -547,54 +531,6 @@ def _fuzz_bgzf(payload: bytes, workdir: Path) -> bool:
     return not expected_hit
 
 
-def _fuzz_http(payload: bytes, _workdir: Path) -> bool:
-    """Exercise HTTP framing, header singleton/auth/origin checks, and JSON body decoding."""
-    expected_hit = False
-    if b"\r\n\r\n" in payload:
-        raw_headers, raw_body = payload.split(b"\r\n\r\n", 1)
-    elif b"\n\n" in payload:
-        raw_headers, raw_body = payload.split(b"\n\n", 1)
-    else:
-        raw_headers, raw_body = payload, b""
-
-    try:
-        headers = http.client.parse_headers(io.BytesIO(raw_headers + b"\r\n\r\n"))
-    except http.client.HTTPException:
-        return False
-
-    checks: tuple[Callable[[], object], ...] = (
-        lambda: check_http_singletons(headers),
-        lambda: body_length(headers, required=True, max_bytes=1 << 20),
-        lambda: body_length(headers, required=False, max_bytes=1 << 20),
-        lambda: require_json(headers),
-        lambda: require_empty_body(headers),
-        lambda: decode_body(raw_body, headers),
-        lambda: check_headers(headers.get, local_hosts(8080), "secret", "server.json"),
-    )
-    for fn in checks:
-        try:
-            fn()
-        except RequestError:
-            expected_hit = True
-
-    first_line = payload.decode("utf-8", errors="replace").splitlines()
-    candidate = first_line[0][:64] if first_line else ""
-    try:
-        parse_listener(candidate, 8080)
-    except ValueError:
-        expected_hit = True
-    try:
-        exact_headers(candidate, origins=False)
-    except ValueError:
-        expected_hit = True
-    try:
-        exact_headers(candidate, origins=True)
-    except ValueError:
-        expected_hit = True
-
-    return not expected_hit
-
-
 def _fuzz_mygenomes(payload: bytes, workdir: Path) -> bool:
     """Exercise mygenomes TOML catalog, library JSON preview, mtDNA FASTA, and helpers."""
     expected_hit = False
@@ -608,10 +544,6 @@ def _fuzz_mygenomes(payload: bytes, workdir: Path) -> bool:
     else:
         is_malformed_catalog(raw, workdir)
         entry_from_raw(workdir, "sample", raw)
-
-    json_path = workdir / "library.json"
-    json_path.write_bytes(payload)
-    LibraryRegistry(json_path).preview_registry()
 
     text = payload.decode("utf-8", errors="replace")
     first_line = text.splitlines()[0][:64] if text.splitlines() else ""
@@ -631,7 +563,6 @@ _RUNNERS: dict[str, Callable[[bytes, Path], bool]] = {
     "cfasta": _fuzz_cfasta,
     "microarray": _fuzz_microarray,
     "bgzf": _fuzz_bgzf,
-    "http": _fuzz_http,
     "mygenomes": _fuzz_mygenomes,
 }
 
