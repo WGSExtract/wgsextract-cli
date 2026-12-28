@@ -126,38 +126,41 @@ def _parse_int(value: Any) -> int:
 
 
 def _read_chr_y_fasta(fasta_path: Path) -> str:
-    """Read chrY / Y / CP086569 sequence from a FASTA file (plain or .gz)."""
+    """Read a unique Y record, allowing custom names in single-record files."""
     target_chunks: list[str] = []
-    first_chunks: list[str] = []
     current_is_y = False
-    in_first_contig = False
-    seen_header = False
+    found_y = False
+    records = 0
     with _open_text(fasta_path) as handle:
         for raw in handle:
             line = raw.strip()
             if not line:
                 continue
             if line.startswith(">"):
-                contig = line[1:].split()[0]
-                if not seen_header:
-                    seen_header = True
-                    in_first_contig = True
-                else:
-                    in_first_contig = False
-                upper = contig.upper()
-                current_is_y = upper in {
+                records += 1
+                if records == 2 and not found_y:
+                    target_chunks.clear()
+                current_is_y = line[1:].split()[0].upper() in {
                     "CHRY",
                     "Y",
                     "NC_000024.9",
                     "NC_000024.10",
-                } or upper.startswith("CP086569")
+                    "NC_060948.1",
+                    "CM000686.1",
+                    "CM000686.2",
+                    "CP086569",
+                    "CP086569.1",
+                    "CP086569.2",
+                }
+                if current_is_y and found_y:
+                    raise ValueError(f"Multiple Y records in FASTA: {fasta_path}")
+                found_y |= current_is_y
                 continue
-            seq = line.upper()
-            if current_is_y:
-                target_chunks.append(seq)
-            elif in_first_contig and not target_chunks:
-                first_chunks.append(seq)
-    seq_str = "".join(target_chunks or first_chunks)
+            if current_is_y or records == 1:
+                target_chunks.append(line.upper())
+    if records > 1 and not found_y:
+        raise ValueError(f"No Y record in FASTA: {fasta_path}")
+    seq_str = "".join(target_chunks)
     if not seq_str:
         raise ValueError(f"No sequence found in FASTA: {fasta_path}")
     return seq_str

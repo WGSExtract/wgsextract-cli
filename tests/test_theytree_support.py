@@ -581,12 +581,21 @@ def test_2772_native_yleaf_analyzes_converted_theytree_y_snapshot(
     assert "\tO-F15365\t" in lines[1]
 
 
-def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -> None:
-    # 1. FASTA fallback buffers only the first contig, not subsequent autosomes.
+def test_y_fasta_requires_a_unique_target_in_an_assembly(tmp_path: Path) -> None:
     multi_fa = tmp_path / "autosomes.fa"
+    multi_fa.write_text(">chr1\nACGT\n>NC_060948.1 Y\nTT\nGG\n", encoding="utf-8")
+    assert _read_chr_y_fasta(multi_fa) == "TTGG"
     multi_fa.write_text(">chr1\nACGT\n>chr2\nTTTTGGGG\n", encoding="utf-8")
-    assert _read_chr_y_fasta(multi_fa) == "ACGT"
+    with pytest.raises(ValueError, match="No Y"):
+        _read_chr_y_fasta(multi_fa)
+    multi_fa.write_text(">chrY\nA\n>CP086569.2\nG\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Multiple Y"):
+        _read_chr_y_fasta(multi_fa)
+    multi_fa.write_text(">custom\nGGTC\n", encoding="utf-8")
+    assert _read_chr_y_fasta(multi_fa) == "GGTC"
 
+
+def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -> None:
     # 2. Disconnected cycles rejected in both Y-DNA and mtDNA trees.
     cyclic_y = [
         {"name": "ROOT", "parent_name": ""},
