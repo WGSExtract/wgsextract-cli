@@ -344,7 +344,7 @@ export type ScanDecision = { key: string; lab: number[]; generated: number[] } &
   { person_id: string } | { name: string }
 );
 
-type ImportResult = { version: string; imported: ImportItem[] };
+type ImportResult = { version: string; imported: ImportItem[]; refresh_required?: boolean };
 
 // A scan plan can be too large to send back, so it is imported by its scan ID.
 export function importScannedPlan(scanId: string, decisions: ScanDecision[], version: string, signal: AbortSignal) {

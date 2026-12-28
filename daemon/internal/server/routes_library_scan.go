@@ -1326,7 +1326,7 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 		importHerr *auth.HTTPError
 		importJerr error
 	)
-	freshVersion, mutErr := lib.RunExternalMutation(callCtx, library.SnapshotOptions{JobEpoch: jobEpoch}, func(mctx library.ExternalMutationContext) error {
+	receipt, mutErr := lib.RunExternalMutation(callCtx, library.SnapshotOptions{JobEpoch: jobEpoch}, func(mctx library.ExternalMutationContext) error {
 		if !s.isCurrentWorkspace(ws.generation) {
 			importHerr = &auth.HTTPError{Status: http.StatusConflict, Code: "workspace_changed", Message: "The job server changed. Refresh and try again."}
 			return errors.New("workspace_changed")
@@ -1426,8 +1426,9 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, LibraryImportResult{
-		Version:  freshVersion,
-		Imported: imported,
+		Version:         receipt.Version,
+		RefreshRequired: receipt.RefreshRequired,
+		Imported:        imported,
 	})
 }
 

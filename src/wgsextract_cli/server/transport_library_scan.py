@@ -117,5 +117,5 @@ class LibraryImportRequest(transport.LibraryRevision, total=False):
     decisions: list[LibraryImportDecision]
 
 
-class LibraryImportResult(transport.LibraryRevision):
+class LibraryImportResult(transport.LibraryMutationResult):
     imported: list[LibraryImportItem]

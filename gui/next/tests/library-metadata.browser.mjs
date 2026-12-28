@@ -365,7 +365,7 @@ test("#3171: a saved edit with a failed refresh offers refresh rather than resub
   await page.route(`**/v1/library/people/${personId}`, async (route) => {
     writes++;
     people[0].first_tested = "2022";
-    await route.fulfill({ json: { refresh_required: true } });
+    await route.fulfill({ json: { version: route.request().postDataJSON().version, refresh_required: true } });
   });
   await page.goto(`${url}${personRoute}`);
   await page.getByRole("heading", { name: "Alice Sample" }).waitFor();

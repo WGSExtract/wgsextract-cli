@@ -378,6 +378,20 @@
     );
   }
 
+  async function refreshSavedImport() {
+    importing = true;
+    try {
+      const library = await refresh();
+      if (own.signal.aborted) return;
+      omittedImportedFiles = importedFilesNotListed(imported ?? [], library);
+      notice = "";
+    } catch {
+      if (!own.signal.aborted) notice = text.librarySavedRefreshRequired;
+    } finally {
+      importing = false;
+    }
+  }
+
   async function submitImport() {
     if (!plan || !planScanId || !canImport) return;
     const scanId = planScanId;
@@ -391,12 +405,17 @@
       if (quick?.id !== scanId) discardScans(quick?.id);
       quick = undefined;
       imported = result.imported;
+      if (result.refresh_required) {
+        notice = text.librarySavedRefreshRequired;
+        return;
+      }
       const library = await refresh();
       if (own.signal.aborted) return;
       omittedImportedFiles = importedFilesNotListed(result.imported, library);
     } catch (reason) {
       if (own.signal.aborted) return;
-      if (stalePlan(reason)) await replan(reason.code);
+      if (imported) notice = text.librarySavedRefreshRequired;
+      else if (stalePlan(reason)) await replan(reason.code);
       else error = message("next.scan.importFailed");
     } finally {
       importing = false;
@@ -534,6 +553,11 @@
         </div>
       {/if}
       <div class="scan-done-links">
+        {#if notice}
+          <button type="button" class="ui-button" disabled={importing} onclick={() => void refreshSavedImport()}>
+            {text.refreshLibrary}
+          </button>
+        {/if}
         <a class="ui-button" data-kind="primary" data-size="small" href={routeHref("")}>{text.allPeople}</a>
         {#if people.length === 1 && people[0]}
           <a class="ui-button" data-size="small" href={personHref(people[0])}>{people[0].name}</a>

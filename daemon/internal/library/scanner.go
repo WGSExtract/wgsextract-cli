@@ -579,12 +579,12 @@ func (s *Service) RunExternalMutation(
 	ctx context.Context,
 	snapOpts SnapshotOptions,
 	fn func(mctx ExternalMutationContext) error,
-) (string, error) {
+) (*LibraryRevision, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
 	s.policyMu.RLock()
 	defer s.policyMu.RUnlock()
@@ -592,7 +592,7 @@ func (s *Service) RunExternalMutation(
 	defer s.scanMu.Unlock()
 
 	if s.StateDirInAllowedRoots() {
-		return "", &APIError{
+		return nil, &APIError{
 			Status:  403,
 			Code:    "library_read_only",
 			Message: "Library edits need state outside the genome folders.",
@@ -601,7 +601,7 @@ func (s *Service) RunExternalMutation(
 
 	full, _, _, _, opts, _, _, err := s.loadFullSnapshotLocked(ctx, snapOpts)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	browse := opts.BrowseRoots
 	if browse == nil {
@@ -615,16 +615,16 @@ func (s *Service) RunExternalMutation(
 		RegistryPath:  opts.RegistryPath,
 	}
 	if err := fn(mctx); err != nil {
-		return "", err
+		return nil, err
 	}
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return "", ierr
+		return &LibraryRevision{Version: full.Version, RefreshRequired: true}, nil
 	}
 	fresh, _, _, _, _, _, _, ferr := s.loadFullSnapshotLocked(ctx, snapOpts)
 	if ferr != nil {
-		return "", ferr
+		return &LibraryRevision{Version: full.Version, RefreshRequired: true}, nil
 	}
-	return fresh.Version, nil
+	return &LibraryRevision{Version: fresh.Version}, nil
 }
 
 // ResolvedFile describes a library file's private host location and metadata after

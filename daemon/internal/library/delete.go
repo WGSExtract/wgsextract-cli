@@ -25,8 +25,9 @@ type DeleteOutputsRequest struct {
 
 // DeleteOutputsResult is the response for POST /v1/library/outputs/delete.
 type DeleteOutputsResult struct {
-	Version string   `json:"version"`
-	Deleted []string `json:"deleted"`
+	Version         string   `json:"version"`
+	Deleted         []string `json:"deleted"`
+	RefreshRequired bool     `json:"refresh_required,omitempty"`
 }
 
 type sidecarStamp struct {
@@ -634,25 +635,12 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		delete(inv.reg.Origins, fid)
 		dropFileFromAllRegistryPrimaries(fid, inv.reg)
 	}
-	if inv.opts.RegistryPath != "" {
-		inv.reg.Registration = nil
-		inv.reg.Revision = newHexToken16()
-		if _, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly); werr != nil {
-			_ = s.invalidateCacheDurable()
-			return nil, werr
-		}
-	}
-	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return nil, ierr
-	}
-
-	fresh, err := s.scanForMutationLocked(ctx)
-	if err != nil {
-		return nil, err
-	}
+	// Deletions have already committed, even if registry cleanup cannot finish.
+	freshVersion, commitErr := s.commitRegistryAndRescanLocked(ctx, inv, false)
 	return &DeleteOutputsResult{
-		Version: fresh.lib.Version,
-		Deleted: deleted,
+		Version:         mutationReceiptVersion(freshVersion, inv.lib.Version),
+		Deleted:         deleted,
+		RefreshRequired: commitErr != nil || freshVersion == "",
 	}, nil
 }
 

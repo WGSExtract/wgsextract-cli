@@ -1055,10 +1055,11 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{defName: "WorkingCopyRemoved", payload: jobs.WorkingCopyRemoved{Removed: true}},
 		{defName: "WorkingCopies", payload: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}},
 		{defName: "WorkingCopyView", payload: jobs.WorkingCopyView{}},
-		{defName: "LibraryMutationResult", payload: library.LibraryRevision{RefreshRequired: true}},
-		{defName: "LibraryPersonCreated", payload: library.LibraryPersonCreated{PersonID: hex64, RefreshRequired: true}},
-		{defName: "LibraryPersonRemoved", payload: library.LibraryPersonRemoved{Deleted: []string{"output.bam"}, RefreshRequired: true}},
-		{defName: "LibraryFileMoved", payload: library.LibraryFileMoved{PersonID: hex64, RefreshRequired: true}},
+		{defName: "LibraryImportResult", payload: LibraryImportResult{Version: hex64, Imported: []jobs.LibraryImportItem{}, RefreshRequired: true}},
+		{defName: "LibraryMutationResult", payload: library.LibraryRevision{Version: hex64, RefreshRequired: true}},
+		{defName: "LibraryPersonCreated", payload: library.LibraryPersonCreated{Version: hex64, PersonID: hex64, RefreshRequired: true}},
+		{defName: "LibraryPersonRemoved", payload: library.LibraryPersonRemoved{Version: hex64, Deleted: []string{"output.bam"}, RefreshRequired: true}},
+		{defName: "LibraryFileMoved", payload: library.LibraryFileMoved{Version: hex64, PersonID: hex64, RefreshRequired: true}},
 		{defName: "LibraryRegistration", payload: library.LibraryRegistration{PersonID: hex64, FileID: hex64b, RefreshRequired: true}},
 	}
 	for _, ec := range envelopeCases {

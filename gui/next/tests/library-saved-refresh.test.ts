@@ -9,7 +9,7 @@ test("#3171: saved removal preserves deletions and offers refresh, not replay", 
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  const receipt = { refresh_required: true, deleted: ["output.vcf"] };
+  const receipt = { version: "b".repeat(64), refresh_required: true, deleted: ["output.vcf"] };
   let calls = 0;
   globalThis.fetch = () => {
     calls++;
@@ -24,12 +24,17 @@ test("#3171: saved removal preserves deletions and offers refresh, not replay", 
   assert.equal(calls, 1);
 });
 
-test("#3171: registration returns committed IDs without an invented version", async (t) => {
+test("#3171: registration returns committed IDs with the stale reviewed version", async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  const receipt = { refresh_required: true, person_id: "a".repeat(32), file_id: "b".repeat(64) };
+  const receipt = {
+    version: "d".repeat(64),
+    refresh_required: true,
+    person_id: "a".repeat(32),
+    file_id: "b".repeat(64),
+  };
   globalThis.fetch = () => Promise.resolve(Response.json(receipt));
   const result = await register(
     { root: "root", path: "sample.vcf", name: "sample.vcf", kind: "VCF", file_version: "c".repeat(64) },
@@ -37,6 +42,6 @@ test("#3171: registration returns committed IDs without an invented version", as
     "d".repeat(64),
     new AbortController().signal
   );
-  assert.equal(result.version, undefined);
+  assert.equal(result.version, "d".repeat(64));
   assert.deepEqual(result, receipt);
 });

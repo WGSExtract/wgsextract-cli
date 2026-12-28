@@ -1421,18 +1421,23 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
         },
         "refresh_required": {
           "type": "boolean"
         }
-      }
+      },
+      "required": [
+        "version"
+      ]
     },
     "LibraryPersonCreated": {
       "type": "object",
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
         },
         "refresh_required": {
@@ -1443,6 +1448,7 @@
         }
       },
       "required": [
+        "version",
         "person_id"
       ]
     },
@@ -1528,6 +1534,7 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
         },
         "refresh_required": {
@@ -1539,7 +1546,10 @@
             "type": "string"
           }
         }
-      }
+      },
+      "required": [
+        "version"
+      ]
     },
     "LibraryRemovableFile": {
       "type": "object",
@@ -1744,6 +1754,7 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
         },
         "refresh_required": {
@@ -1754,6 +1765,7 @@
         }
       },
       "required": [
+        "version",
         "person_id"
       ]
     },
@@ -3050,7 +3062,11 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "imported": {
           "type": "array",

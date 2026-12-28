@@ -105,6 +105,7 @@ function createFixture({ people = [], onLibraryGet, onQuickScan, onDeepScan } = 
     conflicts: 0,
     importRefusals: [],
     importedItems: [],
+    refreshRequired: false,
     truncated: false,
     race: undefined,
     raceHeld: false,
@@ -247,7 +248,11 @@ async function handleFixtureRequest(fixture, request, response) {
           })),
         });
     }
-    return send(200, { version: version(), imported: state.importedItems });
+    return send(200, {
+      version: state.refreshRequired ? data.version : version(),
+      imported: state.importedItems,
+      refresh_required: state.refreshRequired,
+    });
   }
   if (request.method === "POST" && url.pathname === "/v1/library/people") {
     if (data.version !== version()) return send(409, { error: { code: "library_changed" } });
@@ -676,6 +681,25 @@ test("#2251: a library refresh while a folder scan is pending blocks import unti
   await page.getByText("Imported 0 file(s) into the library.").waitFor();
   assert.equal(state.imports[1].scan_id, scanId);
   assert.equal(state.imports[1].version, state.scanVersions.at(-1));
+});
+
+test("#3171: saved folder import preserves its result and refreshes without replay", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  state.refreshRequired = true;
+  state.importedItems = [{ id: "a".repeat(64), name: "Saved", created: true, added: ["/data/family/alice.bam"] }];
+  const page = await openScan(t, fixture);
+  await page.getByRole("button", { name: "Import selected (1)" }).click();
+  await page
+    .getByText(
+      "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
+    )
+    .waitFor();
+  await page.getByText("Imported 1 file(s) into the library.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Import selected (1)" }).count(), 0);
+  await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh library", exact: true }).waitFor({ state: "hidden" });
+  assert.equal(state.imports.length, 1);
 });
 
 test("#2309: an import refused as stale scans again instead of resending its decisions", async (t) => {

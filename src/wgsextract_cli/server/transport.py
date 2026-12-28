@@ -417,9 +417,17 @@ class LibraryPersonCreate(LibraryPersonCreateRequired, total=False):
     relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
 
 
-class LibraryMutationResult(TypedDict, total=False):
-    # A committed edit may lack a fresh inventory version. Refresh, do not replay.
-    version: LibraryVersion
+class _LibraryMutationRequired(TypedDict):
+    version: Annotated[
+        str,
+        Constraints(
+            pattern=LIBRARY_VERSION_PATTERN,
+            description="Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
+        ),
+    ]
+
+
+class LibraryMutationResult(_LibraryMutationRequired, total=False):
     refresh_required: bool
 
 

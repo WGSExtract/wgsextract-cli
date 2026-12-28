@@ -522,6 +522,15 @@ func (inv *mutationInventory) writeRegistry(ctx context.Context) error {
 	return err
 }
 
+// A saved receipt retains the reviewed inventory token when no fresh scan is
+// available. RefreshRequired distinguishes it from a token for the new state.
+func mutationReceiptVersion(fresh, reviewed string) string {
+	if fresh == "" {
+		return reviewed
+	}
+	return fresh
+}
+
 func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutationInventory, requireRegistry bool) (string, error) {
 	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
 		if requireRegistry {
@@ -592,7 +601,7 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 		}
 		return &LibraryPersonCreated{
 			PersonID:        PathID(entry.Folder),
-			Version:         newVersion,
+			Version:         mutationReceiptVersion(newVersion, inv.lib.Version),
 			RefreshRequired: newVersion == "",
 		}, nil
 	}
@@ -616,7 +625,7 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 	}
 	return &LibraryPersonCreated{
 		PersonID:        personID,
-		Version:         newVersion,
+		Version:         mutationReceiptVersion(newVersion, inv.lib.Version),
 		RefreshRequired: newVersion == "",
 	}, nil
 }
@@ -707,7 +716,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 		if verr != nil {
 			return nil, verr
 		}
-		return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
+		return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 	}
 
 	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
@@ -733,7 +742,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }
 
 // RemovePerson implements POST /v1/library/people/{id}/remove (and DELETE /v1/library/people/{id}).
@@ -899,7 +908,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	if verr != nil {
 		return nil, verr
 	}
-	res := &LibraryPersonRemoved{Version: newVersion, RefreshRequired: newVersion == ""}
+	res := &LibraryPersonRemoved{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}
 	if req.DeleteOutputs {
 		res.Deleted = deleted
 	}
@@ -1074,7 +1083,7 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }
 
 func isEmptyPersonEdit(e RegistryPerson) bool {
@@ -1400,7 +1409,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }
 
 // SetFileOrigin implements POST /v1/library/files/{id}/origin.
@@ -1548,7 +1557,7 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }
 
 // MoveFilePerson implements POST /v1/library/files/{id}/person.
@@ -1701,7 +1710,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			if verr != nil {
 				return nil, verr
 			}
-			return &LibraryFileMoved{Version: newVersion, RefreshRequired: newVersion == "", PersonID: destPersonID}, nil
+			return &LibraryFileMoved{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == "", PersonID: destPersonID}, nil
 		}
 	}
 
@@ -1752,7 +1761,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryFileMoved{Version: newVersion, RefreshRequired: newVersion == "", PersonID: destPersonID}, nil
+	return &LibraryFileMoved{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == "", PersonID: destPersonID}, nil
 }
 
 // Register implements POST /v1/library/register.
@@ -1943,7 +1952,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 	receipt := &LibraryRegistration{
 		PersonID:        personID,
 		FileID:          fileID,
-		Version:         version,
+		Version:         mutationReceiptVersion(version, inv.lib.Version),
 		RefreshRequired: version == "",
 	}
 	if version != "" && strings.TrimSpace(inv.opts.RegistryPath) != "" {
@@ -1956,11 +1965,11 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 		// Keep the revision so the returned version stays valid for the next edit.
 		if werr := inv.writeRegistry(ctx); werr != nil {
 			_ = s.invalidateCacheDurable()
-			receipt.Version, receipt.RefreshRequired = "", true
+			receipt.Version, receipt.RefreshRequired = inv.lib.Version, true
 			return receipt, nil
 		}
 		if ierr := s.invalidateCacheDurable(); ierr != nil {
-			receipt.Version, receipt.RefreshRequired = "", true
+			receipt.Version, receipt.RefreshRequired = inv.lib.Version, true
 			return receipt, nil
 		}
 	}
@@ -2063,5 +2072,5 @@ func (s *Service) SetFileFactOverrides(ctx context.Context, fileID string, req S
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }

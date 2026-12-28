@@ -67,7 +67,7 @@ because Go has no union scalar.
 `LibraryBrowse`, `LibraryDisk` and `LibraryDisks`, used directly by the browse and
 disk handlers. `GenomeSelection` and `DiskReservation` remain hand-written internal
 records, not HTTP responses. The same generated file owns the mutation responses
-`LibraryRevision`, `LibraryPersonCreated`, `LibraryPersonRemoved`,
+`LibraryMutationResult` → Go `LibraryRevision`, `LibraryPersonCreated`, `LibraryPersonRemoved`,
 `LibraryRegistration` and `LibraryFileMoved`. Mutation request structs remain
 hand-written. `LibraryAvatar` is generated too; its timestamp remains `int64`,
 its entity-tag field remains `ETag`, and its `Clone` method stays in `photo.go`.
@@ -655,3 +655,9 @@ shipped helper sends such a page.
 Alphabetical fields keep the former map writer's bytes, and row numbers stay
 float64 as before. `disclaimer` is a pointer, so an explicitly empty string is
 still written. Tests compare local and remote replies with the former bytes.
+
+Mutation receipts retain a required `version`. When `refresh_required` is true,
+it is the stale pre-commit inventory token, not a freshly scanned version.
+Clients refresh rather than replaying the committed mutation. Request records
+continue to use `LibraryRevision` in the schema; the response-only
+`LibraryMutationResult` supplies the generated Go `LibraryRevision` type.
