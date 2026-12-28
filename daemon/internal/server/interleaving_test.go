@@ -2579,6 +2579,37 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestOlderRootPublicationCannotRestoreRemovedRoots(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.toml")
+	srv, err := New(Config{APIToken: testDesktopToken, ConfigFilePath: cfg, ExplicitConfigFile: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	mgr := &jobs.Manager{}
+	gen := srv.UpdateNativeJobManager(mgr, true)
+	if err := os.WriteFile(cfg, []byte("server_allowed_paths = []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var paused atomic.Bool
+	srv.onSettingsDiskRead = func(kind, path string) {
+		if kind == "config_toml" && paused.CompareAndSwap(false, true) {
+			newGen, err := srv.UpdateWorkspace(nil, "", true)
+			if err != nil || !srv.publishNativeAllowedRootsIfGen(newGen, []string{}) {
+				t.Fatalf("could not remove roots on new workspace: %v", err)
+			}
+		}
+	}
+	srv.publishNativeAllowedRootsIfGen(gen, []string{dir})
+	if !paused.Load() {
+		t.Fatal("did not exercise the workspace swap")
+	}
+	if roots := mgr.Allowed(); len(roots) != 0 {
+		t.Fatalf("old publication restored removed roots: %v", roots)
+	}
+}
+
 func TestBundleSwitchCannotOvertakeManagedWorkspacePublication(t *testing.T) {
 	mgr := jobserver.NewManager(jobserver.Options{})
 	srv, err := New(Config{APIToken: testDesktopToken, JobServerManager: mgr})

@@ -554,7 +554,10 @@ func (s *Server) upstreamHasActiveJobs(ctx context.Context, ws workspaceSnapshot
 func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, target string) string {
 	s.jobRestartMu.Lock()
 	defer s.jobRestartMu.Unlock()
+	return s.applyAllowedRootsLocked(ctx, capturedGen, target)
+}
 
+func (s *Server) applyAllowedRootsLocked(ctx context.Context, capturedGen uint64, target string) string {
 	isCurrent := func() bool {
 		return s.isCurrentWorkspace(capturedGen)
 	}
@@ -1073,6 +1076,9 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	// Serialize the read/modify/publish sequence even when no restart is needed.
+	s.jobRestartMu.Lock()
+	defer s.jobRestartMu.Unlock()
 	if body.Action == "apply" {
 		doc, rerr := s.readEffectiveConfigTOMLDoc(expectedTarget)
 		if rerr != nil {
@@ -1087,7 +1093,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		s.restartStateMu.RUnlock()
 		outcome := "applied"
 		if needsRestart {
-			outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
+			outcome = s.applyAllowedRootsLocked(r.Context(), capturedGen, expectedTarget)
 		} else {
 			s.publishNativeAllowedRootsIfGen(capturedGen, roots)
 			if activeDest != nil {
@@ -1233,7 +1239,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	s.restartStateMu.RUnlock()
 	outcome := "applied"
 	if changed || alreadyPending {
-		outcome = s.applyAllowedRoots(r.Context(), capturedGen, expectedTarget)
+		outcome = s.applyAllowedRootsLocked(r.Context(), capturedGen, expectedTarget)
 	} else {
 		s.publishNativeAllowedRootsIfGen(capturedGen, updatedRoots)
 	}
