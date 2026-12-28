@@ -96,6 +96,7 @@ def test_3155_dataset_failure_does_not_publish_partial(tmp_path, monkeypatch):
 @pytest.fixture
 def failed_guest(tmp_path, monkeypatch):
     import subprocess
+    import sys
     from contextlib import nullcontext
 
     class Machine:
@@ -113,7 +114,8 @@ def failed_guest(tmp_path, monkeypatch):
 
         def exec(self, env, command):
             return subprocess.run(
-                ["sh", "/nonexistent-med-M03-scenario"], capture_output=True
+                [sys.executable, str(tmp_path / "missing-scenario.py")],
+                capture_output=True,
             ).returncode
 
     serve = tmp_path / "serve"

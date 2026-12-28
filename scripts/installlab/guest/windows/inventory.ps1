@@ -94,7 +94,12 @@ Add-RegistrySubkeys "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 Add-RegistrySubkeys "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 Add-RegistrySubkeys "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
 try {
-    Get-ScheduledTask -ErrorAction Stop | ForEach-Object { Add-Line "task" ($_.TaskPath + $_.TaskName) }
+    # The Task Scheduler CIM provider denies standard SSH logons. The native
+    # client lists the same task paths without requiring access to that provider.
+    $tasks = @(schtasks.exe /Query /FO CSV /NH 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw "schtasks exited ${LASTEXITCODE}: $($tasks -join ' ')" }
+    $tasks | ConvertFrom-Csv -Header TaskName,NextRunTime,Status -ErrorAction Stop |
+        ForEach-Object { Add-Line "task" $_.TaskName }
 } catch {
     $lines.Add("error`tinventory scheduled tasks failed: $($_.Exception.Message)")
 }

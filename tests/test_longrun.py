@@ -673,3 +673,22 @@ def test_3155_signal_during_final_alert_corrects_status(tmp_path, coord, monkeyp
     alerts = [line for line in coord.read_text().splitlines() if "send --to" in line]
     assert " FAIL " in alerts[-1]
     assert "FAIL exit=143" in (tmp_path / "run/handoff.md").read_text()
+
+
+def test_3155_signal_during_keepawake_release_corrects_status(
+    tmp_path, coord, monkeypatch
+):
+    def action(run):
+        original = run._awake.release
+
+        def release():
+            os.kill(os.getpid(), signal.SIGTERM)
+            original()
+
+        monkeypatch.setattr(run._awake, "release", release)
+
+    result = _run_in_process(tmp_path / "run", action)
+    assert result.returncode == 128 + signal.SIGTERM
+    alerts = [line for line in coord.read_text().splitlines() if "send --to" in line]
+    assert " FAIL " in alerts[-1]
+    assert "FAIL exit=143" in (tmp_path / "run/handoff.md").read_text()

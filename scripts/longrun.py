@@ -164,7 +164,6 @@ class LongRun:
         except OSError as exc:
             print(f"Cannot remove benchmark pidfile: {exc}", file=sys.stderr)
         finally:
-            self._awake.release()
             self._lock.close()
             for sig, handler in self._signals.items():
                 signal.signal(sig, handler)
@@ -238,15 +237,20 @@ class LongRun:
                 except OSError as exc:
                     print(f"Cannot write handoff: {exc}", file=sys.stderr)
             self._alert(state, status)
-            if self._pending_signal and status != 128 + self._pending_signal:
-                status = 128 + self._pending_signal
-                try:
-                    self._record(f"FAIL exit={status}")
-                except OSError as exc:
-                    print(f"Cannot write handoff: {exc}", file=sys.stderr)
-                self._alert("FAIL", status)
         finally:
-            self._close()
+            try:
+                # Releasing the helper can wait: keep the run lock and deferred
+                # signal handler until its cancellation status has been reported.
+                self._awake.release()
+                if self._pending_signal and status != 128 + self._pending_signal:
+                    status = 128 + self._pending_signal
+                    try:
+                        self._record(f"FAIL exit={status}")
+                    except OSError as exc:
+                        print(f"Cannot write handoff: {exc}", file=sys.stderr)
+                    self._alert("FAIL", status)
+            finally:
+                self._close()
         if self._pending_signal:
             raise SystemExit(128 + self._pending_signal)
 

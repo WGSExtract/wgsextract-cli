@@ -129,20 +129,78 @@ try {
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_3155_scheduled_task_provider_failure_is_recorded(tmp_path):
+def task_inventory(tmp_path, boundary):
     result = run_functions(
         tmp_path,
         "inventory.ps1",
         ["Add-Line"],
         r"""
+$ErrorActionPreference = 'SilentlyContinue'
 $lines = New-Object System.Collections.Generic.List[string]
 $excludeSlash = ''
-# Invoke a real failing CIM provider operation instead of raising a test exception.
-function Get-ScheduledTask { Get-CimInstance -Namespace 'root\wgse_missing_inventory_fixture' -ClassName 'Missing' -ErrorAction Stop }
-$statement = $ast.Find({param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-ScheduledTask'}, $false)
+"""
+        + boundary
+        + r"""
+$statement = $ast.Find({param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in @('Get-ScheduledTask', 'schtasks.exe')}, $false)
 while ($statement.Parent -isnot [System.Management.Automation.Language.NamedBlockAst]) { $statement = $statement.Parent }
 . ([scriptblock]::Create($statement.Extent.Text))
-if (@($lines | Where-Object { $_.StartsWith("error`tinventory scheduled tasks failed:") }).Count -ne 1) { throw 'missing scheduled-task inventory error' }
+$ErrorActionPreference = 'Stop'
+ConvertTo-Json -InputObject @($lines) -Compress
 """,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    import json
+
+    return json.loads(result.stdout)
+
+
+def test_3155_scheduled_tasks_use_native_csv(tmp_path):
+    lines = task_inventory(
+        tmp_path,
+        r'''
+function schtasks.exe {
+    if (($args -join ' ') -ne '/Query /FO CSV /NH') { throw 'unexpected query' }
+    $global:LASTEXITCODE = 0
+    '"\Folder\Task, with ""quotes""","N/A","Ready"'
+    '"\Other task","N/A","Running"'
+}
+''',
+    )
+    assert lines == ['task\t/Folder/Task, with "quotes"', "task\t/Other task"]
+
+
+def test_3155_scheduled_task_native_failure_is_recorded(tmp_path):
+    lines = task_inventory(
+        tmp_path,
+        r"""
+function schtasks.exe {
+    & "$env:SystemRoot\System32\schtasks.exe" /Query /TN 'wgse-nonexistent-med-M03'
+    $global:LASTEXITCODE = $LASTEXITCODE
+}
+""",
+    )
+    assert len(lines) == 1
+    assert lines[0].startswith("error\tinventory scheduled tasks failed:")
+
+
+def test_3155_scheduled_task_csv_error_obeys_production_error_action(tmp_path):
+    lines = task_inventory(
+        tmp_path,
+        r"""
+function schtasks.exe {
+    $global:LASTEXITCODE = 0
+    '"\Task","N/A","Ready"'
+}
+function ConvertFrom-Csv {
+    [CmdletBinding()]
+    param([Parameter(ValueFromPipeline)]$InputObject, [string[]]$Header)
+    process {
+        # A real nonterminating cmdlet error; only the caller's -ErrorAction
+        # promotes it into an error the production catch block can record.
+        Get-Item -LiteralPath (Join-Path $Root 'missing-csv-fixture')
+    }
+}
+""",
+    )
+    assert len(lines) == 1
+    assert lines[0].startswith("error\tinventory scheduled tasks failed:")
