@@ -105,7 +105,9 @@ complete = [e for e in results if e.get("type") == "complete"][-1]
 json.dump(complete["result"], open(sys.argv[2], "w"), indent=2)
 print("setup:", complete["result"]["status"])
 EOF
-    close_app "setup complete"
+    conversion_status=$?
+    close_app "setup complete" || return 1
+    return "$conversion_status"
 }
 
 app_actions() {
