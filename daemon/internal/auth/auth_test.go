@@ -267,7 +267,7 @@ func TestListSessionsCancelsStreamsOnReloadError(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "sessions.json")
 			store := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }})
 			fp := PasswordFingerprint("hash")
-			sess, _, err := store.CreateSession(fp, "Browser")
+			sess, _, err := store.CreateSession(fp, "Browser", false)
 			if err != nil {
 				t.Fatal(err)
 			}
