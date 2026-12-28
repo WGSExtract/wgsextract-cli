@@ -639,7 +639,7 @@ func openBundleTestLog(logPath, reportPath string) (*os.File, error) {
 }
 
 // RunBundleTestCLI implements the `wgsextractd test-bundle` subcommand. Returns exit code (0 or 1).
-func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writer, beforeWrite func(folders ...string) error) int {
+func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writer, beforeWrite func(folders ...string) error) (exitCode int) {
 	if stdout == nil {
 		stdout = os.Stdout
 	}
@@ -695,6 +695,14 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 		return 1
 	}
 	logWriter := bufio.NewWriter(logFile)
+	defer func() {
+		logErr := logWriter.Flush()
+		logErr = errors.Join(logErr, logFile.Close())
+		if logErr != nil {
+			fmt.Fprintf(stderr, "Bundle test log failed: %v\n", logErr)
+			exitCode = 1
+		}
+	}()
 	writeLogLine := func(line string) {
 		_, _ = logWriter.WriteString(line + "\n")
 		_ = logWriter.Flush()
@@ -710,7 +718,6 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 	if err != nil {
 		msg := fmt.Sprintf("Bundle test failed: %v", err)
 		writeLogLine(msg)
-		_ = logFile.Close()
 		if !args.Quiet {
 			fmt.Fprintln(stderr, msg)
 		}
@@ -740,7 +747,6 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 		if aerr != nil {
 			msg := fmt.Sprintf("Bundle test failed: %v", aerr)
 			writeLogLine(msg)
-			_ = logFile.Close()
 			if !args.Quiet {
 				fmt.Fprintln(stderr, msg)
 			}
@@ -753,7 +759,6 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 		if aerr != nil {
 			msg := fmt.Sprintf("Bundle test failed: %v", aerr)
 			writeLogLine(msg)
-			_ = logFile.Close()
 			if !args.Quiet {
 				fmt.Fprintln(stderr, msg)
 			}
@@ -766,7 +771,6 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 	if err != nil {
 		msg := fmt.Sprintf("Bundle test failed: %v", err)
 		writeLogLine(msg)
-		_ = logFile.Close()
 		if !args.Quiet {
 			fmt.Fprintln(stderr, msg)
 		}
@@ -776,7 +780,6 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 	if err != nil {
 		msg := fmt.Sprintf("Bundle test failed: %v", err)
 		writeLogLine(msg)
-		_ = logFile.Close()
 		if !args.Quiet {
 			fmt.Fprintln(stderr, msg)
 		}
@@ -787,7 +790,6 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 	writeLogLine(summary)
 	writeLogLine("Report: " + writtenReport)
 	writeLogLine("Log: " + logPath)
-	_ = logFile.Close()
 	if !args.Quiet {
 		fmt.Fprintln(stdout, summary)
 		fmt.Fprintln(stdout, "Report: "+writtenReport)
@@ -1507,6 +1509,7 @@ func runSetupTestStep(
 			}
 			appendMessage(fmt.Sprintf("==> %s\n$ %s", sc.Label, CommandLine(display.Executable, display.Args)))
 		}
+		rt.context.SetupReady = true
 		return makeStepReport(step, index, started, "skipped", stepReportValues{
 			Command: cmdSummary,
 			Output:  outputBuf.String(),
@@ -1874,8 +1877,8 @@ func runDataSourceTestStep(
 	var cmdPath string
 	var output string
 
-	if step.PageID == "" || step.SectionID == "" || step.ControlID == "" {
-		msg := "Data source steps must include pageID, sectionID and controlID."
+	if step.PageID == "" || step.SectionID == "" {
+		msg := "Data source steps must include pageID and sectionID."
 		return makeStepReport(step, index, started, "failed", stepReportValues{Error: &msg})
 	}
 	ds, err := ResolveDataSource(manifest, ManifestLocation{
@@ -1902,7 +1905,7 @@ func runDataSourceTestStep(
 		return makeStepReport(step, index, started, "skipped", stepReportValues{Command: cmdPath})
 	}
 
-	timeout := DefaultDataSourceTimeout()
+	var timeout time.Duration
 	if step.TimeoutSeconds > 0 {
 		timeout = time.Duration(step.TimeoutSeconds * float64(time.Second))
 	}

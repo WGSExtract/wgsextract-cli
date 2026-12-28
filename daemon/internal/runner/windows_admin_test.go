@@ -275,6 +275,7 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PrepareWindowsAdminCommandWithArtifacts: %v", err)
 		}
+		t.Cleanup(artifacts.Cleanup)
 		if cmd.Executable != "powershell.exe" || len(cmd.Args) < 5 || cmd.Args[3] != "-Command" {
 			t.Fatalf("unexpected wrapper command: %+v", cmd)
 		}

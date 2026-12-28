@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"errors"
+	"math"
 	"syscall"
 )
 
@@ -13,7 +14,7 @@ const (
 )
 
 func pidExists(pid int) bool {
-	if pid <= 0 {
+	if pid <= 0 || uint64(pid) > math.MaxUint32 {
 		return false
 	}
 	h, err := syscall.OpenProcess(winProcessQueryLimitedInfo, false, uint32(pid))

@@ -1004,6 +1004,17 @@ func CanReview(op string, params map[string]any) bool {
 		}
 		return false
 	case "lineage/mt":
+		if params["closest"] != nil {
+			return true
+		}
+		if params["tree_file"] != nil {
+			return false
+		}
+		if params["tree"] != nil {
+			if _, ok := params["tree"].(string); !ok {
+				return false
+			}
+		}
 		_, hasTree := params["tree"]
 		return !hasTree || params["tree"] == nil || strParam(params, "tree") != ""
 	case "lineage/y":
@@ -2699,6 +2710,9 @@ func streamNormalizedLog(r io.Reader, remaining int64, dst io.Writer, ensureTrai
 		}
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {
+				if remaining > 0 {
+					return io.ErrUnexpectedEOF
+				}
 				break
 			}
 			return rerr

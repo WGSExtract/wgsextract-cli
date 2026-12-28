@@ -270,6 +270,7 @@ func StripJSONComments(input []byte) []byte {
 				continue
 			}
 			if next == '*' {
+				out.WriteByte(' ')
 				i += 2
 				for i+1 < len(input) && !(input[i] == '*' && input[i+1] == '/') {
 					if input[i] == '\n' {
@@ -310,6 +311,10 @@ func LoadManifestFromRootWithOptions(ctx context.Context, bundleRoot string, isO
 	var rawDoc map[string]any
 	if err := json.Unmarshal(cleaned, &rawDoc); err != nil {
 		return nil, fmt.Errorf("parse manifest.json: %w", err)
+	}
+
+	if rawDoc == nil {
+		return nil, errors.New("parse manifest.json: expected an object")
 	}
 
 	// If pages is an array of strings ("info-bam.json", ...), load each page file from pages/.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,6 +126,14 @@ func TestRunBundleTest_SetupAndActionProgressAndUsersWorkspace(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(bundleRoot, "manifest.json"), rawManifest, 0o644); err != nil {
 		t.Fatal(err)
+	}
+
+	dryReport, dryErr := RunBundleTest(context.Background(), bundleRoot, BundleTestPlan{
+		Inputs: &BundleTestInputs{FieldValues: BundleTestStringMap{"sample": "Ada"}},
+		Steps:  []BundleTestStep{{Kind: "setup"}, {Kind: "action", ActionID: "say-hello"}},
+	}, BundleTestOptions{WorkspaceDir: filepath.Join(root, "DryWorkspace"), UsersWorkspaceDir: usersRoot, AppDataDir: filepath.Join(root, "DryAppData"), DryRun: true})
+	if dryErr != nil || dryReport.Status == "failed" {
+		t.Fatalf("dry setup did not enable action: %+v %v", dryReport, dryErr)
 	}
 
 	var events []BundleTestEvent
@@ -299,5 +308,33 @@ func TestRunBundleTest_RealWGSExtractPlanDryRun(t *testing.T) {
 	}
 	if report.Summary.Skipped != len(plan.Steps) {
 		t.Fatalf("expected %d skipped dry-run steps, got %+v", len(plan.Steps), report.Summary)
+	}
+}
+
+func TestBundleDataSourceSectionAndManifestTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX source fixture")
+	}
+	for _, section := range []bool{true, false} {
+		t.Run(fmt.Sprint(section), func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "source.sh"), []byte("#!/bin/sh\nsleep 0.2\nprintf '{}'\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ds := &DataSourceSpec{Path: "source.sh", TimeoutSeconds: 0.05}
+			sec := PageSection{ID: "s"}
+			step := BundleTestStep{Kind: "dataSource", PageID: "p", SectionID: "s"}
+			if section {
+				sec.DataSource = ds
+			} else {
+				sec.Controls = []ControlSpec{{ID: "c", DataSource: ds}}
+				step.ControlID = "c"
+			}
+			manifest := &BundleManifest{Pages: []BundlePage{{ID: "p", Sections: []PageSection{sec}}}}
+			result := runDataSourceTestStep(t.Context(), step, 0, manifest, root, root, root, &bundleTestRuntime{}, NewProcessManager(ProcessManagerOptions{}), false, func(BundleTestEvent) {})
+			if !result.TimedOut {
+				t.Fatalf("expected manifest timeout, got %+v", result)
+			}
+		})
 	}
 }

@@ -340,11 +340,14 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 	pipesClosedCh := make(chan struct{})
 	doneCh := make(chan struct{})
 
+	type terminationAttempt struct {
+		done chan struct{}
+		err  error
+	}
 	var (
 		stateMu          sync.Mutex
 		terminationState string // "", "pending", "confirmed", "failed"
-		terminationDone  chan struct{}
-		terminationErr   error
+		attempt          *terminationAttempt
 		stopReason       string // "", "cancelled", "timeout"
 		waitErr          error
 		exited           bool
@@ -418,15 +421,16 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			return nil
 		}
 		stateMu.Lock()
-		canStart := terminationDone == nil ||
+		canStart := attempt == nil ||
 			(terminationState == "failed" && (!exited || !pm.canConfirmTreeByLive || pm.opts.IsTreeAlive(pid) || elevatedCancelActive))
 		if !canStart {
-			ch := terminationDone
+			current := attempt
+			ch := current.done
 			stateMu.Unlock()
 			select {
 			case <-ch:
 				stateMu.Lock()
-				err := terminationErr
+				err := current.err
 				stateMu.Unlock()
 				return err
 			case <-callCtx.Done():
@@ -435,8 +439,8 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		}
 		terminationState = "pending"
 		ch := make(chan struct{})
-		terminationDone = ch
-		terminationErr = nil
+		current := &terminationAttempt{done: ch}
+		attempt = current
 		stateMu.Unlock()
 
 		go func() {
@@ -506,7 +510,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			stateMu.Lock()
 			if err == nil {
 				terminationState = "confirmed"
-				terminationErr = nil
+				current.err = nil
 				pc := pipesClosed
 				stateMu.Unlock()
 				if opts.OnTerminated != nil {
@@ -518,7 +522,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 				}
 			} else {
 				terminationState = "failed"
-				terminationErr = err
+				current.err = err
 				stateMu.Unlock()
 				watchFailedTreeExit()
 			}
@@ -528,7 +532,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		select {
 		case <-ch:
 			stateMu.Lock()
-			err := terminationErr
+			err := current.err
 			stateMu.Unlock()
 			return err
 		case <-callCtx.Done():
@@ -639,6 +643,10 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 
 	stopProcess := func(reason string) {
 		stateMu.Lock()
+		if reason == "timeout" && exited {
+			stateMu.Unlock()
+			return
+		}
 		if stopReason == "" {
 			stopReason = reason
 		}
@@ -679,6 +687,9 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		stateMu.Lock()
 		waitErr = wErr
 		exited = true
+		if timeoutTimer != nil {
+			timeoutTimer.Stop()
+		}
 		ts := terminationState
 		sr := stopReason
 		stateMu.Unlock()
