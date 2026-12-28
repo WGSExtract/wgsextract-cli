@@ -882,20 +882,21 @@ func buildSnapshotScopeFingerprint(
 		verdictsCopy = &st
 	}
 	return snapshotScopeFingerprint{
-		ScopeVersion:     warmScopeVersion,
-		Roots:            append([]string(nil), normRoots...),
-		BrowseRoots:      append([]string(nil), normBrowseRoots...),
-		ReferenceRoots:   append([]string(nil), normRefRoots...),
-		MyGenomesRoot:    normMG,
-		WorkspaceDir:     opts.WorkspaceDir,
-		RegistryPath:     opts.RegistryPath,
-		RegistryStatus:   regRes.Status,
-		RegistryStamp:    regStampCopy,
-		RegistryRevision: regRev,
-		VerdictsStamp:    verdictsCopy,
-		MaxDepth:         opts.MaxDepth,
-		MaxEntries:       opts.MaxEntries,
-		MaxFiles:         opts.MaxFiles,
+		ScopeVersion:           warmScopeVersion,
+		AllowedRootsAccessOnly: opts.AllowedRootsAccessOnly,
+		Roots:                  append([]string(nil), normRoots...),
+		BrowseRoots:            append([]string(nil), normBrowseRoots...),
+		ReferenceRoots:         append([]string(nil), normRefRoots...),
+		MyGenomesRoot:          normMG,
+		WorkspaceDir:           opts.WorkspaceDir,
+		RegistryPath:           opts.RegistryPath,
+		RegistryStatus:         regRes.Status,
+		RegistryStamp:          regStampCopy,
+		RegistryRevision:       regRev,
+		VerdictsStamp:          verdictsCopy,
+		MaxDepth:               opts.MaxDepth,
+		MaxEntries:             opts.MaxEntries,
+		MaxFiles:               opts.MaxFiles,
 	}
 }
 
