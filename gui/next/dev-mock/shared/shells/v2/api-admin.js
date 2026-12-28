@@ -20,8 +20,10 @@
     r.add("GET", "/v1/clock", "mock", clockState);
     r.add("POST", "/v1/clock", "mock", function (req) {
       var b = req.body || {};
+      var proposedNow = b.now === undefined ? undefined : typeof b.now === "number" ? b.now : U.parseIso(b.now);
+      if (proposedNow !== undefined && !Number.isFinite(new Date(proposedNow).getTime())) M.fail(400, "usage", "now must be a valid timestamp.");
       if (b.speed !== undefined) mock.clock.setSpeed(b.speed);
-      if (b.now !== undefined) mock.clock.set(typeof b.now === "number" ? b.now : U.parseIso(b.now));
+      if (b.now !== undefined) mock.clock.set(proposedNow);
       if (b.advance_s) mock.clock.advance(b.advance_s * 1000);
       mock.tick();
       return clockState();

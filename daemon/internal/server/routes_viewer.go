@@ -422,6 +422,9 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 		parentFD = d
 		return nil
 	})
+	if parentFD != nil {
+		defer parentFD.Close()
+	}
 	if scopeErr != nil {
 		return viewerSettingsTOML{}, false, scopeErr
 	}
@@ -431,7 +434,6 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 		}
 		return viewerSettingsTOML{}, false, openErr
 	}
-	defer parentFD.Close()
 
 	base := filepath.Base(canonical)
 	var preMeta confined.FileMeta
@@ -1426,7 +1428,7 @@ func collectOverlayTracksInDir(dir string, seen map[string]struct{}, existing []
 			continue
 		}
 		full := filepath.Clean(filepath.Join(dir, name))
-		key := strings.ToLower(full)
+		key := full
 		if _, dup := seen[key]; dup {
 			continue
 		}
@@ -1482,7 +1484,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 				continue
 			}
 			clean := filepath.Clean(loc)
-			key := strings.ToLower(clean)
+			key := clean
 			if _, dup := seen[key]; dup {
 				continue
 			}
@@ -1583,7 +1585,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 							continue
 						}
 						p := filepath.Clean(filepath.Join(full, sub.Name()))
-						key := strings.ToLower(p)
+						key := p
 						if _, dup := seen[key]; dup {
 							continue
 						}
@@ -1611,7 +1613,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 						continue
 					}
 					p := filepath.Clean(full)
-					key := strings.ToLower(p)
+					key := p
 					if _, dup := seen[key]; dup {
 						continue
 					}

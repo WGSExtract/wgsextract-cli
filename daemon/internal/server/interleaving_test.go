@@ -2876,3 +2876,50 @@ func TestSubmissionDeadlineDoesNotRetryLocally(t *testing.T) {
 		t.Fatalf("handled=%v, err=%v; want unknown status for submitted job %q", handled, err, submitted)
 	}
 }
+
+func TestWorkspaceMoveReportsConfigReadFailure(t *testing.T) {
+	base := t.TempDir()
+	from, dest := filepath.Join(base, "old"), filepath.Join(base, "new")
+	if err := os.MkdirAll(filepath.Join(from, "config.toml"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{APIToken: testDesktopToken, WorkspaceDir: from})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	actual, _, err := srv.defaultMoveWorkspace(t.Context(), "", nil, WorkspaceMoveTarget{Folder: dest}, nil)
+	if err == nil {
+		t.Fatal("config rewrite failure reported success")
+	}
+	if actual != "" {
+		t.Fatalf("move should roll back, got %q", actual)
+	}
+	if _, err := os.Stat(from); err != nil {
+		t.Fatalf("original workspace not restored: %v", err)
+	}
+}
+
+func TestWorkspaceMoveReportsSettingsSaveFailure(t *testing.T) {
+	base := t.TempDir()
+	from, dest := filepath.Join(base, "old"), filepath.Join(base, "new")
+	support := filepath.Join(base, "support")
+	if err := os.MkdirAll(from, 0700); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{APIToken: testDesktopToken, WorkspaceDir: from, AppSupportDir: support, AppSettingsFilePath: filepath.Join(support, "settings.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	if err := os.RemoveAll(support); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(support, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	actual, _, err := srv.defaultMoveWorkspace(t.Context(), filepath.Join(base, "bundle"), nil, WorkspaceMoveTarget{Folder: dest}, nil)
+	if err == nil || actual != dest {
+		t.Fatalf("settings failure must report actual destination: actual=%q err=%v", actual, err)
+	}
+}

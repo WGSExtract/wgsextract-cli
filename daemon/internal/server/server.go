@@ -401,24 +401,25 @@ type Server struct {
 	resultReadersCond *sync.Cond
 	resultReaders     map[uint64]int
 
-	preflight           jobs.PreflightEvaluator
-	capabilitiesMu      sync.Mutex
-	cachedCapabilities  *jobs.Capabilities
-	cliRuntimeProbeMu   sync.Mutex
-	cliRuntimeProbePath string
-	cliRuntimeProbeOK   bool
-	cliRuntimeProbeDone bool
-	cliRuntimeProbeAt   time.Time
-	libraryScans        *libraryScanStore
-	refProbeCache       *referenceProbeCache
-	toolsProbeCache     *toolsProbeCache
-	classicToolsList    *classicToolsListCache
-	comparisonSlot      *comparisonSlot
-	mcpHandler          *mcp.Handler
-	mcpToken            string
-	mcpManager          *jobs.Manager
-	mcpOwnedManager     *jobs.Manager
-	mcpTempDir          string
+	preflight                 jobs.PreflightEvaluator
+	capabilitiesMu            sync.Mutex
+	cachedCapabilities        *jobs.Capabilities
+	cliRuntimeProbeMu         sync.Mutex
+	cliRuntimeProbeGeneration uint64
+	cliRuntimeProbePath       string
+	cliRuntimeProbeOK         bool
+	cliRuntimeProbeDone       bool
+	cliRuntimeProbeAt         time.Time
+	libraryScans              *libraryScanStore
+	refProbeCache             *referenceProbeCache
+	toolsProbeCache           *toolsProbeCache
+	classicToolsList          *classicToolsListCache
+	comparisonSlot            *comparisonSlot
+	mcpHandler                *mcp.Handler
+	mcpToken                  string
+	mcpManager                *jobs.Manager
+	mcpOwnedManager           *jobs.Manager
+	mcpTempDir                string
 
 	workspaceMu       sync.RWMutex
 	workspace         workspaceSnapshot

@@ -130,6 +130,7 @@ func (s *Server) isOnlineOnlyPath(ctx context.Context, target string) bool {
 
 func (s *Server) invalidateCLIRuntimeProbeCache() {
 	s.cliRuntimeProbeMu.Lock()
+	s.cliRuntimeProbeGeneration++
 	s.cliRuntimeProbePath = ""
 	s.cliRuntimeProbeOK = false
 	s.cliRuntimeProbeDone = false
@@ -156,6 +157,7 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 			return false
 		}
 	}
+	generation := s.cliRuntimeProbeGeneration
 	s.cliRuntimeProbeMu.Unlock()
 
 	probeCtx, cancel := context.WithTimeout(ctx, cliRuntimeProbeTimeout)
@@ -184,23 +186,16 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 		return false
 	}
 
-	if runErr == nil {
-		s.cliRuntimeProbeMu.Lock()
-		s.cliRuntimeProbePath = pyPath
-		s.cliRuntimeProbeOK = true
-		s.cliRuntimeProbeDone = true
-		s.cliRuntimeProbeAt = time.Now()
-		s.cliRuntimeProbeMu.Unlock()
-		return true
-	}
-
 	s.cliRuntimeProbeMu.Lock()
+	defer s.cliRuntimeProbeMu.Unlock()
+	if generation != s.cliRuntimeProbeGeneration {
+		return false
+	}
 	s.cliRuntimeProbePath = pyPath
-	s.cliRuntimeProbeOK = false
+	s.cliRuntimeProbeOK = runErr == nil
 	s.cliRuntimeProbeDone = true
 	s.cliRuntimeProbeAt = time.Now()
-	s.cliRuntimeProbeMu.Unlock()
-	return false
+	return runErr == nil
 }
 
 // detectWorkingCLIRuntime reports whether wgsextractd has a working configured --python
@@ -737,13 +732,11 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 			installStepID != "" && ev.StepResult.ID == installStepID {
 			installedCLI = ev.StepResult.Status == "ok"
 		}
-		s.setupEventLog.append(ev)
+		// The terminal event follows persistence and post-install recovery.
 		if ev.Type == "complete" {
-			// Drop cached tool lists before the client hears setup ended and loads them again.
-			invalidateTools()
-			_ = sw.EmitTerminal(ev)
 			return
 		}
+		s.setupEventLog.append(ev)
 		_ = sw.Emit(ev)
 	}
 	if isSetup {
@@ -767,8 +760,11 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		return
 	}
 
+	var persistenceErr error
 	if isSetup && body.PersistResult && runCtx.Err() == nil {
-		if assertSetupRevision() == nil {
+		if herr := assertSetupRevision(); herr != nil {
+			persistenceErr = herr
+		} else {
 			compact := make([]map[string]any, 0, len(summary.Results))
 			for _, res := range summary.Results {
 				compact = append(compact, map[string]any{
@@ -779,7 +775,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 					"durationMs": res.DurationMs,
 				})
 			}
-			_, _ = s.saveBundleStatePatch(snap.bundleRoot, map[string]any{
+			_, persistenceErr = s.saveBundleStatePatch(snap.bundleRoot, map[string]any{
 				"setupRun": map[string]any{
 					"status":      summary.Status,
 					"results":     compact,
@@ -804,6 +800,17 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 			cancel()
 		}
 	}
+	result := struct {
+		runner.SetupSummary
+		PersistenceError string `json:"persistenceError,omitempty"`
+	}{SetupSummary: summary}
+	if persistenceErr != nil {
+		result.PersistenceError = persistenceErr.Error()
+	}
+	terminal := map[string]any{"type": "complete", "result": result}
+	s.setupEventLog.append(terminal)
+	invalidateTools()
+	_ = sw.EmitTerminal(terminal)
 }
 
 func isBootstrapLibraryCmd(executable string, args []string) bool {

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newBundleAssetTestServer(t *testing.T, cfg Config) *Server {
@@ -845,5 +846,48 @@ func TestImportProbeDoesNotPermanentlyCacheCancellation(t *testing.T) {
 	srv.invalidateCLIRuntimeProbeCache()
 	if !srv.probePythonImportsWgsextract(context.Background(), failingPy) {
 		t.Fatalf("probe after invalidateCLIRuntimeProbeCache failed")
+	}
+}
+
+func TestImportProbeInvalidationRejectsInflightResult(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX import probe executable")
+	}
+	dir := t.TempDir()
+	py := filepath.Join(dir, "python")
+	entered := filepath.Join(dir, "entered")
+	release := filepath.Join(dir, "release")
+	script := "#!/bin/sh\ntouch '" + entered + "'\nwhile [ ! -e '" + release + "' ]; do sleep 0.01; done\nexit 0\n"
+	if err := os.WriteFile(py, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	srv := newBundleAssetTestServer(t, Config{BundleRoot: t.TempDir(), PythonExecutable: py, ListenPort: 48201})
+	done := make(chan bool, 1)
+	go func() { done <- srv.probePythonImportsWgsextract(context.Background(), py) }()
+	defer os.WriteFile(release, nil, 0600)
+	deadline := time.Now().Add(time.Second)
+	for {
+		if _, err := os.Stat(entered); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("probe did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	srv.invalidateCLIRuntimeProbeCache()
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("probe did not finish")
+	}
+	srv.cliRuntimeProbeMu.Lock()
+	cached := srv.cliRuntimeProbeDone
+	srv.cliRuntimeProbeMu.Unlock()
+	if cached {
+		t.Fatal("invalidated in-flight probe repopulated cache")
 	}
 }

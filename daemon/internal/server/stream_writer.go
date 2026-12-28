@@ -110,10 +110,13 @@ func (sw *eventStreamWriter) Start() {
 	if sw.started || sw.closed {
 		return
 	}
-	sw.started = true
 	if sw.rc != nil {
 		_ = sw.rc.SetWriteDeadline(time.Now().Add(sw.writeTimeout))
 	}
+	if sw.interrupted.Load() {
+		return
+	}
+	sw.started = true
 	if sw.sse {
 		sw.w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		sw.w.Header().Set("X-Accel-Buffering", "no")
@@ -123,7 +126,10 @@ func (sw *eventStreamWriter) Start() {
 	sw.w.Header().Set("Cache-Control", "no-store, max-age=0")
 	sw.w.WriteHeader(http.StatusOK)
 	if sw.flusher != nil {
-		sw.flusher.Flush()
+		if err := sw.rc.Flush(); err != nil {
+			sw.broken.Store(true)
+			return
+		}
 	}
 	if sw.rc != nil && !sw.broken.Load() && !sw.interrupted.Load() {
 		_ = sw.rc.SetWriteDeadline(time.Time{})
@@ -201,7 +207,10 @@ func (sw *eventStreamWriter) emitWithTimeout(event any, timeout time.Duration, t
 		return writeErr
 	}
 	if sw.flusher != nil {
-		sw.flusher.Flush()
+		if err := sw.rc.Flush(); err != nil {
+			sw.broken.Store(true)
+			return err
+		}
 	}
 	if sw.rc != nil && !sw.broken.Load() && (terminal || !sw.interrupted.Load()) {
 		_ = sw.rc.SetWriteDeadline(time.Time{})
