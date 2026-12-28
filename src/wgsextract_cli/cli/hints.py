@@ -36,7 +36,7 @@ def _fastq_align_values(details: Mapping[str, Any] | None) -> dict[str, str]:
     if layout == "single-end" and len(files) == 1:
         path = files[0].get("path") if isinstance(files[0], Mapping) else None
         if isinstance(path, str) and path:
-            return {"fastq_single": _hint_word(_display_path(path))}
+            return {"fastq_single": _display_path(path)}
         return {}
     if layout == "paired (R1 and R2 files)" and len(files) == 2:
         r1 = next(
@@ -57,10 +57,26 @@ def _fastq_align_values(details: Mapping[str, Any] | None) -> dict[str, str]:
         )
         if isinstance(r1, str) and isinstance(r2, str):
             return {
-                "fastq_r1": _hint_word(_display_path(r1)),
-                "fastq_r2": _hint_word(_display_path(r2)),
+                "fastq_r1": _display_path(r1),
+                "fastq_r2": _display_path(r2),
             }
     return {}
+
+
+def _hint_word(value: str) -> str | None:
+    if argv._unquotable(value, argv.current_shell()):
+        return None
+    return quote(value)
+
+
+def _hint_options(options: Iterable[tuple[str, str]]) -> str | None:
+    words: list[str] = []
+    for flag, value in options:
+        word = _hint_word(value)
+        if word is None:
+            return None
+        words.extend((flag, word))
+    return " ".join(words)
 
 
 def next_steps(
@@ -73,54 +89,37 @@ def next_steps(
     """The filled-in hints for a finished command; a hint whose placeholder
     this run can't fill is left out. An --input given with --genome, and an
     explicit --ref or --config, are kept."""
-    try:
-        return _filled_next_steps(command, args, outputs, details=details)
-    except _UnquotableHint:
-        return []
-
-
-class _UnquotableHint(ValueError):
-    """A hint cannot preserve one of this run's arguments in the current shell."""
-
-
-def _hint_word(value: str) -> str:
-    if argv._unquotable(value, argv.current_shell()):
-        raise _UnquotableHint(value)
-    return quote(value)
-
-
-def _filled_next_steps(
-    command: str,
-    args: argparse.Namespace,
-    outputs: Iterable[FileRecord],
-    *,
-    details: Mapping[str, Any] | None,
-) -> list[str]:
     explicit: set[str] = getattr(args, "_explicit_dests", set())
     values: dict[str, str] = {}
     genome = getattr(args, "genome", None)
     source = getattr(args, "input", None)
-    words = []
+    source_options = []
     if genome:
-        words.append(f"--genome {_hint_word(str(genome))}")
+        source_options.append(("--genome", str(genome)))
     if source and (not genome or "input" in explicit):
-        words.append(f"--input {_hint_word(str(source))}")
-    if words:
-        values["source"] = " ".join(words)
-    if source:
-        values["vcf_in"] = _hint_word(str(source))
-    values.update(_fastq_align_values(details))
-    # Settings the user chose for this run must carry over to the next.
-    context = "".join(
-        f" {flag} {_hint_word(str(getattr(args, dest)))}"
+        source_options.append(("--input", str(source)))
+    if source_words := _hint_options(source_options):
+        values["source"] = source_words
+    if source and (vcf_in := _hint_word(str(source))) is not None:
+        values["vcf_in"] = vcf_in
+    for name, path in _fastq_align_values(details).items():
+        if (word := _hint_word(path)) is not None:
+            values[name] = word
+    # Settings the user chose for this run must carry over to every hint.
+    context = _hint_options(
+        (flag, str(getattr(args, dest)))
         for dest, flag in (("ref", "--ref"), ("config_path", "--config"))
         if dest in explicit and getattr(args, dest, None)
     )
+    if context is None:
+        return []
+    if context:
+        context = " " + context
     outputs = list(outputs)
     for name, kinds in (("bam", {"bam", "cram"}), ("vcf", {"vcf"})):
         found = next((o.path for o in outputs if o.kind in kinds), None)
-        if found:
-            values[name] = _hint_word(_display_path(found))
+        if found and (word := _hint_word(_display_path(found))) is not None:
+            values[name] = word
     if command == "inspect":
         recorded_kind = (
             details.get("inspect_kind") if isinstance(details, Mapping) else None

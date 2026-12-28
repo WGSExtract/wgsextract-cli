@@ -1187,3 +1187,37 @@ def test_next_step_hints_skip_unrepresentable_arguments(monkeypatch, shell, path
         input="sample.vcf", config_path=path, _explicit_dests={"config_path"}
     )
     assert hints.next_steps("inspect", args, [], details={"inspect_kind": "vcf"}) == []
+
+
+def test_next_step_hints_keep_safe_output_for_unquotable_input(monkeypatch):
+    from wgsextract_cli.cli import argv
+
+    monkeypatch.setattr(argv, "current_shell", lambda: "cmd")
+    args = parser.argparse.Namespace(input="100%.bam")
+    outputs = [FileRecord("realigned.bam", "bam", "output")]
+    assert hints.next_steps("reads realign", args, outputs) == [
+        "wgsextract inspect --input realigned.bam"
+    ]
+    assert hints.next_steps("qc coverage", args, outputs) == []
+
+
+@pytest.mark.parametrize("dest", ["ref", "config_path"])
+def test_next_step_hints_drop_safe_output_for_unquotable_context(monkeypatch, dest):
+    from wgsextract_cli.cli import argv
+
+    monkeypatch.setattr(argv, "current_shell", lambda: "cmd")
+    args = parser.argparse.Namespace(
+        input="input.bam", _explicit_dests={dest}, **{dest: "100%"}
+    )
+    outputs = [FileRecord("realigned.bam", "bam", "output")]
+    assert hints.next_steps("reads realign", args, outputs) == []
+
+
+def test_next_step_hints_keep_genome_for_implicit_unquotable_input(monkeypatch):
+    from wgsextract_cli.cli import argv
+
+    monkeypatch.setattr(argv, "current_shell", lambda: "cmd")
+    args = parser.argparse.Namespace(genome="sample", input="100%.bam")
+    assert hints.next_steps("microarray make", args, []) == [
+        "wgsextract lineage mt --genome sample"
+    ]
