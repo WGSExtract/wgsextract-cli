@@ -107,8 +107,16 @@ def test_2989_sorts_a_non_latin_input_into_a_plain_folder(tmp_path, legacy_tools
 
 
 @pytest.fixture
-def scratch(tmp_path, monkeypatch):
-    folder = tmp_path / "scratch"
+def short_tmp_path():
+    # Neither the requested path lengths nor the short junction aliases should
+    # inherit pytest's potentially long --basetemp (for example in certification).
+    with tempfile.TemporaryDirectory(prefix="sort-") as folder:
+        yield Path(folder)
+
+
+@pytest.fixture
+def scratch(short_tmp_path, monkeypatch):
+    folder = short_tmp_path / "scratch"
     folder.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(folder))
     return folder
@@ -117,13 +125,16 @@ def scratch(tmp_path, monkeypatch):
 # 210 characters are fine for the VCF, but not for what the tools add to them.
 @pytest.mark.parametrize("length", [210, 250, 300])
 @pytest.mark.parametrize("header", [HEADER, UNDECLARED], ids=["complete", "repaired"])
-def test_2990_sorts_under_long_paths(tmp_path, legacy_tools, scratch, length, header):
+def test_2990_sorts_under_long_paths(
+    short_tmp_path, legacy_tools, scratch, length, header
+):
     environment = windows_native_paths.long_path_environment()
     if environment and not environment[1]:
         pytest.skip("Long Windows paths are not enabled")
-    folder = tmp_path
+    folder = short_tmp_path
     while (room := length - len(str(folder)) - 1) > 0:
         folder /= "a" * min(room, 90)
+    assert len(str(folder)) == length
     folder.mkdir(parents=True)
     source = folder / "calls.vcf"
     source.write_bytes(header + SECOND + FIRST)
