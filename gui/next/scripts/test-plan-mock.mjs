@@ -230,7 +230,8 @@ function findPayloadMismatch(
         `Submitted payload mismatch for "${op}" parameter "${key}": expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
       );
     if (typeof expected === "number") {
-      if (Number(actual) !== expected) return valueMismatch();
+      if (!(typeof actual === "number" || (typeof actual === "string" && actual.trim())) || Number(actual) !== expected)
+        return valueMismatch();
       continue;
     }
     if (Array.isArray(expected)) {
@@ -934,7 +935,7 @@ export function attachRealApiObserver(page, { baseUrl }) {
     },
     getRequestBoundary: requestLog.boundary,
     getRequestsSince: requestLog.since,
-    async pollOpStatus(op) {
+    async pollOpStatus(op, { deadline } = {}) {
       const generation = stepGeneration;
       for (const jobId of opJobIds(op)) {
         const current = stepJobStatusById.get(jobId);
@@ -943,7 +944,9 @@ export function attachRealApiObserver(page, { baseUrl }) {
           `${baseOrigin}/v1/jobs/${encodeURIComponent(jobId)}`,
           `${baseOrigin}/api/next/jobs/${encodeURIComponent(jobId)}`,
         ]) {
-          const res = await page.request.get(endpoint).catch(() => null);
+          const timeout = deadline === undefined ? undefined : deadline - Date.now();
+          if (timeout !== undefined && timeout <= 0) return;
+          const res = await page.request.get(endpoint, { timeout }).catch(() => null);
           if (generation !== stepGeneration) return;
           if (!res || !res.ok()) continue;
           const job = await res.json().catch(() => null);
@@ -1037,7 +1040,10 @@ async function applyControlValue(control, value, timeoutMs) {
 }
 
 async function applyMicroarrayGuidedParams(page, step, { resolvedInputs, workspace, outDir, timeoutMs, log }) {
-  const resolvedParams = substituteTemplates(step.params ?? {}, resolvedInputs, workspace, outDir);
+  const editableParams = Object.fromEntries(
+    Object.entries(step.params ?? {}).filter(([key]) => !step.presetParams?.includes(key))
+  );
+  const resolvedParams = substituteTemplates(editableParams, resolvedInputs, workspace, outDir);
   const entries = Object.entries(resolvedParams);
   if (entries.length === 0) return;
 
@@ -1338,14 +1344,14 @@ async function runAction(page, action, context) {
       const confirm = dialog.getByRole("button", { name: action.confirmName });
       await confirm.waitFor({ state: "visible", timeout: timeoutMs });
       await confirm.click({ timeout: timeoutMs });
-      await dialog.waitFor({ state: "hidden", timeout: timeoutMs }).catch(() => undefined);
+      await dialog.waitFor({ state: "hidden", timeout: timeoutMs });
       log(`Action review-consent: ${action.triggerName} -> ${action.confirmName}`);
       if (action.request) await verifyActionRequest(page, action.request, boundary, context);
       break;
     }
     case "check-inputs": {
       const actionsRegion = page.getByRole("region", { name: "Tool actions" });
-      const checkBtn = actionsRegion.getByRole("button", { name: /Check inputs|Recheck/i });
+      const checkBtn = actionsRegion.getByRole("button", { name: action.buttonName ?? /Check inputs|Recheck/i });
       await checkBtn.waitFor({ state: "visible", timeout: timeoutMs });
       await applyStepToolParams(page, step, { resolvedInputs, workspace, outDir, timeoutMs, log });
       context.toolParamsApplied = true;
@@ -1470,9 +1476,10 @@ export async function assertApiOpStatus({
       }
     }
     if (expected === "succeeded" && typeof observer.pollOpStatus === "function") {
-      await observer.pollOpStatus(op);
+      await observer.pollOpStatus(op, { deadline });
     }
-    await wait(50);
+    const remaining = deadline - Date.now();
+    if (remaining > 0) await wait(Math.min(50, remaining));
   }
   const seen = observer.getObservedOps().get(op) ?? "none";
   throw new Error(`Expected operation "${op}" with status "${expected}", observed "${seen}"`);

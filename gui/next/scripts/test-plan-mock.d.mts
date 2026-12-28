@@ -18,7 +18,7 @@ export function assertSubmittedPayloadMatches(
 export interface ApiOpObserver {
   getObservedOps(): Map<string, string>;
   getLastSubmittedJobId?(op: string): string | null;
-  pollOpStatus?(op: string): Promise<void>;
+  pollOpStatus?(op: string, options?: { deadline?: number }): Promise<void>;
 }
 
 /** One request the runner can verify, numbered by when the request started. */
@@ -44,7 +44,7 @@ export interface StepRequestObserver {
 
 export interface RealApiObserver extends ApiOpObserver, StepRequestObserver {
   getExternalRequestsBlocked(): number;
-  pollOpStatus(op: string): Promise<void>;
+  pollOpStatus(op: string, options?: { deadline?: number }): Promise<void>;
   clearStepOps(): void;
 }
 
@@ -52,7 +52,7 @@ export function attachRealApiObserver(
   page: {
     on(event: "request" | "requestfailed" | "response", listener: (value: unknown) => void): void;
     request?: {
-      get(url: string): Promise<{ ok(): boolean; json(): Promise<unknown> }>;
+      get(url: string, options?: { timeout?: number }): Promise<{ ok(): boolean; json(): Promise<unknown> }>;
     };
   },
   options: { baseUrl: string }

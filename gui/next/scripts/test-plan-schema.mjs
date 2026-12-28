@@ -586,11 +586,11 @@ export function validatePlan(raw) {
         overrides.defaults[key] = value;
       }
     }
-    const allowedSet = new Set([...overrides.allowed, ...Object.keys(inputs.values)]);
+    const allowedSet = new Set(overrides.allowed.length ? overrides.allowed : Object.keys(inputs.values));
     for (const reqKey of overrides.required) {
       if (!allowedSet.has(reqKey)) {
         throw new PlanValidationError(
-          `Required override "${reqKey}" must be declared in overrides.allowed or inputs.values`
+          `Required override "${reqKey}" must be declared in overrides.allowed (or inputs.values when no allowlist is set)`
         );
       }
     }
