@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import signal
@@ -635,3 +636,73 @@ def test_detached_worktree_reports_locked_cleanup(tmp_path: Path) -> None:
             ],
             check=True,
         )
+
+
+@pytest.mark.parametrize("benchmark_fails", [False, True])
+def test_main_preserves_results_and_errors_when_worktree_cleanup_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    benchmark_fails: bool,
+) -> None:
+    monkeypatch.setattr(bench_pair, "_git_repo_root", lambda _: tmp_path)
+
+    def git_run(argv, **kwargs):
+        removing = "remove" in argv
+        return subprocess.CompletedProcess(
+            argv, 1 if removing else 0, "", "worktree is locked" if removing else ""
+        )
+
+    monkeypatch.setattr(bench_pair.subprocess, "run", git_run)
+
+    def benchmark(**kwargs):
+        if benchmark_fails:
+            raise RuntimeError("original benchmark failure")
+        return bench_pair.BenchSummary(
+            "A",
+            "B",
+            "a",
+            "b",
+            1,
+            0,
+            False,
+            [],
+            [],
+            2,
+            2,
+            2,
+            1,
+            1,
+            1,
+            0.5,
+            0.5,
+            0.5,
+            50,
+            50,
+        )
+
+    monkeypatch.setattr(bench_pair, "run_abba", benchmark)
+    output = tmp_path / "results.json"
+    assert (
+        bench_pair.main(
+            [
+                "--ref-a",
+                "HEAD",
+                "--ref-b",
+                "HEAD",
+                "--cmd",
+                "benchmark",
+                "--json",
+                str(output),
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "worktree is locked" in captured.err
+    assert "wt-a" in captured.err and "wt-b" in captured.err
+    if benchmark_fails:
+        assert "original benchmark failure" in captured.err
+    else:
+        assert json.loads(output.read_text())["median_a"] == 2
+        assert "50.00%" in captured.out
