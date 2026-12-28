@@ -493,7 +493,7 @@ function isMainModule() {
 }
 
 
-async function copyGitFiltered(src, dest, repoRoot) {
+export async function copyGitFiltered(src, dest, repoRoot) {
   const relSrc = path.relative(repoRoot, src);
   if (relSrc.startsWith("..") || path.isAbsolute(relSrc)) {
     return false;
@@ -502,14 +502,14 @@ async function copyGitFiltered(src, dest, repoRoot) {
   try {
     ({ stdout } = await execFileAsync(
       "git",
-      ["ls-files", "--cached", "--others", "--exclude-standard", "--", relSrc],
+      ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", relSrc],
       { cwd: repoRoot }
     ));
   } catch (err) {
     console.warn(`Git-filtered copy failed for ${src}: ${err}`);
     return false;
   }
-  const files = stdout.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
+  const files = stdout.split("\0").filter(Boolean);
   if (files.length === 0) {
     return false;
   }

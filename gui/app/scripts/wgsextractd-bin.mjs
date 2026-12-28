@@ -1022,19 +1022,22 @@ export async function startWgsextractd({
     windowsHide: true,
   });
 
+  let spawnError;
+  child.on("error", (error) => { spawnError = error; });
+  // Register immediately: failed spawns close without emitting exit.
+  const closed = new Promise((resolve) => child.once("close", resolve));
   const close = async () => {
+    let timer;
     try {
-      if (child.exitCode === null && child.signalCode === null) {
+      if (child.pid && child.exitCode === null && child.signalCode === null) {
         child.kill("SIGTERM");
-        await Promise.race([
-          new Promise((resolve) => child.once("exit", resolve)),
-          new Promise((resolve) => setTimeout(() => {
-            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-            resolve();
-          }, 5_000)),
-        ]);
+        timer = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        }, 5_000);
       }
+      await closed;
     } finally {
+      clearTimeout(timer);
       await rm(portDir, { recursive: true, force: true }).catch(() => {});
     }
   };
@@ -1042,6 +1045,7 @@ export async function startWgsextractd({
   try {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      if (spawnError) throw spawnError;
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new Error(`wgsextractd exited during startup (code=${child.exitCode}, signal=${child.signalCode}).`);
       }
