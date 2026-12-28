@@ -339,6 +339,9 @@ func LoadManifestFromRootWithOptions(ctx context.Context, bundleRoot string, isO
 				if perr := json.Unmarshal(StripJSONComments(pb), &pageObj); perr != nil {
 					return nil, fmt.Errorf("parse page %s: %w", pf, perr)
 				}
+				if perr := expandSectionIncludes(ctx, bundleRoot, pageObj, isOnlineOnly); perr != nil {
+					return nil, fmt.Errorf("expand includes in page %s: %w", pf, perr)
+				}
 				loadedPages = append(loadedPages, pageObj)
 			}
 			rawDoc["pageFiles"] = pageFiles
@@ -613,4 +616,56 @@ func manifestFolderDiagnostic(root string, err error) error {
 		return fmt.Errorf("folder %q is a link; use the real folder instead: %w", link, err)
 	}
 	return fmt.Errorf("folder %q is a link; use the real path %q: %w", link, target, err)
+}
+
+func expandSectionIncludes(ctx context.Context, bundleRoot string, pageObj map[string]any, isOnlineOnly OnlineOnlyCheckFunc) error {
+	rawSections, ok := pageObj["sections"].([]any)
+	if !ok || len(rawSections) == 0 {
+		return nil
+	}
+	expanded := make([]any, 0, len(rawSections))
+	for _, entry := range rawSections {
+		secMap, isObj := entry.(map[string]any)
+		if !isObj {
+			expanded = append(expanded, entry)
+			continue
+		}
+		incFile, hasInc := secMap["sectionInclude"].(string)
+		if !hasInc || incFile == "" {
+			expanded = append(expanded, entry)
+			continue
+		}
+		if !IsSafePageFileName(incFile) {
+			return fmt.Errorf("invalid section include file name: %s", incFile)
+		}
+		rawBytes, err := confined.ReadRegularInRootNoFollow(ctx, bundleRoot, "sections/"+incFile, maxManifestFileBytes, isOnlineOnly)
+		if err != nil {
+			return fmt.Errorf("read section include %s: %w", incFile, err)
+		}
+		text := string(StripJSONComments(rawBytes))
+		if params, ok := secMap["includeParams"].(map[string]any); ok {
+			for k, v := range params {
+				text = strings.ReplaceAll(text, "{{@"+k+"}}", fmt.Sprint(v))
+			}
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+			return fmt.Errorf("parse section include %s: %w", incFile, err)
+		}
+		var items []any
+		if arr, ok := parsed.([]any); ok {
+			items = arr
+		} else {
+			items = []any{parsed}
+		}
+		if extraControls, ok := secMap["parentControls"].([]any); ok && len(extraControls) > 0 && len(items) > 0 {
+			if first, ok := items[0].(map[string]any); ok {
+				existing, _ := first["controls"].([]any)
+				first["controls"] = append(existing, extraControls...)
+			}
+		}
+		expanded = append(expanded, items...)
+	}
+	pageObj["sections"] = expanded
+	return nil
 }

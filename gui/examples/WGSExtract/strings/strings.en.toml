@@ -1720,3 +1720,7 @@
 "actions.library.haplogrep-trees-delete.confirm.message" = "This removes every Haplogrep 3 mitochondrial tree from the selected reference data. mtDNA haplogroup calling needs them again until they are reinstalled."
 "actions.library.haplogrep-trees-delete.confirm.confirmButtonTitle" = "Delete"
 "actions.library.haplogrep-trees-delete.confirm.cancelButtonTitle" = "Cancel"
+"sections.origins.title" = "Origins"
+"sections.origins.microarray-warning" = "Microarray RAW result files contain far fewer Y-DNA and mtDNA markers than whole-genome sequencing. Haplogroup calls from microarray files are broader and less certain, and files with Y or mtDNA markers stripped cannot be called."
+"actions.ancestry.microarray-missing-y.disabledTooltip" = "This microarray file has no usable Y-chromosome markers."
+"actions.ancestry.microarray-missing-mt.disabledTooltip" = "This microarray file has no usable mtDNA markers."

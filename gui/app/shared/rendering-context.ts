@@ -182,7 +182,7 @@ export function contextValue(context: CommandContext, placeholder: string): Stat
         const [, selector, property, option, valueField, extra] = placeholder.split(".");
         const field = selector && selectedPathField(context, selector);
         if (field && property == null) return contextValue(context, field);
-        if (field && property === "pathExtension" && option == null) {
+        if (field && (property === "pathExtension" || property === "microarrayMissingY" || property === "microarrayMissingMt") && option == null) {
             return computedFileStateValue(context, `${field}.${property}`);
         }
         if (field && property === "for" && field === option && valueField && extra == null) {

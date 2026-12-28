@@ -390,7 +390,7 @@ export function contextWithFileState(context: CommandContext): CommandContext {
 }
 
 /** The file-state properties `/api/file-state` reports for each path value, read as `{{bam_path.isIndexed}}`. */
-const fileStateProperties = ["pathExtension", "isIndexed", "isSorted", "isUnaligned", "isGvcf", "isBgzf", "isOnlineOnly", "exists", "fileSize", "fileSizeGB", "parentDir"];
+const fileStateProperties = ["pathExtension", "isIndexed", "isSorted", "isUnaligned", "isGvcf", "isBgzf", "isOnlineOnly", "exists", "fileSize", "fileSizeGB", "parentDir", "microarrayMissingY", "microarrayMissingMt"];
 const fileStatePlaceholder = new RegExp(`\\.(?:${fileStateProperties.join("|")})\\b`);
 
 /** Whether any of the action's conditions, command, precheck or text reads a file-state value. */

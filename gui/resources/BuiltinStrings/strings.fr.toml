@@ -5825,10 +5825,12 @@
 "next.ui.guided.ancestryEvidence.state-variant" = "Variante"  # i18n-source-hash:cc91b1ea
 "next.ui.guided.ancestryLineage.a-haplogroup-is-a-branch-of" = "Un haplogroup est une branche de l'arbre de lignage humain définie par des variantes partagées. Il suit une seule ligne d'ancêtres. Le partage d'une branche ne signifie pas que deux personnes sont étroitement liées."  # i18n-source-hash:c6c97d60
 "next.ui.guided.ancestryLineage.choose-a-source-to-see-lineage" = "Choisissez une source pour voir les résultats de lignage."  # i18n-source-hash:b4518b21
-"next.ui.guided.ancestryLineage.dna-test-files-can-estimate-proportions" = "Les fichiers de résultats de génotypage peuvent estimer le mélange ici, mais ce guide nécessite un fichier de génome pour les haplogroupes paternels ou maternels."  # i18n-source-hash:99d7df05
 "next.ui.guided.ancestryLineage.find-value1-haplogroup" = "Trouver %{value1} haplogroup"  # i18n-source-hash:c076d75a
+"next.ui.guided.ancestryLineage.kit-missing-mt" = "Ce fichier de puce ADN ne contient aucun marqueur exploitable d'ADNmt."  # i18n-source-hash:7ae90ff3
+"next.ui.guided.ancestryLineage.kit-missing-y" = "Ce fichier de puce ADN ne contient aucun marqueur exploitable du chromosome Y."  # i18n-source-hash:225c2675
 "next.ui.guided.ancestryLineage.lineage" = "Lignée"  # i18n-source-hash:f696463b
-"next.ui.guided.ancestryLineage.no-lineage-from-this-kit" = "Aucune lignée à partir de ce microarray"  # i18n-source-hash:acd7286f
+"next.ui.guided.ancestryLineage.microarray-warning" = "Les fichiers bruts de puce ADN contiennent beaucoup moins de marqueurs ADN-Y et ADNmt que le séquençage du génome entier. Les haplogroupes déterminés à partir de ces fichiers sont plus généraux et moins certains, et les fichiers dépourvus de marqueurs Y ou ADNmt ne peuvent pas être analysés."  # i18n-source-hash:3aa4b5bb
+"next.ui.guided.ancestryLineage.mt-dna-analysis-is-unavailable" = "L'analyse ADNmt n'est pas disponible."  # i18n-source-hash:33931da9
 "next.ui.guided.ancestryLineage.no-lineage-result-loaded-for-this" = "Aucun résultat de lignage chargé pour cette source."  # i18n-source-hash:47bd549b
 "next.ui.guided.ancestryLineage.no-saved-lineage-result-matches-this" = "Aucun résultat enregistré de lignage ne correspond à cette source."  # i18n-source-hash:113fd35f
 "next.ui.guided.ancestryLineage.quality-score" = "Note de qualité"  # i18n-source-hash:9ee51142

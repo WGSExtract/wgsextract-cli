@@ -197,6 +197,31 @@
           }
         }
       ]
+    },
+    {
+      "sectionInclude": "origins.json",
+      "includeParams": {
+        "INPUT": "selectedPath.raw_origins_source",
+        "KIT_SOURCE": "raw_origins_source"
+      },
+      "parentControls": [
+        {
+          "id": "raw_origins_source",
+          "label": "controls.admixture.source.label",
+          "kind": "dropdown",
+          "value": "chip_file",
+          "options": [
+            {
+              "id": "chip_file",
+              "title": "options.admixture.source.chip.title"
+            },
+            {
+              "id": "cfasta_info_file",
+              "title": "options.admixture.source.cfasta.title"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

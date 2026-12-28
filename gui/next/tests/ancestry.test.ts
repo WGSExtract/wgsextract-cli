@@ -35,11 +35,11 @@ test("#2102: archived lineage prefers an attributable result and distinguishes a
   assert.equal(yResultForceNote(forced.job), "Run with Force (sex check overridden)");
 });
 
-test("registered RAW kits are selectable without offering haplogroups", () => {
+test("registered RAW kits are selectable and offer Y and mtDNA haplogroups", () => {
   const kit = "/data/DNA-test.RAW.gz";
   assert.equal(ancestrySource(kit), "kit");
-  assert.equal(supportsLineage(kit, "y"), false);
-  assert.equal(supportsLineage(kit, "mt"), false);
+  assert.equal(supportsLineage(kit, "y"), true);
+  assert.equal(supportsLineage(kit, "mt"), true);
 });
 
 test("#2324: cFASTA files are genome ancestry sources supporting Y and mtDNA lineage", () => {

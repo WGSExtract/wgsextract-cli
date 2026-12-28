@@ -10,9 +10,31 @@ import { actionTitledForUIMode, basicCommandPrefixes, basicModeHiddenInputs, com
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const wgsExtract = path.resolve(appRoot, "..", "examples", "WGSExtract");
 
+function expandIncludes(page) {
+  if (!Array.isArray(page.sections)) return page;
+  const sections = [];
+  for (const item of page.sections) {
+    if (item && typeof item === "object" && typeof item.sectionInclude === "string") {
+      let raw = readFileSync(path.join(wgsExtract, "sections", item.sectionInclude), "utf8");
+      for (const [k, v] of Object.entries(item.includeParams ?? {})) {
+        raw = raw.replaceAll(`{{@${k}}}`, String(v));
+      }
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      if (Array.isArray(item.parentControls) && item.parentControls.length && list[0]) {
+        list[0].controls = [...(list[0].controls ?? []), ...item.parentControls];
+      }
+      sections.push(...list);
+    } else {
+      sections.push(item);
+    }
+  }
+  return { ...page, sections };
+}
+
 function wgsExtractManifest() {
   const manifest = JSON.parse(readFileSync(path.join(wgsExtract, "manifest.json"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
-  return { ...manifest, pages: manifest.pages.map((name) => JSON.parse(readFileSync(path.join(wgsExtract, "pages", name), "utf8"))) };
+  return { ...manifest, pages: manifest.pages.map((name) => expandIncludes(JSON.parse(readFileSync(path.join(wgsExtract, "pages", name), "utf8")))) };
 }
 
 const sample = {
@@ -244,6 +266,7 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "cfasta/generate-cfa",
     "raw/compare_file1",
     "raw/compare_file2",
+    "raw/haplogrep_tree",
     "raw/compare-files",
     // Origins (Ancestral Roots + Haplogroups) reads a microarray or cFASTA file and selects mito trees in Basic mode.
     "origins/chip_file",

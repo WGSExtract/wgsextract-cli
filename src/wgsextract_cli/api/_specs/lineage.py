@@ -46,8 +46,9 @@ def _build_param() -> Any:
 @dataclass(frozen=True, kw_only=True)
 class LineageMtParams(DownloadParams):
     """Predict the mtDNA haplogroup with Haplogrep 3 from a BAM/CRAM (chrM
-    called first; needs the reference) or a VCF, into
-    ``haplogrep_results.txt``; a missing tree needs ``download`` permission.
+    called first; needs the reference), a VCF, a cFASTA/hFASTA, or a microarray
+    RAW file, into ``haplogrep_results.txt``; a missing tree needs ``download``
+    permission.
     With ``contamination``, haplocheck also looks for a mixture of
     two haplogroups (``haplocheck_contamination.txt``); on a BAM/CRAM, mutserve's
     calls and per-position read table are kept for ``report``
@@ -58,17 +59,21 @@ class LineageMtParams(DownloadParams):
     reference calls at all sites, and ``contamination`` its BAM/CRAM. Another
     chrM that isn't the rCRS is refused: hg19's Yoruba sequence or another
     rotation. One the header MD5, the reference or a VCF's REF alleles can't
-    confirm as the rCRS is warned of (``mt_reference_unconfirmed``)."""
+    confirm as the rCRS is warned of (``mt_reference_unconfirmed``). Microarray
+    RAW files are scored from their called rCRS chrM positions via HSD Range
+    without needing a reference FASTA, samtools, or bcftools."""
 
     COMMAND = "lineage mt"
 
     input: Path = input_param(
-        "BAM, CRAM, VCF, cFASTA, or hFASTA with chrM/MT.", _REQUIRED
+        "BAM, CRAM, VCF, cFASTA, hFASTA, or microarray RAW file with chrM/MT.",
+        _REQUIRED,
     )
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
     ref: Path | None = ref_param()
+    build: str | None = _build_param()
     outdir: Path | None = outdir_param()
     tree: str | None = param(
         None,

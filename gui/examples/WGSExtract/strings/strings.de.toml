@@ -1725,3 +1725,7 @@
 "groups.mygenomes.files.microarray" = "Microarray (RAW)"  # i18n-ignore
 "groups.mygenomes.files.fasta" = "Konsensus (FASTA)"  # i18n-source-hash:2a02c2ea
 "groups.mygenomes.files.other" = "Berichte & Sonstiges"  # i18n-source-hash:8aa27bce
+"sections.origins.title" = "Herkunft"  # i18n-source-hash:0ce7f440
+"sections.origins.microarray-warning" = "Microarray-Rohdatendateien enthalten deutlich weniger Y-DNA- und mtDNA-Marker als eine Ganzgenomsequenzierung. Haplogruppen-Aufrufe aus Rohdaten sind gröber und weniger sicher, und Dateien ohne Y- oder mtDNA-Marker können nicht bestimmt werden."  # i18n-source-hash:3aa4b5bb
+"actions.ancestry.microarray-missing-y.disabledTooltip" = "Diese Microarray-Datei enthält keine nutzbaren Y-Chromosom-Marker."  # i18n-source-hash:225c2675
+"actions.ancestry.microarray-missing-mt.disabledTooltip" = "Diese Microarray-Datei enthält keine nutzbaren mtDNA-Marker."  # i18n-source-hash:7ae90ff3
