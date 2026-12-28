@@ -40,6 +40,7 @@ from wgsextract_cli.core.operation_signals import (
 from wgsextract_cli.core.operation_signals import (
     report as report,
 )
+from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
 from wgsextract_cli.core.remote_input import check_public, is_url
 from wgsextract_cli.core.results import (
     CommandResult,
@@ -633,6 +634,9 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
         )
         if manifest_outdir:
             result.set_manifest_dir(manifest_outdir)
+    validate_read_pair_inputs(
+        params.COMMAND, getattr(params, "r1", None), getattr(params, "r2", None)
+    )
     validate_alignment_preflight(
         params.COMMAND,
         None if params.PRIVATE_PROVENANCE else input_path,

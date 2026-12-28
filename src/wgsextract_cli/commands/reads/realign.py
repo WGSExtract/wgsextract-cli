@@ -150,6 +150,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.native_aligners import AlignerCommand as AlignerCommand
 from wgsextract_cli.core.paths import absolute_path as absolute_path
+from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
 from wgsextract_cli.core.ref_library.assets import input_stem as input_stem
 from wgsextract_cli.core.ref_library.assets import (
     refuse_unapproved_online_only_reference,
@@ -201,6 +202,7 @@ class _OfflineRemotePolicy(ResumePolicy):
 
 def run_realign(params: ReadsRealignParams) -> None:
     """The ``reads realign`` operation (``api.reads.realign``)."""
+    validate_read_pair_inputs(params.COMMAND, params.r1, params.r2)
     align_cmd.add_read_inputs(params.r1, params.r2)
     run(params)
 

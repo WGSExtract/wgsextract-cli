@@ -54,6 +54,7 @@ from wgsextract_cli.core.last_run import LogTail, record_last_run
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.output_location import remove_if_empty
 from wgsextract_cli.core.process_registry import proc_registry
+from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
 from wgsextract_cli.core.ref_library.lookup import local_reference_lookup
 from wgsextract_cli.core.remote_input import check_public, is_url
 from wgsextract_cli.core.results import (
@@ -400,6 +401,10 @@ def _run_command(
         if (not private and "input" in explicit_dests)
         else None
     )
+    if not status:
+        validate_read_pair_inputs(
+            result.command, getattr(args, "r1", None), getattr(args, "r2", None)
+        )
     validate_alignment_preflight(
         result.command,
         input_path,
