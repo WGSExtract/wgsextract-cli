@@ -2065,6 +2065,40 @@ def test_2977_addopts_worker_options_survive_the_task_logical_default(
     assert summary.endswith(hashlib.sha256(Path(log).read_bytes()).hexdigest())
 
 
+def test_reference_cli_rejects_unknown_arguments():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.ci_certify_inputs", "--refrence"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "--reference" in result.stderr
+
+
+def test_verified_download_uses_private_partial(tmp_path, monkeypatch):
+    import hashlib
+    import io
+
+    from scripts import ci_certify_setup as setup
+
+    payload = b"verified wheel"
+    target = tmp_path / "wheel.whl"
+    shared = tmp_path / "wheel.whl.part"
+    shared.write_bytes(b"other publisher")
+    monkeypatch.setattr(
+        setup.urllib.request, "urlopen", lambda *args, **kwargs: io.BytesIO(payload)
+    )
+    setup.fetch_verified(
+        "https://example.invalid/wheel", target, hashlib.sha256(payload).hexdigest()
+    )
+    assert target.read_bytes() == payload
+    assert shared.read_bytes() == b"other publisher"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["wheel.whl", "wheel.whl.part"]
+
+
 def test_windows_layer_removes_external_pytest_leaf(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -2078,16 +2112,3 @@ def test_windows_layer_removes_external_pytest_leaf(tmp_path, monkeypatch):
     monkeypatch.setattr(ci_certify.subprocess, "run", lambda *args, **kwargs: None)
     ci_certify.run_layer("generic", [["python", "-m", "pytest"]], "a" * 40, 1)
     assert not leaf.exists()
-
-
-def test_reference_cli_rejects_unknown_arguments():
-    import subprocess
-    import sys
-
-    result = subprocess.run(
-        [sys.executable, "-m", "scripts.ci_certify_inputs", "--refrence"],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 2
-    assert "--reference" in result.stderr
