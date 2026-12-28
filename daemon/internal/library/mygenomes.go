@@ -1641,7 +1641,7 @@ func toInt64(v any) (int64, bool) {
 			return int64(n), true
 		}
 	case float64:
-		if !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) == n {
+		if !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) == n && n >= -0x1p63 && n < 0x1p63 {
 			return int64(n), true
 		}
 	}
