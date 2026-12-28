@@ -1575,7 +1575,7 @@ func ReadRegistryFile(ctx context.Context, registryPath string, isOnlineOnly fun
 	baseName := filepath.Base(abs)
 
 	var res RegistryReadResult
-	_ = dataless.WithoutMaterialization(func() error {
+	err = dataless.WithoutMaterialization(func() error {
 		dirFD, derr := confined.OpenDirNoFollow(parentDir)
 		if derr != nil {
 			if errors.Is(derr, os.ErrNotExist) {
@@ -1627,6 +1627,9 @@ func ReadRegistryFile(ctx context.Context, registryPath string, isOnlineOnly fun
 		res = RegistryReadResult{Status: RegistryOK, File: &reg, Stamp: &stCopy}
 		return nil
 	})
+	if err != nil {
+		return RegistryReadResult{Status: RegistryUnreadable, Err: err}
+	}
 	return res
 }
 
