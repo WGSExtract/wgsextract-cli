@@ -471,7 +471,10 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 	badOriginReq.Header.Set("Content-Type", "application/json")
 	badOriginReq.Header.Set("Authorization", "Bearer "+mcpToken)
 	badOriginReq.Header.Set("Origin", "https://attacker.invalid")
-	badOriginResp, _ := client.Do(badOriginReq)
+	badOriginResp, err := client.Do(badOriginReq)
+	if err != nil {
+		t.Fatalf("bad-origin request: %v", err)
+	}
 	_, _ = io.Copy(io.Discard, badOriginResp.Body)
 	badOriginResp.Body.Close()
 	if badOriginResp.StatusCode != http.StatusForbidden {
