@@ -821,6 +821,16 @@ def test_a_dry_run_leaves_the_last_builds_result_manifest(publishers, library):
     assert previous.read_text(encoding="utf-8") == '{"outputs": ["the last build"]}\n'
 
 
+def test_site_data_update_preserves_a_non_object_manifest(tmp_path):
+    from wgsextract_cli.core.acmg_manifest import record_site_data
+
+    manifest = tmp_path / "acmg_data.json"
+    manifest.write_text('["old build"]', encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="JSON object"):
+        record_site_data(tmp_path, "per-run")
+    assert manifest.read_text(encoding="utf-8") == '["old build"]'
+
+
 @pytest.mark.parametrize("damage", ["{not json", '{"databases": {"x": 1}}'])
 def test_ref_status_reports_an_unreadable_acmg_manifest_instead_of_failing(
     library, damage
