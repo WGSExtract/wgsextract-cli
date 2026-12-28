@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
@@ -197,7 +198,7 @@ func walkHopsInRootFD(
 		if serr != nil {
 			closeOwned()
 			if step.viaLink {
-				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+				return nil, nil, confined.FileMeta{}, browseLinkError(serr)
 			}
 			return nil, nil, confined.FileMeta{}, serr
 		}
@@ -214,7 +215,7 @@ func walkHopsInRootFD(
 			rawTarget, rerr := confined.ReadlinkChild(parentFD, part)
 			if rerr != nil {
 				closeOwned()
-				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+				return nil, nil, confined.FileMeta{}, browseLinkError(rerr)
 			}
 			nextParts, ok := authorizeLinkHop(rawTarget, root, curParts)
 			if !ok {
@@ -418,7 +419,7 @@ func resolveBrowseChild(
 	}
 	rawTarget, rerr := confined.ReadlinkChild(dirFD, name)
 	if rerr != nil {
-		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+		return nil, nil, "", "", confined.FileMeta{}, browseLinkError(rerr)
 	}
 	nextParts, ok := authorizeLinkHop(rawTarget, root, dirParts)
 	if !ok {
@@ -429,7 +430,7 @@ func resolveBrowseChild(
 		for i := len(owned) - 1; i >= 0; i-- {
 			_ = owned[i].Close()
 		}
-		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+		return nil, nil, "", "", confined.FileMeta{}, browseLinkError(werr)
 	}
 	if tmeta.IsDir {
 		if len(resolved) == 0 {
@@ -847,4 +848,13 @@ func (s *Service) resolveGenomeSelectionWith(
 		return nil, selErr
 	}
 	return sel, nil
+}
+
+// Refused or stale link targets retain their existing classification; real I/O
+// failures must survive resolution so saved-file diagnostics can report them.
+func browseLinkError(err error) error {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, confined.ErrOutsideRoot) {
+		return confined.ErrSymlink
+	}
+	return err
 }

@@ -89,6 +89,7 @@ type cachedPhotoCandidate struct {
 }
 
 type cachedDirEntry struct {
+	inspectionFailed   bool
 	Path               string
 	Root               string
 	Stamp              FileStamp
@@ -516,6 +517,9 @@ func sameDirStamp(a, b FileStamp) bool {
 }
 
 func (e *cachedDirEntry) retryInspection() bool {
+	if e.inspectionFailed {
+		return true
+	}
 	for _, f := range e.Files {
 		if f.Inspected.RetryInspection {
 			return true

@@ -1428,6 +1428,7 @@ func (s *Service) loadFullSnapshotLocked(
 		canFastCheck := s.cache.lastSnapshot != nil &&
 			pub != nil &&
 			!pub.racilyClean &&
+			!pub.checksIncomplete &&
 			pub.snapshot == s.cache.lastSnapshot &&
 			pub.builtGen == startGen &&
 			pub.publishGen == s.cache.publishGen &&
@@ -1539,7 +1540,7 @@ func (s *Service) loadFullSnapshotLocked(
 			scope:            curScope,
 			dirs:             pubDirs,
 			truncated:        full.Truncated,
-			racilyClean:      assembly.checksIncomplete || publishedStampsRacilyClean(pubDirs, extDeps, curScope, observedAtNs),
+			racilyClean:      publishedStampsRacilyClean(pubDirs, extDeps, curScope, observedAtNs),
 			checksIncomplete: assembly.checksIncomplete,
 		}
 		s.cache.lastSnapshot = full
@@ -3766,6 +3767,7 @@ func (s *Service) scanSingleDir(
 					wi := wave[idx]
 					info, ierr := s.inspectFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
 					if ierr != nil {
+						results[idx].RetryInspection = true
 						continue
 					}
 					s.cache.putHeader(wi.path, wi.stamp, info, observedAtNs)
@@ -3792,6 +3794,7 @@ func (s *Service) scanSingleDir(
 								wi := wave[idx]
 								info, ierr := s.inspectFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
 								if ierr != nil {
+									results[idx].RetryInspection = true
 									continue
 								}
 								s.cache.putHeader(wi.path, wi.stamp, info, observedAtNs)
@@ -3811,7 +3814,11 @@ func (s *Service) scanSingleDir(
 
 		for i, wi := range wave {
 			if !validMask[i] {
-				entry.RejectedCandidates[wi.name] = wi.stamp
+				if results[i].RetryInspection {
+					entry.inspectionFailed = true
+				} else {
+					entry.RejectedCandidates[wi.name] = wi.stamp
+				}
 				continue
 			}
 			if *totalFiles >= opts.MaxFiles {
@@ -4233,7 +4240,7 @@ func (s *Service) verifyRegistryFile(
 ) (cachedFileEntry, bool) {
 	parentFD, ownsParent, base, err := openRelParentNoFollow(rootPath, relSlash)
 	if err != nil {
-		return cachedFileEntry{}, false
+		return cachedFileEntry{Inspected: inspectedFile{RetryInspection: retrySavedProbe(err)}}, false
 	}
 	defer func() {
 		if ownsParent && parentFD != nil {
@@ -4243,7 +4250,7 @@ func (s *Service) verifyRegistryFile(
 
 	meta, err := confined.StatChildNoFollow(parentFD, base)
 	if err != nil || meta.IsSymlink || !meta.IsRegular {
-		return cachedFileEntry{}, false
+		return cachedFileEntry{Inspected: inspectedFile{RetryInspection: retrySavedProbe(err)}}, false
 	}
 	onlineOnly := meta.IsOnlineOnly
 	if !onlineOnly && (customOnlineHook || runtime.GOOS == "windows") {
@@ -5141,6 +5148,9 @@ func (s *Service) assembleLibrary(
 	// Enrich snapshot AFTER computing lib.Version.
 	verdicts := readVariantVerdictsFile(ctx, variantVerdictsPathForRegistry(registryPath), isOnlineOnly)
 	checksIncomplete := false
+	for _, sd := range scannedDirs {
+		checksIncomplete = checksIncomplete || sd.entry.retryInspection()
+	}
 	for _, dep := range extDeps {
 		checksIncomplete = checksIncomplete || dep.RetryInspection
 	}
@@ -5930,3 +5940,7 @@ func stampFromMeta(m confined.FileMeta) FileStamp {
 
 // ErrInvalidRoot indicates an invalid or unresolvable root directory.
 var ErrInvalidRoot = errors.New("invalid library root")
+
+func retrySavedProbe(err error) bool {
+	return err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, confined.ErrSymlink) && !errors.Is(err, confined.ErrOutsideRoot)
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -70,7 +71,7 @@ func TestIncompleteTrailerRescansAllLocations(t *testing.T) {
 			// Isolate stamp-validation from the assembly-level retry bit so both guards
 			// are independently covered.
 			if location == "published" {
-				svc.cache.published.racilyClean = false
+				svc.cache.published.checksIncomplete = false
 			}
 			// Exercise the full snapshot retry, not just its header-cache entry.
 			second, err := svc.Snapshot(context.Background(), SnapshotOptions{})
@@ -237,7 +238,7 @@ func TestIncompleteCopyComparisonRescans(t *testing.T) {
 	if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if svc.cache.published == nil || !svc.cache.published.racilyClean {
+	if svc.cache.published == nil || !svc.cache.published.checksIncomplete {
 		t.Fatal("incomplete copy snapshot reusable")
 	}
 	if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); err != nil {
@@ -324,5 +325,93 @@ func TestFailedSavedReadsRescanWithoutStampChanges(t *testing.T) {
 			}
 			_ = retryFile(t, second, path)
 		})
+	}
+}
+
+func TestScannedInspectionOpenFailureRetries(t *testing.T) {
+	for _, workers := range []int{1, 2} {
+		t.Run(fmt.Sprint(workers), func(t *testing.T) {
+			root := realTempDir(t)
+			bad := filepath.Join(root, "bad.vcf")
+			writeFile(t, bad, []byte(retryVCFHeader))
+			writeFile(t, filepath.Join(root, "good.vcf"), []byte(retryVCFHeader))
+			svc := NewService(Options{AllowedRoots: []string{root}, Workers: workers})
+			defer svc.Close()
+			useSettledObservationClock(svc)
+			calls := 0
+			svc.inspectFile = func(parent *os.File, parentName, name string, meta confined.FileMeta, kind FileKind, needs bool) (inspectedFile, error) {
+				if name == "bad.vcf" {
+					calls++
+					if calls == 1 {
+						closed, err := os.Open(parent.Name())
+						if err != nil {
+							t.Fatal(err)
+						}
+						_ = closed.Close()
+						return inspectChildFile(closed, parentName, name, meta, kind, needs)
+					}
+				}
+				return inspectChildFile(parent, parentName, name, meta, kind, needs)
+			}
+			if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			second, err := svc.Snapshot(context.Background(), SnapshotOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if calls != 2 {
+				t.Fatalf("failed scanned open cached as rejected candidate: calls=%d", calls)
+			}
+			_ = retryFile(t, second, bad)
+		})
+	}
+}
+
+func TestIncompleteInspectionPreservesFileLocationFastPath(t *testing.T) {
+	root := realTempDir(t)
+	bad := filepath.Join(root, "bad.vcf.gz")
+	good := filepath.Join(root, "good.vcf.gz")
+	raw := makeBGZFBlock([]byte(retryVCFHeader), true)
+	writeFile(t, bad, raw)
+	writeFile(t, good, raw)
+	svc := NewService(Options{AllowedRoots: []string{root}, Workers: 1})
+	defer svc.Close()
+	useSettledObservationClock(svc)
+	svc.inspectFile = func(parent *os.File, parentName, name string, meta confined.FileMeta, kind FileKind, needs bool) (inspectedFile, error) {
+		if name == "bad.vcf.gz" {
+			f, err := os.Open(bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return inspectVCF(closeAtTail{f}, kind, name, meta.Size), nil
+		}
+		return inspectChildFile(parent, parentName, name, meta, kind, needs)
+	}
+	if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	scans := 0
+	svc.onScanAndBuildStart = func() { scans++ }
+	resolved, err := svc.ResolveFileLocation(context.Background(), PathID(good), SnapshotOptions{})
+	if err != nil || resolved == nil || scans != 0 {
+		t.Fatalf("healthy lookup rescanned incomplete file: scans=%d resolved=%+v err=%v", scans, resolved, err)
+	}
+}
+
+func TestGzipCopyMidReadFailureIsNotCorruption(t *testing.T) {
+	path := filepath.Join(realTempDir(t), "sample.vcf.gz")
+	data := gzipVCFBytes(t, []byte(retryVCFHeader))
+	writeFile(t, path, data)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// gzip.NewReader consumes the ten-byte header successfully. The first read
+	// of the compressed body then hits a real closed-descriptor error.
+	state, online, completed := checkGzipCopyHandle(&closeAfterPrefix{f, 10}, int64(len(data)))
+	if state != gzipCopyUnknown || online || completed {
+		t.Fatalf("mid-read failure treated as corruption: state=%v online=%v completed=%v", state, online, completed)
 	}
 }
