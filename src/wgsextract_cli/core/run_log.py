@@ -221,8 +221,6 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
         session = RunLog(Path(path).expanduser())
     except OSError as error:
         raise RunLogError(str(error)) from error
-    if not getattr(args, "log_file", None):
-        _prune_log_dir(session.path.parent)
     logger = logging.getLogger()
     old_level = logger.level
     logger.addHandler(session.handler)
@@ -244,6 +242,13 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
             )
         except OSError as error:
             raise RunLogError(str(error)) from error
+        if not getattr(args, "log_file", None):
+            try:
+                _prune_log_dir(session.path.parent)
+            except OSError as error:
+                logging.warning(
+                    "Could not prune old run logs in %s: %s", session.path.parent, error
+                )
         logging.info("Persistent run log: %s", session.path)
         yield
         status = "success"
