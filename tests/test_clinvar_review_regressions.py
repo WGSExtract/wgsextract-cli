@@ -555,6 +555,26 @@ def test_836_normalized_resource_cache_invalidates_when_source_changes(
     assert records(annotate(out, sample, resource, ref)) == []
 
 
+def test_normalized_resource_replaced_with_same_size_and_mtime(
+    tmp_path, _shared_clinvar_inputs
+):
+    ref = _shared_clinvar_inputs["ref_1"]
+    sample = _shared_clinvar_inputs["sample_c_a"]
+    resource = vcf(
+        tmp_path / "resource.vcf",
+        ["11 . C A . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1"],
+        resource=True,
+    )
+    out = tmp_path / "out"
+    assert len(records(annotate(out, sample, resource, ref))) == 1
+    previous = resource.stat()
+    replacement = tmp_path / "replacement.vcf"
+    replacement.write_bytes(resource.read_bytes().replace(b"\tC\tA\t", b"\tC\tT\t"))
+    os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    replacement.replace(resource)
+    assert records(annotate(out, sample, resource, ref)) == []
+
+
 def test_chain_skips_clinvar_without_fasta_and_keeps_other_annotations(tmp_path):
     sample = vcf(tmp_path / "sample.vcf", ["11 . C A 99 PASS . GT 0/1"])
     sample.write_text(
