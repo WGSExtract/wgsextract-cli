@@ -23,6 +23,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from wgsextract_cli import api
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.atomic_output import output_publication_scope, publication_lock
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.raw.cfasta_phase import phase_cfasta_trio
@@ -377,6 +378,22 @@ def test_phase_uses_same_y_sample_before_and_after_indexing(tmp_path: Path) -> N
     unindexed = x_mode()
     build_fasta_indexes(kid)
     assert unindexed == x_mode() == "diploid"
+
+
+def test_phase_releases_private_index_before_staging_cleanup(tmp_path: Path) -> None:
+    from wgsextract_cli.core.raw._cfasta_phase_alleles import HaploidFastaWriter
+
+    with output_publication_scope():
+        writer = HaploidFastaWriter(tmp_path / "maternal.hfna", compress=False)
+        try:
+            writer.write_raw(">chr1\nAC\n")
+            staged = writer.stage()
+            index = next(path for path in staged if path.suffix == ".fai")
+            with publication_lock(index, timeout=0):
+                assert index.read_text(encoding="ascii").startswith("chr1\t2\t")
+        finally:
+            writer.close(publish=False)
+        assert not index.parent.exists()
 
 
 def test_paternal_compression_failure_preserves_both_haplotypes(

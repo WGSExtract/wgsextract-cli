@@ -12,7 +12,10 @@ from typing import IO, Any
 
 import numpy as np
 
-from wgsextract_cli.core.atomic_output import publish_output_set
+from wgsextract_cli.core.atomic_output import (
+    output_publication_scope,
+    publish_output_set,
+)
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.raw._io import InsertionContig, write_wrapped_sequence
@@ -254,7 +257,10 @@ class HaploidFastaWriter:
                     ["bgzip", "-@", str(self.threads), "-c", str(self._plain_path)],
                     stdout=out_fh,
                 )
-        build_fasta_indexes(staged, generated=True)
+        # Only the final output locks belong to the invocation. Windows cannot
+        # remove a staging directory while its index guard is still open.
+        with output_publication_scope():
+            build_fasta_indexes(staged, generated=True)
         outputs = {append_suffix(staged, ".fai"): append_suffix(self.target, ".fai")}
         if self.compress:
             outputs[append_suffix(staged, ".gzi")] = append_suffix(self.target, ".gzi")
