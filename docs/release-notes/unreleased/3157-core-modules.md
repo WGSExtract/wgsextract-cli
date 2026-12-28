@@ -22,4 +22,4 @@
 
 - gnomAD data builds accept an unknown-length stream only with a matching published checksum or a BGZF end-of-file block. Otherwise they attempt to resume and fail if completion cannot be verified. Resumed streams still require an exact Content-Range; receipts record the actual byte count.
 
-- Variant table export treats nonfinite genotype quality as missing and warns once with the source filename; finite qualities retain their existing values.
+- Variant tables treat nonfinite genotype quality as missing; export warns once with the source filename. Finite qualities retain their existing values. Nonfinite sample depth stays missing rather than being replaced by allele-depth sums or INFO depth.

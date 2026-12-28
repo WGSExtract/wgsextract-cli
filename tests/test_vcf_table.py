@@ -895,3 +895,91 @@ def test_3157_export_nonfinite_gq_is_missing_with_one_file_warning(tmp_path, qua
     assert len(warnings) == 1
     assert str(source) in warnings[0].message
     assert warnings[0].details["path"] == str(source)
+
+
+@pytest.mark.parametrize("depth", ["inf", "nan", "1e9999"])
+def test_3157_nonfinite_depth_is_not_replaced_by_ad_or_info(depth):
+    record = _record(
+        "chr1",
+        "1",
+        ".",
+        "A",
+        "C",
+        "50",
+        "PASS",
+        "DP=37",
+        "GT:AD:DP:GQ",
+        f"0/1:10,12:{depth}:20",
+    )
+    (row,) = variant_rows([record], parse_header(HEADER.splitlines()))
+    assert row[COLUMN_NAMES.index("depth")] is None
+    assert row[COLUMN_NAMES.index("gq")] == 20
+
+
+@pytest.fixture
+def nonfinite_gq_vcf(tmp_path):
+    header = HEADER.replace("ID=GQ,Number=1,Type=Integer", "ID=GQ,Number=1,Type=String")
+    header = header.replace(
+        "#CHROM",
+        '##INFO=<ID=ACMG_CLASS,Number=A,Type=String,Description="Class">\n#CHROM',
+    )
+    record = _record(
+        "chr1",
+        "1",
+        ".",
+        "A",
+        "C",
+        "50",
+        "PASS",
+        "ACMG_CLASS=P;CSQ=C|missense_variant|MODERATE|GENE",
+        "GT:GQ",
+        "0/1:inf",
+    )
+    path = tmp_path / "nonfinite.vcf"
+    path.write_text(header + record, encoding="utf-8")
+    return path, header, record
+
+
+@needs_htslib
+def test_3157_gene_summary_keeps_nonfinite_gq_missing(nonfinite_gq_vcf):
+    from wgsextract_cli.core import gene_summary, panel
+
+    path, _, _ = nonfinite_gq_vcf
+    variants = gene_summary.read_variants(
+        gene_summary.GeneQuery("GENE", vcf=str(path)),
+        gene_summary.GeneRegion(panel.Locus("chr1", 0, 20, "GENE"), {"chr1": "chr1"}),
+    )
+    assert len(variants.rows) == 1
+    assert variants.rows[0][COLUMN_NAMES.index("gq")] is None
+
+
+def test_3157_panel_audit_keeps_nonfinite_gq_missing(nonfinite_gq_vcf):
+    from wgsextract_cli.core import panel, panel_audit
+
+    _, header, record = nonfinite_gq_vcf
+    notes = panel.Annotations(
+        "hg38",
+        "test",
+        {"chr1": 20},
+        {"GENE": (panel.Locus("chr1", 0, 20, "GENE"),)},
+        {},
+        {},
+        {},
+    )
+    alleles = list(
+        panel_audit.gene_alleles(
+            [record], parse_header(header.splitlines()), notes, {"GENE"}
+        )
+    )
+    assert len(alleles) == 1
+    assert alleles[0].get("gq") is None
+
+
+def test_3157_acmg_calls_keeps_nonfinite_gq_missing(nonfinite_gq_vcf):
+    from wgsextract_cli.core import variant_confidence
+    from wgsextract_cli.core.personal_report import acmg_calls
+
+    path, _, _ = nonfinite_gq_vcf
+    result = acmg_calls.scan(path, variant_confidence.Thresholds(10, 20, 20, 30))
+    assert result is not None and len(result.calls) == 1
+    assert result.calls[0].row["gq"] is None
