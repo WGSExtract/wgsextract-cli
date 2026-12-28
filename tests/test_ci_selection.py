@@ -595,7 +595,7 @@ def test_1778_shared_helper_edits_run_subprocess_test_consumers(
 ) -> None:
     paths = [helper]
     lanes = os_selection(paths, select_tests(paths), cli=routes(paths)["cli"])
-    for platform in ("ubuntu", "macos", "windows"):
+    for platform in ("ubuntu", "windows"):
         selected = lanes[platform]
         assert selected != "all" and tests <= set(selected)
     # Pure-Python maintainer scripts are not Linux ARM64 platform-relevant (#2292).
@@ -1909,7 +1909,7 @@ def test_2292_arm64_pr_lane_routes_only_platform_relevant_changes(
 ) -> None:
     assert arm64_platform_relevant([path]) is relevant
     lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
-    for platform in ("ubuntu", "macos", "windows"):
+    for platform in ("ubuntu", "windows"):
         assert lanes[platform] == ["tests/test_table_writer.py"]
     assert lanes["arm64"] == (["tests/test_table_writer.py"] if relevant else [])
 

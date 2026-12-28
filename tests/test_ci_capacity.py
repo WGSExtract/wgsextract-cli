@@ -26,7 +26,7 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _CHECKOUT_KEY = hashlib.sha256(str(Path(__file__).resolve()).encode()).hexdigest()[:12]
 _KNOWN_SELECT_PATHS: tuple[tuple[str, ...], ...] = (
     (".github/workflows/ubuntu_ci.yml",),
-    ("tests/test_table_writer.py",),
+    ("tests/test_mimalloc.py",),
     ("packaging/fastvep/recipe.yaml",),
     ("packaging/vep-rs/recipe.yaml",),
 )
@@ -482,7 +482,7 @@ def mac_jobs(*states: str) -> list[dict[str, Any]]:
 
 
 def mac_route(
-    certificate: str, *, path: str = "tests/test_table_writer.py"
+    certificate: str, *, path: str = "tests/test_mimalloc.py"
 ) -> dict[str, Any]:
     repo = f"repos/{REPO}"
     verifier = f"{repo}/contents/scripts/ci_certifications.py"
@@ -942,9 +942,9 @@ def test_3112_fan_out_reads_all_ready_prs_in_one_query(
         )
     )
     code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
-    assert code == ci_capacity.HOLD
-    # Only the PR that changes tests needs Macs; an unreadable PR would add two.
-    assert report["macos"]["fan_out_pending"] == ci_capacity_macos.AREA_SHARDS
+    assert code == ci_capacity.OK
+    # Portable test and documentation edits no longer reserve a Mac.
+    assert report["macos"]["fan_out_pending"] == 0
     single = [path for path in check.calls if "/pulls/" in path]
     assert (check.pull_queries, len(single)) == (1, 0 if batched else 2)
 

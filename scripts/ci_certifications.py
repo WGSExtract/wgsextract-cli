@@ -53,6 +53,7 @@ MACOS_CERTIFIER_INPUTS = {
     "scripts/ci_changes.py": "blob",
     "scripts/ci_impact_results.py": "blob",
     "scripts/ci_macos_pr_build.py": "blob",
+    "scripts/ci_macos_routes.py": "blob",
     "scripts/ci_moves.py": "blob",
     "scripts/ci_optional_tools.py": "blob",
     "scripts/ci_reference_store.py": "blob",

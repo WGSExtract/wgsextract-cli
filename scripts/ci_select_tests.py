@@ -282,6 +282,7 @@ from scripts._ci_select_verifiers import (
 from scripts._ci_select_verifiers import (
     _verified_functools_cache_bindings as _verified_functools_cache_bindings,
 )
+from scripts.ci_macos_routes import macos_platform_relevant
 from scripts.ci_test_dependencies import (
     EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
@@ -694,12 +695,17 @@ def os_selection(
     cli: bool,
     repository: Path = ROOT,
     arm64_required: bool = False,
+    macos_required: bool = False,
 ) -> dict[str, list[str] | str]:
     remote = bool(REMOTE_CERTIFICATION_INPUTS.intersection(paths))
     if cli:
         result: dict[str, list[str] | str] = {
             os: selection for os in OS_WORKFLOWS if os != "arm64"
         }
+        if not macos_required and not macos_platform_relevant(
+            paths, selection, repository=repository
+        ):
+            result["macos"] = []
         needs_arm64 = (
             selection == "all"
             or arm64_required

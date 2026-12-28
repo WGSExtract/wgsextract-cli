@@ -800,9 +800,15 @@ def head_selection(base: str, sha: str, host: str) -> HeadSelection:
         "macos-x64": "macos",
         "windows-x64": "windows",
     }[host]
-    platform_targets = os_selection(paths, affected, cli=cli, repository=repository)[
-        lane
-    ]
+    from scripts.ci_macos_routes import macos_diff_relevant
+
+    platform_targets = os_selection(
+        paths,
+        affected,
+        cli=cli,
+        repository=repository,
+        macos_required=macos_diff_relevant(base, sha, repository=repository),
+    )[lane]
     return HeadSelection(
         repository=repository,
         paths=paths,

@@ -16,6 +16,7 @@ if __package__ in {None, ""}:
 
 from scripts import ci_scan_cache  # noqa: E402
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
+from scripts.ci_macos_routes import macos_diff_relevant  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
 from scripts.ci_repository_paths import git_ci_policy_tests, violations  # noqa: E402
@@ -682,6 +683,7 @@ def main() -> None:
         tests,
         cli=selected["cli"],
         arm64_required=(affected_tests == "all" or moves is not None),
+        macos_required=macos_diff_relevant(args.base, args.head, repository=Path.cwd()),
     )
     runners = (
         queue_runners(
@@ -698,7 +700,7 @@ def main() -> None:
     output += f"test_certified={str(coverage <= certified).lower()}\n"
     output += f"required_layers={json.dumps(sorted(coverage))}\n"
     for os, targets in lanes.items():
-        if moves is not None and targets == []:
+        if moves is not None and targets == [] and os != "macos":
             # Import/collection validation still needs a runner when no test imports it.
             targets = list(SMOKE_TESTS)
         if args.queue:

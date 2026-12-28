@@ -102,6 +102,22 @@ CLI Python retains root Ruff/format rules and
 the existing strict CLI mypy gate; GUI Python retains its own compile gate and
 adds fatal-error Ruff checks without imposing unrelated root formatting.
 
+### macOS PR pytest routing
+
+Owner direction (2026-12-28): portable PR changes no longer repeat pytest on
+hosted macOS. `scripts/ci_macos_routes.py` retains that lane for macOS native or
+packaging paths, source files with platform-gated code, and dependency-selected
+Mac-only tests. The base-to-head diff also detects removed platform branches;
+unreadable source or diff evidence keeps the lane. Shared-input `all` fallbacks
+alone do not select macOS. Workflow/native-supervisor smoke remains routed.
+
+The router emits `macos_tests=[]` for a portable change. The existing caller
+skips that lane before allocation; ready-gate and `required` still require
+successful routing and every selected check. No job or shard is added on any
+OS. The existing main nightly macOS workflow retains the full suite; merge-group
+guards and release-only builds are unchanged. Exact-head Mac test certificates
+continue to satisfy a selected lane, independently of per-build certificates.
+
 ## Weekly CI reports
 
 `ci_weekly_reports.yml` routes its Monday UTC schedules separately. At 05:31,
@@ -210,7 +226,7 @@ they don't run the PR test matrix.
 | Any draft PR | No validation; API-only review request for eligible collaborators | 0 validation minutes |
 | Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | [Repository guards](#repository-guards) in the cheap docs lane, plus site-source validation if a site source changes | 1–2 (previously ~125) |
 | Generated API/command reference only | Its freshness check in the cheap docs lane | 1–3 |
-| CLI source/tests | Affected test files on Ubuntu, macOS and Windows, plus Linux ARM64 for platform-relevant edits, proven moves or broad fallback (fast tier for broad fallback; full ARM64 runs nightly), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
+| CLI source/tests | Affected test files on Ubuntu and Windows; macOS only for platform-specific changes (see below), plus Linux ARM64 for platform-relevant edits, proven moves or broad fallback (fast tier for broad fallback; full ARM64 runs nightly), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
 | `.github/**`, `scripts/ci_*.py` | actionlint and CI policy/routing/readiness; one-OS smoke for changed matrix workflow | Small checks, not the full CLI matrix |
 | Installer, packaging, Pixi lock/manifest, CLI entry points | Affected OS suites include setup and bundle checks; Install Lab is release-only | Depends on graph reachability |
 | `pyproject.toml`, package build hooks (`scripts/build_package_artifacts.py`, `scripts/gen_server_openapi.py`, `scripts/package_smoke.py`), console entry point (`src/wgsextract_cli/main.py`), reached modules, or deleted/moved `src/wgsextract_cli/` or `scripts/` `.py` files | `package-smoke` job (`pixi run -e dev --no-install package-smoke`) on `ubuntu-latest` for ready PRs and routed merge groups (skipped on drafts), gated by `required` | ~1 warm (39–49 s); slower on `pixi.lock` cache miss |
