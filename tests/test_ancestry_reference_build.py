@@ -81,11 +81,12 @@ def test_package_reports_missing_local_reference_inputs(
     assert error in result.stderr
 
 
-@pytest.mark.skipif(
-    shutil.which("samtools") is None, reason="Builder needs samtools on PATH"
-)
-@pytest.mark.skipif(sys.platform == "win32", reason="Builder uses /dev/stdin")
-def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> None:
+@pytest.fixture
+def package_inputs(tmp_path: Path) -> tuple[Path, Path]:
+    if shutil.which("samtools") is None:
+        pytest.skip("Builder needs samtools on PATH")
+    if sys.platform == "win32":
+        pytest.skip("Builder uses /dev/stdin")
     work = tmp_path / "work"
     for subdir in ("data", "sets", "chains", "adamixture/train"):
         (work / subdir).mkdir(parents=True)
@@ -137,6 +138,13 @@ def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
+    return work, config
+
+
+def test_package_accepts_configured_numeric_grch38_contigs(
+    package_inputs: tuple[Path, Path],
+) -> None:
+    work, config = package_inputs
     result = _run_build(
         "package",
         "--work",
@@ -151,6 +159,41 @@ def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> No
         "GRCh37": 12,
         "CHM13": 12,
     }
+
+
+@pytest.mark.parametrize("fault", ["reference", "order"])
+def test_optimized_package_rejects_inconsistent_bim(
+    package_inputs: tuple[Path, Path], fault: str
+) -> None:
+    work, config = package_inputs
+    bim = work / "sets/train.bim"
+    rows = bim.read_text(encoding="utf-8").splitlines(keepends=True)
+    if fault == "reference":
+        rows[0] = rows[0].replace("G A", "G T")
+        message = "GRCh38 reference alleles"
+    else:
+        rows.reverse()
+        message = "genome order"
+    bim.write_text("".join(rows), encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-O",
+            str(BUILD),
+            "package",
+            "--work",
+            str(work),
+            "--config",
+            str(config),
+            "--k",
+            "7",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert message in result.stderr
 
 
 @pytest.mark.skipif(shutil.which("bcftools") is None, reason="Builder needs bcftools")
