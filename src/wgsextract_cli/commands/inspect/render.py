@@ -34,6 +34,7 @@ from wgsextract_cli.core.alignment.coverage_sampling import (
 from wgsextract_cli.core.alignment.coverage_sampling import (
     sampled_mapped_bases as sampled_mapped_bases,
 )
+from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.region_selection import literal_region, normalized_region
@@ -381,7 +382,6 @@ def run_full_coverage(
                 return breadth(covered)
 
     logging.info(f"Calculating breadth of coverage... saving to {out_p}")
-    tmp_p = out_p + ".tmp"
     from contextlib import ExitStack
 
     from wgsextract_cli.core.working_copies import (
@@ -400,7 +400,7 @@ def run_full_coverage(
         except ValueError as exc:
             raise WGSExtractError(f"Invalid region: {exc}") from exc
     try:
-        with ExitStack() as copies:
+        with atomic_output(out_p, retire_indexes=False) as tmp_p, ExitStack() as copies:
             access: AccessPattern = "sampled" if region else "sequential-once"
             disk = [(str(Path(out_p).parent), 8 * 1024**2)]
             reads = working_alignment(
@@ -420,14 +420,11 @@ def run_full_coverage(
                     reads,
                 ]
             )
-        Path(tmp_p).replace(out_p)
+            covered = parse_samtools_coverage(tmp_p)
     except (OSError, subprocess.SubprocessError) as exc:
         raise WGSExtractError(f"samtools coverage failed for {input_p}: {exc}") from exc
-    finally:
-        if Path(tmp_p).exists():
-            Path(tmp_p).unlink()
     current_result().add_output(out_p, "coverage")
-    return breadth(parse_samtools_coverage(out_p))
+    return breadth(covered)
 
 
 def _resolve_sample_targets(
