@@ -165,6 +165,14 @@ def fetch_index(url: str, directory: PathInput) -> str | None:
         try:
             with http_response(address, timeout=_TIMEOUT) as response:
                 data = response.read(_MAX_INDEX_BYTES + 1)
+                length = response.headers.get("Content-Length")
+                if (
+                    length is not None
+                    and not response.chunked
+                    and len(data) <= _MAX_INDEX_BYTES
+                    and len(data) != int(length)
+                ):
+                    raise ValueError("Index response did not match Content-Length.")
         except HTTPError as error:
             if error.code in (403, 404):
                 logging.debug("No index at %s (HTTP %s)", shown(address), error.code)
@@ -236,7 +244,7 @@ def _content_range(header: str | None) -> tuple[int, int, int] | None:
     if not match:
         return None
     first, last, total = (int(group) for group in match.groups())
-    return first, last, total
+    return (first, last, total) if 0 <= first <= last < total else None
 
 
 def _copy(source: BinaryIO, output: BinaryIO, limit: int | None) -> int:

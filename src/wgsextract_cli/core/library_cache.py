@@ -41,7 +41,11 @@ def microarray_cache_root(library: str | None) -> Path | None:
         return None
     root = Path(library, "microarray")
     # Windows counts MAX_PATH in UTF-16 code units, not code points.
-    depth = len(str(Path(library).absolute()).encode("utf-16-le")) // 2
+    depth = (
+        len(str(Path(library).absolute()).encode("utf-16-le")) // 2
+        if sys.platform == "win32"
+        else 0
+    )
     if sys.platform == "win32" and depth + LONGEST_SUFFIX >= WINDOWS_MAX_PATH:
         warn(
             "cache_path_too_long",

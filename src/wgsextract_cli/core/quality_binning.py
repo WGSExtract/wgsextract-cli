@@ -19,7 +19,8 @@ PRESET_SPECS = {
 def has_bin_quality_program(header: str) -> bool:
     """Recognise our quality rewrite's @PG ID, including collision suffixes."""
     return any(
-        field.startswith(f"ID:{BIN_QUALITY_PG_ID}")
+        re.fullmatch(rf"ID:{re.escape(BIN_QUALITY_PG_ID)}(?:\.[0-9]+)?", field)
+        is not None
         for line in header.splitlines()
         if line.startswith("@PG\t")
         for field in line.split("\t")[1:]

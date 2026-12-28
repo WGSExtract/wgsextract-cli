@@ -229,3 +229,33 @@ def test_bgzf_fastq_primary_rank_and_default_directory(tmp_path, suffix):
         default_output_directory([tmp_path / "WGSEv6" / source.name])
         == tmp_path / "WGSEv6"
     )
+
+
+def test_3157_concurrent_folder_creation_is_not_owned(tmp_path, monkeypatch):
+    from wgsextract_cli.core.output_location import make_output_folder
+
+    target = tmp_path / "new"
+    original = Path.mkdir
+
+    def competing_mkdir(path, *args, **kwargs):
+        if path == target and not path.exists():
+            original(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", competing_mkdir)
+    assert make_output_folder(target) is None
+    assert target.is_dir()
+
+
+def test_3157_existing_directory_access_denied_is_not_owned(tmp_path):
+    import os
+
+    from wgsextract_cli.core.output_location import make_output_folder
+
+    if os.name != "nt":
+        pytest.skip("Windows mkdir reports access denied on an existing drive root")
+    target = Path(tmp_path.anchor)
+    with pytest.raises(PermissionError):
+        target.mkdir()
+    assert make_output_folder(target) is None
+    assert target.is_dir()

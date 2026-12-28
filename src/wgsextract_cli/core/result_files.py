@@ -120,7 +120,7 @@ def manifest_path_for(
 def file_kind(path: str | os.PathLike[str]) -> str:
     """The file type a manifest reports, from the name (or ``directory``)."""
     name = os.fspath(path).lower()
-    if os.path.isdir(name) or os.path.isdir(os.fspath(path)):
+    if os.path.isdir(os.fspath(path)):
         return "directory"
     for suffix, kind in _KINDS:
         if name.endswith(suffix):
@@ -202,6 +202,12 @@ class FileRecord:
     size_bytes: Annotated[int | None, Constraints(minimum=0)] = None
     mtime: Annotated[str | None, Constraints(format="date-time")] = None
     fingerprint: Fingerprint = None
+    remote_identity: Annotated[
+        Annotated[str, Constraints(pattern="^url:[0-9a-f]{64}$")] | None,
+        Constraints(
+            description="Remote URL, size and server-validator identity; not a content fingerprint."
+        ),
+    ] = field(default=None, metadata={"omit_none": True})
     index: Annotated[
         str | None,
         Constraints(
@@ -243,7 +249,7 @@ class FileRecord:
                 role=role,
                 exists=remote is not None,
                 size_bytes=remote.size if remote else None,
-                fingerprint=remote.fingerprint if remote else None,
+                remote_identity=remote.fingerprint if remote else None,
                 metrics=dict(metrics or {}),
             )
         absolute = Path(path).expanduser().absolute()

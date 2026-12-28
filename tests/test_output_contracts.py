@@ -835,3 +835,23 @@ def test_1180_real_outputs_of_every_stable_role_producer_meet_the_baseline(
         "stable_type_mismatch_in_output wgsextract.result/1:exit_code",
         "stable_type_mismatch_in_output wgsextract.result/1:provenance.started",
     } <= set(found)
+
+
+def test_3157_remote_input_preserves_pinned_fingerprint_contract():
+    from tests.http_server import serving
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import CommandResult
+
+    with serving(b"alignment") as server:
+        record = FileRecord.describe(server.url_for("sample.bam"), "input")
+    run = CommandResult(command="inspect", inputs=[record])
+    run.finalize(probe_tools=False)
+    result = run.to_dict()
+    pinned, problems = baselines.effective_baselines(ROOT, None)
+    latest = baselines.newest(pinned)
+    assert latest is not None and not errors(problems)
+    assert not errors(
+        surface.check_instance("wgsextract.result/1", result, latest, latest["release"])
+    )
+    assert result["inputs"][0]["fingerprint"] is None
+    assert result["inputs"][0]["remote_identity"].startswith("url:")

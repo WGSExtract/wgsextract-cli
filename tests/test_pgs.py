@@ -1248,3 +1248,36 @@ def test_617_pr925_score_declares_the_library_folders_it_downloads_into(
     assert {library / "pgs", library / "ancestry"} <= {
         Path(f).resolve() for f in params.write_folders()
     }
+
+
+def test_3157_chunk_sum_overflow_has_score_diagnostic(tmp_path):
+    from wgsextract_cli.core.errors import WGSExtractError
+    from wgsextract_cli.core.pgs import score
+
+    path = tmp_path / "weights.txt"
+    path.write_text(
+        "#genome_build=GRCh38\nchr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
+        + "".join(
+            f"1\t20\tT\tC\t{1e308 if i % 10000 == 0 else 0}\n" for i in range(20000)
+        )
+    )
+    scoring = ScoringFile(path, "GRCh38")
+
+    class CalledGenotypes:
+        def dosage(self, *args):
+            return 1, "called"
+
+    with pytest.raises(WGSExtractError, match="weighted score sum is non-finite"):
+        score(scoring, CalledGenotypes())
+
+
+def test_3157_truncated_gzi_has_index_diagnostic(tmp_path):
+    from wgsextract_cli.core.errors import WGSExtractError
+    from wgsextract_cli.core.pgs_inputs import Reference
+
+    path = tmp_path / "reference.fa.gz"
+    path.write_bytes(b"")
+    Path(str(path) + ".fai").write_text("chr1\t100\t6\t100\t101\n", encoding="utf-8")
+    Path(str(path) + ".gzi").write_bytes(b"x")
+    with pytest.raises(WGSExtractError, match="Invalid reference .gzi"):
+        Reference(path)

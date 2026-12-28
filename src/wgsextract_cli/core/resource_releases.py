@@ -18,6 +18,7 @@ import re
 import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import fields
+from datetime import date
 from pathlib import Path
 from typing import Any, get_args
 
@@ -54,7 +55,12 @@ _ISO_DATE = re.compile(r"^(\d{4})-?(\d{2})-?(\d{2})$")
 def iso_date(text: str) -> str | None:
     """``2026-11-15`` from ``2026-11-15`` or ``20261115``; None otherwise."""
     match = _ISO_DATE.match(text.strip())
-    return "-".join(match.groups()) if match else None
+    if match is None:
+        return None
+    try:
+        return date(*(int(part) for part in match.groups())).isoformat()
+    except ValueError:
+        return None
 
 
 def vcf_header(path: str | Path) -> dict[str, str]:
@@ -198,6 +204,12 @@ def from_document(data: object) -> ResourceRecord | None:
         return None
     names = {f.name for f in fields(ResourceRecord)}
     values = {k: v for k, v in data.items() if k in names}
+    if any(
+        value is not None and not isinstance(value, str) for value in values.values()
+    ):
+        return None
+    if any(values.get(key, "") is None for key in ("id", "name", "role")):
+        return None
     values.setdefault("name", data["id"])
     values.setdefault("role", "annotation")
     if values.get("release_basis") not in get_args(ReleaseBasis):

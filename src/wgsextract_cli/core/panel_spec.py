@@ -397,7 +397,9 @@ def _is_type(value: object, tp: object) -> bool:
             isinstance(value, float) and value.is_integer()
         )
     if tp is float:
-        return isinstance(value, (int, float)) and math.isfinite(value)
+        return isinstance(value, int) or (
+            isinstance(value, float) and math.isfinite(value)
+        )
     if tp is str:
         return isinstance(value, str)
     raise TypeError(f"Unsupported panel type: {tp!r}")
@@ -732,7 +734,7 @@ def _haplotype_problems(where: str, haplotype: Mapping[str, Any]) -> list[Proble
     named: dict[tuple[str, ...], str] = {}
     for name, bases in haplotype["alleles"].items():
         allele = _join(_join(where, "alleles"), name)
-        if not ALLELE_NAME.match(name):
+        if not ALLELE_NAME.fullmatch(name):
             problems.append(
                 Problem(
                     "bad_value",

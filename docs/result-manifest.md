@@ -96,7 +96,7 @@ parser still treats external/compact documents as unvalidated input.
 | `command` | The subcommand path, e.g. `"call small"` or `"lineage y"`. |
 | `certification` | Command certification at the time of the run. Older manifests omit it. The Tested or Experimental run notice is logged separately, not listed in `warnings`. Set `certification_notices = false` in `config.toml` to hide it without changing the recorded level. See `wgsextract help <command>` for evidence and limits. |
 | `status`, `exit_code`, `error` | `ok`, `failed` or `cancelled`; the process exit code; and `null` or `{kind, message}`, where `kind` is one of `failure`, `usage`, `missing_dependency` or `cancelled`. An error may include a stable message `code` and a `doc_url`. |
-| `inputs`, `outputs` | File records: `path` (absolute), optional `canonical_path` (the resolved local path at recording time), `kind` (`bam`, `cram`, `vcf`, `fasta`, `fastq`, `tsv`, `json`, `directory`, ...), `role` (what the file is to this command, e.g. `input`, `snps`, `mt_bam`, `haplogroup_report`), `exists`, `size_bytes`, `mtime` (UTC ISO 8601), `fingerprint`, `index` (the `.bai`/`.crai`/`.csi`/`.tbi`/`.fai` beside it, if any) and per-file `metrics`. |
+| `inputs`, `outputs` | File records: `path` (absolute), optional `canonical_path` (the resolved local path at recording time), `kind` (`bam`, `cram`, `vcf`, `fasta`, `fastq`, `tsv`, `json`, `directory`, ...), `role` (what the file is to this command, e.g. `input`, `snps`, `mt_bam`, `haplogroup_report`), `exists`, `size_bytes`, `mtime` (UTC ISO 8601), `fingerprint`, optional `remote_identity` (remote files only), `index` (the `.bai`/`.crai`/`.csi`/`.tbi`/`.fai` beside it, if any) and per-file `metrics`. |
 | `metrics` | Flat headline numbers and labels, e.g. `variants`, `haplogroup`, `sex`, `avg_depth`. |
 | `warnings` | Structured warnings: `code`, `message`, scalar `details` and an optional `doc_url`. For sample override, pedigree and confidence-label warnings, look in `details` for sample identifiers or values omitted from the log message. |
 | `resources` | The public data resources the run used (ClinVar, a gene list, ...): `id`, `name`, `role`, `build`, the exact `release` (or `null` when the resource doesn't say) and `release_basis`, `path`, `fingerprint`, and the source's `source_url`, `licence`, `licence_url` and `attribution`. See [recheck-and-delta.md](recheck-and-delta.md). |
@@ -206,7 +206,7 @@ concordance JSON's `source`, `lab_panel`, `summary` and `markers`).
 
 ### Fingerprints
 
-Inputs, outputs and the reference carry a `wgse-fp1:<sha256 hex>` fingerprint.
+Local inputs, outputs and the reference carry a `wgse-fp1:<sha256 hex>` fingerprint.
 It is a SHA-256 of the file size plus the whole file when it is at most 3 MiB,
 or of three 1 MiB blocks (head, middle, tail) when it is larger. That costs at
 most 3 MiB of reads, even for a 100 GB BAM. Hashing the whole of such a file
@@ -220,6 +220,13 @@ them; fingerprint collection itself still never consumes stream input.
 A fingerprint identifies a file cheaply ("is this the same BAM as last time?").
 It is not an integrity check: an edit outside the sampled blocks that keeps the
 size goes unnoticed. Use `wgsextract sign` for full-file digests.
+
+Remote file records have `fingerprint: null` and an optional
+`remote_identity` field containing `url:<sha256 hex>`: a digest of the URL,
+size and server validator (ETag or Last-Modified). Without a validator, the
+identity is unique to the request so it cannot authorize reuse. This is a
+remote identity, not a digest of downloaded content. The field is omitted for
+local files and remote files that were not probed.
 
 ### Run lineage and artifacts (pilot)
 
