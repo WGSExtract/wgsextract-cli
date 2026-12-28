@@ -24,7 +24,7 @@ import (
 )
 
 func TestLocalViewerClosesParentOnPolicyRestoreError(t *testing.T) {
-	dir := t.TempDir()
+	dir := realViewerTempDir(t)
 	parent, err := os.Stat(dir)
 	if err != nil {
 		t.Fatal(err)
