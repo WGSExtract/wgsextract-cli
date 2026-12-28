@@ -520,10 +520,10 @@ def popen(
     logging.debug(f"Popen: {cmd_str}")
 
     relays: list[_Relay] = []
-    child_stdout = _relay_if_terminal(_child_stdout(stdout), 1, "stdout", relays)
-    child_stderr = _relay_if_terminal(stderr, 2, "stderr", relays)
     interruptible = stop.checkpoints_enabled()
     try:
+        child_stdout = _relay_if_terminal(_child_stdout(stdout), 1, "stdout", relays)
+        child_stderr = _relay_if_terminal(stderr, 2, "stderr", relays)
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
@@ -538,7 +538,7 @@ def popen(
             env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
         )
-    except (OSError, WGSExtractError) as error:
+    except BaseException as error:
         _start_relays(relays, launched=False)
         if isinstance(error, OSError):
             raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
