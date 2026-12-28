@@ -185,9 +185,10 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         headerActionsHtml.set(id, renderActions(sectionActions.filter((action) => placedInHeader(action) === id), context, location, true, invocations, undefined, false, true));
     }
     const sectionHeaderActions = sectionActions.filter(placedInSectionHeader);
-    const sectionHeaderActionsHtml = sectionHeaderActions.length
+    const headerButtons = sectionHeaderActions.length
         ? renderActions(sectionHeaderActions, context, location, true, invocations, undefined, false, true)
         : "";
+    const sectionHeaderActionsHtml = headerButtons ? `<div class="section-header-actions">${headerButtons}</div>` : "";
     const remainingActions = inlineCheckButtons ? [] : sectionActions.filter((action) => placedAt(action) === undefined && placedInHeader(action) === undefined && !placedInSectionHeader(action));
     // The users workspace heads the section that edits its settings file.
     const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
@@ -236,7 +237,7 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
                 ${title ? `<h3 id="${escapeAttribute(titleID)}">${title}</h3>` : ""}
                 ${section.subtitle ? `<p>${escapeHTML(section.subtitle)}</p>` : ""}
               </div>
-              ${sectionHeaderActionsHtml ? `<div class="section-header-actions">${sectionHeaderActionsHtml}</div>` : ""}
+              ${sectionHeaderActionsHtml}
             </header>`
             : "";
     return `

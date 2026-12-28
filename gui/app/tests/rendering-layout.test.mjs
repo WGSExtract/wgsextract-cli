@@ -1076,9 +1076,14 @@ test("M18 null library facts are ignored", async () => {
 test("M18 collapsible sections retain section header actions", async () => {
   const { state, renderSection } = await clientView();
   state.uiMode = "advanced";
-  const section = { id: "entry", title: "Entry", actions: [{ id: "back", title: "Back", inSectionHeader: true, setFields: { view: "" } }] };
+  const actions = ["back", "edit", "add"].map((id) => ({ id, title: id, inSectionHeader: true, setFields: { view: id } }));
+  const section = { id: "entry", title: "Entry", actions };
   const page = { id: "library", title: "Library", sections: [section] };
   state.manifest = { id: "demo", pages: [page] };
   state.sectionExpansion = { "library/entry": true };
-  assert.match(renderSection(section, page), /data-action-id="back"/);
+  const html = renderSection(section, page);
+  const buttons = /<\/header>\s*<div class="section-header-actions">([\s\S]*?)<\/div>\s*<div class="section-body"/.exec(html)?.[1];
+  assert.ok(buttons, "expanded header actions need a flex row before the body");
+  assert.deepEqual([...buttons.matchAll(/data-action-id="([^"]+)"/g)].map((m) => m[1]), ["back", "edit", "add"]);
+  assert.doesNotMatch(renderSection({ ...section, actions: [] }, page), /section-header-actions/);
 });
