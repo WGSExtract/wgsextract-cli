@@ -1,6 +1,7 @@
 """Repository scan cache regressions across synthetic checkouts."""
 
 import ast
+import errno
 import json
 import os
 import random
@@ -329,3 +330,42 @@ def test_3112_unwritable_user_cache_falls_back_to_the_checkout(tmp_path: Path) -
         ci_scan_cache.shared_directory(tmp_path / "blocked" / "cache", fallback)
         == fallback
     )
+
+
+def test_failed_replacement_removes_staging(tmp_path, monkeypatch):
+    from scripts import ci_scan_cache as cache
+
+    def denied(*args):
+        raise PermissionError("busy")
+
+    monkeypatch.setattr(cache.os, "replace", denied)
+    with pytest.raises(PermissionError):
+        cache._write(tmp_path / "entry.json", [1])
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("error", [errno.ENOTSUP, errno.EACCES])
+def test_windows_lock_errors_are_bounded(tmp_path, monkeypatch, error):
+    from types import SimpleNamespace
+
+    from scripts import ci_scan_cache as cache
+
+    attempts = []
+
+    def lock(*args):
+        attempts.append(1)
+        if len(attempts) > 4:
+            pytest.fail("lock retry was unbounded")
+        raise OSError(error, "unavailable")
+
+    clock = iter([0, 61, 122, 183])
+    monkeypatch.setattr(cache.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(cache.sys, "platform", "win32")
+    monkeypatch.setitem(
+        cache.sys.modules,
+        "msvcrt",
+        SimpleNamespace(locking=lock, LK_LOCK=1, LK_UNLCK=0),
+    )
+    with pytest.raises(OSError):
+        with cache._exclusive(tmp_path / "entry.lock"):
+            pytest.fail("unacquired lock")
