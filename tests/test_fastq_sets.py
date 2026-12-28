@@ -453,6 +453,22 @@ def test_merge_names_the_missing_mate(tmp_path):
     assert result.error is not None and "no read 2 files" in result.error.message
 
 
+@pytest.mark.parametrize("compressed", [True, False])
+def test_merge_separates_unterminated_lane_records(tmp_path, compressed):
+    suffix = ".fastq.gz" if compressed else ".fastq"
+    lanes = [tmp_path / f"s_L00{n}{suffix}" for n in (1, 2)]
+    reads = [_read("HABCDEFXX", n, 0, 1).encode() for n in (1, 2)]
+    for lane, read in zip(lanes, reads, strict=True):
+        data = read.rstrip(b"\n")
+        lane.write_bytes(gzip.compress(data) if compressed else data)
+    result = api.reads.merge(
+        ReadsMergeParams(input=lanes[0], merge_lanes=True, outdir=tmp_path / "o")
+    )
+    [output] = result.outputs
+    assert gzip.decompress(Path(output.path).read_bytes()) == b"".join(reads)
+    assert output.metrics["reads"] == 2
+
+
 def test_interleave_keeps_records_apart_when_a_file_lacks_its_last_newline(tmp_path):
     # PR #1740 review: the last quality line ran into the next mate's header.
     _lane_pair(tmp_path, "HABCDEFXX", 1, 2)
