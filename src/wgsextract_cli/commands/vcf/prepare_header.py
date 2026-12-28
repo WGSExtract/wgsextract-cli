@@ -41,7 +41,7 @@ class Scan:
     records: int = 0
     # Each contig's highest position, in the order the records first use it.
     max_pos: dict[str, int] = field(default_factory=dict)
-    max_breakend_pos: dict[str, int] = field(default_factory=dict)
+    max_right_breakend_pos: dict[str, int] = field(default_factory=dict)
     max_ordinary_pos: dict[str, int] = field(default_factory=dict)
     # Records that come before the one above them in coordinate order.
     out_of_order: int = 0
@@ -94,8 +94,8 @@ def scan_records(
                     if chrom not in scan.max_pos or pos > scan.max_pos[chrom]:
                         scan.max_pos[chrom] = pos
                     positions = (
-                        scan.max_breakend_pos
-                        if all(_is_breakend(a) for a in alt.split(","))
+                        scan.max_right_breakend_pos
+                        if all(_is_right_telomeric_breakend(a) for a in alt.split(","))
                         else scan.max_ordinary_pos
                     )
                     positions[chrom] = max(pos, positions.get(chrom, 0))
@@ -124,12 +124,13 @@ def scan_records(
     return scan
 
 
-def _is_breakend(alt: str) -> bool:
+def _is_right_telomeric_breakend(alt: str) -> bool:
+    # A paired right telomere joins the mate before the local sequence. Keep
+    # the single-breakend form A. used for the right boundary by VCF chaining.
     return (
         re.fullmatch(
-            r"(?:[ACGTNacgtn]+(?:\[[^\[\]\s]+:[0-9]+\[|\][^\[\]\s]+:[0-9]+\])"
-            r"|(?:\[[^\[\]\s]+:[0-9]+\[|\][^\[\]\s]+:[0-9]+\])[ACGTNacgtn]+"
-            r"|\.[ACGTNacgtn]+|[ACGTNacgtn]+\.)",
+            r"(?:\[[^\[\]\s]+:[0-9]+\[|\][^\[\]\s]+:[0-9]+\])(?:[ACGTNacgtn]+|\.)"
+            r"|[ACGTNacgtn]+\.",
             alt,
         )
         is not None
@@ -249,20 +250,8 @@ def plan_header(
             continue
         if contig.line is not None:
             lengths_added.append(contig.final)
-            given = f"ID={contig.name}"
-            if re.search(r"(?:<|,)length=", contig.line):
-                lines.append(
-                    re.sub(
-                        r"([<,])length=(?:\"[^\"]*\"|[^,>]*)",
-                        rf"\g<1>length={reference_length}",
-                        contig.line,
-                        count=1,
-                    )
-                )
-            else:
-                lines.append(
-                    contig.line.replace(given, f"{given},length={reference_length}", 1)
-                )
+            assert reference_length is not None
+            lines.append(_with_contig_length(contig.line, reference_length))
         else:
             lines.append(
                 f"{_CONTIG}ID={contig.name}"
@@ -290,6 +279,18 @@ def plan_header(
             for kind, names in scan.undeclared.items()
             for name in names
         ],
+    )
+
+
+def _with_contig_length(line: str, length: int) -> str:
+    if "length" not in header_attributes(line[len(_CONTIG) : -1]):
+        return line[:-1] + f",length={length}>"
+    # Match quoted strings whole before considering an attribute, so commas
+    # and length= text inside descriptions stay untouched.
+    return re.sub(
+        r'"(?:\\.|[^"\\])*"|(?P<key>[<,]\s*length=)(?:"(?:\\.|[^"\\])*"|[^,>]*)',
+        lambda match: f"{match['key']}{length}" if match["key"] else match[0],
+        line,
     )
 
 
@@ -340,7 +341,7 @@ def refuse_records_beyond_reference(
         and pos > length
         and not (
             pos == length + 1
-            and scan.max_breakend_pos.get(name) == pos
+            and scan.max_right_breakend_pos.get(name) == pos
             and scan.max_ordinary_pos.get(name, 0) <= length
         )
     ]

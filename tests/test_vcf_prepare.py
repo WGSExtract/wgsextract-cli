@@ -731,3 +731,26 @@ def test_bgz_output_beside_input_keeps_the_inputs_short_name_index(
 
     assert result.error is not None and "shares" in result.error.message
     assert shared.is_file()
+
+
+@pytest.mark.parametrize("alt", ["]chr1:50].", "[chr1:50[N", "]chr1:50]N", "A."])
+@pytest.mark.parametrize("normalize", [False, True])
+def test_repair_right_telomere_with_reference(tmp_path, alt, normalize):
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 100})
+    vcf = tmp_path / "telomere.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"chr1\t101\ttelomere\tN\t{alt}\t.\tPASS\t.\n"
+    )
+    result = api.vcf.repair(
+        api.VcfRepairParams(
+            input=vcf,
+            ref=ref,
+            outdir=tmp_path / "out",
+            normalize=normalize,
+        )
+    )
+    assert result.exit_code == 0
+    (record,) = _records(tmp_path / "out" / "telomere_prepared.vcf.gz")
+    assert record[1:5] == ["101", "telomere", "N", alt]

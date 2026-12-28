@@ -247,8 +247,13 @@ def test_prepare_allows_only_telomeric_breakends(tmp_path):
     header = "##fileformat=VCFv4.2\n##contig=<ID=1,length=100>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     path = tmp_path / "telomere.vcf"
     for pos, alt, allowed in [
-        (101, "N]1:50]", True),
-        (102, "N]1:50]", False),
+        (101, "]1:50].", True),
+        (101, "[1:50[N", True),
+        (101, "]1:50]N", True),
+        (101, "N.", True),
+        (101, "N]1:50]", False),
+        (101, ".N", False),
+        (102, "]1:50]N", False),
         (101, "A", False),
         (101, "<DEL>", False),
     ]:
@@ -260,3 +265,23 @@ def test_prepare_allows_only_telomeric_breakends(tmp_path):
         else:
             with pytest.raises(WGSExtractError, match="past the end"):
                 refuse_records_beyond_reference(scan, plan, {"1": 100})
+
+
+def test_prepare_length_repair_preserves_quoted_attributes():
+    from wgsextract_cli.commands.vcf.prepare_header import Scan, plan_header
+
+    for attrs in (
+        'ID=1,Description="old,length=5"',
+        'ID=1,Description="old,length=5",length=.',
+        'ID=1,Description="old,\\"length=5", length=.',
+    ):
+        header = (
+            "##fileformat=VCFv4.2\n##contig=<"
+            + attrs
+            + ">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+        plan = plan_header(header, Scan(), {"1": 50})
+        expected = (
+            attrs[:-1] + "50" if attrs.endswith("length=.") else attrs + ",length=50"
+        )
+        assert f"##contig=<{expected}>" in plan.text
