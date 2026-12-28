@@ -356,7 +356,7 @@ if command == "run":
             sys.exit(f"--{flag}: {opts[flag]} not found")
     work, shards = opts["intermediate_results_dir"], int(opts["num_shards"])
     examples, small = f"{work}/examples.tfrecord@{shards}.gz", f"{work}/small_cvo.tfrecord@{shards}"
-    regions = f" '--regions={opts['regions']}'" if "regions" in opts else ""
+    regions = " " + shlex.quote("--regions=" + opts["regions"]) if "regions" in opts else ""
     batch = f" --batch_size={opts['batch_size']}" if "batch_size" in opts else ""
     ploidy = "".join(
         f" '--{flag}={opts[flag]}'" for flag in ("haploid_contigs", "par_regions_bed")

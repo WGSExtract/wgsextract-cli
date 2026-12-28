@@ -949,3 +949,24 @@ def test_confined_scan_ignores_encrypted_zip_and_closes_once(tmp_path, monkeypat
     assert len(streams) == 1
     assert closes == streams
     assert streams[0].closed
+
+
+def test_unsupported_zip_version_is_not_data(tmp_path):
+    import zipfile
+
+    from wgsextract_cli.core.mygenomes.files import classify
+    from wgsextract_cli.core.mygenomes.library import _has_data_confined
+    from wgsextract_cli.core.pinned_folder import pin_folder
+
+    path = tmp_path / "unsupported.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("sample.txt", "# 23andMe\n")
+    data = bytearray(path.read_bytes())
+    central = data.index(b"PK\x01\x02")
+    data[4:6] = data[central + 6 : central + 8] = b"\x64\x00"
+    path.write_bytes(data)
+    with pytest.raises(NotImplementedError, match="zip file version"):
+        zipfile.ZipFile(path)
+    assert classify(path) == ("other", False)
+    with pin_folder(tmp_path) as folder:
+        assert _has_data_confined(folder) is False

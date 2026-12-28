@@ -500,14 +500,8 @@ def _run_stages(
             with contextlib.suppress(OSError):
                 work.rmdir()
     if regions_directory is not None:
-        # The planner reads a private BED, but journal identity uses the same
-        # canonical path as an executing run (including space-free relative paths).
-        private = _native_path(regions_directory)
-        canonical = _native_path(work / _REGIONS)
-        if native_directory(work):
-            private = regions_directory.relative_to(work).as_posix()
-            canonical = _REGIONS
-        plan = plan.replace(private + "/", canonical + "/")
+        # Replace only the generated component, not a shell-quoted parent path.
+        plan = plan.replace(regions_directory.name + "/", _REGIONS + "/")
     commands = _stage_commands(plan)
     staged_vcf = work / Path(out_vcf).name
     # The gVCF and its index are outputs too, so a missing one reruns the stage.

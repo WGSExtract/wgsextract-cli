@@ -998,7 +998,9 @@ def _run_wgse_dv_run(
     work, shards = opts["intermediate_results_dir"], int(opts["num_shards"])
     examples = f"{work}/examples.tfrecord@{shards}.gz"
     small = f"{work}/small_cvo.tfrecord@{shards}"
-    regions = f" '--regions={opts['regions']}'" if "regions" in opts else ""
+    regions = (
+        " " + shlex.quote("--regions=" + opts["regions"]) if "regions" in opts else ""
+    )
     batch = f" --batch_size={opts['batch_size']}" if "batch_size" in opts else ""
     ploidy = "".join(
         f" '--{flag}={opts[flag]}'"

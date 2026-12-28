@@ -185,7 +185,7 @@ def _zip_member_stream(stream: BinaryIO, name: str) -> str | None:
                 and "__MACOSX" not in info.filename
                 and not _ends(info.filename, INDEX_SUFFIXES)
             ]
-    except (OSError, zipfile.BadZipFile) as error:
+    except (OSError, zipfile.BadZipFile, RuntimeError) as error:
         _propagate_dataless_zip_read(error)
         return None
     return names[0] if len(names) == 1 else None

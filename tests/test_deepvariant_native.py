@@ -1078,12 +1078,19 @@ def test_dry_run_keeps_active_native_region_bed(mac_native):
     assert active.read_text() == "chr1\t899\t1100\n"
 
 
-@pytest.mark.parametrize("spaced", [False, True], ids=["plain", "spaces"])
-def test_native_regional_dry_run_keeps_step_keys(mac_native, tmp_path, capsys, spaced):
-    if spaced:
-        mac_native.out = tmp_path / "output with spaces"
+@pytest.mark.parametrize(
+    "folder", ["plain", "with spaces", "o'brien"], ids=["plain", "spaces", "apostrophe"]
+)
+def test_native_regional_dry_run_keeps_step_keys(mac_native, tmp_path, capsys, folder):
+    mac_native.out = tmp_path / folder
     call(mac_native, "-r", "chr1:900-1100")
     capsys.readouterr()
     rerun(mac_native, "--dry-run", "-r", "chr1:900-1100")
     assert mac_native.deepvariant.stages() == []
     assert re.search(r"postprocess_variants\s+skip", capsys.readouterr().out)
+    assert not (mac_native.out / deepvariant.WORK_DIRECTORY).exists()
+
+
+def test_native_regional_dry_run_removes_empty_work_directory(mac_native):
+    call(mac_native, "--dry-run", "-r", "chr1:900-1100")
+    assert not (mac_native.out / deepvariant.WORK_DIRECTORY).exists()

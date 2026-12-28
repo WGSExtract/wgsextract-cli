@@ -7,7 +7,7 @@ import logging
 import subprocess
 import sys
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import replace
 from functools import cache, partial
 from pathlib import Path
@@ -740,6 +740,13 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
         regions_directory = None
         if journal.dry_run and native and region:
             work.mkdir(parents=True, exist_ok=True)
+
+            def remove_empty_planning_work() -> None:
+                with suppress(OSError):
+                    work.rmdir()
+
+            # ExitStack removes the private BED directory before trying work.
+            planning.callback(remove_empty_planning_work)
             regions_directory = Path(
                 planning.enter_context(
                     tempfile.TemporaryDirectory(prefix=".regions-plan-", dir=work)

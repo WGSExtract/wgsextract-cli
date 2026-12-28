@@ -1578,3 +1578,54 @@ def test_pump_partial_thread_start_preserves_start_error(monkeypatch):
             cancel_event=shared,
         )
     assert not shared.is_set()
+
+
+@pytest.mark.parametrize("phase", ["copy-einval", "close-pipe"])
+def test_pump_failed_sink_wins_over_followup_io_error(phase):
+    import errno
+
+    shared = threading.Event()
+    source = [sys.executable, "-c", "import time; time.sleep(60)"]
+    sink = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('sink root failure'); sys.exit(23)",
+    ]
+
+    def copy(stream, outputs):
+        # EOF arrives only after the failed sink cancels the source and its
+        # worker closes the parent's pipe end. Then provoke a real EINVAL.
+        assert stream.read() == b""
+        if phase == "close-pipe":
+            outputs[0].write(b"x")  # flushed by the pump's output cleanup
+            return
+        try:
+            os.read(stream.fileno(), -1)
+        except OSError as error:
+            assert error.errno == errno.EINVAL
+            raise
+
+    with pytest.raises(WGSExtractError, match="sink root failure"):
+        contig_calling._pump(
+            source, [[sink]], copy, description="EINVAL test", cancel_event=shared
+        )
+    assert not shared.is_set()
+
+
+@pytest.mark.parametrize(
+    "partial", ["chr1", "chr1\tbad"], ids=["missing-position", "invalid-position"]
+)
+def test_pump_failed_source_wins_over_splice_parse_error(partial):
+    source = [
+        sys.executable,
+        "-c",
+        f"import sys; sys.stdout.write({partial!r}); sys.stderr.write('source root failure'); sys.exit(23)",
+    ]
+    sink = [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"]
+    shared = threading.Event()
+    splice = contig_calling._Splice([], None, [], False)
+    with pytest.raises(WGSExtractError, match="source root failure"):
+        contig_calling._pump(
+            source, [[sink]], splice, description="splice test", cancel_event=shared
+        )
+    assert not shared.is_set()

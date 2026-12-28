@@ -332,6 +332,7 @@ def _pump(
             os.close(own)
 
     failure: BaseException | None = None
+    failed_before_cleanup = False
     setup_complete = False
     try:
         source_read, source_write = allocate_pipe()
@@ -354,10 +355,15 @@ def _pump(
             setup_complete = True
             copy(stream, outputs)
     except BaseException as error:
+        failed_before_cleanup = True
         failure = error
         if isinstance(error, KeyboardInterrupt):
             cancel()
         else:
+            # Workers record their failure before closing their pipe end. Keep
+            # that cause rather than a resulting I/O error or incomplete record.
+            if setup_complete and errors:
+                failure = errors[0]
             cancelled.local.set()
     finally:
         for fd in descriptors:
@@ -384,7 +390,7 @@ def _pump(
                 thread.join(timeout=2)
             raise
     if failure is not None and (
-        not setup_complete or not isinstance(failure, BrokenPipeError)
+        failed_before_cleanup or isinstance(failure, KeyboardInterrupt)
     ):
         raise failure
     # A sink that exits early breaks the pipe; its own error says why.
