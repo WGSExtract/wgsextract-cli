@@ -122,7 +122,7 @@ def test_1707_mirror_build_publishes_verified_fallback(
     assert "UCSC bigZips" in mirror.notes([record])
 
 
-def test_3155_listing_failure_is_not_empty_release(tmp_path, monkeypatch):
+def test_3155_listing_failure_is_not_empty_release(tmp_path, monkeypatch, capfd):
     import subprocess
     import sys
 
@@ -143,3 +143,4 @@ def test_3155_listing_failure_is_not_empty_release(tmp_path, monkeypatch):
     monkeypatch.setattr(mirror.subprocess, "run", failed_child)
     with pytest.raises(subprocess.CalledProcessError):
         mirror._uploaded("tag")
+    assert "listing failed" in capfd.readouterr().err

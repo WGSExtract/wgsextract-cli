@@ -1,11 +1,20 @@
 """Reference signature streaming with literal paths."""
 
+import os
+import shutil
 import tempfile
 import zipfile
+
+import pytest
 
 from scripts import reference_signatures
 
 
+@pytest.mark.skipif(
+    os.name == "nt"
+    or any(shutil.which(tool) is None for tool in ("bash", "curl", "unzip", "awk")),
+    reason="Reference signature streaming requires POSIX bash, curl, unzip and awk",
+)
 def test_3155_archive_in_apostrophe_directory(tmp_path, monkeypatch):
     folder = tmp_path / "it's data"
     folder.mkdir()

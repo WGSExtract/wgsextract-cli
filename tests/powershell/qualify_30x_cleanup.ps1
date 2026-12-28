@@ -10,6 +10,8 @@ $script:SaveAttempt = ${function:Save-StepAttempt}
 function Save-StepAttempt($Row, $AttemptDir, $Watch) {
     if ($Failure -eq 'initial-write' -and -not $script:Injected) {
         $script:Injected = $true
+        # Retain the actual handles so collection cannot hide missing disposal.
+        $script:LogStreams = @($OutStream, $ErrStream)
         New-Item -ItemType Directory (Join-Path $AttemptDir 'step.json') | Out-Null
         try { & $script:SaveAttempt $Row $AttemptDir $Watch }
         finally { Remove-Item (Join-Path $AttemptDir 'step.json') -Recurse }
@@ -28,6 +30,9 @@ try {
     Invoke-Step 'cleanup' @($Pwsh, '-NoProfile', '-Command', 'Start-Sleep -Milliseconds 300; [Console]::WriteLine("output")')
     throw 'Expected IO failure'
 } catch { $_ | Out-String | Set-Content (Join-Path $Root 'caught.txt') }
+foreach ($LogStream in $script:LogStreams) {
+    if ($LogStream.CanWrite) { throw 'Log stream was not disposed after the write failure' }
+}
 foreach ($Name in @('stdout.log', 'stderr.log')) {
     $Path = Join-Path $Evidence "attempts/cleanup/0001/$Name"
     $Stream = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None')

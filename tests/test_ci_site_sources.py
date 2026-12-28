@@ -348,7 +348,13 @@ def test_2787_validator_accepts_explicit_historical_release_link(sites: Path) ->
 
 
 @pytest.mark.parametrize(
-    "content,expected", [("30", ""), ("0; URL=next.html", "next.html"), (None, "")]
+    "content,expected",
+    [
+        ("30", ""),
+        ("0; URL=next.html", "next.html"),
+        ("0, url=missing.html", "missing.html"),
+        (None, ""),
+    ],
 )
 def test_3155_refresh_optional_case_insensitive_url(content, expected):
     from scripts.site_links import PageLinks

@@ -181,8 +181,8 @@ try {
             $Work = Join-Path $Root $part
             Invoke-GenomeQualification $part $InputBam $Ref $Work
         }
-        Save-Summary
         Remove-Item (Join-Path $Evidence 'failure.txt') -ErrorAction SilentlyContinue
+        Save-Summary
         Write-Host "Qualification phase complete. Attach $Evidence/summary.md and $Root/evidence.zip to issue #1024 (Windows whole-genome qualification)."
     } finally { Pop-Location }
 } catch {

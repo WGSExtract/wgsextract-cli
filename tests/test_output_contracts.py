@@ -929,3 +929,42 @@ def test_3155_integer_enum_accepts_equivalent_float_not_boolean():
     assert not surface.outside(node, 1.0)
     assert surface.outside(node, True)
     assert surface.outside(node, 1.5)
+
+
+def test_3155_ordinary_integer_fields_remain_strict():
+    paths = {"exit_code": {"types": ["integer"], "required": True, "tier": "stable"}}
+    baseline = {"documents": {"doc": {"paths": paths}}}
+    findings = surface.check_instance("doc", {"exit_code": 1.0}, baseline, "v1.0.0")
+    assert [item.code for item in findings] == ["stable_type_mismatch_in_output"]
+    assert surface.check_instance("doc", {"exit_code": 1}, baseline, "v1.0.0") == []
+
+
+@pytest.mark.parametrize(
+    "bounded,literal,bad",
+    [
+        ({"type": "number", "minimum": 3}, 5, 1),
+        ({"type": "number", "maximum": 3}, 1, 5),
+        ({"type": "string", "minLength": 3}, "long", "x"),
+        ({"type": "string", "pattern": "^aaa"}, "aaaa", "x"),
+        ({"type": "string", "format": "date-time"}, "2026-01-01T00:00:00Z", "x"),
+    ],
+)
+@pytest.mark.parametrize("keyword", ["const", "enum"])
+def test_3155_satisfying_literals_preserve_bounds(bounded, literal, bad, keyword):
+    alternative = {keyword: literal if keyword == "const" else [literal]}
+    record = surface.describe([bounded, alternative], True)
+    assert surface.outside(record, bad)
+    assert not surface.outside(record, literal)
+    assert not surface._narrower(record, surface.describe([bounded], True))
+    assert surface._narrower(
+        surface.describe([{"type": bounded["type"]}], True), record
+    )
+
+
+@pytest.mark.parametrize("literal", [5, "long"])
+def test_3155_finite_only_domains_keep_pinned_representation(literal):
+    assert surface.describe([{"const": literal}], True) == {
+        "types": ["integer" if isinstance(literal, int) else "string"],
+        "required": True,
+        "values": [json.dumps(literal)],
+    }

@@ -67,7 +67,7 @@ def _value_type(value: object) -> str:
     if isinstance(value, int):
         return "integer"
     if isinstance(value, float):
-        return "integer" if value.is_integer() else "number"
+        return "number"
     if isinstance(value, str):
         return "string"
     return "array" if isinstance(value, list) else "object"
@@ -221,6 +221,8 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
     lengths: list[int | None] = []
     min_items: list[int | None] = []
     unique_items: list[bool] = []
+    string_literals: list[str] = []
+    number_literals: list[float] = []
     for option in options:
         option_kinds = option_types(option)
         types.update(option_kinds)
@@ -231,6 +233,15 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
             choices = [option["const"]] if "const" in option else option["enum"]
             if values is not None:
                 values.extend(choice for choice in choices if choice is not None)
+            string_literals.extend(
+                choice for choice in choices if isinstance(choice, str)
+            )
+            number_literals.extend(
+                choice
+                for choice in choices
+                if isinstance(choice, (int, float)) and not isinstance(choice, bool)
+            )
+            continue
         elif option_kinds != ["null"]:
             values = None
         if "string" in option_kinds:
@@ -240,6 +251,26 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
         if {"integer", "number"} & set(option_kinds):
             minimums.append(option.get("minimum"))
             maximums.append(option.get("maximum"))
+    # Finite-only domains already encode their bounds in values. Keep their
+    # pinned representation unchanged; literals only relax non-finite branches.
+    if string_literals and lengths:
+        lengths.append(min(map(len, string_literals)))
+    if number_literals:
+        if minimums:
+            minimums.append(min(number_literals))
+        if maximums:
+            maximums.append(max(number_literals))
+    if any(
+        not re.search(pattern, value)
+        for pattern in patterns
+        if pattern is not None
+        for value in string_literals
+    ):
+        patterns.add(None)
+    if "date-time" in formats and any(
+        not DATE_TIME.match(value) for value in string_literals
+    ):
+        formats.add(None)
     record: dict[str, Any] = {"types": sorted(types), "required": required}
     if values:
         record["values"] = sorted({json.dumps(value) for value in values})
@@ -477,7 +508,13 @@ def outside(node: Mapping[str, Any], value: object) -> bool:
     """Whether a real value falls outside a recorded value domain."""
     kind = _value_type(value)
     allowed = set(node["types"]) | ({"integer"} if "number" in node["types"] else set())
-    if kind not in allowed:
+    finite_integer = (
+        "values" in node
+        and "integer" in allowed
+        and isinstance(value, float)
+        and value.is_integer()
+    )
+    if kind not in allowed and not finite_integer:
         return True
     if (
         "values" in node

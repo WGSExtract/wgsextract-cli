@@ -1,5 +1,5 @@
 #requires -Version 7.2
-param([string]$Script, [string]$Root, [string]$InstallDir)
+param([string]$Script, [string]$Root, [string]$InstallDir, [switch]$ResumeSuccess)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 'fixture' | Set-Content (Join-Path $InstallDir 'pixi.lock')
@@ -7,15 +7,19 @@ New-Item -ItemType Directory -Force $InstallDir | Out-Null
 $FakePixi = Join-Path $InstallDir 'pixi.cmd'
 $Child = Join-Path $InstallDir 'pixi.ps1'
 @'
-param([string]$Root)
+param([string]$Root, [string]$ResumeSuccess)
 $Evidence = Join-Path $Root 'evidence'
 foreach ($Name in @('deps_check','samtools_version','bcftools_version','download_bam','download_bai','reference_bootstrap','reference_install','input_check','slice_extract','slice_index','input_records','slice_records')) {
     @{ status = 'complete'; outputs = @(); step = $Name; started_utc = '2026-01-01' } | ConvertTo-Json | Set-Content (Join-Path $Evidence "$Name.step.json")
 }
-New-Item -ItemType Directory -Force (Join-Path $Root 'evidence.zip') | Out-Null
+if ($ResumeSuccess -eq 'True') {
+    'stale failure from previous attempt' | Set-Content (Join-Path $Evidence 'failure.txt')
+} else {
+    New-Item -ItemType Directory -Force (Join-Path $Root 'evidence.zip') | Out-Null
+}
 (Get-Process -Id $PID).Path
 '@ | Set-Content $Child
-"@echo off`r`npwsh -NoProfile -File `"$Child`" `"$Root`"" | Set-Content $FakePixi
+"@echo off`r`npwsh -NoProfile -File `"$Child`" `"$Root`" $ResumeSuccess" | Set-Content $FakePixi
 function Get-Command {
     param([string]$Name)
     if ($Name -eq 'pixi.exe') { return [pscustomobject]@{ Source = $FakePixi } }

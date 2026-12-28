@@ -342,3 +342,27 @@ def test_3155_retry_after_exceeding_budget_aborts(monkeypatch):
     error = HTTPError("https://example.org", 503, "busy", headers, None)
     assert not transfer.RetryPolicy().pause(error, progress=False, label="test")
     assert sleeps == []
+
+
+def test_3155_retry_after_uses_cumulative_wait_budget(monkeypatch):
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    headers = Message()
+    headers["Retry-After"] = "120"
+    sleeps = []
+    monkeypatch.setattr(transfer.time, "sleep", sleeps.append)
+    policy = transfer.RetryPolicy()
+    # Progress resets stalled attempts, not the cumulative wait budget.
+    for _ in range(5):
+        assert policy.pause(
+            HTTPError("https://example.org", 503, "busy", headers, None),
+            progress=True,
+            label="test",
+        )
+    assert not policy.pause(
+        HTTPError("https://example.org", 503, "busy", headers, None),
+        progress=True,
+        label="test",
+    )
+    assert sleeps == [120] * 5

@@ -78,7 +78,7 @@ class PageLinks(HTMLParser):
             self.ids.add(anchor)
         if values.get("http-equiv", "").lower() == "refresh":
             match = re.search(
-                r";\s*url\s*=\s*(.*)", values.get("content", ""), re.IGNORECASE
+                r"[;,]\s*url\s*=\s*(.*)", values.get("content", ""), re.IGNORECASE
             )
             if match:
                 self.redirect = match[1].strip().strip("\"'")
