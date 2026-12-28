@@ -579,6 +579,24 @@ def test_1662_chain_refuses_to_delete_a_configured_phylop_input(
     assert sidecar.read_bytes() == source.read_bytes() == phylop
 
 
+def test_gtex_chain_retires_short_vcf_indexes(tmp_path, sample, installed_gtex_library):
+    final = tmp_path / "chain_annotated.vcf.gz"
+    final.write_bytes(b"old VCF")
+    stale = final.with_suffix(".csi")
+    stale.write_bytes(b"old index")
+    api.annotate.chain(
+        api.AnnotateChainParams(
+            input=sample,
+            ref=installed_gtex_library,
+            outdir=tmp_path,
+            annotations="gtex",
+            network="off",
+        )
+    )
+    assert not stale.exists()
+    assert Path(f"{final}.tbi").is_file()
+
+
 def test_1662_failed_gtex_chain_rebuild_keeps_sidecar_and_can_retry(
     tmp_path, sample, installed_gtex_library
 ):
