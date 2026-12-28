@@ -383,6 +383,7 @@ type Server struct {
 	workspaceMoveMu sync.Mutex
 
 	jobRestartMu               sync.Mutex
+	destructivePublishMu       sync.Mutex
 	restartStateMu             sync.RWMutex
 	rootsRestartRequired       bool
 	rootsUpstreamRestartFailed bool
@@ -1187,16 +1188,15 @@ func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) e
 // publishNativeAllowedRootsIfGen publishes authoritative allowed roots to nativeLibrary
 // and nativeJobs only if the workspace generation still matches expectedGen.
 func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []string) bool {
-	// Config resolution can take bundleMu. Finish it before pinning the
-	// workspace, then keep the generation stable through all publications.
+	// jobRestartMu orders publishers. Never hold workspaceMu while a library
+	// setter waits for an import: the import checks the workspace generation.
 	merged := s.mergeConfiguredDataRoots(roots)
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	if s.workspace.generation != expectedGen {
+	ws := s.snapshotWorkspace()
+	if ws.generation != expectedGen {
 		return false
 	}
-	lib := s.workspace.nativeLibrary
-	mgr := s.workspace.nativeJobs
+	lib := ws.nativeLibrary
+	mgr := ws.nativeJobs
 	baseCopy := cloneAllowedRoots(roots)
 	s.restartStateMu.Lock()
 	s.dynamicBaseAllowed = baseCopy
@@ -1244,14 +1244,14 @@ func (s *Server) refreshNativeJobAllowedRoots() {
 // publishNativeDestructiveIfGen publishes the effective destructive-mode policy to nativeLibrary
 // only if the workspace generation still matches expectedGen.
 func (s *Server) publishNativeDestructiveIfGen(expectedGen uint64, allowed bool) bool {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	current := s.workspace.generation == expectedGen
-	lib := s.workspace.nativeLibrary
-	if !current || lib == nil {
+	// Managed startup also publishes this setting outside jobRestartMu.
+	s.destructivePublishMu.Lock()
+	defer s.destructivePublishMu.Unlock()
+	ws := s.snapshotWorkspace()
+	if ws.generation != expectedGen || ws.nativeLibrary == nil {
 		return false
 	}
-	lib.SetAllowDestructive(allowed)
+	ws.nativeLibrary.SetAllowDestructive(allowed)
 	return true
 }
 

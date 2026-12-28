@@ -23,6 +23,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -2664,6 +2665,78 @@ func TestWorkspaceMoveRelocatesConcurrentFinishedJob(t *testing.T) {
 	job, _ := history[0].(map[string]any)
 	if job["id"] != "finished" || job["path"] != filepath.Join(dest, "result") {
 		t.Fatalf("expected relocated job, got %v", job)
+	}
+}
+
+func TestRootPublicationAllowsWorkspaceCheckDuringLibraryMutation(t *testing.T) {
+	lib := library.NewService(library.Options{AllowedRoots: []string{realServerTempDir(t)}})
+	defer lib.Close()
+	srv, err := New(Config{APIToken: testDesktopToken, NativeLibrary: lib})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	gen := srv.currentWorkspaceGen()
+	published := make(chan bool, 1)
+	swapped := make(chan struct{})
+	_, err = lib.RunExternalMutation(t.Context(), library.SnapshotOptions{}, func(library.ExternalMutationContext) error {
+		go func() { published <- srv.publishNativeAllowedRootsIfGen(gen, nil) }()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			srv.restartStateMu.RLock()
+			publishing := srv.hasDynamicBaseAllowed
+			srv.restartStateMu.RUnlock()
+			if publishing {
+				break
+			}
+			if time.Now().After(deadline) {
+				return errors.New("root publication did not reach the library setter")
+			}
+			runtime.Gosched()
+		}
+		go func() {
+			defer close(swapped)
+			_, _ = srv.UpdateWorkspace(nil, "", false)
+		}()
+		// Wait until a writer is queued or has already advanced the generation.
+		for srv.workspaceMu.TryRLock() {
+			changed := srv.workspace.generation != gen
+			srv.workspaceMu.RUnlock()
+			if changed {
+				break
+			}
+			if time.Now().After(deadline) {
+				return errors.New("workspace writer did not start")
+			}
+			runtime.Gosched()
+		}
+		checked := make(chan bool, 1)
+		go func() { checked <- srv.isCurrentWorkspace(gen) }()
+		select {
+		case current := <-checked:
+			if current {
+				return errors.New("mutation did not observe the workspace change")
+			}
+			return nil
+		case <-time.After(3 * time.Second):
+			return errors.New("workspace check deadlocked with root publication during library mutation")
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ok := <-published:
+		if !ok {
+			t.Fatal("root publication did not finish")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("root publication blocked after mutation")
+	}
+	select {
+	case <-swapped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("workspace swap blocked after mutation")
 	}
 }
 
