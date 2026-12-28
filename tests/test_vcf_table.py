@@ -857,3 +857,41 @@ def test_1354_vep_gnomad_frequency_fills_gnomad_af():
     row = _rows(records, VEP_RS_CSQ)["100", "G"]
     # gnomAD genomes first, then exomes; never the 1000 Genomes AF.
     assert (row["gnomad_af"], row["kg_af"], row["max_af"]) == (0.03, 0.1, 0.2)
+
+
+@pytest.mark.parametrize("quality", ["inf", "nan", "1e9999"])
+def test_3157_export_nonfinite_gq_is_missing_with_one_file_warning(tmp_path, quality):
+    source = tmp_path / "nonfinite.vcf"
+    source.write_text(
+        HEADER.replace("ID=GQ,Number=1,Type=Integer", "ID=GQ,Number=1,Type=String")
+        + "".join(
+            _record(
+                "chr1", str(pos), ".", "A", "C", "50", "PASS", ".", "GT:GQ", f"0/1:{gq}"
+            )
+            for pos, gq in enumerate([quality, quality, "20", "20.5"], 1)
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    result = CommandResult("vcf export")
+    with collecting(result):
+        run_wgsextract(
+            "vcf", "export", "--vcf-input", str(source), "--outdir", str(out)
+        )
+    rows = _tsv(out / "nonfinite_variants.tsv")
+    assert [rows[str(pos), "C"]["gq"] for pos in range(1, 5)] == ["", "", "20", "20"]
+    with contextlib.closing(sqlite3.connect(out / "nonfinite_variants.sqlite")) as db:
+        assert db.execute("SELECT gq FROM variants ORDER BY pos").fetchall() == [
+            (None,),
+            (None,),
+            (20,),
+            (20,),
+        ]
+    warnings = [
+        warning
+        for warning in result.warnings
+        if warning.code == "nonfinite_genotype_quality"
+    ]
+    assert len(warnings) == 1
+    assert str(source) in warnings[0].message
+    assert warnings[0].details["path"] == str(source)

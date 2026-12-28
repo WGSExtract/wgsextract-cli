@@ -24,6 +24,7 @@ a time, so a whole genome streams through in constant memory.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
@@ -491,6 +492,7 @@ def variant_rows(
     sample_index: int | None = 0,
     carried_only: bool = True,
     pharmcat: Mapping[str, tuple[str, str]] | None = None,
+    on_nonfinite_gq: Callable[[], None] | None = None,
 ) -> Iterator[Row]:
     """One row (in ``COLUMNS`` order) per ALT allele of each VCF data line.
 
@@ -505,6 +507,7 @@ def variant_rows(
         sample_index=sample_index,
         carried_only=carried_only,
         pharmcat=pharmcat,
+        on_nonfinite_gq=on_nonfinite_gq,
     ):
         yield row
 
@@ -516,6 +519,7 @@ def indexed_variant_rows(
     sample_index: int | None = 0,
     carried_only: bool = True,
     pharmcat: Mapping[str, tuple[str, str]] | None = None,
+    on_nonfinite_gq: Callable[[], None] | None = None,
 ) -> Iterator[tuple[Row, int, int, str | None, str | None, bool]]:
     """Rows with record/ALT indexes, split provenance and annotation evidence."""
     numbers = header.info_number
@@ -562,7 +566,13 @@ def indexed_variant_rows(
             ad_total = sum(ad) if ad else None
             if sample_depth is None:
                 sample_depth = ad_total
-            gq = _to_int(sample.get("GQ"))
+            raw_gq = sample.get("GQ")
+            gq = _to_int(raw_gq)
+            if gq is None and on_nonfinite_gq is not None:
+                numeric_gq = _to_float(raw_gq)
+                if numeric_gq is not None and not math.isfinite(numeric_gq):
+                    on_nonfinite_gq()
+                    on_nonfinite_gq = None
             gp = _max_probability(sample.get("GP"))
         depth = sample_depth if sample_depth is not None else _to_int(info.get("DP"))
         pos = int(pos_text)

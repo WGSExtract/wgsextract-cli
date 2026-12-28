@@ -352,6 +352,12 @@ def run_table(params: VcfExportParams) -> None:
                 sample_index=0 if sample is not None else None,
                 carried_only=not params.all_alleles,
                 pharmcat=pharmcat,
+                on_nonfinite_gq=lambda: warn(
+                    "nonfinite_genotype_quality",
+                    f"Nonfinite genotype quality (FORMAT/GQ) in {source} "
+                    "was treated as missing.",
+                    path=source,
+                ),
             ),
             out_table,
             params.table_format,
