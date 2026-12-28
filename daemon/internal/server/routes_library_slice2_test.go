@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -566,15 +567,66 @@ func TestNativeLibraryPartialDeletionHTTP(t *testing.T) {
 				Code    string
 				Deleted []string
 			}
-			if route != "next" {
-				var nested struct{ Error json.RawMessage }
-				if err := json.Unmarshal([]byte(raw), &nested); err != nil {
-					t.Fatal(err)
-				}
-				raw = string(nested.Error)
+			var nested struct{ Error json.RawMessage }
+			if err := json.Unmarshal([]byte(raw), &nested); err != nil {
+				t.Fatal(err)
 			}
+			raw = string(nested.Error)
 			if err := json.Unmarshal([]byte(raw), &detail); err != nil || resp.StatusCode != http.StatusConflict || detail.Code != "online_only" || !slices.Equal(detail.Deleted, []string{file}) {
 				t.Fatalf("missing completed deletion on error: %d %s", resp.StatusCode, raw)
+			}
+		})
+	}
+}
+
+func TestWriteNativeLibraryProblemPreservesDeletedPaths(t *testing.T) {
+	deleted := []string{filepath.Join(t.TempDir(), "completed.vcf")}
+	problem := &library.APIError{Status: http.StatusConflict, Code: "online_only", Message: "The remaining output is online-only."}
+	for _, tc := range []struct {
+		name                string
+		path                string
+		jobServerErrorShape bool
+	}{
+		{"nested", "/v1/library/outputs/delete", true},
+		{"flat", "/api/next/library/outputs/delete", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			server := &Server{}
+			server.writeNativeLibraryProblem(recorder, request, problem, tc.jobServerErrorShape, deleted)
+			if recorder.Code != problem.Status || recorder.Header().Get("Cache-Control") != "no-store, max-age=0" {
+				t.Fatalf("status=%d headers=%v", recorder.Code, recorder.Header())
+			}
+			var body map[string]json.RawMessage
+			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			messageKey := "error"
+			if tc.jobServerErrorShape {
+				if len(body) != 1 {
+					t.Fatalf("expected nested error envelope: %s", recorder.Body.String())
+				}
+				var detail map[string]json.RawMessage
+				if err := json.Unmarshal(body["error"], &detail); err != nil {
+					t.Fatal(err)
+				}
+				body = detail
+				messageKey = "message"
+			}
+			var code, message string
+			var gotDeleted []string
+			if err := json.Unmarshal(body["code"], &code); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(body[messageKey], &message); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(body["deleted"], &gotDeleted); err != nil {
+				t.Fatal(err)
+			}
+			if code != problem.Code || message != problem.Message || !slices.Equal(gotDeleted, deleted) {
+				t.Fatalf("partial deletion error lost details: %s", recorder.Body.String())
 			}
 		})
 	}
