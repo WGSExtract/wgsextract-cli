@@ -529,6 +529,34 @@ def test_1357_passing_alt_does_not_mask_overlapping_failed_call(
     assert (exon["status"], exon[f"{unread}_bases"]) == ("partial", "1")
 
 
+def test_exon_past_the_contig_end_cannot_be_clipped_to_callable(tmp_path: Path) -> None:
+    model = _model(tmp_path / "short.tsv", length=5949)
+    with pytest.raises(UsageError, match="GENED"):
+        ec.load_model(model)
+
+
+@needs_htslib
+def test_exon_flank_stops_at_the_contig_end(tmp_path: Path) -> None:
+    gvcf = tmp_path / "sample.g.vcf"
+    gvcf.write_text(_GQ_GVCF.replace("0/0:5:30", "0/0:50:30"), encoding="utf-8")
+    model = _model(tmp_path / "exons.tsv")
+    text = model.read_text(encoding="utf-8").replace("5950", "6000")
+    model.write_text(text, encoding="utf-8")
+    api.health.callability(
+        api.HealthCallabilityParams(
+            vcf_input=Path(bgzip_index_fast(gvcf)),
+            exons=model,
+            gene_list=str(_genes(tmp_path)),
+            flank=2,
+            outdir=tmp_path,
+        )
+    )
+    exon = _exons(tmp_path)[("GENED", 1)]
+    assert exon["end"] == "6000"
+    assert exon["status"] == "callable"
+    assert exon["readable_bases"] == exon["bases"] == "152"
+
+
 @needs_htslib
 def test_1177_low_genotype_quality_blocks_are_not_read(tmp_path: Path) -> None:
     """A GQ gVCF (GATK-style blocks): depth 30 everywhere, but GQ 5 from 1001."""

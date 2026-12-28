@@ -247,6 +247,11 @@ def _parse_model(name: str, data: bytes, build: str | None) -> ExonModel:
     for exons in genes.values():
         _check_gene(name, exons)
         for exon in exons:
+            if exon.end > contigs[exon.chrom]:
+                raise UsageError(
+                    f"Exon model {name}: {exon.gene} exon {exon.number} ends at "
+                    f"{exon.end}, beyond {exon.chrom}:1-{contigs[exon.chrom]}."
+                )
             for kind, start, end in exon.limitations:
                 if not 1 <= start <= end <= contigs[exon.chrom]:
                     raise UsageError(
@@ -433,16 +438,15 @@ def assess(
         if region is None:
             continue
         start, end = region
+        chrom = names.get(exon.chrom, exon.chrom)
+        if exon.chrom in names:
+            end = min(end, evidence.lengths[chrom])
         limits = tuple(
             (kind, max(s, start), min(t, end))
             for kind, s, t in exon.limitations
             if s <= end and t >= start
         )
-        results.append(
-            ExonResult(
-                exon, names.get(exon.chrom, exon.chrom), start, end, limits=limits
-            )
-        )
+        results.append(ExonResult(exon, chrom, start, end, limits=limits))
     wanted: list[Interval] = [
         (r.chrom, r.start, r.end) for r in results if r.exon.chrom in names
     ]
