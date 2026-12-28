@@ -1292,8 +1292,12 @@ def test_m28_nondecimal_digit_row_is_skipped():
 
 
 def test_m28_duplicate_marker_does_not_reduce_set_similarity(tmp_path):
-    catalogue = _catalogue(tmp_path, _entry("original", BASE))
+    catalogue = _catalogue(
+        tmp_path, _entry("original", BASE), _entry("nearby", BASE[100:])
+    )
     export = revisions.parse_raw_export(
         io.StringIO(_export(BASE + [BASE[0]])), "kit.txt"
     )
-    assert revisions.detect(export, catalogue).best.score == 1.0
+    best = revisions.detect(export, catalogue).best
+    assert best.revision.id == "original"
+    assert best.score == 1.0
