@@ -313,14 +313,18 @@ def run_step(step: Step, directory: Path, workers: int | None) -> Outcome:
     with log.open("w", encoding="utf-8") as stream:
         stream.write(f"$ {json.dumps(command)} (cwd={step.cwd})\n")
         stream.flush()
-        returncode = subprocess.run(
-            command,
-            cwd=step.cwd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-        ).returncode
+        try:
+            returncode = subprocess.run(
+                command,
+                cwd=step.cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+            ).returncode
+        except OSError as error:
+            stream.write(f"Launch failed: {error}\n")
+            returncode = 1
     seconds = time.monotonic() - started
     if not returncode:
         return Outcome(step, "passed", seconds, log=log)
