@@ -16,16 +16,19 @@ from __future__ import annotations
 
 import argparse
 import html
-import io
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING or __package__:
     from scripts.maintainer_git import git_bytes
@@ -150,11 +153,45 @@ def static_member(member: tarfile.TarInfo) -> PurePosixPath | None:
     return rel
 
 
+@contextmanager
+def archive_stream(preview: Preview, repo: Path | None) -> Iterator[IO[bytes]]:
+    git_dir = [] if repo is None else ["--git-dir", str(repo.resolve())]
+    command = ["git", *git_dir, "archive", "--format=tar", preview.sha, "--", SOURCE]
+    # stderr goes to disk so it cannot fill a pipe while tar consumes stdout.
+    with (
+        tempfile.TemporaryFile() as errors,
+        subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as process,
+    ):
+        timer = threading.Timer(120, process.kill)
+        timer.start()
+        try:
+            assert process.stdout is not None
+            yield process.stdout
+            if process.wait():
+                errors.seek(0)
+                raise subprocess.CalledProcessError(
+                    process.returncode, command, stderr=errors.read()
+                )
+        except tarfile.TarError as error:
+            raise ValueError(
+                f"{preview.branch}: invalid git archive: {error}"
+            ) from error
+        finally:
+            timer.cancel()
+            timer.join()
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+
+
 def copy_tree(preview: Preview, dest: Path, repo: Path | None = None) -> None:
-    archive = git("archive", "--format=tar", preview.sha, "--", SOURCE, repo=repo)
     total = 0
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        for member in tar.getmembers():
+    with (
+        archive_stream(preview, repo) as archive,
+        # Python 3.13's uncached streaming option is missing from typeshed.
+        tarfile.open(fileobj=archive, mode="r|", stream=True) as tar,  # type: ignore[call-overload]
+    ):
+        for member in tar:
             rel = static_member(member)
             if rel is None:
                 continue
@@ -169,7 +206,8 @@ def copy_tree(preview: Preview, dest: Path, repo: Path | None = None) -> None:
                 continue
             target = dest.joinpath(*rel.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(source.read())
+            with source, target.open("wb") as output:
+                shutil.copyfileobj(source, output)
     if not (dest / "index.html").is_file():
         raise ValueError(f"{preview.branch}: no publishable root index.html")
     version = {

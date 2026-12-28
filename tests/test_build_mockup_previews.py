@@ -235,11 +235,50 @@ def test_copy_tree_requires_a_publishable_root_index(
         member = tarfile.TarInfo(f"gui/mockups/{filename}")
         member.size = 4
         tar.addfile(member, io.BytesIO(b"data"))
-    monkeypatch.setattr(
-        build_mockup_previews, "git", lambda *_, **__: buffer.getvalue()
-    )
+    import contextlib
+
+    @contextlib.contextmanager
+    def stream(*_):
+        yield io.BytesIO(buffer.getvalue())
+
+    monkeypatch.setattr(build_mockup_previews, "archive_stream", stream)
     preview = build_mockup_previews.Preview(
         "mockups/no-index", "no-index", "abc", "today"
     )
     with pytest.raises(ValueError, match="index.html"):
         build_mockup_previews.copy_tree(preview, tmp_path / "preview")
+
+
+def test_copy_tree_streams_large_unpublished_members(tmp_path: Path) -> None:
+    import tracemalloc
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init")
+    source = repo / "gui" / "mockups"
+    source.mkdir(parents=True)
+    (source / "index.html").write_text("<h1>Preview</h1>")
+    with (source / "skipped.dat").open("wb") as handle:
+        handle.truncate(16 * 1024 * 1024)
+    git(repo, "add", ".")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "preview",
+    )
+    preview = build_mockup_previews.Preview("mockups/large", "large", "HEAD", "today")
+    tracemalloc.start()
+    try:
+        build_mockup_previews.copy_tree(preview, tmp_path / "out", repo / ".git")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    print(f"copy_tree Python peak bytes: {peak}")
+    assert (tmp_path / "out" / "index.html").read_text() == "<h1>Preview</h1>"
+    assert not (tmp_path / "out" / "skipped.dat").exists()
+    assert peak < 8 * 1024 * 1024
