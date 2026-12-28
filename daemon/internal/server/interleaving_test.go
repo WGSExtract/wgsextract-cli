@@ -2579,6 +2579,61 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestSettingFolderMoveHoldsLockAndRecoversAfterWriteFailure(t *testing.T) {
+	for _, failWrite := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failWrite=%t", failWrite), func(t *testing.T) {
+			dir := realServerTempDir(t)
+			from, dest := filepath.Join(dir, "old"), filepath.Join(dir, "new")
+			cfg := filepath.Join(dir, "config.toml")
+			manifest := `{"id":"test","pages":[{"sections":[{"controls":[{"id":"settings","kind":"configEditor","configFile":{"path":"{{usersWorkspace}}/config.toml","format":"toml"},"settings":[{"id":"output","key":"output_directory","kind":"path"}]}]}]}]}`
+			var spec runner.BundleManifest
+			if err := json.Unmarshal([]byte(manifest), &spec); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(from, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(from, "result"), []byte("data"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeConfigTOMLDocAtomically(cfg, map[string]any{"output_directory": from}); err != nil {
+				t.Fatal(err)
+			}
+			srv, err := New(Config{APIToken: testDesktopToken, BundleRoot: dir, WorkspaceDir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			target := WorkspaceMoveTarget{ControlID: "settings", Key: "output_directory", Folder: dest, Expected: map[string]any{"value": from}}
+			_, err = srv.defaultMoveSettingFolder(t.Context(), dir, &spec, target, func(map[string]any) {
+				if failWrite {
+					if err := os.Rename(cfg, cfg+".saved"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(cfg, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				_ = auth.WithSettingsFileLockTimeout(cfg, time.Millisecond, func(path string) error {
+					t.Error("another writer acquired the config lock during the transfer")
+					return writeConfigTOMLDocAtomically(path, map[string]any{target.Key: "other"})
+				})
+			})
+			if (err != nil) != failWrite {
+				t.Fatalf("unexpected move result: %v", err)
+			}
+			want := dest
+			if failWrite {
+				want = from
+			}
+			if data, err := os.ReadFile(filepath.Join(want, "result")); err != nil || string(data) != "data" {
+				t.Fatalf("missing moved data at %s: %v", want, err)
+			}
+		})
+	}
+}
+
 func TestWorkspaceMoveRelocatesConcurrentFinishedJob(t *testing.T) {
 	dir := t.TempDir()
 	bundle := filepath.Join(dir, "bundle")
