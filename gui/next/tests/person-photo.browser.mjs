@@ -659,6 +659,12 @@ test("#2995: saved but unselected uploads explain the result and refresh the Lib
       await page.goto(`${url}/next/people/ada-lovelace-${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
       const chooser = await openPhotoChooser(page);
+      const refreshGate = Promise.withResolvers();
+      t.after(() => refreshGate.resolve());
+      await page.route("**/v1/library?include_unlisted=1", async (route) => {
+        await refreshGate.promise;
+        await route.fallback();
+      });
       const refreshed = page.waitForRequest("**/v1/library?include_unlisted=1");
       await chooser.setFiles(
         crop
@@ -675,11 +681,21 @@ test("#2995: saved but unselected uploads explain the result and refresh the Lib
       );
       if (crop) await page.getByRole("button", { name: "Save photo", exact: true }).click();
       await page
-        .getByText("The photo was saved, but could not be selected because the drive did not provide a file ID.", {
+        .getByText("The photo was saved, but could not be selected.", {
           exact: false,
         })
         .waitFor();
       await refreshed;
+      refreshGate.resolve();
+      // The new removable avatar comes only from the refreshed Library response.
+      // Waiting for the request alone can pass before that response clears the warning.
+      await page.getByRole("button", { name: "Person settings", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Remove photo", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      assert.equal(
+        await page.getByText("The photo was saved, but could not be selected.", { exact: false }).isVisible(),
+        true
+      );
       assert.equal(getUploadCalls(), 1);
       assert.equal(await page.getByRole("dialog").count(), 0);
       assert.equal(await page.getByText("Could not save that photo. Try another image.").count(), 0);
