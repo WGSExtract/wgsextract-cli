@@ -71,12 +71,12 @@ class Trees:
             git("worktree", "remove", "--force", str(tree))
 
 
-def ready_runs(repository: str, branch: str, pr_number: int) -> list[tuple[str, str]]:
+def ready_runs(repository: str, pr: dict[str, Any]) -> list[tuple[str, str]]:
     pages = gh_json(
         "api",
         "--paginate",
         "--slurp",
-        f"repos/{repository}/actions/runs?branch={branch}&event=pull_request&per_page=100",
+        f"repos/{repository}/actions/runs?branch={pr['headRefName']}&event=pull_request&per_page=100",
     )
     runs = sorted(
         (
@@ -86,7 +86,16 @@ def ready_runs(repository: str, branch: str, pr_number: int) -> list[tuple[str, 
             if run["path"] == ".github/workflows/pr_ci.yml"
             and run["display_title"].endswith("/ ready")
             and "labeled" not in run["display_title"]
-            and any(pr["number"] == pr_number for pr in run["pull_requests"])
+            and (
+                any(link["number"] == pr["number"] for link in run["pull_requests"])
+                if run["pull_requests"]
+                else (
+                    run["head_branch"] == pr["headRefName"]
+                    and (run.get("head_repository") or {}).get("full_name")
+                    == pr["headRepository"]["nameWithOwner"]
+                    and pr["createdAt"] <= run["created_at"] <= pr["mergedAt"]
+                )
+            )
         ),
         key=lambda run: run["created_at"],
     )
@@ -115,14 +124,14 @@ def replay(
         "--limit",
         str(limit),
         "--json",
-        "number,mergedAt,headRefName,baseRefOid,mergeCommit",
+        "number,createdAt,mergedAt,headRefName,headRepository,baseRefOid,mergeCommit",
     )
     trees = Trees(ROOT / "scratch" / "cache-replay-trees")
     trees.directory.mkdir(parents=True, exist_ok=True)
     records = []
     try:
         for pr in sorted(prs, key=lambda pr: pr["mergedAt"]):
-            heads = ready_runs(repository, pr["headRefName"], pr["number"])
+            heads = ready_runs(repository, pr)
             for (previous, conclusion), (head, _) in itertools.pairwise(heads):
                 if conclusion != "success":
                     continue

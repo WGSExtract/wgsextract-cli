@@ -26,7 +26,9 @@ def replay_fixture(monkeypatch, tmp_path, runs, base):
             else [
                 {
                     "number": 2,
-                    "mergedAt": "today",
+                    "createdAt": "0",
+                    "mergedAt": "9",
+                    "headRepository": {"nameWithOwner": "owner/repo"},
                     "headRefName": "reused",
                     "mergeCommit": {"oid": "merge"},
                 }
@@ -106,3 +108,21 @@ def test_changed_paths_preserve_spaces_and_newlines(tmp_path, monkeypatch):
     selected = replay_fixture(monkeypatch, tmp_path, runs, base)
     replay.replay("owner/repo", 2, tmp_path / "out", {})
     assert sorted(selected) == sorted(names)
+
+
+def test_merged_pr_empty_run_associations_use_identity_and_window(
+    monkeypatch, tmp_path
+):
+    _, base = initialize_repo(tmp_path)
+    runs = [workflow_run(2, base, value) for value in ("-1", "1", "2", "z")]
+    for run in runs:
+        run.update(
+            pull_requests=[],
+            head_branch="reused",
+            head_repository={"full_name": "owner/repo"},
+        )
+    foreign = dict(runs[1], head_repository={"full_name": "other/repo"})
+    runs.append(foreign)
+    replay_fixture(monkeypatch, tmp_path, runs, base)
+    summary = replay.replay("owner/repo", 2, tmp_path / "out", {})
+    assert summary["ready_repushes_after_green"] == 1
