@@ -452,24 +452,24 @@ def stream_remote(host: RemoteHost, script: str, log: Path) -> tuple[int, str]:
                 watcher.join(timeout=1)
     finally:
         stop.set()
-        if process is not None:
-            # Unblock a heartbeat writer before taking its buffered stream lock.
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=10)
-            if process.stdin is not None:
-                try:
-                    process.stdin.close()
-                except OSError:
-                    pass
         # A fresh connection writes a cancellation tombstone, then waits for
         # the supervisor's process-group cleanup acknowledgement. Never unlock
         # merely because the original SSH connection disappeared.
         try:
+            if process is not None:
+                # Unblock a heartbeat writer before taking its buffered stream lock.
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=10)
+                if process.stdin is not None:
+                    try:
+                        process.stdin.close()
+                    except OSError:
+                        pass
             if request_attempted:
                 acknowledgement = subprocess.check_output(
                     ssh_command(host),
@@ -487,13 +487,13 @@ def stream_remote(host: RemoteHost, script: str, log: Path) -> tuple[int, str]:
                 f"Control ID {run_id}; see docs/ci_routing.md"
             ) from error
         finally:
+            # Cleanup must not mask RemoteStillRunning, including a second interrupt.
             if process is not None:
-                if process.poll() is None:
-                    process.terminate()
                 try:
+                    if process.poll() is None:
+                        process.kill()
                     process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-                if process.stdout is not None:
-                    process.stdout.close()
+                    if process.stdout is not None:
+                        process.stdout.close()
+                except BaseException:
+                    pass

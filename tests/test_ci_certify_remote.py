@@ -1604,3 +1604,50 @@ def test_heartbeat_join_is_bounded_before_cancellation(tmp_path, monkeypatch):
         SimpleNamespace(alias="guest"), "pass", tmp_path / "log"
     ) == (0, "")
     assert joins
+
+
+@pytest.mark.parametrize(
+    "error", [KeyboardInterrupt(), subprocess.TimeoutExpired("ssh", 10)]
+)
+def test_transport_stop_failure_retains_remote_lock(tmp_path, monkeypatch, error):
+    import io
+    from types import SimpleNamespace
+
+    from scripts import ci_certify_ssh as ssh
+
+    class Watcher:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+    calls = []
+
+    def wait(**kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            return 0
+        raise error
+
+    process = SimpleNamespace(
+        stdin=io.StringIO(),
+        stdout=io.StringIO(),
+        wait=wait,
+        poll=lambda: None,
+        terminate=lambda: None,
+        kill=lambda: None,
+    )
+    monkeypatch.setattr(
+        ssh, "threading", SimpleNamespace(Thread=Watcher, Event=ssh.threading.Event)
+    )
+    monkeypatch.setattr(ssh.subprocess, "Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr(
+        ssh.subprocess, "check_output", lambda *args, **kwargs: "stopped"
+    )
+    monkeypatch.setattr(ssh, "ssh_command", lambda host: ["ssh"])
+    with pytest.raises(ssh.RemoteStillRunning):
+        ssh.stream_remote(SimpleNamespace(alias="guest"), "pass", tmp_path / "log")
