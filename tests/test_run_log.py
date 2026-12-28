@@ -110,6 +110,26 @@ def test_log_directory_generates_unique_runs_and_rejects_output_collision(tmp_pa
     assert "unused" not in collision.read_text(encoding="utf-8")
 
 
+def test_log_directory_can_be_writable_but_not_listable(tmp_path, monkeypatch):
+    args = argparse.Namespace(log_file=None, log_dir=str(tmp_path), ref=None)
+    original = Path.iterdir
+
+    def restricted(path):
+        if path == tmp_path:
+            raise PermissionError("listing denied")
+        return original(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", restricted)
+        with run_logging(args, ["info"]):
+            logging.info("command ran")
+    (log,) = tmp_path.glob("*.log")
+    text = log.read_text(encoding="utf-8")
+    assert "listing denied" in text and "command ran" in text
+    metadata = Path(f"{log}.provenance.json").read_text(encoding="utf-8")
+    assert json.loads(metadata)["status"] == "success"
+
+
 def test_log_directory_keeps_only_the_newest_runs(tmp_path, monkeypatch):
     # PR #531: the desktop app turns log_dir on by default, so it must not grow forever.
     monkeypatch.setattr(run_log, "LOG_DIR_KEPT_RUNS", 3)
