@@ -339,6 +339,21 @@ def test_1166_missing_data_is_named_with_the_command_that_makes_it(
 
 
 @needs_htslib
+def test_gene_filter_counts_include_rows_beyond_the_page(
+    tmp_path: Path, library: Path, _shared_inputs: dict[str, Path], monkeypatch
+) -> None:
+    from wgsextract_cli.core import gene_summary
+
+    monkeypatch.setattr(gene_summary, "MAX_ROWS", 1)
+    args = ["--config", str(_config(tmp_path, library)), "--gene", "BRCA1"]
+    args.extend(["--vcf-input", str(_shared_inputs["vcf_ann"])])
+    code, stdout, stderr = run_cli_in_process(["lookup", "gene", *args])
+    assert code == 0, stderr
+    assert "3 carried" in stdout
+    assert "clinvar plp: 1" in stdout
+
+
+@needs_htslib
 def test_1166_export_writes_one_filter_as_tsv(
     tmp_path: Path, library: Path, _shared_inputs: dict[str, Path]
 ) -> None:
