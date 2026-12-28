@@ -552,6 +552,7 @@ def write_site_map(
         checksum_part.write_text(
             file_sha256(manifest_part) + "\n", encoding="ascii", newline="\n"
         )
+        # Readers reject an interrupted pair; an ordinary rebuild republishes both.
         os.replace(manifest_part, outdir / "manifest.json")
         os.replace(checksum_part, outdir / "manifest.json.sha256")
         return outdir / "manifest.json"
