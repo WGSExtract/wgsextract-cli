@@ -1,10 +1,33 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func BenchmarkStorageSummaryExternalFolders(b *testing.B) {
+	ws, out := b.TempDir(), b.TempDir()
+	for i := 0; i < 5000; i++ {
+		if err := os.WriteFile(filepath.Join(out, fmt.Sprintf("%d", i)), []byte("data"), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	cfg := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfg, []byte(fmt.Sprintf("output_directory = %q\n", out)), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	srv, err := New(Config{APIToken: testDesktopToken, WorkspaceDir: ws, ConfigFilePath: cfg})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer srv.Close()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		srv.computeStorageSummary()
+	}
+}
 
 func TestStorageSummaryDeduplicatesExternalHardlinks(t *testing.T) {
 	ws, out, logs := t.TempDir(), t.TempDir(), t.TempDir()

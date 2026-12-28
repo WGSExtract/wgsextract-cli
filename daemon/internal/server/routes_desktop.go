@@ -1471,7 +1471,9 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 	}
 
 	type externalCandidate struct {
-		canon string
+		canon     string
+		bytes     int64
+		hardlinks map[string]int64
 	}
 	folders := make(map[string]storageUsageEntry, len(items))
 	var externalCandidates []externalCandidate
@@ -1482,7 +1484,8 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 				nested = append(nested, other.canon)
 			}
 		}
-		b := classic.RecursiveDirectoryBytes(item.canon, &classic.DiskUsageOptions{ExcludePaths: nested})
+		hardlinks := make(map[string]int64)
+		b := classic.RecursiveDirectoryBytes(item.canon, &classic.DiskUsageOptions{ExcludePaths: nested, HardlinkSizes: hardlinks})
 		folders[item.key] = storageUsageEntry{Path: item.resolved, Bytes: b}
 		insideCore := false
 		for _, core := range coreCanons {
@@ -1492,7 +1495,7 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 			}
 		}
 		if !insideCore && item.canon != "" {
-			externalCandidates = append(externalCandidates, externalCandidate{canon: item.canon})
+			externalCandidates = append(externalCandidates, externalCandidate{canon: item.canon, bytes: b, hardlinks: hardlinks})
 		}
 	}
 
@@ -1528,7 +1531,33 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 
 	var externalBytes int64
 	for _, folder := range topExternal {
-		externalBytes += classic.RecursiveDirectoryBytes(folder.canon, &classic.DiskUsageOptions{ExcludePaths: coreCanons, SeenInodes: seen})
+		containsCore := false
+		for _, core := range coreCanons {
+			if classic.PathContains(folder.canon, core) {
+				containsCore = true
+				break
+			}
+		}
+		if containsCore {
+			// The display includes core files, so only this overlapping layout
+			// needs another walk to exclude them from the external contribution.
+			externalBytes += classic.RecursiveDirectoryBytes(folder.canon, &classic.DiskUsageOptions{ExcludePaths: coreCanons, SeenInodes: seen})
+			continue
+		}
+		for _, cand := range uniqueExternal {
+			if !classic.PathContains(folder.canon, cand.canon) {
+				continue
+			}
+			contribution := cand.bytes
+			for id, size := range cand.hardlinks {
+				if _, duplicate := seen[id]; duplicate {
+					contribution -= size
+				} else {
+					seen[id] = struct{}{}
+				}
+			}
+			externalBytes += contribution
+		}
 	}
 
 	appContribution := appDataBytes
