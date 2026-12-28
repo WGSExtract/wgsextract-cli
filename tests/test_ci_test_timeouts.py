@@ -731,3 +731,33 @@ def test_2762_parse_test_timeout_validation_and_worker_thread_timeout() -> None:
     assert len(outcome) == 1
     assert isinstance(outcome[0], TestTimeoutError)
     assert "timed out" in str(outcome[0]).lower()
+
+
+@pytest.mark.timeout(0)
+def test_3157_timeout_guard_unregisters_when_timer_start_is_interrupted():
+    from tests.timeout_guard import (
+        TestTimeoutError,
+        active_timeout_count,
+        cancel_active_timeouts,
+        enforce_test_timeout,
+    )
+
+    baseline = active_timeout_count()
+    original_settrace = sys.settrace
+    timers = []
+
+    def interrupted_start(timer):
+        timers.append(timer)
+        raise TestTimeoutError("interrupted startup")
+
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(threading.Timer, "start", interrupted_start)
+            with pytest.raises(TestTimeoutError, match="interrupted startup"):
+                with enforce_test_timeout(5, phase="call", nodeid="startup"):
+                    pytest.fail("interrupted startup reached the guarded body")
+        assert active_timeout_count() == baseline
+        assert sys.settrace is original_settrace
+        assert len(timers) == 1 and timers[0].finished.is_set()
+    finally:
+        cancel_active_timeouts()
