@@ -107,7 +107,7 @@ def with_clipped_reads(
     by_region = {call.region: call for call in calls}
     result = []
     for row in rows:
-        chrom, start, end, *_ = row.split("\t")
+        chrom, start, end, motifs, *_ = row.split("\t")
         name = bed_locus(row, caller)
         begin = int(start) - (1 if caller == "longtr" else 0)
         region = f"{chrom}:{begin}-{end}"
@@ -124,6 +124,7 @@ def with_clipped_reads(
                 call,
                 variant_id=name or region,
                 clipped_reads=clipped_reads(aln, chrom, begin, int(end)),
+                catalog_motifs=tuple(motifs.split(",")) if caller == "longtr" else (),
             )
         )
     return result

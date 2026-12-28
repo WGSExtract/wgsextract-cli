@@ -17,6 +17,7 @@ import re
 import subprocess
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
@@ -27,7 +28,7 @@ from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     refuse_mixed_platforms,
 )
-from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.chromosomes import accession_builds, strip_chr_prefix
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result, warn
@@ -76,6 +77,7 @@ class Threshold:
     benign_max: int | None  # None: no intermediate range
     pathogenic_min: int
     premutation_min: int | None = None
+    motif_unchecked: bool = False
 
 
 # Repeat counts from STRchive (https://strchive.org, MIT license), keyed by the
@@ -112,11 +114,50 @@ THRESHOLDS = {
     # Pathogenic RFC1 expansions are AAGGG; the benign AAAAG and AAAGG ones
     # reach the same lengths, and ExpansionHunter's count doesn't tell them
     # apart, so only the length is reported, without an intermediate range.
-    "RFC1": Threshold("CANVAS", "AR", None, 400),
+    "RFC1": Threshold("CANVAS", "AR", None, 400, motif_unchecked=True),
     "TBP": Threshold("SCA17", "AD", 40, 49),
     "TCF4": Threshold("FECD3", "AD", 39, 51),
 }
-MOTIF_UNCHECKED = {"RFC1"}
+
+# The bundled LongTR catalog carries the individual motifs. These are the
+# corresponding literal IUPAC units in ExpansionHunter 5 and STRkit (RFC1's
+# MMRRG). Never expand ambiguity codes to accept arbitrary concrete motifs.
+_IUPAC_UNITS = {"PHOX2B": ("GCN",), "RFC1": ("AARRG", "MMRRG")}
+_COMPLEMENT = str.maketrans("ACGTRYSWKMBDHVN", "TGCAYRSWMKVHDBN")
+
+
+@cache
+def _verified_repeats(build: str) -> dict[str, tuple[str, set[str]]]:
+    """Index the exact tracts counted by THRESHOLDS, independent of caller IDs."""
+    catalog = long_read_repeats.CATALOG.joinpath(f"{build}.longtr.bed")
+    verified = {}
+    for line in catalog.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            continue
+        chrom, start, end, motifs, name = line.split("\t")
+        if name not in THRESHOLDS:
+            continue
+        units: set[str] = set()
+        for motif in (*motifs.split(","), *_IUPAC_UNITS.get(name, ())):
+            for strand in (motif, motif[::-1].translate(_COMPLEMENT)):
+                units.update(strand[i:] + strand[:i] for i in range(len(strand)))
+        # LongTR starts are one-based. A partial overlap can change the count.
+        region = f"{strip_chr_prefix(chrom)}:{int(start) - 1}-{end}"
+        verified[region] = (name, units)
+    return verified
+
+
+def _custom_threshold(call: RepeatCall, build: str) -> Threshold | None:
+    chrom, _, span = call.region.partition(":")
+    if accession_builds([chrom]) - {build}:
+        return None
+    match = _verified_repeats(build).get(f"{strip_chr_prefix(chrom)}:{span}")
+    if not match:
+        return None
+    name, units = match
+    if any(m.upper() not in units for m in (call.repeat_unit, *call.catalog_motifs)):
+        return None
+    return THRESHOLDS[name]
 
 
 def parse_expansionhunter(json_path: str) -> list[RepeatCall]:
@@ -221,13 +262,17 @@ def unconfirmed(
 
 
 def classify(
-    call: RepeatCall, threshold: Threshold | None, *, x_copies: int = 2
+    call: RepeatCall,
+    threshold: Threshold | None,
+    *,
+    x_copies: int = 2,
+    custom: bool = False,
 ) -> str:
     """normal, intermediate, premutation, carrier, pathogenic or unresolved
-    (or "-" without thresholds), with a note when an allele's confidence
-    interval reaches the pathogenic range but its call doesn't. Low-support
-    alleles (``low_support``) don't count towards the grade; a note says what
-    they suggest."""
+    (without thresholds: "unclassified" for custom catalogs, otherwise "-").
+    A note says when an allele's confidence interval reaches the pathogenic
+    range but its call doesn't. Low-support alleles (``low_support``) don't
+    count towards the grade; a note says what they suggest."""
     clipped = (
         f" ({call.clipped_reads} reads clipped at the repeat: an expansion may "
         "be longer than called)"
@@ -237,7 +282,7 @@ def classify(
     if not call.alleles:
         return "no call" + clipped
     if threshold is None:
-        return "-" + clipped
+        return ("unclassified" if custom else "-") + clipped
     note = unconfirmed(call, threshold, x_copies=x_copies)
     alleles = [a for a, w in zip(call.alleles, low_support(call), strict=True) if not w]
     copies = _expected_copies(threshold, x_copies)
@@ -254,7 +299,7 @@ def classify(
         )
     ):
         status += " (CI reaches pathogenic)"
-    if expanded and call.variant_id in MOTIF_UNCHECKED:
+    if expanded and threshold.motif_unchecked:
         status = f"{status}-length expansion, motif unchecked"
     return status + clipped + note
 
@@ -400,6 +445,7 @@ def _summary_rows(
     *,
     x_copies: int = 2,
     include_flanks: bool = False,
+    custom_build: str | None = None,
 ) -> tuple[list[dict[str, Value]], list[tuple[str, str, str]]]:
     records = []
     flagged = []
@@ -409,15 +455,22 @@ def _summary_rows(
         rows.setdefault(locus, RepeatCall(locus, "-", "", (), None, 0.0))
     for variant_id in sorted(rows):
         call = rows[variant_id]
-        threshold = THRESHOLDS.get(variant_id)
+        threshold = (
+            _custom_threshold(call, custom_build)
+            if custom_build is not None
+            else THRESHOLDS.get(variant_id)
+        )
         if (
-            not include_flanks
+            custom_build is None
+            and not include_flanks
             and threshold is None
             and variant_id.split("_")[0] in THRESHOLDS
         ):
             continue  # Flanking repeat from the default catalog.
         why = unavailable.get(variant_id, "")
-        status = why or classify(call, threshold, x_copies=x_copies)
+        status = why or classify(
+            call, threshold, x_copies=x_copies, custom=custom_build is not None
+        )
         values = _call_values(call, threshold, status, x_copies)
         records.append(values)
         label = f"{variant_id} ({values['disease']}, {values['inheritance']})"
@@ -707,7 +760,8 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
         calls,
         unavailable,
         x_copies=x_copies,
-        include_flanks=params.catalog is not None or bool(requested),
+        include_flanks=bool(requested),
+        custom_build=aln.build if custom else None,
     )
     metadata = None
     if params.table_format == "parquet":

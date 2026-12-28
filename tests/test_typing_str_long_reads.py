@@ -1,5 +1,5 @@
 """`health repeats` on Nanopore and PacBio reads (#615): real LongTR and samtools
-on a small GRCh38-headed genome with an HTT-like CAG repeat."""
+on a small GRCh38-headed genome with the HTT CAG repeat at its build 38 coordinates."""
 
 import gzip
 import hashlib
@@ -17,7 +17,7 @@ from tests.test_genotyping_commands import FAKE_EH, HG38, bam, fake_tools, pair
 from tests.test_genotyping_commands import eh as eh
 from wgsextract_cli import api
 from wgsextract_cli.commands.health import long_read_repeats, repeats
-from wgsextract_cli.commands.health.common import Alignment
+from wgsextract_cli.commands.health.common import Alignment, RepeatCall
 from wgsextract_cli.commands.health.repeats import THRESHOLDS
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
 from wgsextract_cli.core.utils import UsageError
@@ -43,9 +43,10 @@ FLANK = "".join(_RNG.choice("ACGT") for _ in range(12_000))
 # LongTR only reads a repeat several kb from the contig's ends.
 PAD, LEFT, RIGHT = FLANK[:5000], FLANK[5000:6000], FLANK[6000:7000]
 TAIL = FLANK[7000:]
-GENOME = PAD + LEFT + "CAG" * 20 + RIGHT + TAIL  # Repeat: chr4:6001-6060.
+HTT_START, HTT_END = 3_074_876, 3_074_933  # Zero-based, end-exclusive.
+GENOME = "N" * (HTT_START - 6000) + PAD + LEFT + "CAG" * 19 + RIGHT + TAIL
 CONTIGS = {"chr1": 248_956_422, "chr4": len(GENOME)}
-CATALOG_ROW = "chr4\t6001\t6060\tCAG\tHTT\n"
+CATALOG_ROW = f"chr4\t{HTT_START + 1}\t{HTT_END}\tCAG\tHTT\n"
 
 
 def _read(name: str, units: int, clip: int = 0, hard: int = 0) -> str:
@@ -55,11 +56,11 @@ def _read(name: str, units: int, clip: int = 0, hard: int = 0) -> str:
     if clip:
         seq = "CAG" * (clip // 3) + RIGHT
         cigar = (f"{hard}H" if hard else "") + f"{clip // 3 * 3}S{len(RIGHT)}M"
-        return f"{name}\t0\tchr4\t6061\t60\t{cigar}\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
+        return f"{name}\t0\tchr4\t{HTT_END + 1}\t60\t{cigar}\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
     seq = LEFT + "CAG" * units + RIGHT
-    extra = 3 * (units - 20)
-    cigar = f"1060M{extra}I{len(RIGHT)}M" if extra else f"{len(seq)}M"
-    return f"{name}\t0\tchr4\t5001\t60\t{cigar}\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
+    extra = 3 * (units - 19)
+    cigar = f"1057M{extra}I{len(RIGHT)}M" if extra else f"{len(seq)}M"
+    return f"{name}\t0\tchr4\t{HTT_START - len(LEFT) + 1}\t60\t{cigar}\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
 
 
 def _sample(
@@ -123,7 +124,9 @@ def test_nanopore_reads_go_to_longtr_and_an_expanded_htt_is_pathogenic(
 
 @needs_longtr
 def test_1286_real_longtr_sizes_only_the_requested_repeat(tmp_path, ref, catalog):
-    catalog.write_text(CATALOG_ROW + "chr4\t6101\t6160\tCTG\tATXN2\n", encoding="utf-8")
+    catalog.write_text(
+        CATALOG_ROW + "chr4\t3075001\t3075060\tCTG\tATXN2\n", encoding="utf-8"
+    )
     reads = [_read(f"n{i}", 20) for i in range(15)]
     reads += [_read(f"e{i}", 45) for i in range(15)]
     result = _run(_sample(tmp_path, reads), ref, catalog, tmp_path / "out", loci="HTT")
@@ -142,7 +145,7 @@ def test_1286_real_longtr_sizes_only_the_requested_repeat(tmp_path, ref, catalog
 def test_1888_longtr_genotypes_the_same_portable_x_locus(tmp_path, sex, copies):
     catalog = tmp_path / "catalog.json"
     catalog.write_text(json.dumps([{
-        "LocusId": "x_repeat", "ReferenceRegion": "chrX:6000-6060",
+        "LocusId": "x_repeat", "ReferenceRegion": f"chrX:{HTT_START}-{HTT_END}",
         "LocusStructure": "(CAG)*", "VariantType": "Repeat",
     }]), encoding="utf-8")  # fmt: skip
     ref = write_fasta(tmp_path / "ref" / "ref.fa", {"X": GENOME})
@@ -159,7 +162,7 @@ def test_1888_longtr_genotypes_the_same_portable_x_locus(tmp_path, sex, copies):
     )  # fmt: skip
 
     [row] = result.details["repeat_calls"]
-    assert (row["locus"], row["region"]) == ("x_repeat", "X:6000-6060")
+    assert (row["locus"], row["region"]) == ("x_repeat", f"X:{HTT_START}-{HTT_END}")
     assert row["genotype"] == "/".join(["20"] * copies)
     assert result.metrics["x_copies"] == copies
 
@@ -479,6 +482,33 @@ def test_bundled_catalogs_hold_every_disease_repeat_their_build_has(build, calle
         for line in rows
     }
     assert set(THRESHOLDS) - ids == ({"NOTCH2NL"} if build == "hg19" else set())
+
+
+@pytest.mark.parametrize(
+    ("chrom", "motif", "status"),
+    [
+        ("NC_000004.12", "aaggg", "carrier-length expansion, motif unchecked"),
+        ("CM000666.2", "MMRRG", "carrier-length expansion, motif unchecked"),
+        ("4", "AARRG", "carrier-length expansion, motif unchecked"),
+        ("NC_000004.11", "AAGGG", "unclassified"),
+        ("chr4", "NNNNN", "unclassified"),
+    ],
+)
+def test_custom_rfc1_uses_the_verified_motif_and_keeps_the_length_caveat(
+    chrom, motif, status
+):
+    call = RepeatCall("alias", motif, f"{chrom}:39348424-39348479", (9, 500), None, 30)
+    [row], _ = repeats._summary_rows([call], custom_build="hg38")
+    assert row["status"] == status
+
+
+@needs_longtr
+def test_custom_longtr_cannot_add_an_unverified_motif(tmp_path, ref, catalog):
+    catalog.write_text(CATALOG_ROW.replace("CAG", "CAG,CCG"), encoding="utf-8")
+    reads = [_read(f"n{i}", 20) for i in range(15)]
+    result = _run(_sample(tmp_path, reads), ref, catalog, tmp_path / "out")
+    [row] = result.details["repeat_calls"]
+    assert (row["genotype"], row["status"]) == ("20/20", "unclassified")
 
 
 def test_nipa1_has_one_motif_per_build_on_its_reference_strand():

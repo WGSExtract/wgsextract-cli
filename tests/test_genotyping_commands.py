@@ -1308,7 +1308,7 @@ EH_RESULT = {
             "RFC1",
             3.0,
             {
-                **_variant("RFC1", "AAAAG", "chr4:39348424-39348483", "", ""),
+                **_variant("RFC1", "AAAAG", "chr4:39348424-39348479", "", ""),
                 "Genotype": None,
             },
         ),  # fmt: skip
@@ -1387,7 +1387,7 @@ def test_str_sizes_repeats_and_flags_those_outside_the_normal_range(
                     "normal", "31.0", "-"],
         "C9ORF72": ["FTD/ALS", "AD", "GGCCCC", "2/8", "2-2/8-35", "23", "31",
                     "normal (CI reaches pathogenic)", "29.0", "-"],
-        "DIP2B": ["-", "-", "GGC", "7/9", "7-7/9-9", "-", "-", "-", "30.1", "-"],
+        "DIP2B": ["-", "-", "GGC", "7/9", "7-7/9-9", "-", "-", "unclassified", "30.1", "-"],
         "FMR1": ["Fragile X", "XD", "GGC", "30", "30-30", "44", "201", "normal",
                  "15.7", "-"],
         "HTT": ["Huntington disease", "AD", "CAG", "19/42", "19-19/39-45", "26",
@@ -1407,6 +1407,70 @@ def test_str_sizes_repeats_and_flags_those_outside_the_normal_range(
     assert result.metrics["declared_sex"] == result.metrics["effective_sex"] == "male"
     assert not any("Sample sex:" in record.getMessage() for record in caplog.records)
     assert {w.code for w in result.warnings} == {"repeat_outside_normal_range"}
+
+
+@pytest.mark.parametrize(
+    ("locus", "chrom", "start", "end", "motif", "chr1_length", "status"),
+    [
+        ("HTT", "chr1", 3074876, 3074933, "CAG", 248956422, "unclassified"),
+        ("my_repeat", "chr4", 3074876, 3074933, "CAG", 248956422, "pathogenic"),
+        ("HTT", "chr4", 3074876, 3074933, "CAG", 249250621, "unclassified"),
+        ("HTT", "chr4", 3074876, 3074933, "CCG", 248956422, "unclassified"),
+        ("HTT", "chr4", 3074876, 3074930, "CAG", 248956422, "unclassified"),
+        ("RFC1", "4", 3076603, 3076660, "AGC", 249250621, "pathogenic"),
+        ("alias", "chr4", 3074876, 3074933, "TGC", 248956422, "pathogenic"),
+    ],
+    ids=[
+        "fake-HTT",
+        "renamed-HTT",
+        "wrong-build",
+        "wrong-motif",
+        "partial-tract",
+        "build37-rotation",
+        "reverse-complement-rotation",
+    ],
+)
+def test_issue_3151_custom_repeat_classification(
+    tmp_path, eh, locus, chrom, start, end, motif, chr1_length, status
+):
+    region = f"{chrom}:{start}-{end}"
+    eh.catalog.write_text(json.dumps([{
+        "LocusId": locus, "ReferenceRegion": region,
+        "LocusStructure": f"({motif})*", "VariantType": "Repeat",
+    }]), encoding="utf-8")  # fmt: skip
+    variant = _variant(locus, motif, region, "20/45", "20-20/45-45")
+    eh.result.write_text(
+        json.dumps({"LocusResults": _locus(locus, 40.0, variant)}), encoding="utf-8"
+    )
+    contigs = {chrom: 200_000_000, "chr1": chr1_length}
+    path = bam(tmp_path / "s.bam", pair("p", chrom, start), contigs)
+    result = api.health.repeats(
+        api.HealthRepeatsParams(
+            input=Path(path),
+            ref=eh.ref,
+            catalog=eh.catalog,
+            outdir=tmp_path / "out",
+            sex="female",
+            threads=1,
+        )
+    )
+    [row] = result.details["repeat_calls"]
+    assert (row["locus"], row["genotype"], row["status"]) == (locus, "20/45", status)
+    assert result.metrics["normal_repeats"] == 0
+    if status == "unclassified":
+        assert (row["disease"], row["inheritance"]) == ("-", "-")
+        assert (row["normal_max"], row["pathogenic_min"]) == (None, None)
+        assert (
+            result.metrics["disease_repeats"] == result.metrics["flagged_repeats"] == 0
+        )
+        assert not result.warnings
+    else:
+        assert (row["disease"], row["inheritance"]) == ("Huntington disease", "AD")
+        assert (row["normal_max"], row["pathogenic_min"]) == (26, 36)
+        assert (
+            result.metrics["disease_repeats"] == result.metrics["flagged_repeats"] == 1
+        )
+        assert [w.code for w in result.warnings] == ["repeat_outside_normal_range"]
 
 
 def test_str_all_normal_has_no_warnings(tmp_path, eh, caplog):
@@ -1526,6 +1590,11 @@ def test_issue_846_all_weak_fxn_and_incomplete_recessive_typing_output(
     clipped,
 ):
     """Keep caller sizes, but never diagnose from all-weak or missing copies."""
+    chrom, start, end, motif = {
+        "FXN": ("chr9", 69037286, 69037304, "GAA"),
+        "DMPK": ("chr19", 45770204, 45770264, "CAG"),
+        "AR": ("chrX", 67545316, 67545385, "GCA"),
+    }[locus]
     template = tmp_path / "strkit.json"
     template.write_text(
         json.dumps(
@@ -1533,10 +1602,10 @@ def test_issue_846_all_weak_fxn_and_incomplete_recessive_typing_output(
                 "results": [
                     {
                         "locus_id": locus,
-                        "motif": "GAA",
-                        "contig": "chr1",
-                        "start": 1000,
-                        "end": 1060,
+                        "motif": motif,
+                        "contig": chrom,
+                        "start": start,
+                        "end": end,
                         "call": alleles,
                         "reads": {str(n): {} for n in range(coverage)},
                         "peaks": {"n_reads": reads},
@@ -1556,15 +1625,19 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
         },
     )
     catalog = tmp_path / "strkit.bed"
-    catalog.write_text(f"chr1\t1000\t1060\tID={locus};MOTIF=GAA\n", encoding="utf-8")
+    catalog.write_text(
+        f"{chrom}\t{start}\t{end}\tID={locus};MOTIF={motif}\n", encoding="utf-8"
+    )
     caplog.set_level(logging.INFO)
-    alignments = pair("p", "chr1", 1000)
+    alignments = pair("p", chrom, start)
     if clipped:
         alignments += [
-            f"clip{i}\t0\tchr1\t1001\t60\t100S100M\t*\t0\t0\t{SEQ * 2}\t{'I' * 200}"
+            f"clip{i}\t0\t{chrom}\t{start + 1}\t60\t100S100M\t*\t0\t0\t{SEQ * 2}\t{'I' * 200}"
             for i in range(3)
         ]
-    path = bam(tmp_path / "s.bam", alignments)
+    path = bam(
+        tmp_path / "s.bam", alignments, {**HG38, "chr9": 138394717, "chr19": 58617616}
+    )
     out = tmp_path / "out"
     result = api.health.repeats(
         api.HealthRepeatsParams(

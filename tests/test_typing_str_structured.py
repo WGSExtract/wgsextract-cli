@@ -374,7 +374,7 @@ def _cached_sample_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path | No
     if resolved is None:
         return None
     reads = pair("p", "chr1", 1000)
-    contigs = {**HG38, "chr4": 190_214_555}
+    contigs = {**HG38, "chr4": 190_214_555, "chr9": 138_394_717}
     key_material = json.dumps(
         {
             "reads": reads,
@@ -438,7 +438,7 @@ def sample(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory):
     path = bam(
         tmp_path / "s.bam",
         pair("p", "chr1", 1000),
-        contigs={**HG38, "chr4": 190_214_555},
+        contigs={**HG38, "chr4": 190_214_555, "chr9": 138_394_717},
     )
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 3000})
     return ["-i", path, "--ref", str(ref), "--sex", "male", "--threads", "1"]
@@ -621,10 +621,11 @@ def test_1286_unknown_locus_is_rejected_before_running_caller(tmp_path, sample, 
 def _longtr_fixture_script():
     vcf_header = (
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
+        "##contig=<ID=chr9,length=138394717>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts\n"
     )
     longtr_header = vcf_header.splitlines(keepends=True)
-    longtr_header[2:2] = [
+    longtr_header[-1:-1] = [
         f'##{kind}=<ID={field},Number=1,Type={type_},Description="{field}">\n'
         for kind, field, type_ in (
             ("INFO", "START", "Integer"), ("INFO", "END", "Integer"),
@@ -638,7 +639,9 @@ vcf = {"".join(longtr_header)!r}
 for row in pathlib.Path(opt("--regions")).read_text().splitlines():
     chrom, start, end, motif, *names = row.split("\\t")
     name = names[0] if names else "."
-    vcf += f"{{chrom}}\\t{{start}}\\t{{name}}\\tA\\tC\\t.\\tPASS\\tSTART={{start}};END={{end}};MOTIF={{motif}};PERIOD=3\\tGB:DP:MALLREADS\\t-33|120:28:-33|27;120|1\\n"
+    # FXN has 6 reference units. Other fixtures use tracts of 20 or 21.
+    short, long = (9, 162) if name == "FXN" else (-33, 120)
+    vcf += f"{{chrom}}\\t{{start}}\\t{{name}}\\tA\\tC\\t.\\tPASS\\tSTART={{start}};END={{end}};MOTIF={{motif}};PERIOD=3\\tGB:DP:MALLREADS\\t{{short}}|{{long}}:28:{{short}}|27;{{long}}|1\\n"
 subprocess.run(["bcftools", "view", "-Oz", "-o", opt("--tr-vcf")], input=vcf, text=True, check=True)
 """
 
@@ -705,16 +708,26 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
 @needs_tools("bcftools")
 def test_1286_bed_subset_and_unconfirmed_report(tmp_path, sample, monkeypatch, caller):
     catalog = tmp_path / "loci.bed"
-    loci = [("FXN", 1000), ("DMPK", 1200), ("HTT_CCG", 1400), ("ATXN2", 1600)]
+    loci = [
+        ("FXN", 69037286, 69037304),
+        ("DMPK", 69037400, 69037460),
+        ("HTT_CCG", 69037600, 69037660),
+        ("ATXN2", 69037800, 69037860),
+    ]
     if caller == "longtr":
         catalog.write_text(
-            "".join(f"chr1\t{n + 1}\t{n + 60}\tGAA\t{name}\n" for name, n in loci),
+            "".join(
+                f"chr9\t{start + 1}\t{end}\tGAA\t{name}\n" for name, start, end in loci
+            ),
             encoding="utf-8",
         )
         script = _longtr_fixture_script()
     else:
         catalog.write_text(
-            "".join(f"chr1\t{n}\t{n + 60}\tMOTIF=GAA;ID={name}\n" for name, n in loci),
+            "".join(
+                f"chr9\t{start}\t{end}\tMOTIF=GAA;ID={name}\n"
+                for name, start, end in loci
+            ),
             encoding="utf-8",
         )
         script = """
@@ -805,13 +818,15 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
     clipped = bam(
         tmp_path / "clips.bam",
         [
-            f"clip{i}\t0\tchr1\t1001\t60\t100S100M\t*\t0\t0\t{SEQ * 2}\t{'I' * 200}"
+            f"clip{i}\t0\tchr4\t3074934\t60\t100S100M\t*\t0\t0\t{SEQ * 2}\t{'I' * 200}"
             for i in range(3)
         ],
+        contigs={**HG38, "chr4": 190_214_555},
     )
     catalog = tmp_path / "clips.bed"
     catalog.write_text(
-        "chr1\t1000\t1060\tID=HTT;MOTIF=CAG\nchr1\t1040\t1100\tID=HTT_CCG;MOTIF=CCG\n",
+        "chr4\t3074876\t3074933\tID=HTT;MOTIF=CAG\n"
+        "chr4\t3074939\t3074966\tID=HTT_CCG;MOTIF=CCG\n",
         encoding="utf-8",
     )
     out = tmp_path / "results"

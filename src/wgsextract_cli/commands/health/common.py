@@ -192,6 +192,7 @@ class RepeatCall:
     coverage: float
     clipped_reads: int = 0
     allele_reads: tuple[int, ...] | None = None
+    catalog_motifs: tuple[str, ...] = ()  # LongTR can size several motifs together.
 
 
 def illumina_genome(aln: Alignment, tool: str) -> str:
