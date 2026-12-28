@@ -82,7 +82,7 @@ def _writes_type_checking(node: ast.AST) -> bool:
         isinstance(arg, ast.Constant)
         and isinstance(arg.value, str)
         and (arg.value == "TYPE_CHECKING" or arg.value.endswith(".TYPE_CHECKING"))
-        for arg in node.args
+        for arg in node.args + [keyword.value for keyword in node.keywords]
     )
 
 

@@ -706,3 +706,45 @@ def test_main_preserves_results_and_errors_when_worktree_cleanup_fails(
     else:
         assert json.loads(output.read_text())["median_a"] == 2
         assert "50.00%" in captured.out
+
+
+@pytest.mark.parametrize("ref_mode", [False, True])
+def test_main_keeps_finished_results_when_temporary_cleanup_is_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref_mode: bool
+) -> None:
+    from contextlib import contextmanager
+
+    temporary_directory = bench_pair.tempfile.TemporaryDirectory
+
+    @contextmanager
+    def busy_directory(*, ignore_cleanup_errors=False, **kwargs):
+        with temporary_directory(**kwargs) as directory:
+            try:
+                yield directory
+            finally:
+                if not ignore_cleanup_errors:
+                    raise PermissionError("Windows still holds a temporary file")
+
+    monkeypatch.setattr(bench_pair.tempfile, "TemporaryDirectory", busy_directory)
+    monkeypatch.setattr(bench_pair, "_measure_once", lambda *args, **kwargs: 1.0)
+    monkeypatch.setattr(bench_pair, "_git_repo_root", lambda _: tmp_path)
+    monkeypatch.setattr(
+        bench_pair.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, "", ""),
+    )
+    output = tmp_path / "finished.json"
+    argv = [
+        "--cmd",
+        "benchmark",
+        "--rounds",
+        "1",
+        "--warmup",
+        "0",
+        "--json",
+        str(output),
+    ]
+    if ref_mode:
+        argv.extend(["--ref-a", "HEAD", "--ref-b", "HEAD"])
+    assert bench_pair.main(argv) == 0
+    assert json.loads(output.read_text(encoding="utf-8"))["median_a"] == 1.0

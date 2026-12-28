@@ -900,6 +900,9 @@ def test_2606_parameter_shadowed_type_checking_keeps_body_edges(
         "import typing\nsetattr(typing, 'TYPE_CHECKING', True)\n",
         "import typing\nmonkeypatch.setattr('typing.TYPE_CHECKING', True)\n",
         "import typing\npatch.object(typing, 'TYPE_CHECKING', True)\n",
+        "import typing\nmonkeypatch.setattr(target=typing, name='TYPE_CHECKING', value=True)\n",
+        "import typing\npatch.object(target=typing, attribute='TYPE_CHECKING', new=True)\n",
+        "import typing\npatch(target='typing.TYPE_CHECKING', new=True)\n",
     ],
 )
 def test_3155_assigned_type_checking_attribute_keeps_body_edges(

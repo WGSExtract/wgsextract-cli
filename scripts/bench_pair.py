@@ -533,7 +533,9 @@ def run_abba(
     runs: list[RunRecord] = []
     pairs: list[PairRecord] = []
 
-    with tempfile.TemporaryDirectory(prefix="wgse-bench-pair-timing-") as tmp:
+    with tempfile.TemporaryDirectory(
+        prefix="wgse-bench-pair-timing-", ignore_cleanup_errors=True
+    ) as tmp:
         timing_dir = Path(tmp)
 
         for warm_idx in range(1, warmup + 1):
@@ -865,7 +867,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.ref_a is not None and args.ref_b is not None:
             repo_root = _git_repo_root(Path.cwd())
             with (
-                tempfile.TemporaryDirectory(prefix="wgse-bench-pair-wt-") as wt_base,
+                tempfile.TemporaryDirectory(
+                    prefix="wgse-bench-pair-wt-", ignore_cleanup_errors=True
+                ) as wt_base,
                 _detached_worktree(
                     repo_root, args.ref_a, Path(wt_base), "a", cleanup_errors
                 ) as cwd_a,
