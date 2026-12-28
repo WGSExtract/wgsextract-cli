@@ -57,6 +57,27 @@ function fixture(t) {
   return { root, runtime, identity, manifest, local, pixi, msys, uninstall, setup, run };
 }
 
+test("#3144: Setup retries the user folder ACL only for its own directory", { skip: !shell }, (t) => {
+  const { setup } = fixture(t);
+  const output = setup(`
+    . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "wgsextract-msys2.ps1")
+    function Get-WGSExtractUserFolder { Join-Path $env:USERPROFILE "S-1-5-21-42" }
+    function Get-WGSExtractUserSid { "S-1-5-21-42" }
+    function icacls.exe {
+      $script:attempts++
+      $global:LASTEXITCODE = 0
+    }
+    $script:attempts = 0
+    # A failed icacls leaves the directory and ownership marker behind.
+    New-SetupDirectory (Get-WGSExtractUserFolder) $id | Out-Null
+    New-WGSExtractUserFolder ("a" * 32) | Out-Null
+    if ($script:attempts) { throw "Changed an unrelated install" }
+    if (New-WGSExtractUserFolder $id) { throw "Already existed" }
+    $script:attempts
+  `);
+  assert.equal(output, "1");
+});
+
 test("an existing Documents folder used as the Pixi base is not owned by Setup", { skip: !shell }, (t) => {
   const { root, manifest, uninstall } = fixture(t);
   const documents = path.join(root, "Documents");

@@ -20,8 +20,12 @@ function Get-WGSExtractMsys2StartMenu {
     return Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\MSYS2"
 }
 
+function Get-WGSExtractUserSid {
+    return [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+}
+
 function Get-WGSExtractUserFolder {
-    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sid = Get-WGSExtractUserSid
     return Join-Path $env:SystemDrive "WGSExtract\$sid"
 }
 
@@ -30,10 +34,12 @@ function Get-WGSExtractUserFolder {
 # every user). Returns whether it was created now.
 function New-WGSExtractUserFolder([string]$InstallId) {
     $folder = Get-WGSExtractUserFolder
-    if (Test-Path -LiteralPath $folder) { return $false }
+    $existed = Test-Path -LiteralPath $folder
+    # New-SetupDirectory verifies the install marker on retries, including
+    # retries after a failed icacls.
     if (-not (New-SetupDirectory $folder $InstallId)) { return $false }
-    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sid = Get-WGSExtractUserSid
     & icacls.exe $folder /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not restrict access to $folder." }
-    return $true
+    return -not $existed
 }
