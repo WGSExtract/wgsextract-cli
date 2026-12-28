@@ -665,18 +665,19 @@ def analyze_cfasta_file(
         else:
             ins_per_acc[owner_idx] = ins_per_acc.get(owner_idx, 0) + 1
 
+    explicit_ref = Path(ref).expanduser() if ref else None
     ref_md5s: dict[tuple[str, int, int | None], str] | None = None
+    resolved_ref_path: str | None = None
     if verify_md5:
-        explicit_ref = Path(ref).expanduser() if ref else None
         if explicit_ref is not None and not explicit_ref.exists():
             raise WGSExtractError(f"Reference FASTA not found: {explicit_ref}")
-        ref_path = resolve_ref_for_cfa(explicit_ref, str(target))
-        if not ref_path or not Path(ref_path).is_file():
+        resolved_ref_path = resolve_ref_for_cfa(explicit_ref, str(target))
+        if not resolved_ref_path or not Path(resolved_ref_path).is_file():
             raise WGSExtractError(
                 "Reference FASTA required for --verify-md5; pass --ref or install "
                 "the reference named in [reference=...]."
             )
-        ref_md5s = _compute_reference_md5s(ref_path, accums)
+        ref_md5s = _compute_reference_md5s(resolved_ref_path, accums)
 
     # Compute reference N counts for whole-contig entries so called % adjusts
     # for uncallable reference N gaps (may exceed 100% near N boundaries).
@@ -689,14 +690,20 @@ def analyze_cfasta_file(
 
     ref_n_lengths: dict[str, int] = {}
     if whole_contig_lens:
-        from wgsextract_cli.core.alignment.ncounts import reference_n_lengths
+        if resolved_ref_path is None:
+            try:
+                resolved_ref_path = resolve_ref_for_cfa(explicit_ref, str(target))
+            except (WGSExtractError, OSError):
+                resolved_ref_path = None
+        if resolved_ref_path and Path(resolved_ref_path).is_file():
+            from wgsextract_cli.core.alignment.ncounts import reference_n_lengths
 
-        ref_n_info = reference_n_lengths(
-            whole_contig_lens,
-            None,
-            str(ref) if ref is not None else None,
-        )
-        ref_n_lengths = dict(ref_n_info.n_lengths)
+            ref_n_info = reference_n_lengths(
+                whole_contig_lens,
+                None,
+                resolved_ref_path,
+            )
+            ref_n_lengths = dict(ref_n_info.n_lengths)
 
     contig_stats: list[ContigStats] = []
     any_md5_declared = False

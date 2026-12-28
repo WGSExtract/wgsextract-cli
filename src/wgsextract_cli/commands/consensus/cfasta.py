@@ -686,29 +686,23 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
                 "uncalled": uncalled,
             }
             if called_from_alignment:
-                import json
-
-                from wgsextract_cli.commands.inspect.cache import info_cache_path
+                from wgsextract_cli.core.alignment.info_cache import cached_info
 
                 try:
-                    cache_file = info_cache_path(str(params.input), outdir)
-                    if cache_file.is_file():
-                        cached_metrics = (
-                            json.loads(cache_file.read_text(encoding="utf-8")).get(
-                                "metrics"
-                            )
-                            or {}
+                    info_entry = cached_info(str(params.input), outdir, key="metrics")
+                    cached_metrics = (
+                        info_entry.get("metrics")
+                        if isinstance(info_entry, dict)
+                        else None
+                    ) or {}
+                    if isinstance(cached_metrics.get("ard_mapped"), (int, float)):
+                        provenance_meta["ard"] = (
+                            f"{float(cached_metrics['ard_mapped']):.1f}x"
                         )
-                        if isinstance(cached_metrics.get("ard_mapped"), (int, float)):
-                            provenance_meta["ard"] = (
-                                f"{float(cached_metrics['ard_mapped']):.1f}x"
-                            )
-                        if isinstance(
-                            cached_metrics.get("gbases_mapped"), (int, float)
-                        ):
-                            provenance_meta["gbases"] = (
-                                f"{float(cached_metrics['gbases_mapped']):.2f}"
-                            )
+                    if isinstance(cached_metrics.get("gbases_mapped"), (int, float)):
+                        provenance_meta["gbases"] = (
+                            f"{float(cached_metrics['gbases_mapped']):.2f}"
+                        )
                 except (OSError, ValueError, TypeError):
                     pass
             if detected_caller and detected_caller != "unknown":

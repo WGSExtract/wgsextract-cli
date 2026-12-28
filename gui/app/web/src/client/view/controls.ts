@@ -176,7 +176,7 @@ export function renderDropdownControl(control: ControlSpec, context: CommandCont
 export function renderRadioControl(control: ControlSpec, context: CommandContext) {
     const options = visibleOptions(control.options, state.uiMode).filter((option) => (option.visibleWhen ?? []).every((condition) => conditionMatches(condition, context)));
     const fallback = control.value ?? options.find((option) => option.selected)?.id ?? options[0]?.id ?? "";
-    const rawValue = String(state.fieldValues[control.id] ?? fallback);
+    const rawValue = String(context.fieldValues?.[control.id] ?? state.fieldValues[control.id] ?? fallback);
     const value = options.some((option) => option.id === rawValue) ? rawValue : String(fallback);
     if (control.layout === "tabs") {
         const activeOption = options.find((option) => option.id === value);

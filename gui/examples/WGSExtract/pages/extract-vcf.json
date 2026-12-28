@@ -1484,16 +1484,14 @@
               "annotate",
               "chain",
               "--vcf-input",
-              "{{vcf_path}}"
+              "{{vcf_path}}",
+              "--annotations",
+              "{{chain_annotations_basic}}"
             ],
             "optionalArguments": [
               [
                 "--ref",
                 "{{ref_path}}"
-              ],
-              [
-                "--annotations",
-                "{{chain_annotations_basic}}"
               ],
               [
                 "--outdir",
