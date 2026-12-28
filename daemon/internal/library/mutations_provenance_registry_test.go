@@ -12,6 +12,47 @@ import (
 	"time"
 )
 
+func TestLegacyMigrationRetainsRemovalUntilCatalogSaved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := realTempDir(t)
+	folder := filepath.Join(root, "Alice")
+	cfg := filepath.Join(folder, GenomeConfigFileName)
+	writeFile(t, cfg, []byte("[entry]\nname = 'Alice'\n"))
+	lock := filepath.Join(folder, "."+GenomeConfigFileName+".lock")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := realTempDir(t)
+	bam := filepath.Join(state, "sample.bam")
+	writeFile(t, bam, buildTestBAM(t, "@HD\tVN:1.6\n"))
+	registry := filepath.Join(state, "library.json")
+	personID, fileID := PathID(folder), PathID(bam)
+	data, err := json.Marshal(RegistryFile{
+		Revision:    "r1",
+		People:      map[string]RegistryPerson{personID: {Removed: true}},
+		Assignments: map[string]RegistryAssignment{fileID: {Person: personID, Location: bam}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, registry, data)
+	migrateLegacyRegistryToMyGenomes(ctx, root, registry, nil)
+	res := ReadRegistryFile(ctx, registry, nil)
+	if res.File == nil || !res.File.People[personID].Removed || res.File.Assignments[fileID].Person != personID {
+		t.Fatal("migration discarded removal or assignment after failed catalog write")
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	migrateLegacyRegistryToMyGenomes(ctx, root, registry, nil)
+	res = ReadRegistryFile(ctx, registry, nil)
+	saved, err := os.ReadFile(cfg)
+	if err != nil || !bytes.Contains(saved, []byte("removed = true")) || res.File == nil || len(res.File.People)+len(res.File.Assignments) != 0 {
+		t.Fatalf("retry did not migrate removal: catalog=%s err=%v registry=%+v", saved, err, res.File)
+	}
+}
+
 func TestOverrideDoesNotReactivateSchemalessDetections(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

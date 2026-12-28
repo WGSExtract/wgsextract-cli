@@ -2546,6 +2546,10 @@ func migrateLegacyRegistryToMyGenomes(
 		if !ok {
 			continue
 		}
+		// The grouped pass must not consume a removal if its catalog read or write fails.
+		if edit.Removed {
+			deferred[personID] = true
+		}
 		var entry *MyGenomesEntry
 		if dirFD, err := confined.OpenDirNoFollow(folder); err == nil {
 			res, _ := ReadGenomeConfigConfined(ctx, dirFD, folder, isOnlineOnly)
@@ -2586,6 +2590,11 @@ func migrateLegacyRegistryToMyGenomes(
 		}
 		if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
 			continue
+		}
+		if edit.Removed {
+			for _, it := range grouped[personID] {
+				delete(reg.Assignments, it.fileID)
+			}
 		}
 		if len(unresolvedPrimary) > 0 {
 			reg.People[personID] = RegistryPerson{Primary: unresolvedPrimary}
