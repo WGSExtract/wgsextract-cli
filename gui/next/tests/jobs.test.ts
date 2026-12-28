@@ -1405,3 +1405,13 @@ test("#2785: createJobsApi().log handles v2 cursor-bound generations across same
   ]);
   assert.deepEqual(sentGenerations, [null, genInitial, genInitial, genEqual, genLarger, genAppend, genAppend, null]);
 });
+
+test("#3159: event IDs must be safe integers before becoming sequence cursors", async () => {
+  const { decodeFrame, decodeGlobalFrame } = await import("../src/jobs/api.ts");
+  for (const id of ["9007199254740992", "9".repeat(400), "12junk", "-1"]) {
+    const local = decodeFrame("progress", '{"stage":"align"}', id);
+    assert.equal(local?.type === "progress" ? local.progress.seq : null, undefined, id);
+    assert.equal(decodeGlobalFrame("progress", '{"job_id":"j1","stage":"align"}', id)?.seq, undefined, id);
+  }
+  assert.equal(decodeGlobalFrame("progress", '{"job_id":"j1"}', "9007199254740991")?.seq, Number.MAX_SAFE_INTEGER);
+});

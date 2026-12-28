@@ -6,14 +6,28 @@ import { streamServerEventsOnce, watchServerEvents } from "../src/server-events.
 import * as formValidation from "../src/tools/form-validation.ts";
 import { exploreSchedules, installControlledTimers } from "./schedule.ts";
 
+const installedEnvironments = new WeakSet<test.TestContext>();
+
 function installMockEnvironment(
   t: test.TestContext,
   handler: (path: string, init?: RequestInit) => Response | Promise<Response>
 ) {
-  const originalFetch = globalThis.fetch;
-  const originalWindow = (globalThis as Record<string, unknown>).window;
-  const originalDocument = (globalThis as Record<string, unknown>).document;
-  const originalLocation = (globalThis as Record<string, unknown>).location;
+  if (!installedEnvironments.has(t)) {
+    installedEnvironments.add(t);
+    const originalFetch = globalThis.fetch;
+    const originalWindow = (globalThis as Record<string, unknown>).window;
+    const originalDocument = (globalThis as Record<string, unknown>).document;
+    const originalLocation = (globalThis as Record<string, unknown>).location;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+      if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+      else (globalThis as Record<string, unknown>).window = originalWindow;
+      if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+      else (globalThis as Record<string, unknown>).document = originalDocument;
+      if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+      else (globalThis as Record<string, unknown>).location = originalLocation;
+    });
+  }
   (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "test-token" };
   (globalThis as Record<string, unknown>).document = { querySelector: () => null };
   (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
@@ -22,15 +36,6 @@ function installMockEnvironment(
       input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url, "http://127.0.0.1:8787");
     return Promise.resolve(handler(`${parsed.pathname}${parsed.search}`, init));
   };
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
-    else (globalThis as Record<string, unknown>).window = originalWindow;
-    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
-    else (globalThis as Record<string, unknown>).document = originalDocument;
-    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
-    else (globalThis as Record<string, unknown>).location = originalLocation;
-  });
 }
 
 function captureTimers(t: test.TestContext, maxScheduled = 15) {
@@ -1016,4 +1021,63 @@ test("#2785: watchServerEvents preserves last accepted Last-Event-ID across read
     { id: "77", data: "resumed" },
   ]);
   assert.deepEqual(seenLastIds, [null, "42", "77"]);
+});
+
+for (const size of [255_999, 256_000, 256_001]) {
+  test(`#3159: accumulated multi-line event data of ${size} characters respects stream cap`, async (t) => {
+    let chunk = 0;
+    let cancelled = false;
+    installMockEnvironment(
+      t,
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              const text = chunk++ === 0 ? `data: ${"a".repeat(128_000)}\n` : `data: ${"b".repeat(size - 128_001)}\n\n`;
+              controller.enqueue(new TextEncoder().encode(text));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } }
+        )
+    );
+    const controller = new AbortController();
+    const frames: string[] = [];
+    const result = streamServerEventsOnce(
+      "/api/next/jobs/events",
+      (_event, data) => {
+        frames.push(data);
+        controller.abort();
+      },
+      { signal: controller.signal }
+    );
+    if (size > 256_000) {
+      await assert.rejects(result, /stream limit/);
+      assert.deepEqual(frames, []);
+    } else {
+      await result;
+      assert.equal(frames[0]?.length, size);
+    }
+    assert.equal(cancelled, true);
+  });
+}
+
+test("#3159: stacked fixture installs restore the original globals", async (t) => {
+  const original = [
+    globalThis.fetch,
+    ...["window", "document", "location"].map((key) => (globalThis as Record<string, unknown>)[key]),
+  ];
+  await t.test("install twice", (nested) => {
+    installMockEnvironment(nested, () => new Response("first"));
+    installMockEnvironment(nested, () => new Response("second"));
+  });
+  assert.deepEqual(
+    [
+      globalThis.fetch,
+      ...["window", "document", "location"].map((key) => (globalThis as Record<string, unknown>)[key]),
+    ],
+    original
+  );
 });

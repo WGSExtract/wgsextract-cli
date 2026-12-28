@@ -131,7 +131,7 @@
   };
 
   var READS_PER_GB = 876231560 / 118;
-  var CHAIN_STEPS = ["clinvar", "revel", "phylop", "cadd", "gerp", "gnomad", "spliceai", "alphamissense", "pharmgkb", "vep"];
+  var CHAIN_STEPS = ["clinvar", "revel", "phylop", "cadd", "gerp", "gnomad", "spliceai", "alphamissense", "pharmgkb", "vep", "gtex", "regulatory"];
   var REF_GB = { hs38: 0.9, hs37d5: 0.9, T2Tv20: 0.9, hs38d1: 1.0, hs38DH: 1.0, hg38: 0.9, hg19: 0.9, hs37: 0.9 };
 
   function describe(op) {
@@ -180,6 +180,7 @@
       case "reads/realign":
         return [{ path: dir + "/" + stem + "_aligned." + ext, gb: Math.round(size * (ext === "cram" ? 0.37 : 0.9)), kind: ext, role: "output", library: true }];
       case "reads/align":
+        if (p.species === "dog" || p.species === "cat") return operationOutputs(op, p, file, dir, stem, size);
         return [{ path: dir + "/" + stem.replace(/_R?1(_001)?$/, "") + "_aligned." + ext, gb: Math.round(size * (ext === "cram" ? 0.44 : 1.1)), kind: ext, role: "output", library: true }];
       case "reads/convert":
         if (p.to === "cram") return [{ path: dir + "/" + stem + ".cram", gb: Math.round(size * (file && file.tag === "CRAM" ? 1 : 0.38)), kind: "cram", role: "output", library: true }];
@@ -206,6 +207,16 @@
           return list.concat([{ path: dir + "/" + name + ".vcf.gz", gb: 0.15, kind: "vcf", role: gvcf && /\.g$/.test(name) ? "reference_evidence" : "calls" },
             { path: dir + "/" + name + ".vcf.gz.tbi", gb: 0.001, kind: "tbi", role: "index" }]);
         }, []);
+      case "ref/index":
+        if (p.download !== false) return netOutputs(op, p, machine);
+        var reference = p.ref || refDir(machine, "hs38") + "/hs38.fa.gz";
+        var aligner = p.aligner || root.WGSMSchema.ops[op].fields.aligner.default;
+        var suffixes = aligner === "minimap2" ? ["." + p.preset + ".mmi"] :
+          aligner === "bwa-mem2" ? [".0123", ".amb", ".ann", ".bwt.2bit.64", ".pac"] : [".amb", ".ann", ".bwt", ".pac", ".sa"];
+        if (p.dense_sa) suffixes = [".wgse-sa" + (p.interval || 16)];
+        return suffixes.map(function (suffix) {
+          return { path: reference + suffix, gb: 1, kind: "data", role: "index" };
+        });
       default:
         if (has(OPS, op) && OPS[op][0] === "net") return netOutputs(op, p, machine);
         var result = operationOutputs(op, p, file, dir, stem, size);
