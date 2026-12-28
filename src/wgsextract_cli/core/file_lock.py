@@ -73,21 +73,27 @@ def try_local_lock(path: str | Path, *, dir_fd: int | None = None) -> Iterator[b
         os.close(fd)
 
 
-@contextlib.contextmanager
-def _reclaim_guard(
-    path: Path,
-    deadline: float,
-    checkpoint: Callable[[], None] | None = None,
-) -> Iterator[None]:
-    # Keep this inode: deleting it would let concurrent reclaimers lock different files.
-    guard = Path(f"{path}.guard")
+def _open_guard(guard: Path, deadline: float, transient: bool) -> int:
+    flags = os.O_RDWR
+    if transient:
+        # On Windows the last handle closes and deletes the guard atomically.
+        flags |= getattr(os, "O_TEMPORARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        try:
-            # The kernel applies the current umask; never replace the inode.
-            fd = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o666)
-        except FileExistsError:
-            # O_CREAT can deny another user's file in a sticky shared directory.
-            fd = os.open(guard, os.O_RDWR)
+        while True:
+            try:
+                return os.open(guard, os.O_CREAT | os.O_EXCL | flags, 0o666)
+            except FileExistsError:
+                # O_CREAT can deny another user's file in a sticky shared directory.
+                try:
+                    return os.open(guard, flags)
+                except FileNotFoundError:
+                    if not transient:
+                        raise
+                    # The last publisher released the guard between opens.
+                    if time.monotonic() >= deadline:
+                        raise LockTimeoutError(
+                            f"Timed out waiting for lock: {guard}"
+                        ) from None
     except PermissionError as error:
         raise WGSExtractError(
             f"Cannot open lock guard {guard}: {error.strerror or error} "
@@ -96,6 +102,17 @@ def _reclaim_guard(
             "and access to its parent directory for users sharing the library. "
             "Do not delete the guard while any run may be using the library."
         ) from error
+
+
+@contextlib.contextmanager
+def _reclaim_guard(
+    path: Path,
+    deadline: float,
+    checkpoint: Callable[[], None] | None = None,
+    *,
+    transient: bool = False,
+) -> Iterator[int]:
+    fd = _open_guard(Path(f"{path}.guard"), deadline, transient)
     try:
         while True:
             if checkpoint is not None:
@@ -114,11 +131,18 @@ def _reclaim_guard(
         try:
             if checkpoint is not None:
                 checkpoint()
-            yield
+            yield fd
         finally:
             _unlock(fd)
     finally:
         os.close(fd)
+
+
+def _still_named(fd: int, guard: Path) -> bool:
+    try:
+        return os.path.samestat(os.fstat(fd), guard.lstat())
+    except FileNotFoundError:
+        return False
 
 
 @contextlib.contextmanager
@@ -127,12 +151,29 @@ def exclusive_lock(
     timeout: float = 30,
     *,
     checkpoint: Callable[[], None] | None = None,
+    transient: bool = False,
 ) -> Iterator[None]:
-    """Hold an advisory lock on ``<path>.guard`` (kept between runs) for a short
+    """Hold an advisory lock on ``<path>.guard`` (kept unless transient) for a short
     read-modify-write; waits up to ``timeout`` seconds for another holder.
     ``checkpoint``, when supplied, may raise to cancel acquisition or waiting."""
-    with _reclaim_guard(path, time.monotonic() + timeout, checkpoint):
-        yield
+    deadline = time.monotonic() + timeout
+    guard = Path(f"{path}.guard")
+    while True:
+        with _reclaim_guard(path, deadline, checkpoint, transient=transient) as fd:
+            if not transient or os.name == "nt":
+                yield
+                return
+            # Unlink under the lock. Waiters that opened this inode before we
+            # unlinked it must reopen the current name, not enter on a stale fd.
+            if _still_named(fd, guard):
+                try:
+                    yield
+                finally:
+                    if _still_named(fd, guard):
+                        guard.unlink(missing_ok=True)
+                return
+        if time.monotonic() >= deadline:
+            raise LockTimeoutError(f"Timed out waiting for lock: {guard}")
 
 
 # Where Linux keeps the ID it gives this installation; containers may lack both.

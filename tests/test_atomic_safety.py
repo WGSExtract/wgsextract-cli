@@ -21,9 +21,13 @@ from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, sam_to_
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
-from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
+from wgsextract_cli.core.atomic_output import (
+    atomic_output,
+    publication_lock,
+    publish_output_set,
+)
 from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
+from wgsextract_cli.core.file_lock import LockTimeoutError, build_lock, exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
@@ -551,6 +555,30 @@ def test_atomic_singleton_extraction_failure_preserves_previous_fastqs(
         *(p.name for p in previous),
     }
     assert (outdir / "manifests" / "in_unmapped.bam.manifest.json").is_file()
+
+
+def test_publication_waiter_cannot_enter_on_a_retired_guard(tmp_path: Path) -> None:
+    final = tmp_path / "calls.vcf.gz"
+    with contextlib.ExitStack() as holders:
+        holders.enter_context(publication_lock(final))
+        (guard,) = tmp_path.glob(".wgse_publish-*.guard")
+        replaced = False
+
+        def hand_over() -> None:
+            nonlocal replaced
+            if not replaced:
+                # The waiter has opened the old guard but not locked it yet.
+                holders.close()
+                if os.name != "nt":  # Windows deletes on last close.
+                    assert not guard.exists()
+                holders.enter_context(publication_lock(final))
+                replaced = True
+
+        with pytest.raises(LockTimeoutError):
+            with publication_lock(final, checkpoint=hand_over, timeout=0.05):
+                pytest.fail("waiter entered while another publisher held the new guard")
+        assert replaced and guard.exists()
+    assert not guard.exists()
 
 
 def test_live_builder_is_not_evicted_by_a_wait_timeout(tmp_path):

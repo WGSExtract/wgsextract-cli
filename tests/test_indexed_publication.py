@@ -23,7 +23,7 @@ from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import containers, parabricks, process_registry, utils
-from wgsextract_cli.core.atomic_output import output_publication_scope
+from wgsextract_cli.core.atomic_output import output_publication_scope, publication_lock
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.resource_estimates import GpuMemory
@@ -278,8 +278,10 @@ def test_1654_caller_publication_lock_lasts_until_invocation_exits(tmp_path):
         with guard.open("rb") as other:
             with pytest.raises(BlockingIOError):
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    with guard.open("rb") as other:
-        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert not guard.exists()
+    with publication_lock(final, timeout=0):
+        assert guard.exists()
+    assert not guard.exists()
 
 
 def test_1654_hardlinked_vcf_sibling_keeps_its_shared_index(tmp_path):
