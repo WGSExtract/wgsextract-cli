@@ -4042,6 +4042,130 @@ def test_2836_clair3_former_modules_are_import_only() -> None:
             assert all(alias.name == alias.asname for alias in node.names)
 
 
+def _package_attribute_lines(text: bytes, relative: str, package: str) -> set[int]:
+    """Resolve package receivers in their lexical scope, including rebinding."""
+    import importlib.util
+
+    lines: set[int] = set()
+    source_package = ".".join(Path(relative).parent.parts[1:])
+
+    class Bindings(ast.NodeVisitor):
+        def __init__(self, bindings: dict[str, str] | None = None):
+            self.bindings = dict(bindings or {})
+
+        def visit_Import(self, node):
+            for alias in node.names:
+                name = alias.asname or alias.name.partition(".")[0]
+                self.bindings[name] = alias.name if alias.asname else name
+
+        def visit_ImportFrom(self, node):
+            module = node.module or ""
+            if node.level:
+                try:
+                    module = importlib.util.resolve_name(
+                        "." * node.level + module, source_package
+                    )
+                except (ImportError, ValueError):
+                    return
+            for alias in node.names:
+                self.bindings[alias.asname or alias.name] = module + "." + alias.name
+
+        def visit_Name(self, node):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                self.bindings.pop(node.id, None)
+
+        def visit_Attribute(self, node):
+            receiver = ast.unparse(node.value)
+            root, dot, tail = receiver.partition(".")
+            resolved = self.bindings.get(root, "") + dot + tail
+            if resolved == package:
+                lines.add(node.lineno)
+            self.generic_visit(node)
+
+        def visit_Assign(self, node):
+            self.visit(node.value)
+            for target in node.targets:
+                self.visit(target)
+
+        def visit_AnnAssign(self, node):
+            if node.value is not None:
+                self.visit(node.value)
+                self.visit(node.target)
+
+        def visit_FunctionDef(self, node):
+            for expr in [
+                *node.decorator_list,
+                *node.args.defaults,
+                *node.args.kw_defaults,
+            ]:
+                if expr is not None:
+                    self.visit(expr)
+            child = Bindings(self.bindings)
+
+            class Locals(ast.NodeVisitor):
+                def visit_Name(self, name):
+                    if isinstance(name.ctx, (ast.Store, ast.Del)):
+                        child.bindings.pop(name.id, None)
+
+                def visit_FunctionDef(self, function):
+                    child.bindings.pop(function.name, None)
+
+                visit_AsyncFunctionDef = visit_FunctionDef
+                visit_ClassDef = visit_FunctionDef
+
+                def visit_Import(self, statement):
+                    for alias in statement.names:
+                        child.bindings.pop(
+                            alias.asname or alias.name.partition(".")[0], None
+                        )
+
+                def visit_ImportFrom(self, statement):
+                    for alias in statement.names:
+                        child.bindings.pop(alias.asname or alias.name, None)
+
+            local = Locals()
+            for statement in node.body:
+                local.visit(statement)
+            for arg in [
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+                node.args.vararg,
+                node.args.kwarg,
+            ]:
+                if arg is not None:
+                    child.bindings.pop(arg.arg, None)
+            for statement in node.body:
+                child.visit(statement)
+            self.bindings.pop(node.name, None)
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ClassDef(self, node):
+            for expr in [*node.decorator_list, *node.bases, *node.keywords]:
+                self.visit(expr)
+            child = Bindings(self.bindings)
+            for statement in node.body:
+                child.visit(statement)
+            self.bindings.pop(node.name, None)
+
+        def visit_Lambda(self, node):
+            child = Bindings(self.bindings)
+            for arg in [
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+                node.args.vararg,
+                node.args.kwarg,
+            ]:
+                if arg is not None:
+                    child.bindings.pop(arg.arg, None)
+            child.visit(node.body)
+
+    Bindings().visit(ast.parse(text, filename=relative))
+    return lines
+
+
 def _clair3_former_imports(text: bytes, relative: str) -> list[int]:
     import ast
     import importlib.util
@@ -4081,9 +4205,12 @@ def _clair3_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _CLAIR3_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _CLAIR3_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -4236,9 +4363,12 @@ def _deepvariant_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _DEEPVARIANT_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _DEEPVARIANT_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -4403,9 +4533,12 @@ def _needs_recheck_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _NEEDS_RECHECK_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in nodes.attributes:
         if node.attr in _NEEDS_RECHECK_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     if relative != "tests/test_command_renames.py":
         for lineno, value in nodes.ref_targets:
@@ -4578,9 +4711,12 @@ def _bcftools_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _BCFTOOLS_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _BCFTOOLS_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -4900,9 +5036,12 @@ def _test_genome_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".mini_genome":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "mini_genome":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5055,9 +5194,12 @@ def _bigwig_scores_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".bigwig_scores":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "bigwig_scores":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5247,9 +5389,12 @@ def _library_commands_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".library_commands":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "library_commands":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5462,9 +5607,12 @@ def _status_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".status":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in nodes.attributes:
         if node.attr == "status":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5677,9 +5825,12 @@ def _resource_ref_check_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".resource_ref_check":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "resource_ref_check":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5982,9 +6133,12 @@ def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]
                     in _ANNOTATION_MATCHING_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in nodes.attributes:
         if node.attr in _ANNOTATION_MATCHING_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -6271,9 +6425,12 @@ def _synthetic_data_former_imports(text: bytes, relative: str) -> list[int]:
                     in _SYNTHETIC_DATA_LOOKUPS
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _SYNTHETIC_DATA_LOOKUPS:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -6512,9 +6669,12 @@ def _vcf_info_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".info":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in nodes.attributes:
         if node.attr == "info":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -6704,9 +6864,12 @@ def _vcf_qc_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".qc_tools":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "qc_tools":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
