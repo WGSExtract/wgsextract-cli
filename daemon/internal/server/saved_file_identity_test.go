@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -174,6 +175,23 @@ func TestPythonArtifactIdentityIsExactOrAbsent(t *testing.T) {
 	second.Ino128 = "36893488147419103239"
 	if !fileIdentityEqual(first, first) || fileIdentityEqual(first, second) {
 		t.Error("two ReFS files sharing a 64-bit index must differ")
+	}
+}
+
+func TestBrowserSaveWithoutAtomicPublication(t *testing.T) {
+	t.Parallel()
+	folder, err := confined.CanonicalRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(folder, "result.txt")
+	unsupported := func(string, string) error { return syscall.EPERM }
+	herr := saveArtifactStreamWithLink(context.Background(), dst, strings.NewReader("result"), true, unsupported)
+	if herr == nil || herr.Status != http.StatusInternalServerError {
+		t.Fatalf("browser save should fail when atomic no-replace publication is unavailable: %v", herr)
+	}
+	if files, err := os.ReadDir(folder); err != nil || len(files) != 0 {
+		t.Fatalf("failed save left files behind: %v, %v", files, err)
 	}
 }
 

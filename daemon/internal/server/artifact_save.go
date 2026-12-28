@@ -209,6 +209,10 @@ func isSavedPartial(meta confined.FileMeta, partial FileIdentity) bool {
 // saveArtifactStream copies src to a partial temp file in destination's directory and
 // atomically publishes it.
 func saveArtifactStream(ctx context.Context, destination string, src io.Reader, browser bool) *auth.HTTPError {
+	return saveArtifactStreamWithLink(ctx, destination, src, browser, os.Link)
+}
+
+func saveArtifactStreamWithLink(ctx context.Context, destination string, src io.Reader, browser bool, link func(string, string) error) *auth.HTTPError {
 	folder := filepath.Dir(destination)
 	if browser {
 		if herr := verifyBrowserFolderCanonical(folder); herr != nil {
@@ -328,26 +332,15 @@ func saveArtifactStream(ctx context.Context, destination string, src io.Reader, 
 		if !isOwnPartial() {
 			return &auth.HTTPError{Status: http.StatusForbidden, Message: "This destination changed or is no longer available in the allowed folders.", Code: "path_not_allowed"}
 		}
-		if err := os.Link(partial, destination); err != nil {
+		if err := link(partial, destination); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return &auth.HTTPError{Status: http.StatusConflict, Message: "Choose a new file name; that path already exists.", Code: "save_destination_exists"}
 			}
-			if !isLinkUnsupportedErr(err) {
-				return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "The file could not be saved."}
+			// A checked rename could replace a file created by another application.
+			if isLinkUnsupportedErr(err) {
+				return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Choose a folder that allows hard links."}
 			}
-			// Fallback for filesystems without hardlink support (FAT32/exFAT).
-			if herr := verifyBrowserFolderCanonical(folder); herr != nil {
-				return herr
-			}
-			if !isOwnPartial() {
-				return &auth.HTTPError{Status: http.StatusForbidden, Message: "This destination changed or is no longer available in the allowed folders.", Code: "path_not_allowed"}
-			}
-			if herr := refuseUnsafeDestination(destination, true); herr != nil {
-				return herr
-			}
-			if rerr := os.Rename(partial, destination); rerr != nil {
-				return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "The file could not be saved."}
-			}
+			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "The file could not be saved."}
 		}
 		return nil
 	}
