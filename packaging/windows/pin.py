@@ -27,8 +27,11 @@ GKL_BLOCK = re.compile(
 PHARMCAT_BLOCK = re.compile(
     r"(# pharmcat-windows-tools-begin[^\n]*\n).*?(# pharmcat-windows-tools-end)", re.S
 )
+T1K_BLOCK = re.compile(
+    r"(# t1k-windows-tools-begin[^\n]*\n).*?(# t1k-windows-tools-end)", re.S
+)
 PHARMCAT_TOOLS = ("bcftools-", "htslib-")
-DEFAULT_PIN_EXCLUDES = ("gkl-", "wgse-bwa-mem3-")
+DEFAULT_PIN_EXCLUDES = ("gkl-", "t1k-", "wgse-bwa-mem3-")
 # <name>-<version>-<build>.conda; names may contain dashes (bwa-mem2).
 ASSET = re.compile(r"^(?P<name>.+)-(?P<version>[^-]+)-(?P<build>[^-]+)\.conda$")
 
@@ -80,6 +83,7 @@ def main() -> None:
             PHARMCAT_BLOCK,
             [asset for asset in assets if asset["name"].startswith(PHARMCAT_TOOLS)],
         ),
+        (T1K_BLOCK, [asset for asset in assets if asset["name"].startswith("t1k-")]),
     ):
         if not any(ASSET.match(asset["name"]) for asset in selected):
             continue
