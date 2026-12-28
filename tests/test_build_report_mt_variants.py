@@ -47,3 +47,25 @@ def test_build_queries_the_downloaded_clinvar_copy(
         builder.build("20261115")
     assert len(queried) == 1
     assert not queried[0].exists()
+
+
+def test_clinvar_records_reads_unindexed_local_copy(tmp_path: Path) -> None:
+    import gzip
+    import shutil
+
+    if shutil.which("bcftools") is None:
+        pytest.skip("bcftools required")
+    path = tmp_path / "clinvar.vcf.gz"
+    data = (
+        "##fileformat=VCFv4.2\n##fileDate=20261115\n"
+        "##contig=<ID=MT,length=16569>\n##contig=<ID=1,length=1000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "MT\t1555\t123\tA\tG\t.\t.\t.\n"
+        "1\t20\t456\tA\tC\t.\t.\t.\n"
+    )
+    path.write_bytes(gzip.compress(data.encode()))
+    date, records = builder.clinvar_records(str(path))
+    assert date == "20261115"
+    assert [(row["pos"], row["id"], row["ref"], row["alt"]) for row in records] == [
+        (1555, "123", "A", "G")
+    ]
