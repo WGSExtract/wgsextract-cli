@@ -416,8 +416,17 @@ def test_read_fai_and_dict_succeed_beneath_search_only_ancestor_dir(
         os.chmod(search_only, 0o755)
 
 
+@pytest.mark.parametrize(
+    ("signature", "with_header"),
+    [
+        ("14b392c68a6a34d0083b360d734eb5f7", True),
+        ("14b392c68a6a34d0083b360d734eb5f7", False),
+        (None, True),
+        ("0" * 32, True),
+    ],
+)
 def test_2789_drops_wrong_build_default_when_md5_or_header_given_without_input_path(
-    tmp_path: Path,
+    tmp_path: Path, signature: str | None, with_header: bool
 ) -> None:
     """#2789: When ReferenceLibrary is given md5_sig or header (without input_path),
     a default fallback FASTA must not be treated as input build evidence and
@@ -430,13 +439,12 @@ def test_2789_drops_wrong_build_default_when_md5_or_header_given_without_input_p
     )
     hs37_header = _sam_header({"1": _HG19_CHR1_LEN}, m5_fill="1")
 
-    # Known hs37 MD5 signature with only hs38 installed must drop hs38.
-    lib_by_md5 = ReferenceLibrary(
+    lib = ReferenceLibrary(
         root,
-        "14b392c68a6a34d0083b360d734eb5f7",
+        signature,
         skip_full_search=True,
         verify_download=False,
-        header=hs37_header,
+        header=hs37_header if with_header else None,
     )
-    assert lib_by_md5.build == "hg19"
-    assert lib_by_md5.fasta is None
+    assert lib.build == "hg19"
+    assert lib.fasta is None

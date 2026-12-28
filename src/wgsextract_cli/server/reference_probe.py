@@ -71,8 +71,8 @@ def _guarded(guard: PathGuard | None) -> AbstractContextManager[None]:
 # (commands/microarray/make.py); every worker passes a BAM or CRAM's.
 _VCF_SIGNATURE_OPERATIONS = frozenset({"microarray/make"})
 # Operations whose worker selects its FASTA with base_args(), whose
-# resolve_reference() passes no input path: nothing beside the input, no build
-# from its header or name.
+# resolve_reference() passes the header but no input path: nothing beside
+# the input and no build hint from its name.
 _BASE_ARGS_OPERATIONS = frozenset(
     {
         "reads/convert",

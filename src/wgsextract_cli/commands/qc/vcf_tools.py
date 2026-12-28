@@ -15,6 +15,7 @@ from typing import Any
 from wgsextract_cli.api._specs.qc import QcVcfParams
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import find_discvrseq_jar, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -41,8 +42,6 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_exist
 from wgsextract_cli.core.variant_sample import indexed_sample_vcf
 from wgsextract_cli.core.vcf_reference import identify_vcf_reference
-
-from .._extract_helpers import cleanup_files
 
 
 def _vcf_stem(path: Path) -> str:
@@ -185,7 +184,7 @@ def run_variantqc(params: QcVcfParams) -> None:
     if ped:
         verify_paths_exist({"--pedigree": ped})
 
-    with ExitStack() as cleanup:
+    with ExitStack() as cleanup, atomic_output(out_html) as staged_html:
         inputs = [_variantqc_input(path, outdir, cleanup) for path in all_vcfs]
         cmd = [*cmd_base, "VariantQC", "-R", resolved_ref]
         if len(all_vcfs) == 1:
@@ -194,7 +193,7 @@ def run_variantqc(params: QcVcfParams) -> None:
             used_labels: set[str] = set()
             for path, vcf_arg in zip(all_vcfs, inputs, strict=True):
                 cmd.extend([f"-V:{_variantqc_label(path, used_labels)}", vcf_arg])
-        cmd.extend(["-O", str(out_html)])
+        cmd.extend(["-O", staged_html])
         if ped:
             cmd.extend(["-ped", ped])
 
@@ -205,13 +204,14 @@ def run_variantqc(params: QcVcfParams) -> None:
             out_html,
         )
         try:
-            with cleanup_files(on_failure=[str(out_html)]):
-                run_command(cmd)
+            run_command(cmd)
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"DISCVRSeq VariantQC failed: {e}") from e
 
-    if not out_html.is_file():
-        raise WGSExtractError(f"DISCVRSeq VariantQC produced no report at {out_html}.")
+        if not Path(staged_html).is_file() or not Path(staged_html).stat().st_size:
+            raise WGSExtractError(
+                f"DISCVRSeq VariantQC produced no report at {out_html}."
+            )
 
     current_result().add_output(out_html, "variantqc_report", kind="html")
     current_result().add_metrics(
@@ -256,10 +256,10 @@ def _summarize_granite_json(path: Path) -> tuple[dict[str, Scalar], list[str]]:
     lines: list[str] = []
     try:
         payload: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return metrics, lines
+    except (OSError, ValueError) as exc:
+        raise WGSExtractError(f"Unreadable granite qcVCF report: {exc}") from exc
     if not isinstance(payload, dict):
-        return metrics, lines
+        raise WGSExtractError("Expected a JSON object in the granite qcVCF report.")
 
     # Standard granite qcVCF report structure: top-level metric sections keyed by
     # "total variants", "transition-transversion ratio", "heterozygosity ratio",
@@ -375,6 +375,7 @@ def _run_granite_with_diploid_fallback(
         retry_cmd = [
             str(diploid_vcf) if part == str(vcf_path) else part for part in cmd
         ]
+        out_json.unlink(missing_ok=True)
         run_command(retry_cmd)
         return
     raise subprocess.CalledProcessError(
@@ -429,7 +430,10 @@ def run_granite_qc(params: QcVcfParams) -> None:
         if lib.fasta and Path(lib.fasta).is_file():
             current_result().set_reference(lib.fasta, detection.build)
 
-    with tempfile.TemporaryDirectory(prefix="wgse_granite_") as tmp:
+    with (
+        tempfile.TemporaryDirectory(prefix="wgse_granite_") as tmp,
+        atomic_output(out_json) as staged_json,
+    ):
         if params.pedigree:
             ped_path = Path(os.fspath(params.pedigree))
             verify_paths_exist({"--pedigree": str(ped_path)})
@@ -455,7 +459,7 @@ def run_granite_qc(params: QcVcfParams) -> None:
             "-i",
             str(vcf_path),
             "-o",
-            str(out_json),
+            staged_json,
             "-p",
             str(ped_path),
             "--samples",
@@ -468,15 +472,14 @@ def run_granite_qc(params: QcVcfParams) -> None:
 
         logging.info("Running granite qcVCF on %s -> %s", vcf_path.name, out_json)
         try:
-            with cleanup_files(on_failure=[str(out_json)]):
-                _run_granite_with_diploid_fallback(cmd, vcf_path, out_json, tmp)
+            _run_granite_with_diploid_fallback(cmd, vcf_path, Path(staged_json), tmp)
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"granite qcVCF failed: {e}") from e
 
-    if not out_json.is_file():
-        raise WGSExtractError(f"granite qcVCF produced no report at {out_json}.")
+        if not Path(staged_json).is_file() or not Path(staged_json).stat().st_size:
+            raise WGSExtractError(f"granite qcVCF produced no report at {out_json}.")
+        metrics, summary_lines = _summarize_granite_json(Path(staged_json))
 
-    metrics, summary_lines = _summarize_granite_json(out_json)
     current_result().add_output(out_json, "granite_qc_json", kind="json")
     current_result().add_metrics(
         reference_model=detection.describe(),

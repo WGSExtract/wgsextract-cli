@@ -671,6 +671,21 @@ def test_discovery_keeps_rare_pathogenic_or_damaging_variants(
 
 
 @needs_bcftools
+def test_discovery_recognizes_info_id_after_other_attributes(tmp_path: Path) -> None:
+    ann = write_vcf(
+        tmp_path / "ann.vcf.gz",
+        [
+            (100, "rare", "50", "GNOMAD_AF=0.001"),
+            (200, "common", "50", "GNOMAD_AF=0.5"),
+        ],
+        header='##INFO=<Number=A,Type=Float,ID=GNOMAD_AF,Description="Frequency">',
+    )
+    out = str(tmp_path / "sig.vcf.gz")
+    wf.run_discovery_filter(ann, "snp-indel", out)
+    assert ids(out) == ["rare"]
+
+
+@needs_bcftools
 def test_discovery_without_annotations_falls_back_to_quality(tmp_path: Path) -> None:
     ann = write_vcf(
         tmp_path / "ann.vcf.gz", [(100, "low", "10", "."), (200, "high", "60", ".")]
@@ -950,6 +965,22 @@ def test_batch_sample_without_vcfs_ignores_configured_vcf_input_paths(
     fake.run("--batch", batch, "--outdir", str(out), "--skip-calling")
     assert analysed(out) == {"A"}
     assert not list(out.glob("**/significant_*"))
+
+
+@pytest.mark.parametrize("second_name", ["", "sample2", "Sample2"])
+def test_batch_rejects_colliding_folders_before_running_any_sample(
+    fake: FakeSteps, bam: str, tmp_path: Path, second_name: str
+) -> None:
+    other = _copy_bam(bam, tmp_path / "other" / Path(bam).name)
+    batch = write_batch(
+        tmp_path / "batch.csv",
+        [["name", "input"], ["sample2", bam], [second_name, other]],
+    )
+    out = tmp_path / "out"
+    run = fake.run("--batch", batch, "--outdir", str(out), "--skip-calling")
+    assert run.code != 0 and "sample2" in run.error
+    assert not fake.calls
+    assert not (out / "sample2").exists()
 
 
 def test_batch_sample_names_stay_inside_outdir_and_blank_names_differ(

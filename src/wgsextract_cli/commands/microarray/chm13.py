@@ -11,6 +11,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
@@ -25,6 +26,7 @@ from wgsextract_cli.commands.microarray.combined import (
 )
 from wgsextract_cli.commands.microarray.vcf import (
     _expand_gvcf_targets,
+    _no_call_low_confidence_imputed,
     _prepare_microarray_vcf,
 )
 from wgsextract_cli.core.aadr_resources import (
@@ -408,6 +410,12 @@ def run_chm13(
             _extract_vcf(
                 str(params.input), target, out_vcf, catalogue, names, directory
             )
+        masked = _no_call_low_confidence_imputed(
+            out_vcf, str(directory), base, threads=threads
+        )
+        if masked != out_vcf:
+            quality = replace(quality, assume_hom_ref=False)
+            out_vcf = masked
     else:
         ploidy = write_chm13_ploidy(catalogue, names, directory)
         region_args = (
