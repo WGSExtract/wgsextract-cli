@@ -31,7 +31,8 @@ from wgsextract_cli.api._specs.call_variants import CallPhaseParams
 from wgsextract_cli.commands.call.setup import setup_caller
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.alignment.publication import (
-    guard_alignment_output,
+    alignment_sidecars,
+    refuse_output_aliases,
     staged_alignment_output,
 )
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -481,9 +482,19 @@ def run_phase(params: CallPhaseParams) -> None:
     setup = setup_caller(params)
     threads, outdir, ref = int(setup.threads), setup.outdir, setup.ref
     reads, region = str(params.input), params.region
+    out_vcf = str(Path(outdir, "phased.vcf.gz"))
+    blocks_tsv = str(Path(outdir, "phased.blocks.tsv"))
     tagged = _haplotagged_output(reads, outdir) if params.haplotag else None
-    if tagged:
-        guard_alignment_output(tagged, reads, vcf, ref)
+    tagged_files = (Path(tagged), *alignment_sidecars(tagged)) if tagged else ()
+    refuse_output_aliases(
+        (
+            out_vcf,
+            *(out_vcf + suffix for suffix in VCF_INDEXES),
+            blocks_tsv,
+            *tagged_files,
+        ),
+        (reads, vcf, ref),
+    )
     if not alignment_index(reads):
         raise UsageError(
             f"{reads} has no index; phasing reads it by region. Index it with "
@@ -502,7 +513,6 @@ def run_phase(params: CallPhaseParams) -> None:
     log_dependency_info([phaser])
     sample = phase_sample(vcf, get_bam_header(reads, ref), params.sample)
 
-    out_vcf = str(Path(outdir, "phased.vcf.gz"))
     logging.info(f"Phasing {sample} in {vcf} with {phaser} into {out_vcf}")
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_phase_"
@@ -519,7 +529,6 @@ def run_phase(params: CallPhaseParams) -> None:
                 )
     ensure_vcf_indexed(out_vcf)
     stats = phase_stats(out_vcf)
-    blocks_tsv = str(Path(outdir, "phased.blocks.tsv"))
     write_blocks(stats, blocks_tsv)
     metrics: dict[str, Scalar] = {
         "phaser": phaser,

@@ -1100,6 +1100,38 @@ def test_a_region_without_calls_is_refused_plainly(aligned, tmp_path):
         _phase(aligned, tmp_path, phaser="whatshap", region="chr20:1-20")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="call phase is unavailable")
+@needs_tools("minimap2")
+@needs_htslib
+@pytest.mark.parametrize("linked", [False, True])
+def test_rephasing_cannot_replace_input_vcf(aligned, tmp_path, monkeypatch, linked):
+    out = tmp_path / "phased"
+    out.mkdir()
+    destination = out / "phased.vcf.gz"
+    source = tmp_path / "calls.vcf.gz" if linked else destination
+    calls = _write_calls(tmp_path / "calls.vcf")
+    _run("bcftools", "view", "-Oz", "-o", str(source), str(calls))
+    if linked:
+        destination.hardlink_to(source)
+    original = source.read_bytes()
+    monkeypatch.setattr(phasing, "verify_dependencies", lambda tools: None)
+    monkeypatch.setattr(phasing, "log_dependency_info", lambda tools: None)
+
+    def phase(*args):
+        pytest.fail("Started phasing with the input VCF as the destination")
+
+    monkeypatch.setattr(phasing, "run_whatshap", phase)
+    with pytest.raises(api.CommandFailed, match="would overwrite"):
+        _phase(
+            aligned,
+            tmp_path,
+            vcf_input=source,
+            phaser="whatshap",
+            region="chr20:1-6000",
+        )
+    assert source.read_bytes() == original
+
+
 def _reheadered(bam: Path, out: Path, edit) -> Path:
     pysam = _get_pysam()
     if pysam is not None and _is_bgzf_file(bam):
