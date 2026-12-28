@@ -35,7 +35,8 @@ def _rows(vcf: str, fields: str) -> list[list[str]]:
 
 def _called(gt: str) -> list[int]:
     """The alleles a genotype calls; empty for a no-call."""
-    return [int(a) for a in gt.replace("|", "/").split("/") if a.isdigit()]
+    parts = gt.replace("|", "/").split("/")
+    return [int(a) for a in parts] if all(a.isdigit() for a in parts) else []
 
 
 def _allele(called: list[int], af: str, alleles: int) -> tuple[int, bool]:
@@ -104,10 +105,16 @@ def _sample_bases(vcf: str) -> tuple[dict[int, str], str]:
     ):
         called = _called(gt)
         alleles = [ref, *alts.split(",")]
-        if not called or max(called) >= len(alleles):
-            continue
         start = int(pos)
         span = range(start, max(int(end), start + len(ref) - 1) + 1)
+        if not called or max(called) >= len(alleles):
+            for q, (p, _, _) in differing.items():
+                if q in span:
+                    raise WGSExtractError(
+                        f"Mapping CHM13 chrM {q} to rCRS {p} needs a complete "
+                        f"genotype, but the VCF has {gt}."
+                    )
+            continue
         index, own = _allele(called, levels, len(alleles))
         if not own and (sites := [q for q in span if q in differing]):
             p, r, c = differing[sites[0]]
@@ -150,14 +157,33 @@ def _sample_bases(vcf: str) -> tuple[dict[int, str], str]:
 
 
 def has_reference_calls(vcf: str) -> bool:
-    """Whether ``vcf`` has records calling sites as the reference alone (all
-    sites or a gVCF), so a position without a variant is known to match it.
+    """Require a reference-only call and coverage where the references differ.
 
     Only records without a real ALT count: a 0/0 genotype on a real ALT can
     come from a variants-only cohort subset or a DeepVariant RefCall.
     """
     _sample(vcf)
-    return any(set(row[0].split(",")) <= _NO_ALT for row in _rows(vcf, "%ALT\n"))
+    pending = set(_differing())
+    reference_call = False
+    for pos, end, alts, gt in _rows(vcf, "%POS\t%END\t%ALT[\t%GT]\n"):
+        called = _called(gt)
+        if not called:
+            continue
+        alternatives = alts.split(",")
+        if set(called) == {0} and set(alternatives) <= _NO_ALT:
+            reference_call = True
+        if all(
+            not index
+            or (
+                index <= len(alternatives)
+                and not alternatives[index - 1].startswith(("<", "*", "."))
+            )
+            for index in called
+        ):
+            pending = {q for q in pending if not int(pos) <= q <= int(end)}
+        if reference_call and not pending:
+            return True
+    return False
 
 
 def map_to_rcrs(vcf: str, chr_m: str, out: str) -> dict[int, str]:

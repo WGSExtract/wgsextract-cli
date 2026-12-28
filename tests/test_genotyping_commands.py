@@ -22,7 +22,7 @@ import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_callers import install_in_process_scripts
-from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.htslib_helpers import caller_output_names, needs_tools, sam_to_bam
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
@@ -639,6 +639,43 @@ def test_hla_leaves_unconfident_genes_out_of_pharmcat(
     assert not pharmcat.exists()  # the earlier run's calls aren't left behind
 
 
+@pytest.mark.parametrize("missing", ["genotype", "alleles"])
+def test_hla_rerun_uses_only_current_t1k_outputs(
+    tmp_path, mhc_bam, hla_setup, monkeypatch, missing
+):
+    out = tmp_path / "out"
+    params = api.HealthHlaParams(
+        input=Path(mhc_bam), hla_index=hla_setup.index, outdir=out
+    )
+    api.health.hla(params)
+    original = hla.run_command
+
+    def incomplete_run(cmd, **kwargs):
+        result = original(cmd, **kwargs)
+        if "--od" in cmd:
+            work = Path(cmd[cmd.index("--od") + 1])
+            if missing == "genotype":
+                (work / "t1k_genotype.tsv").unlink()
+                (work / "t1k_allele.tsv").write_bytes(b"new")
+            else:
+                (work / "t1k_allele.tsv").unlink()
+                (work / "t1k_allele.vcf").unlink()
+        return result
+
+    monkeypatch.setattr(hla, "run_command", incomplete_run)
+    if missing == "genotype":
+        alleles = out / "NA12878.t1k_allele.tsv"
+        before = alleles.read_bytes()
+        with pytest.raises(api.CommandFailed, match="genotype file"):
+            api.health.hla(params)
+        assert alleles.read_bytes() == before
+    else:
+        result = api.health.hla(params)
+        roles = {item.role for item in result.outputs}
+        assert "hla_genotypes" in roles
+        assert not roles.intersection({"hla_alleles", "hla_allele_vcf"})
+
+
 def test_hla_reports_t1k_failure_with_its_stderr_tail(tmp_path, mhc_bam, hla_setup):
     hla_setup.genotype.unlink()
     with pytest.raises(WGSExtractError, match=r"T1K failed \(exit 1\)\. x{500}$"):
@@ -902,7 +939,7 @@ def test_cyp2d6_runs_cyrius_on_the_input_and_writes_the_pharmcat_call(
     assert "-r" not in command  # a BAM needs no reference
     assert cyrius.seen.read_text(encoding="utf-8").count("\tchr22\t42127000\t") == 1
 
-    assert outputs(out) == {
+    assert set(caller_output_names(out)) == {
         "NA12878.cyrius.tsv",
         "NA12878.cyrius.json",
         "NA12878.cyp2d6.pharmcat.tsv",
@@ -940,7 +977,7 @@ def test_cyp2d6_writes_only_calls_cyrius_stands_behind(
     path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
     stale = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     stale.parent.mkdir()
-    stale.write_text("CYP2D6\t*1/*1\n", encoding="utf-8")
+    common.write_outside_calls(str(stale), [("CYP2D6", "*1/*1")])
     cyrius.set_result(**result)
     run_wgsextract("health", "cyp2d6", "-i", path)
     assert (stale.read_text(encoding="utf-8") if stale.exists() else None) == pharmcat
@@ -1031,6 +1068,37 @@ def test_cyp2d6_names_three_copies_as_pharmcat_does(tmp_path, cyrius):
     run_wgsextract("health", "cyp2d6", "-i", path)
     pharmcat = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     assert pharmcat.read_text(encoding="utf-8") == "CYP2D6\t*1/*2x≥3\n"
+
+
+@pytest.mark.parametrize("failure", ["missing", "malformed"])
+def test_failed_cyrius_rerun_preserves_report_pair(
+    tmp_path, cyrius, monkeypatch, failure
+):
+    from wgsextract_cli.commands.health import cyp2d6
+
+    path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
+    params = api.HealthCyp2d6Params(input=Path(path), outdir=tmp_path)
+    api.health.cyp2d6(params)
+    tsv = tmp_path / "NA12878.cyrius.tsv"
+    report = tmp_path / "NA12878.cyrius.json"
+    previous = tsv.read_bytes(), report.read_bytes()
+    cyrius.set_result(Genotype="*1/*1")
+    original = cyp2d6.run_command
+
+    def incomplete_run(cmd, **kwargs):
+        result = original(cmd, **kwargs)
+        if "-o" in cmd:
+            scratch = Path(cmd[cmd.index("-o") + 1], report.name)
+            if failure == "missing":
+                scratch.unlink()
+            else:
+                scratch.write_text("not JSON", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(cyp2d6, "run_command", incomplete_run)
+    with pytest.raises(api.CommandFailed, match="Cyrius"):
+        api.health.cyp2d6(params)
+    assert (tsv.read_bytes(), report.read_bytes()) == previous
 
 
 def test_cyp2d6_failure_is_reported(tmp_path, cyrius):

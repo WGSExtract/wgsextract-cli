@@ -59,6 +59,7 @@ from wgsextract_cli.core.variant_files import (
     ensure_vcf_indexed,
     is_vcf_path,
     normalize_vcf_chromosomes,
+    publish_indexed_vcf,
     rename_vcf_chromosomes,
     vcf_chromosomes,
     vcf_index_chromosomes,
@@ -131,15 +132,14 @@ def require_annotation_file(
 
 @contextmanager
 def _staged_output(final: str) -> Iterator[str]:
-    """A temporary path beside ``final``, renamed onto it (dropping its stale
-    indexes) only if the block succeeds, so a failed or interrupted run never
-    leaves a partial file under the final name."""
-    tmp = str(Path(final).with_name(f".{Path(final).name}.partial"))
-    try:
-        yield tmp
-        _move_into_place(tmp, final)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
+    """Publish each writer's VCF and its index together after both succeed."""
+    destination = Path(final)
+    with tempfile.TemporaryDirectory(
+        dir=destination.parent, prefix=".annotate-"
+    ) as work:
+        staged = Path(work, destination.name)
+        yield str(staged)
+        publish_indexed_vcf(staged, destination)
 
 
 def _move_into_place(path: str, final: str) -> None:
@@ -613,7 +613,6 @@ def run_filter(ann_out: str, out_vcf: str, expr: str, label: str) -> None:
                 ["bcftools", "filter", "-i", expr, "-Oz", "-o", tmp, ann_out],
                 capture_output=True,
             )
-        ensure_vcf_indexed(out_vcf)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"{label} filtering failed: {e}") from e
 

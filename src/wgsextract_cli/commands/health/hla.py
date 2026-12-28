@@ -186,10 +186,11 @@ def run_hla(params: HealthHlaParams, *, debug: bool = False) -> None:
     index = hla_index(params)
 
     outputs = {
-        "_genotype.tsv": f"{aln.stem}.t1k_genotype.tsv",
-        "_allele.tsv": f"{aln.stem}.t1k_allele.tsv",
-        "_allele.vcf": f"{aln.stem}.t1k_allele.vcf",
+        "t1k_genotype.tsv": "hla_genotypes",
+        "t1k_allele.tsv": "hla_alleles",
+        "t1k_allele.vcf": "hla_allele_vcf",
     }
+    result = current_result()
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(aln.outdir), prefix=".wgse_hla_"
     ) as work:
@@ -204,20 +205,21 @@ def run_hla(params: HealthHlaParams, *, debug: bool = False) -> None:
         except subprocess.CalledProcessError as e:
             detail = (e.stderr or "").strip()[-500:]
             raise WGSExtractError(f"T1K failed (exit {e.returncode}). {detail}") from e
-        for suffix, name in outputs.items():
-            source = str(Path(work, "t1k" + suffix))
-            if Path(source).exists():
-                move_file(source, str(Path(aln.outdir, name)))
-
-    genotype_tsv = str(Path(aln.outdir, outputs["_genotype.tsv"]))
-    if not Path(genotype_tsv).is_file():
-        raise WGSExtractError("T1K finished without writing its genotype file.")
-    calls = {call.gene: call for call in parse_t1k(genotype_tsv)}
-    result = current_result()
-    roles = ("hla_genotypes", "hla_alleles", "hla_allele_vcf")
-    for role, name in zip(roles, outputs.values(), strict=True):
-        if Path(aln.outdir, name).is_file():
-            result.add_output(Path(aln.outdir, name), role)
+        genotype = Path(work, "t1k_genotype.tsv")
+        if not genotype.is_file():
+            raise WGSExtractError("T1K finished without writing its genotype file.")
+        try:
+            calls = {call.gene: call for call in parse_t1k(str(genotype))}
+        except ValueError as e:
+            raise WGSExtractError(f"Invalid T1K genotype file: {e}") from e
+        if not calls:
+            raise WGSExtractError("The T1K genotype file has no genotype records.")
+        for name, role in outputs.items():
+            source = Path(work, name)
+            if source.is_file():
+                destination = Path(aln.outdir, f"{aln.stem}.{name}")
+                move_file(source, destination)
+                result.add_output(destination, role)
     release = _index_release(index)
     if release:
         result.add_metrics(ipd_imgt_hla_release=release)
@@ -240,7 +242,7 @@ def run_hla(params: HealthHlaParams, *, debug: bool = False) -> None:
                 gene=gene,
             )
     write_outside_calls(str(Path(aln.outdir, f"{aln.stem}.hla.pharmcat.tsv")), pharmcat)
-    logging.info(f"T1K genotypes: {genotype_tsv}")
+    logging.info("T1K genotypes: %s", Path(aln.outdir, f"{aln.stem}.t1k_genotype.tsv"))
 
 
 cmd_hla = cli_handler(HealthHlaParams, run_hla, debug="debug")
