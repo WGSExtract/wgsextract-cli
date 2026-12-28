@@ -832,7 +832,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
 	}
 
-	if _, exists := inv.reg.People[personID]; !exists && len(inv.reg.People) >= MaxRegistryRecords {
+	if _, exists := inv.reg.People[personID]; personCatalog == nil && !exists && len(inv.reg.People) >= MaxRegistryRecords {
 		return nil, errEditLimit()
 	}
 
@@ -1135,20 +1135,14 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 				validOwners[f.ID] = p.ID
 			}
 		}
-		newVisKeys := 0
 		for _, fid := range req.FileIDs {
 			if _, ok := validOwners[fid]; !ok {
 				return nil, errNotFound("This file is no longer available.")
 			}
-			if _, exists := inv.reg.Visibility[fid]; !exists {
-				newVisKeys++
-			}
-		}
-		if len(inv.reg.Visibility)+newVisKeys > MaxRegistryRecords {
-			return nil, errEditLimit()
 		}
 
 		// Pre-validate all affected catalogs (and registry persistence requirement) BEFORE mutating anything.
+		projected := len(inv.reg.Visibility)
 		catalogAuthoritative := make(map[string]bool)
 		for _, fid := range req.FileIDs {
 			loc := inv.locations[fid]
@@ -1183,9 +1177,18 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 			if _, hasRegAssign := inv.reg.Assignments[fid]; hasRegAssign {
 				catalogAuthoritative[fid] = false
 			}
+			_, exists := inv.reg.Visibility[fid]
 			if !catalogAuthoritative[fid] {
 				needsRegistry = true
+				if !exists {
+					projected++
+				}
+			} else if exists {
+				projected--
 			}
+		}
+		if projected > MaxRegistryRecords {
+			return nil, errEditLimit()
 		}
 		if needsRegistry && strings.TrimSpace(inv.opts.RegistryPath) == "" {
 			return nil, errLibraryReadOnly("Library edits require a configured library state path.")
@@ -1249,6 +1252,10 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		for _, fid := range req.FileIDs {
 			if catalogAuthoritative[fid] {
 				delete(inv.reg.Visibility, fid)
+			}
+		}
+		for _, fid := range req.FileIDs {
+			if catalogAuthoritative[fid] {
 				dropFileFromAllRegistryPrimaries(fid, inv.reg)
 				continue
 			}
@@ -1453,20 +1460,14 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 			knownFiles[f.ID] = f
 		}
 	}
-	newKeys := 0
 	for _, fid := range req.FileIDs {
 		if _, ok := knownFiles[fid]; !ok {
 			return nil, errNotFound("This file is no longer available.")
 		}
-		if _, exists := inv.reg.Origins[fid]; !exists {
-			newKeys++
-		}
-	}
-	if len(inv.reg.Origins)+newKeys > MaxRegistryRecords {
-		return nil, errEditLimit()
 	}
 
 	// Pre-validate every affected catalog BEFORE mutating or writing any file.
+	projected := len(inv.reg.Origins)
 	affectedByFID := make(map[string][]*MyGenomesEntry, len(req.FileIDs))
 	needsRegistry := false
 	for _, fid := range req.FileIDs {
@@ -1493,9 +1494,18 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 			}
 			affectedByFID[fid] = append(affectedByFID[fid], ov)
 		}
+		_, exists := inv.reg.Origins[fid]
 		if len(affectedByFID[fid]) == 0 {
 			needsRegistry = true
+			if !exists {
+				projected++
+			}
+		} else if exists {
+			projected--
 		}
+	}
+	if projected > MaxRegistryRecords {
+		return nil, errEditLimit()
 	}
 	if needsRegistry && strings.TrimSpace(inv.opts.RegistryPath) == "" {
 		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
@@ -1503,7 +1513,6 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 
 	// Update validated My Genomes catalogs recording or enclosing each file.
 	touchedEntries := make(map[string]*MyGenomesEntry)
-	catalogDecided := make(map[string]bool)
 	for _, fid := range req.FileIDs {
 		loc := inv.locations[fid]
 		pk := PathKey(loc)
@@ -1528,7 +1537,6 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 			}
 			ov.OriginByPathKey[pk] = req.Origin
 			touchedEntries[ov.Folder] = ov
-			catalogDecided[fid] = true
 		}
 	}
 	for _, ov := range touchedEntries {
@@ -1537,10 +1545,11 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 		}
 	}
 
+	for fid := range affectedByFID {
+		delete(inv.reg.Origins, fid)
+	}
 	for _, fid := range req.FileIDs {
-		if catalogDecided[fid] {
-			delete(inv.reg.Origins, fid)
-		} else {
+		if len(affectedByFID[fid]) == 0 {
 			inv.reg.Origins[fid] = req.Origin
 		}
 	}
