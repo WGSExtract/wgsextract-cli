@@ -7,9 +7,10 @@ $Machine = @{}
 New-Item -ItemType Directory -Force $Evidence | Out-Null
 . $Helpers
 $script:SaveAttempt = ${function:Save-StepAttempt}
+$script:Injected = $null
 function Save-StepAttempt($Row, $AttemptDir, $Watch) {
-    if ($Failure -eq 'initial-write' -and -not $script:Injected) {
-        $script:Injected = $true
+    if ($script:Failure -eq 'initial-write' -and -not $script:Injected) {
+        $script:Injected = 'initial-write'
         # Retain the actual handles so collection cannot hide missing disposal.
         $script:LogStreams = @($OutStream, $ErrStream)
         New-Item -ItemType Directory (Join-Path $AttemptDir 'step.json') | Out-Null
@@ -19,8 +20,12 @@ function Save-StepAttempt($Row, $AttemptDir, $Watch) {
 }
 function Get-CimInstance($ClassName, $Property) {
     if ($ClassName -eq 'Win32_Process') {
-        # A real asynchronous copy faults when its destination is closed.
-        $OutStream.Dispose()
+        if ($script:Failure -eq 'copy' -and -not $script:Injected) {
+            # A real asynchronous copy faults when its destination is closed.
+            $script:LogStreams = @($OutStream, $ErrStream)
+            $OutStream.Dispose()
+            $script:Injected = 'copy'
+        }
         return @()
     }
     return [pscustomobject]@{ TotalVisibleMemorySize = 64MB; FreePhysicalMemory = 60MB }
@@ -30,6 +35,10 @@ try {
     Invoke-Step 'cleanup' @($Pwsh, '-NoProfile', '-Command', 'Start-Sleep -Milliseconds 300; [Console]::WriteLine("output")')
     throw 'Expected IO failure'
 } catch { $_ | Out-String | Set-Content (Join-Path $Root 'caught.txt') }
+if ($script:Injected -ne $script:Failure) {
+    throw "Expected $script:Failure fault, injected $script:Injected"
+}
+if (@($script:LogStreams).Count -ne 2) { throw 'Expected both retained log streams' }
 foreach ($LogStream in $script:LogStreams) {
     if ($LogStream.CanWrite) { throw 'Log stream was not disposed after the write failure' }
 }
