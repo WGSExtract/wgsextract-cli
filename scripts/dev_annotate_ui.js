@@ -932,8 +932,8 @@
               const data = await res.json().catch(() => ({}));
               throw new Error(data.error || "Annotation request failed");
             }
-            if (gen === panelGeneration && queueOpen) {
-              if (action === "send") showToast("Delivered to active target");
+            if (action === "send") showToast("Delivered to active target");
+            if (queueOpen) {
               await openQueue();
             }
           } catch (error) {

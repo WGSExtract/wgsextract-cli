@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize("scenario", ["network", "http", "dismissed"])
+@pytest.mark.parametrize("scenario", ["network", "http", "dismissed", "refreshed"])
 @pytest.mark.parametrize("button", ["Send", "Mark done", "Delete"])
 def test_queue_request_completion(scenario, button):
     node = shutil.which("node")
@@ -57,11 +57,16 @@ function descendants(el) { return [el, ...el.children.flatMap(descendants)]; }
   assert.ok(control);
   const operation = control.onclick();
   if (scenario === 'dismissed') { closeQueue(); complete(); }
+  if (scenario === 'refreshed') { await openQueue(); complete(); }
   await operation;
   assert.equal(Boolean(control.disabled), false, 'pending control restored');
   if (scenario === 'dismissed') {
     assert.equal(queueOpen, false, 'dismissed queue stays closed');
     assert.equal(composerClosed, 1, 'new composer is untouched');
+  } else if (scenario === 'refreshed') {
+    assert.equal(queueOpen, true);
+    assert.equal(composerClosed, 3, 'pending action refreshes the active queue');
+    if (button === 'Send') assert.ok(toasts.includes('Delivered to active target'));
   } else {
     assert.ok(toasts.length, 'request failure shown');
     assert.equal(composerClosed, 1, 'failed request does not refresh');
