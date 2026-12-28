@@ -629,7 +629,7 @@ func (s *Server) defaultMoveWorkspace(
 
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {
-		state, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
+		_, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
 		if serr != nil {
 			mapped := mapBundleStateError(serr)
 			if rolledBack, restoreErr := rollbackMove(); rolledBack {
@@ -641,24 +641,28 @@ func (s *Server) defaultMoveWorkspace(
 			return dest, remainingSource, mapped
 		}
 		if status == bundleStateOK {
-			relocated, _ := relocateAnyStrings(state, from, dest).(map[string]any)
-			if relocated != nil {
-				if _, perr := s.saveBundleStatePatch(bundleRoot, relocated, func() error {
-					s.bundleMu.RLock()
-					defer s.bundleMu.RUnlock()
-					if s.setupContextChanging || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
-						return &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
-					}
-					return nil
-				}); perr != nil {
-					if rolledBack, restoreErr := rollbackMove(); rolledBack {
-						if restoreErr != nil {
-							return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", perr, restoreErr)
-						}
-						return "", "", perr
-					}
-					return dest, remainingSource, perr
+			_, perr := s.saveBundleStatePatchIf(bundleRoot, nil, func() error {
+				s.bundleMu.RLock()
+				defer s.bundleMu.RUnlock()
+				if s.setupContextChanging || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
+					return &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
 				}
+				return nil
+			}, func(current map[string]any) error {
+				// Relocate the latest state under the lock, including jobs saved during the move.
+				for key, value := range current {
+					current[key] = relocateAnyStrings(value, from, dest)
+				}
+				return nil
+			})
+			if perr != nil {
+				if rolledBack, restoreErr := rollbackMove(); rolledBack {
+					if restoreErr != nil {
+						return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", perr, restoreErr)
+					}
+					return "", "", perr
+				}
+				return dest, remainingSource, perr
 			}
 		}
 	}

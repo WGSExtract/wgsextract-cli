@@ -2579,6 +2579,39 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestWorkspaceMoveRelocatesConcurrentFinishedJob(t *testing.T) {
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "bundle")
+	writeMinimalBundleManifest(t, bundle, "test")
+	from, dest := filepath.Join(dir, "old"), filepath.Join(dir, "new")
+	srv, err := New(Config{APIToken: testDesktopToken, BundleRoot: bundle, WorkspaceDir: from})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	if _, err := srv.saveBundleStatePatch(bundle, map[string]any{"jobHistory": []any{}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv.onBeforeStateWriteAdmit = func() {
+		srv.onBeforeStateWriteAdmit = nil
+		job := map[string]any{"id": "finished", "path": filepath.Join(from, "result")}
+		if _, err := srv.saveBundleStatePatch(bundle, map[string]any{"finishedJob": job}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := srv.defaultMoveWorkspace(t.Context(), bundle, nil, WorkspaceMoveTarget{Folder: dest}, nil); err != nil {
+		t.Fatal(err)
+	}
+	history, _ := srv.readBundleState(bundle)["jobHistory"].([]any)
+	if len(history) != 1 {
+		t.Fatalf("lost concurrently finished job during move: %v", history)
+	}
+	job, _ := history[0].(map[string]any)
+	if job["id"] != "finished" || job["path"] != filepath.Join(dest, "result") {
+		t.Fatalf("expected relocated job, got %v", job)
+	}
+}
+
 func TestOlderRootPublicationCannotRestoreRemovedRoots(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.toml")
