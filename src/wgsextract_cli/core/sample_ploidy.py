@@ -338,6 +338,7 @@ def _sex_args(
     reference: str | None,
 ) -> Iterator[list[str]]:
     from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
+    from wgsextract_cli.core.reference_evidence import ploidy_definitions
     from wgsextract_cli.core.results import current_result
 
     if not sex_dependent_ploidy(ploidy_args, region, contigs=contigs):
@@ -359,31 +360,41 @@ def _sex_args(
             "Declare sex with `library facts set --input FILE --sex Male|Female`, "
             "or explicitly choose numeric --ploidy or a sex-independent ploidy file."
         )
-    if sex == "Female":
-        from wgsextract_cli.core.reference_evidence import ploidy_definitions
-
-        # Presets default to F, but a custom table may introduce M last.
-        if "--ploidy-file" not in ploidy_args or not any(
-            row[3] == "F" for row in ploidy_definitions(ploidy_args)
-        ):
-            yield []
-            return
+    rows = ploidy_definitions(ploidy_args) if "--ploidy-file" in ploidy_args else []
+    # Presets default to F, but a custom table may introduce M last.
+    if sex == "Female" and not any(row[3] == "F" for row in rows):
+        yield []
+        return
+    table = None
+    if sex == "Male" and rows and not any(row[3] == "M" for row in rows):
+        # bcftools requires M to be declared even when the wildcard applies.
+        # Introduce it last so it is also the default for unlistable names.
+        for row in reversed(rows):
+            if row[:4] == ["*", "*", "*", "*"]:
+                table = "".join("\t".join(rule) + "\n" for rule in rows)
+                table += f"*\t*\t*\tM\t{row[4]}\n"
+                break
     names = alignment_samples(alignment)
     # call's samples-file parser splits on whitespace and treats # as a
     # comment. Set the default for all samples instead of renaming/subsetting.
-    if any(
+    use_default = any(
         not name or name.startswith("#") or any(c.isspace() for c in name)
         for name in names
-    ):
-        option = "--ploidy-file"
-        suffix = _MALE_PLOIDY_SUFFIX if sex == "Male" else ".female.ploidy.txt"
-        text = _default_ploidy(ploidy_args, sex)
-    else:
-        option = "--samples-file"
-        suffix = ".samples.txt" if sex == "Male" else _FEMALE_SAMPLES_SUFFIX
-        text = "".join(f"{name}\t{sex[0]}\n" for name in names)
-    with _argument_file(directory, suffix, text) as path:
-        yield [option, path]
+    )
+    if use_default and table is None:
+        table = _default_ploidy(ploidy_args, sex)
+    with contextlib.ExitStack() as files:
+        args = []
+        if table is not None:
+            suffix = _MALE_PLOIDY_SUFFIX if sex == "Male" else ".female.ploidy.txt"
+            path = files.enter_context(_argument_file(directory, suffix, table))
+            args.extend(["--ploidy-file", path])
+        if not use_default:
+            suffix = ".samples.txt" if sex == "Male" else _FEMALE_SAMPLES_SUFFIX
+            text = "".join(f"{name}\t{sex[0]}\n" for name in names)
+            path = files.enter_context(_argument_file(directory, suffix, text))
+            args.extend(["--samples-file", path])
+        yield args
 
 
 _SEX_LABELS = {

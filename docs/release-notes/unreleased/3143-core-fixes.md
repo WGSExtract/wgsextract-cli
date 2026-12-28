@@ -8,8 +8,9 @@
 - `ancestry roh` detects conflicting reference builds in population
   frequencies and imprinted regions. `report diff` checks repeated build
   declarations and reports gene status changes even without findings.
-- Variant calling now respects female-only ploidy rules and applies female
-  ploidy regardless of the order of rules in a custom table.
+- Variant calling applies female ploidy regardless of the order of rules in a
+  custom table. When only female samples have specific rules, male samples
+  use the table's wildcard default.
 - Workflow cleanup treats brackets in sample names literally. Tabix errors
   omit private URL parameters.
 - Discovery findings use the carried allele's ClinVar annotations. `vcf export`

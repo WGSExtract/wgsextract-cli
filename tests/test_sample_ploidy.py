@@ -25,6 +25,7 @@ from wgsextract_cli.commands.qc import contamination
 from wgsextract_cli.core import sample_ploidy
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.artifact_facts import header_samples
+from wgsextract_cli.core.reference_evidence import ReferenceEvidence
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
@@ -362,6 +363,29 @@ def test_female_chry_exclusion_is_independent_of_table_order(tmp_path, sample):
     table = tmp_path / "custom.ploidy"
     table.write_text("chrY 1 3000 F 0\nchrY 1 3000 M 1\n", encoding="utf-8")
     assert _snp(ref, bam, tmp_path / "out", "--ploidy-file", str(table)) == []
+
+
+@pytest.mark.parametrize(
+    "sample,default,expected",
+    [("sample", 2, "1/1"), ("sample one", 2, "1/1"), ("sample", 1, "1")],
+)
+def test_male_uses_default_with_female_only_chry_rule(
+    tmp_path, sample, default, expected
+):
+    ref, bam = _build_snp_bam_dir(
+        tmp_path / "sample", ("chrY",), sex="Male", sample=sample
+    )
+    table = tmp_path / "custom.ploidy"
+    table.write_text(f"chrY 1 3000 F 0\n* * * * {default}\n", encoding="utf-8")
+    out = tmp_path / "out"
+    calls = _snp(
+        ref, bam, out, "--ploidy-file", str(table), "--reference-evidence", "gvcf"
+    )
+    assert [(row[0], row[1], row[-1]) for row in calls] == [("chrY", "1000", expected)]
+    evidence = ReferenceEvidence(str(out / "man_snp.indel.g.vcf.gz"))
+    assert evidence.provenance is not None
+    assert evidence.provenance.sex == "M"
+    assert not evidence.provenance.ploidy_zero
 
 
 def test_female_only_chry_rule_requires_known_sex(tmp_path):
