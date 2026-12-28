@@ -402,7 +402,7 @@ def test_a_missing_ref_is_reported_as_missing(tmp_path):
 def test_env_tool_names_the_pixi_environment_to_install(monkeypatch):
     monkeypatch.setattr(common, "pixi_env_tool", lambda tool: None)
     with pytest.raises(WGSExtractError, match=r"pixi install -e t1k \(note\)"):
-        common.env_tool("run-t1k", "t1k", " (note)")
+        common.env_tool("fastq-extractor", "t1k", " (note)")
     command = _join_command(["/a b/pixi", "run", "x"])
     monkeypatch.setattr(common, "pixi_env_tool", lambda tool: command)
     assert common.env_tool("x", "e") == ["/a b/pixi", "run", "x"]
@@ -421,21 +421,44 @@ HLA-DQB1\t2\tHLA-DQB1*06:02:01:01\t40.22\t12\tHLA-DQB1*02:01:01,HLA-DQB1*03:02:0
 HLA-DPB1\t0\t.\t0\t-1\t.\t0\t-1\t.
 """
 
-FAKE_T1K = """\
-od, prefix = opt("--od"), opt("-o")
+FAKE_T1K_EXTRACTOR = """\
+prefix = opt("-o")
 with open(opt("-1")) as r1, open(opt("-2")) as r2:
-    names = [line[1:].strip() for line in r1.readlines()[::4]]
-    mates = [line[1:].strip() for line in r2.readlines()[::4]]
+    r1_text = r1.read()
+    r2_text = r2.read()
+names = [line[1:].strip() for line in r1_text.splitlines()[::4]]
+mates = [line[1:].strip() for line in r2_text.splitlines()[::4]]
 pathlib.Path({reads!r}).write_text(json.dumps([names, mates]))
+pathlib.Path(f"{{prefix}}_1.fq").write_text(r1_text)
+pathlib.Path(f"{{prefix}}_2.fq").write_text(r2_text)
+"""
+
+FAKE_T1K_GENOTYPER = """\
+prefix = opt("-o")
 genotype = pathlib.Path({genotype!r})
 if not genotype.exists():
     sys.exit("T1K: index has no HLA genes\\n" + "x" * 600)
-out = pathlib.Path(od, prefix)
-pathlib.Path(f"{{out}}_genotype.tsv").write_text(genotype.read_text())
-pathlib.Path(f"{{out}}_allele.tsv").write_text("HLA-A*02:01:01:01\\t95.86\\t60\\n")
-pathlib.Path(f"{{out}}_allele.vcf").write_text("##fileformat=VCFv4.2\\n")
-pathlib.Path(f"{{out}}_aligned_1.fa").write_text(">r\\nACGT\\n")
+pathlib.Path(f"{{prefix}}_genotype.tsv").write_text(genotype.read_text())
+pathlib.Path(f"{{prefix}}_allele.tsv").write_text("HLA-A*02:01:01:01\\t95.86\\t60\\n")
+pathlib.Path(f"{{prefix}}_aligned_1.fa").write_text(">r\\nACGT\\n")
+pathlib.Path(f"{{prefix}}_aligned_2.fa").write_text(">r\\nTGCA\\n")
 """
+
+FAKE_T1K_ANALYZER = """\
+prefix = opt("-o")
+pathlib.Path(f"{prefix}_allele.vcf").write_text("##fileformat=VCFv4.2\\n")
+"""
+
+
+def _fake_t1k_tools(
+    reads: Path, genotype: Path, extra_genotyper: str = ""
+) -> dict[str, str]:
+    return {
+        "fastq-extractor": FAKE_T1K_EXTRACTOR.format(reads=str(reads)),
+        "genotyper": FAKE_T1K_GENOTYPER.format(genotype=str(genotype))
+        + extra_genotyper,
+        "analyzer": FAKE_T1K_ANALYZER,
+    }
 
 
 @pytest.fixture
@@ -493,7 +516,7 @@ def hla_setup(tmp_path, monkeypatch):
     calls = fake_tools(
         monkeypatch,
         tmp_path,
-        {"run-t1k": FAKE_T1K.format(reads=str(reads), genotype=str(genotype))},
+        _fake_t1k_tools(reads, genotype),
     )
     monkeypatch.setattr(hla, "extract_reads", _cached_extract_reads)
     return Namespace(index=index, genotype=genotype, reads=reads, calls=calls)
@@ -515,10 +538,13 @@ def test_hla_extracts_mhc_pairs_and_writes_pharmcat_calls(
     assert sorted(names) == ["alt", "decoy", "edge", "far_mate", "mhc", "straddle"]
     assert names == mates
 
-    [command] = hla_setup.calls("run-t1k")
-    assert command[command.index("-f") + 1] == str(hla_setup.index)
-    assert command[command.index("--preset") + 1] == "hla-wgs"
-    assert command[command.index("-t") + 1] == "2"
+    [ext_cmd] = hla_setup.calls("fastq-extractor")
+    [geno_cmd] = hla_setup.calls("genotyper")
+    [ana_cmd] = hla_setup.calls("analyzer")
+    for command in (ext_cmd, geno_cmd, ana_cmd):
+        assert command[command.index("-f") + 1] == str(hla_setup.index)
+        assert command[command.index("-s") + 1] == "0.97"
+        assert command[command.index("-t") + 1] == "2"
 
     assert outputs(out) == {
         "NA12878.t1k_genotype.tsv",
@@ -578,12 +604,11 @@ def test_hla_streams_t1k_output_only_with_debug(
     fake_tools(
         monkeypatch,
         tmp_path,
-        {
-            "run-t1k": FAKE_T1K.format(
-                reads=str(hla_setup.reads), genotype=str(hla_setup.genotype)
-            )
-            + 'print("T1K chatter")\n'
-        },
+        _fake_t1k_tools(
+            hla_setup.reads,
+            hla_setup.genotype,
+            extra_genotyper='print("T1K chatter")\n',
+        ),
     )
     argv = ["health", "hla", "-i", str(mhc_bam), "--hla-index", str(hla_setup.index),
             "-o", str(tmp_path / "out"), "--config", str(tmp_path / "config.toml")]  # fmt: skip
@@ -716,18 +741,18 @@ def test_hla_index_must_exist(tmp_path, mhc_bam, hla_setup):
     assert hla_setup.calls() == []
 
 
-FAKE_T1K_BUILD = """\
-work = pathlib.Path(opt("-o"))
-assert opt("--download") == "IPD-IMGT/HLA" and opt("--prefix") == "hla"
-if {fail!r}:
-    sys.exit("could not download hla.dat")
-(work / "hla.dat").write_text(
-    "ID   HLA00001; SV 1; standard; DNA; HUM; 3503 BP.\\n"
-    "CC   IPD-IMGT/HLA Release Version 3.56.0\\n"
-)
-(work / "hla_dna_seq.fa").write_text(">HLA-A*01:01:01:01\\nACGT\\n")
-(work / "hla_rna_seq.fa").write_text(">HLA-A*01:01:01:01\\nACGT\\n")
-"""
+def _fake_build_hla_index(calls: list[Path], *, fail: bool = False):
+    def _build(work_dir: Path, index_fasta: str = "hla_dna_seq.fa") -> tuple[Path, str]:
+        calls.append(work_dir)
+        if fail:
+            raise WGSExtractError(
+                "Building the T1K HLA index failed: could not download hla.dat"
+            )
+        out = work_dir / index_fasta
+        out.write_text(">HLA-A*01:01:01:01 1 50 53\nACGT\n", encoding="utf-8")
+        return out, "3.56.0"
+
+    return _build
 
 
 def _index_args(tmp_path):
@@ -739,9 +764,8 @@ def _index_args(tmp_path):
 
 
 def test_hla_index_is_built_once_in_the_reference_library(tmp_path, monkeypatch):
-    calls = fake_tools(
-        monkeypatch, tmp_path, {"t1k-build.pl": FAKE_T1K_BUILD.format(fail=False)}
-    )
+    calls: list[Path] = []
+    monkeypatch.setattr(hla, "build_hla_index", _fake_build_hla_index(calls))
     args, directory = _index_args(tmp_path)
 
     assert hla.hla_index(args) == str(directory / "hla_dna_seq.fa")
@@ -750,7 +774,7 @@ def test_hla_index_is_built_once_in_the_reference_library(tmp_path, monkeypatch)
     assert outputs(directory.parent) == {"t1k_hla"}  # no work directory left
 
     assert hla.hla_index(args) == str(directory / "hla_dna_seq.fa")
-    assert len(calls("t1k-build.pl")) == 1
+    assert len(calls) == 1
 
 
 def test_1052_hla_missing_index_requires_download_then_reuses_it_offline(
@@ -773,19 +797,16 @@ def test_1052_hla_missing_index_requires_download_then_reuses_it_offline(
     assert refused.exit_code == 3
     assert refused.error and "IPD-IMGT/HLA" in refused.error.message
     assert "--download" in refused.error.message
+    calls: list[Path] = []
+    monkeypatch.setattr(hla, "build_hla_index", _fake_build_hla_index(calls))
     fake_tools(
         monkeypatch,
         tmp_path,
-        {
-            "t1k-build.pl": FAKE_T1K_BUILD.format(fail=False),
-            "run-t1k": FAKE_T1K.format(
-                reads=str(hla_setup.reads), genotype=str(hla_setup.genotype)
-            ),
-        },
+        _fake_t1k_tools(hla_setup.reads, hla_setup.genotype),
     )
     from dataclasses import replace
 
-    # T1K is the download boundary; the existing fake builds its tiny local index.
+    # T1K is the download boundary; the fake builds its tiny local index.
     accepted = api.health.hla(replace(params, download=True))
     assert accepted.exit_code == 0
     assert (library / "downloads/t1k_hla/hla_dna_seq.fa").is_file()
@@ -793,9 +814,8 @@ def test_1052_hla_missing_index_requires_download_then_reuses_it_offline(
 
 
 def test_hla_index_build_failure_is_reported(tmp_path, monkeypatch):
-    fake_tools(
-        monkeypatch, tmp_path, {"t1k-build.pl": FAKE_T1K_BUILD.format(fail=True)}
-    )
+    calls: list[Path] = []
+    monkeypatch.setattr(hla, "build_hla_index", _fake_build_hla_index(calls, fail=True))
     args, directory = _index_args(tmp_path)
     with pytest.raises(WGSExtractError, match="could not download hla.dat"):
         hla.hla_index(args)
@@ -803,9 +823,8 @@ def test_hla_index_build_failure_is_reported(tmp_path, monkeypatch):
 
 
 def test_hla_index_rebuilds_over_an_incomplete_index(tmp_path, monkeypatch):
-    fake_tools(
-        monkeypatch, tmp_path, {"t1k-build.pl": FAKE_T1K_BUILD.format(fail=False)}
-    )
+    calls: list[Path] = []
+    monkeypatch.setattr(hla, "build_hla_index", _fake_build_hla_index(calls))
     args, directory = _index_args(tmp_path)
     directory.mkdir(parents=True)
     (directory / "release.txt").write_text("IPD-IMGT/HLA 3.50.0\n", encoding="utf-8")

@@ -1,0 +1,448 @@
+From 91afcb185df87e8ff9d848131f92925827aaf838 Mon Sep 17 00:00:00 2001
+From: Randy Harr <h600.org@gmail.com>
+Date: Sun, 27 Dec 2026 14:02:21 -0800
+Subject: [PATCH] Use std::string for file paths and binary mode for portable
+ output
+
+---
+ Analyzer.cpp       | 29 +++++++++++++++--------------
+ BamExtractor.cpp   | 24 ++++++++++++------------
+ FastqExtractor.cpp | 21 +++++++++++----------
+ Genotyper.cpp      | 32 +++++++++++++++-----------------
+ Genotyper.hpp      |  8 ++++----
+ Makefile           |  4 ++--
+ ReadFiles.hpp      |  5 ++---
+ SeqSet.hpp         |  2 +-
+ VariantCaller.hpp  |  4 ++--
+ 9 files changed, 64 insertions(+), 65 deletions(-)
+
+diff --git a/Analyzer.cpp b/Analyzer.cpp
+index c5e8521..2a145b8 100644
+--- a/Analyzer.cpp
++++ b/Analyzer.cpp
+@@ -5,6 +5,7 @@
+ #include <time.h>
+ #include <stdarg.h>
+ 
++#include <string>
+ #include <vector>
+ #include <pthread.h>
+ 
+@@ -226,7 +227,7 @@ int main(int argc, char *argv[])
+ 		return 0 ;
+ 	}
+ 	
+-	char outputPrefix[1024] = "t1k" ;
++	std::string outputPrefix = "t1k" ;
+ 	
+ 	Genotyper genotyper(11) ;
+ 	ReadFiles reads ;
+@@ -250,8 +251,8 @@ int main(int argc, char *argv[])
+ 	char alleleDelimiter = '\0' ;
+   int varMaxGroupToResolve = 8 ;
+ 	
+-	char refFile[1025] = "" ;
+-	char alleleFile[1025] = "" ;
++	std::string refFile ;
++	std::string alleleFile ;
+ 	char alleleName[1025] = "" ;
+ 
+ 	std::map<std::string, int> barcodeStrToInt ;
+@@ -266,11 +267,11 @@ int main(int argc, char *argv[])
+ 
+ 		if ( c == 'f' )
+ 		{
+-			strcpy(refFile, optarg) ;
++			refFile = optarg ;
+ 		}
+ 		else if ( c == 'a' )
+ 		{
+-			strcpy(alleleFile, optarg) ;
++			alleleFile = optarg ;
+ 		}
+ 		else if ( c == 'u' )
+ 		{
+@@ -287,7 +288,7 @@ int main(int argc, char *argv[])
+ 		}
+ 		else if ( c == 'o' )
+ 		{
+-			strcpy( outputPrefix, optarg ) ;
++			outputPrefix = optarg ;
+ 		}
+ 		else if ( c == 't' )
+ 		{
+@@ -329,19 +330,19 @@ int main(int argc, char *argv[])
+ 		}
+ 	}
+ 
+-	if ( strlen(refFile) == 0 )
++	if ( refFile.empty() )
+ 	{
+ 		fprintf( stderr, "Need to use -f to specify the reference sequences.\n" );
+ 		return EXIT_FAILURE;
+ 	}
+-	if ( strlen(alleleFile) == 0 )
++	if ( alleleFile.empty() )
+ 	{
+ 		fprintf( stderr, "Need to use -a to specify selected allele ids.\n" );
+ 		return EXIT_FAILURE;
+ 	}
+ 
+ 	std::map<std::string, int> selectedAlleles ;
+-	fp = fopen(alleleFile, "r") ;
++	fp = fopen(alleleFile.c_str(), "r") ;
+ 	while (fgets(buffer, sizeof(buffer), fp) != NULL)
+ 	{
+ 		sscanf(buffer, "%s", alleleName) ;
+@@ -350,7 +351,7 @@ int main(int argc, char *argv[])
+ 	}
+ 	fclose(fp) ;
+ 	genotyper.SetAlleleNameStructure(alleleDigitUnits, alleleDelimiter) ;
+-	genotyper.InitRefSet(refFile, selectedAlleles) ;
++	genotyper.InitRefSet(refFile.c_str(), selectedAlleles) ;
+ 
+ 	SeqSet &refSet = genotyper.refSet ;
+ 	refSet.SetRefSeqSimilarity(filterAlignmentSimilarity) ;
+@@ -669,7 +670,7 @@ int main(int argc, char *argv[])
+ 	}
+ 	
+ 	// Base level variation identification
+-	sprintf(buffer, "%s_allele.vcf", outputPrefix) ;
++	std::string vcfPath = outputPrefix + "_allele.vcf" ;
+ 	VariantCaller variantCaller(refSet) ;
+ 	variantCaller.SetSeqAbundance(genotyper) ;
+   variantCaller.SetMaxVarGroupToResolve(varMaxGroupToResolve) ;
+@@ -683,7 +684,7 @@ int main(int argc, char *argv[])
+ 	}	
+ 	variantCaller.ComputeVariant(read1seq, read2seq, fragmentAssignments) ;
+ 	
+-	variantCaller.OutputAlleleVCF(buffer) ;
++	variantCaller.OutputAlleleVCF(vcfPath.c_str()) ;
+ 	
+ 	// Handling barcode
+ 	if (hasBarcode)	
+@@ -695,8 +696,8 @@ int main(int argc, char *argv[])
+ 				continue ;
+ 			barcodeSummary.AddFragment(reads1[i].seq, hasMate?reads2[i].seq:NULL, reads1[i].barcode, &variantCaller, fragmentAssignments[i]) ;	
+ 		}
+-		sprintf(buffer, "%s_barcode_expr.tsv", outputPrefix) ;
+-		FILE *fp = fopen(buffer, "w") ;
++		std::string barcodePath = outputPrefix + "_barcode_expr.tsv" ;
++		FILE *fp = fopen(barcodePath.c_str(), "wb") ;
+ 		barcodeSummary.Output(barcodeIntToStr, fp) ;
+ 		fclose(fp) ;
+ 	}
+diff --git a/BamExtractor.cpp b/BamExtractor.cpp
+index 8977bbb..92c841d 100644
+--- a/BamExtractor.cpp
++++ b/BamExtractor.cpp
+@@ -472,7 +472,7 @@ int main( int argc, char *argv[] )
+ 	int c, option_index ;
+ 	option_index = 0 ;
+ 	FILE *fpRef = NULL ;
+-	char prefix[1024] = "toassemble" ;
++	std::string prefix = "toassemble" ;
+ 	char bcField[1024] = "" ; // barcode field in bam file.
+ 	char umiField[1024] = "" ; // UMI field
+ 	Alignments alignments ;
+@@ -503,7 +503,7 @@ int main( int argc, char *argv[] )
+ 		}
+ 		else if ( c == 'o' )
+ 		{
+-			strcpy( prefix, optarg ) ;
++			prefix = optarg ;
+ 		}
+ 		else if ( c == 'u' )
+ 		{
+@@ -598,25 +598,25 @@ int main( int argc, char *argv[] )
+ 	FILE *fpUMI = NULL ; // the file holding UMI
+ 	if ( alignments.fragStdev == 0 )
+ 	{
+-		sprintf( buffer, "%s.fq", prefix ) ;
+-		fp1 = fopen( buffer, "w" ) ;
++		std::string outPath = prefix + ".fq" ;
++		fp1 = fopen( outPath.c_str(), "wb" ) ;
+ 	}
+ 	else
+ 	{
+-		sprintf( buffer, "%s_1.fq", prefix ) ;
+-		fp1 = fopen( buffer, "w" ) ;
+-		sprintf( buffer, "%s_2.fq", prefix ) ;
+-		fp2 = fopen( buffer, "w" ) ;
++		std::string outPath1 = prefix + "_1.fq" ;
++		fp1 = fopen( outPath1.c_str(), "wb" ) ;
++		std::string outPath2 = prefix + "_2.fq" ;
++		fp2 = fopen( outPath2.c_str(), "wb" ) ;
+ 	}
+ 	if ( bcField[0] )
+ 	{
+-		sprintf( buffer, "%s_bc.fa", prefix ) ;
+-		fpBc = fopen( buffer, "w" ) ;
++		std::string outPathBc = prefix + "_bc.fa" ;
++		fpBc = fopen( outPathBc.c_str(), "wb" ) ;
+ 	}
+ 	if ( umiField[0] )
+ 	{
+-		sprintf( buffer, "%s_umi.fa", prefix ) ;
+-		fpUMI = fopen( buffer, "w" ) ;
++		std::string outPathUmi = prefix + "_umi.fa" ;
++		fpUMI = fopen( outPathUmi.c_str(), "wb" ) ;
+ 	}
+ 
+ 	pthread_t *threads ;
+diff --git a/FastqExtractor.cpp b/FastqExtractor.cpp
+index a78ae33..18640e0 100644
+--- a/FastqExtractor.cpp
++++ b/FastqExtractor.cpp
+@@ -5,6 +5,7 @@
+ #include <stdarg.h>
+ #include <pthread.h>
+ 
++#include <string>
+ #include "SeqSet.hpp"
+ #include "ReadFiles.hpp"
+ #include "BarcodeCorrector.hpp"
+@@ -268,7 +269,7 @@ int main( int argc, char *argv[] )
+ 	int c, option_index ;
+ 	option_index = 0 ;
+ 	FILE *fpRef = NULL ;
+-	char prefix[1024] = "toassemble" ;
++	std::string prefix = "toassemble" ;
+ 	int kmerLength = 9  ;
+ 	SeqSet refSet( kmerLength ) ;
+ 	int threadCnt = 1 ;
+@@ -303,7 +304,7 @@ int main( int argc, char *argv[] )
+ 		}
+ 		else if ( c == 'o' )
+ 		{
+-			strcpy( prefix, optarg ) ;
++			prefix = optarg ;
+ 		}
+ 		else if ( c == '1' )
+ 		{
+@@ -427,21 +428,21 @@ int main( int argc, char *argv[] )
+ 	FILE *fpBc = NULL ;
+ 	if ( !hasMate )
+ 	{
+-		sprintf( buffer, "%s.fq", prefix ) ;
+-		fp1 = fopen( buffer, "w" ) ;
++		std::string outPath = prefix + ".fq" ;
++		fp1 = fopen( outPath.c_str(), "wb" ) ;
+ 	}
+ 	else
+ 	{
+-		sprintf( buffer, "%s_1.fq", prefix ) ;
+-		fp1 = fopen( buffer, "w" ) ;
+-		sprintf( buffer, "%s_2.fq", prefix ) ;
+-		fp2 = fopen( buffer, "w" ) ;
++		std::string outPath1 = prefix + "_1.fq" ;
++		fp1 = fopen( outPath1.c_str(), "wb" ) ;
++		std::string outPath2 = prefix + "_2.fq" ;
++		fp2 = fopen( outPath2.c_str(), "wb" ) ;
+ 	}
+ 
+ 	if ( hasBarcode )
+ 	{
+-		sprintf( buffer, "%s_bc.fa", prefix ) ;	
+-		fpBc = fopen( buffer, "w" ) ;
++		std::string outPathBc = prefix + "_bc.fa" ;
++		fpBc = fopen( outPathBc.c_str(), "wb" ) ;
+ 	}
+ 	
+ 	if ( threadCnt == 1 )
+diff --git a/Genotyper.cpp b/Genotyper.cpp
+index be98167..729d62c 100644
+--- a/Genotyper.cpp
++++ b/Genotyper.cpp
+@@ -5,6 +5,7 @@
+ #include <time.h>
+ #include <stdarg.h>
+ 
++#include <string>
+ #include <vector>
+ #include <pthread.h>
+ 
+@@ -202,7 +203,7 @@ int main(int argc, char *argv[])
+ 		return 0 ;
+ 	}
+ 	
+-	char outputPrefix[1024] = "t1k" ;
++	std::string outputPrefix = "t1k" ;
+ 	
+ 	Genotyper genotyper(11) ;
+ 	ReadFiles reads ;
+@@ -263,7 +264,7 @@ int main(int argc, char *argv[])
+ 		}
+ 		else if ( c == 'o' )
+ 		{
+-			strcpy( outputPrefix, optarg ) ;
++			outputPrefix = optarg ;
+ 		}
+ 		else if ( c == 't' )
+ 		{
+@@ -524,8 +525,8 @@ int main(int argc, char *argv[])
+   fpOutput = NULL ;
+   if (outputReadAssignment)
+   {
+-    sprintf(buffer, "%s_assign.tsv", outputPrefix) ;
+-    fpOutput = fopen(buffer, "w") ;
++    std::string assignPath = outputPrefix + "_assign.tsv" ;
++    fpOutput = fopen(assignPath.c_str(), "wb") ;
+   }
+ 
+ 	if (threadCnt == 1)
+@@ -655,8 +656,8 @@ int main(int argc, char *argv[])
+ 	bufferAllele[0] = new char[20 * refSet.Size() + 40] ;
+ 	bufferAllele[1] = new char[20 * refSet.Size()+ 40] ;
+ 	bufferAllele[2] = new char[20 * refSet.Size()+ 40] ;
+-	sprintf(buffer, "%s_genotype.tsv", outputPrefix) ;
+-	fpOutput = fopen(buffer, "w") ;	
++	std::string genotypePath = outputPrefix + "_genotype.tsv" ;
++	fpOutput = fopen(genotypePath.c_str(), "wb") ;	
+ 	for (i = 0 ; i < geneCnt ; ++i)
+ 	{
+ 		int calledAlleleCnt = genotyper.GetAlleleDescription(i, bufferAllele[0], bufferAllele[1],
+@@ -674,15 +675,12 @@ int main(int argc, char *argv[])
+ 	fclose(fpOutput) ;
+ 	
+ 	// Output the representative alleles
+-	sprintf(buffer, "%s_allele.tsv", outputPrefix) ;
+-	genotyper.OutputRepresentativeAlleles(buffer) ;
++	std::string allelePath = outputPrefix + "_allele.tsv" ;
++	genotyper.OutputRepresentativeAlleles(allelePath.c_str()) ;
+ 
+ 	// Output the read that got assigned
+-	if (hasMate)
+-		sprintf(buffer, "%s_aligned_1.fa", outputPrefix) ;
+-	else
+-		sprintf(buffer, "%s_aligned.fa", outputPrefix) ;
+-	fpOutput = fopen(buffer, "w") ;
++	std::string aligned1Path = hasMate ? (outputPrefix + "_aligned_1.fa") : (outputPrefix + "_aligned.fa") ;
++	fpOutput = fopen(aligned1Path.c_str(), "wb") ;
+ 	for (i = 0 ; i < readCnt ; ++i)	
+ 	{
+ 		if (reads1[i].fragmentAssigned)
+@@ -694,8 +692,8 @@ int main(int argc, char *argv[])
+ 
+ 	if (hasMate)
+ 	{
+-		sprintf(buffer, "%s_aligned_2.fa", outputPrefix) ;
+-		fpOutput = fopen(buffer, "w") ;
++		std::string aligned2Path = outputPrefix + "_aligned_2.fa" ;
++		fpOutput = fopen(aligned2Path.c_str(), "wb") ;
+ 		for (i = 0 ; i < readCnt ; ++i)	
+ 		{
+ 			if (reads1[i].fragmentAssigned)
+@@ -708,8 +706,8 @@ int main(int argc, char *argv[])
+ 
+   if (hasBarcode)
+ 	{
+-		sprintf(buffer, "%s_aligned_bc.fa", outputPrefix) ;
+-		fpOutput = fopen(buffer, "w") ;
++		std::string alignedBcPath = outputPrefix + "_aligned_bc.fa" ;
++		fpOutput = fopen(alignedBcPath.c_str(), "wb") ;
+ 		for (i = 0 ; i < readCnt ; ++i)
+ 		{
+ 			if (reads1[i].fragmentAssigned)
+diff --git a/Genotyper.hpp b/Genotyper.hpp
+index 93ab81e..374284b 100644
+--- a/Genotyper.hpp
++++ b/Genotyper.hpp
+@@ -707,7 +707,7 @@ public:
+ 		}
+ 	}
+ 
+-	void InitRefSet(char *filename)
++	void InitRefSet(const char *filename)
+ 	{
+ 		int i, j ;
+ 
+@@ -732,7 +732,7 @@ public:
+ 		InitAlleleInfo() ;
+ 	}
+ 
+-	void InitRefSet(char *filename, const std::map<std::string, int> &selectedAlleles)
++	void InitRefSet(const char *filename, const std::map<std::string, int> &selectedAlleles)
+ 	{
+ 		int i, j ;
+ 
+@@ -2181,10 +2181,10 @@ public:
+ 		return ret ;
+ 	}
+ 
+-	void OutputRepresentativeAlleles(char *filename)
++	void OutputRepresentativeAlleles(const char *filename)
+ 	{
+ 		int i, j ;
+-		FILE *fp = fopen(filename, "w") ;
++		FILE *fp = fopen(filename, "wb") ;
+ 		for (i = 0 ; i < geneCnt ; ++i)
+ 		{
+ 			int size = selectedAlleles[i].size() ;
+diff --git a/Makefile b/Makefile
+index 1eedac2..e234c01 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,5 +1,5 @@
+-CXX = g++
+-CXXFLAGS= -O3 -g #-pg #-Wall #-O3
++CXX ?= g++
++CXXFLAGS ?= -O3 -g #-pg #-Wall #-O3
+ LINKPATH= -I./samtools-0.1.19 -L./samtools-0.1.19 -I./htslib-1.15.1/ -L./htslib-1.15.1/
+ LINKFLAGS = -lpthread -lz 
+ DEBUG=
+diff --git a/ReadFiles.hpp b/ReadFiles.hpp
+index 0a8253f..b29cb99 100644
+--- a/ReadFiles.hpp
++++ b/ReadFiles.hpp
+@@ -83,16 +83,15 @@ class ReadFiles
+ 		}
+ 
+ 		// interleaved file is not frequently set. 0-no, 1-first line, 2-second line
+-		void AddReadFile( char *file, bool fileHasMate, int fileInterleavedId = 0)
++		void AddReadFile( const char *file, bool fileHasMate, int fileInterleavedId = 0)
+ 		{
+ 			if ( fpUsed >= MAX_READ_FILE )
+ 			{
+ 				fprintf( stderr, "The number of read files exceeds the limit %d.\n", MAX_READ_FILE ) ;
+ 				exit( 1 ) ;
+ 			}
+-			char buffer[1024], fileName[1024] ;
+ 
+-			gzFp[ fpUsed ] = gzopen( file, "r" ) ;
++			gzFp[ fpUsed ] = gzopen( file, "rb" ) ;
+ 			inSeq[ fpUsed ] = kseq_init( gzFp[ fpUsed ] ) ;
+ 
+ 			kseq_read( inSeq[ fpUsed ] ) ;
+diff --git a/SeqSet.hpp b/SeqSet.hpp
+index 598f5a9..c526e15 100644
+--- a/SeqSet.hpp
++++ b/SeqSet.hpp
+@@ -872,7 +872,7 @@ public:
+ 	}
+ 
+ 	// Input some baseline sequence to match against.
+-	void InputRefFa( char *filename ) 
++	void InputRefFa( const char *filename ) 
+ 	{
+ 		int i, j, k ;
+ 		ReadFiles fa ;
+diff --git a/VariantCaller.hpp b/VariantCaller.hpp
+index 1e4d814..f6316bf 100644
+--- a/VariantCaller.hpp
++++ b/VariantCaller.hpp
+@@ -1199,9 +1199,9 @@ public:
+ 		}		
+ 	}
+ 	
+-	void OutputAlleleVCF(char *filename)
++	void OutputAlleleVCF(const char *filename)
+ 	{
+-		FILE *fp = fopen(filename, "w") ;
++		FILE *fp = fopen(filename, "wb") ;
+ 		int i ;
+ 		int varCnt = finalVariants.size() ;	
+ 		char buffer[10] = "PASS" ;	
+-- 
+2.54.0 (Apple Git-157)
+
