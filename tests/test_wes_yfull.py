@@ -524,6 +524,26 @@ def test_a_shallow_genome_deep_on_its_exome_is_tagged_wes(tmp_path, library):
     assert not screen_sequencing(data, sample, header.stdout, None, str(tmp_path))
 
 
+@needs_tools("samtools")
+@pytest.mark.parametrize("reads,genome_depth", [(40, 1.0), (80, 4.0)])
+def test_wes_screen_does_not_round_up_to_a_threshold(
+    tmp_path, library, reads, genome_depth
+):
+    lines = [f"@SQ\tSN:chr1\tLN:{HG38_CHR1}", "@SQ\tSN:chrM\tLN:16569"]
+    # One base falls outside the 400 target bases: 9.9975x or 19.9975x.
+    for i in range(reads):
+        start = 1000 if i == 0 else 1001
+        lines.append(
+            f"r{i}\t0\tchr1\t{start}\t60\t100M\t*\t0\t0\t{'A' * 100}\t{'I' * 100}"
+        )
+    sample = sam_to_bam(lines, tmp_path / "borderline.bam")
+    header = run_command(["samtools", "view", "-H", sample], capture_output=True)
+    data = {"metrics": {"ard_mapped": genome_depth}, "avg_read_len": 100}
+    assert screen_sequencing(data, sample, header.stdout, None, str(tmp_path))
+    assert data["sequencing_type"] == "WGS"
+    assert data["metrics"]["ard_wes"] == reads / 4
+
+
 def test_a_deep_genome_is_wgs_without_measuring(tmp_path, monkeypatch):
     def unexpected(*_args, **_kwargs):
         raise AssertionError("a deep genome isn't screened")
