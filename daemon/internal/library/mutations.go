@@ -1247,7 +1247,6 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		}
 		for _, fid := range req.FileIDs {
 			if catalogAuthoritative[fid] {
-				dropFileFromAllRegistryPrimaries(fid, inv.reg)
 				continue
 			}
 			pid := validOwners[fid]
@@ -1277,6 +1276,9 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 				}
 			}
 			inv.reg.Visibility[fid] = visEntry
+		}
+		// Capture both defaults before dropping R1, which clears the pair.
+		for _, fid := range req.FileIDs {
 			dropFileFromAllRegistryPrimaries(fid, inv.reg)
 		}
 	} else {
@@ -1377,13 +1379,16 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 						edit.Primary = map[string]string{}
 					}
 					for _, slot := range saved.Primary.Slots {
-						if edit.Primary[slot] == "" {
+						if edit.Primary[slot] != "" {
+							continue
+						}
+						if slot != "fastq_r2" {
 							edit.Primary[slot] = fid
-							if slot == "fastq_r1" && edit.Primary["fastq_r2"] == "" {
-								if mate := saved.Primary.Mate["fastq_r2"]; inv.listedFastqMate(saved.Primary.PersonID, fid, mate) {
-									edit.Primary["fastq_r2"] = mate
-								}
-							}
+						}
+						if mateSlot := fastqMateSlot(slot); mateSlot != "" {
+							mate := saved.Primary.Mate[mateSlot]
+							_, pending := unlistedSet[mate]
+							inv.restoreFastqMate(edit.Primary, saved.Primary.PersonID, fid, slot, mate, pending)
 						}
 					}
 					inv.reg.People[saved.Primary.PersonID] = edit
@@ -1397,6 +1402,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 					delete(inv.reg.Visibility, fid)
 				}
 			}
+			delete(unlistedSet, fid)
 		}
 	}
 
@@ -1407,14 +1413,53 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 	return &LibraryRevision{Version: newVersion}, nil
 }
 
-func (inv *mutationInventory) listedFastqMate(personID, r1, r2 string) bool {
-	if r2 == "" || inv.unlistedOwners[r1] != personID || !areFastqMates(inv.locations[r1], inv.locations[r2]) {
-		return false
+func (inv *mutationInventory) restoreFastqMate(primary map[string]string, personID, fid, slot, mate string, stillUnlisted bool) {
+	if mate == "" || primary["fastq_r2"] != "" || inv.unlistedOwners[fid] != personID {
+		return
 	}
+	r1, r2 := fid, mate
+	if slot == "fastq_r2" {
+		r1, r2 = mate, fid
+	}
+	if !areFastqMates(inv.locations[r1], inv.locations[r2]) {
+		return
+	}
+	if owner, unlisted := inv.unlistedOwners[mate]; unlisted {
+		if owner != personID {
+			return
+		}
+		if stillUnlisted {
+			pending := inv.reg.Visibility[mate]
+			if !pending.Hidden {
+				return
+			}
+			// Separate unlists may leave only the first file holding the pair.
+			// Keep that association on the still-hidden file until it is restored.
+			if pending.Primary == nil && slot == "fastq_r1" {
+				pending.Primary = &RemovedPrimaryRecord{PersonID: personID, Slots: []string{"fastq_r2"}}
+			}
+			if held := pending.Primary; held != nil && held.PersonID == personID && held.Mate[slot] == "" {
+				if held.Mate == nil {
+					held.Mate = map[string]string{}
+				}
+				held.Mate[slot] = fid
+				inv.reg.Visibility[mate] = pending
+			}
+			return
+		}
+	} else if !inv.listedFastqMate(personID, mate, fastqMateSlot(slot)) {
+		return
+	}
+	if primary["fastq_r1"] == r1 {
+		primary["fastq_r2"] = r2
+	}
+}
+
+func (inv *mutationInventory) listedFastqMate(personID, mate, slot string) bool {
 	if person := findPerson(inv.lib, personID); person != nil {
 		for _, file := range person.Files {
-			if file.ID == r2 {
-				return primarySlotForFile(file.Kind, inv.locations[r2]) == "fastq_r2"
+			if file.ID == mate {
+				return primarySlotForFile(file.Kind, inv.locations[mate]) == slot
 			}
 		}
 	}
