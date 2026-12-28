@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import textwrap
 import threading
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,6 @@ def _run_worker_subprocess(
     request: dict[str, Any],
     *,
     env: dict[str, str] | None = None,
-    cancel_after_request: bool = False,
 ) -> tuple[int, list[dict[str, Any]], str]:
     proc = subprocess.Popen(
         [sys.executable, "-m", "wgsextract_cli.server.worker"],
@@ -61,8 +61,7 @@ def _run_worker_subprocess(
     assert proc.stdout is not None
     assert proc.stderr is not None
 
-    # Keep stdin open until the result line arrives (matching wgsextractd so a
-    # cancel test proves the `cancel` command—not stdin EOF—triggered cancel),
+    # Keep stdin open until the result line arrives, matching wgsextractd,
     # while bounding pipe reads and exit with a hard 30s deadline.
     timed_out = threading.Event()
 
@@ -75,8 +74,6 @@ def _run_worker_subprocess(
     watchdog.start()
     try:
         payload = json.dumps(request) + "\n"
-        if cancel_after_request:
-            payload += "cancel\n"
         proc.stdin.write(payload)
         proc.stdin.flush()
         stdout_lines: list[str] = []
@@ -300,25 +297,59 @@ def test_worker_subprocess_emits_structured_error_on_lost_workspace_lease(
 @pytest.mark.parametrize(
     "cancel_first", [False, True], ids=["lease-first", "cancel-first"]
 )
-def test_worker_lost_lease_respects_observed_cancellation(tmp_path, cancel_first):
-    from wgsextract_cli.core.workspace_activity import workspace_use
+def test_worker_lost_lease_respects_observed_cancellation(cancel_first):
+    script = textwrap.dedent(
+        f"""
+        import threading
+        from wgsextract_cli.core import workspace_activity
+        from wgsextract_cli.server import worker
 
-    latch = worker._CancelLatch()
-    out = io.StringIO()
-    if cancel_first:
-        # Drive the real control-stream watcher, not a fabricated cancellation state.
-        worker._watch(io.StringIO("cancel\n"), latch)
-    try:
-        with workspace_use("use-999999-00000000-0000-4000-8000-000000000000"):
-            pytest.fail("the missing lease was accepted")
-    except Exception as error:
-        rc = worker._handle_exception(
-            out, threading.Lock(), "inspect", error, token=latch
-        )
-    if not cancel_first:
-        worker._watch(io.StringIO("cancel\n"), latch)
-    assert rc == 0
-    [event] = [json.loads(line) for line in out.getvalue().splitlines()]
+        cancel_first = {cancel_first!r}
+        release_cancel = threading.Event()
+        observed_cancel = threading.Event()
+        real_workspace_use = workspace_activity.workspace_use
+
+        class ObservedThread(threading.Thread):
+            def run(self):
+                if not cancel_first:
+                    assert release_cancel.wait(5), "cancel watcher was not released"
+                try:
+                    super().run()
+                finally:
+                    observed_cancel.set()
+
+        def workspace_use(lease):
+            if cancel_first:
+                assert observed_cancel.wait(5), "cancel was not observed before lease validation"
+            return real_workspace_use(lease)
+
+        # Main starts its control watcher through this public thread boundary.
+        # The real watcher and private pipes run unchanged in this process.
+        threading.Thread = ObservedThread
+        workspace_activity.workspace_use = workspace_use
+        try:
+            rc = worker.main()
+        finally:
+            release_cancel.set()
+            assert observed_cancel.wait(5), "cancel watcher did not finish"
+        raise SystemExit(rc)
+        """
+    )
+    request = {
+        "op": "inspect",
+        "params": {},
+        "workspace_lease": "use-999999-00000000-0000-4000-8000-000000000000",
+    }
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        input=json.dumps(request) + "\ncancel\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=15,
+        check=True,
+    )
+    [event] = [json.loads(line) for line in proc.stdout.splitlines()]
     assert event["event"] == "result"
     result = event["result"]
     if cancel_first:

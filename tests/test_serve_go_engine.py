@@ -12,6 +12,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -110,13 +111,19 @@ def _http_request(
     return status, data
 
 
+class ServeProcess(subprocess.Popen[str]):
+    def __init__(self, *args: Any, stderr_log: Path, **kwargs: Any) -> None:
+        self.stderr_log = stderr_log
+        super().__init__(*args, **kwargs)
+
+
 def _spawn_serve(
     config: Path,
     serve_args: list[str],
     *,
     tmp_path: Path,
     binary: Path | None = None,
-) -> subprocess.Popen[str]:
+) -> ServeProcess:
     env = {
         **os.environ,
         **isolated_home_env(tmp_path / "home"),
@@ -128,8 +135,15 @@ def _spawn_serve(
         if sys.platform == "win32"
         else 0
     )
-    with (tmp_path / "serve-stderr.log").open("w", encoding="utf-8") as diagnostics:
-        return subprocess.Popen(
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        prefix="serve-stderr-",
+        suffix=".log",
+        dir=tmp_path,
+        delete=False,
+    ) as diagnostics:
+        return ServeProcess(
             [
                 *get_cli_command(),
                 "--config",
@@ -139,6 +153,7 @@ def _spawn_serve(
             ],
             stdout=subprocess.PIPE,
             stderr=diagnostics,
+            stderr_log=Path(diagnostics.name),
             text=True,
             encoding="utf-8",
             env=env,
@@ -158,7 +173,7 @@ def _stop_serve_gracefully(proc: subprocess.Popen[str]) -> int:
     return proc.wait(timeout=15)
 
 
-def _read_ready_json(proc: subprocess.Popen[str]) -> dict[str, Any]:
+def _read_ready_json(proc: ServeProcess) -> dict[str, Any]:
     assert proc.stdout is not None
     timed_out = threading.Event()
 
@@ -173,10 +188,13 @@ def _read_ready_json(proc: subprocess.Popen[str]) -> dict[str, Any]:
     finally:
         watchdog.cancel()
         watchdog.join()
-    assert not timed_out.is_set(), "serve did not become ready within 15 seconds"
+    assert not timed_out.is_set(), (
+        "serve did not become ready within 15 seconds: "
+        + proc.stderr_log.read_text(encoding="utf-8")
+    )
     assert ready_line, (
         f"serve exited early (rc={proc.poll()}): "
-        f"{proc.stderr.read() if proc.stderr else ''}"
+        + proc.stderr_log.read_text(encoding="utf-8")
     )
     data = json.loads(ready_line)
     assert isinstance(data, dict)
@@ -1292,3 +1310,39 @@ def test_terminate_process_waits_for_stdin_eof_before_terminate() -> None:
     proc: Any = _FakeProc()
     serve_cmd._terminate_process(proc)
     assert events == ["stdin.close", "wait:3.0"]
+
+
+@pytest.mark.parametrize("stalled", [False, True], ids=["early-exit", "timeout"])
+def test_ready_failure_includes_child_diagnostics(tmp_path, monkeypatch, stalled):
+    diagnostic = "serve startup diagnostic"
+    script = (
+        f"import sys, time; print({diagnostic!r}, file=sys.stderr, flush=True); "
+        + ("time.sleep(60)" if stalled else "sys.exit(3)")
+    )
+    monkeypatch.setattr(
+        "tests.test_serve_go_engine.get_cli_command",
+        lambda: [sys.executable, "-c", script],
+    )
+    proc = _spawn_serve(tmp_path / "config.toml", [], tmp_path=tmp_path)
+    try:
+        with pytest.raises(AssertionError, match=diagnostic):
+            _read_ready_json(proc)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        proc.stdout.close()
+
+
+def test_serve_spawns_keep_separate_diagnostic_logs(tmp_path, monkeypatch):
+    for diagnostic in ("first diagnostic", "second diagnostic"):
+        script = f"import sys; print({diagnostic!r}, file=sys.stderr, flush=True)"
+        monkeypatch.setattr(
+            "tests.test_serve_go_engine.get_cli_command",
+            lambda script=script: [sys.executable, "-c", script],
+        )
+        with _spawn_serve(tmp_path / "config.toml", [], tmp_path=tmp_path) as proc:
+            assert proc.wait(timeout=5) == 0
+    assert sorted(
+        path.read_text().strip() for path in tmp_path.glob("serve-stderr*.log")
+    ) == ["first diagnostic", "second diagnostic"]

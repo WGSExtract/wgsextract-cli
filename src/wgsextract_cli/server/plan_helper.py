@@ -13,6 +13,7 @@ import json
 import os
 import signal
 import sys
+import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -845,16 +846,16 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
     """Dispatch one decoded JSON preflight request and return the response envelope."""
     action = None
     try:
-        ctx = parse_context(req.get("context"))
-        if ctx.config_path or ctx.workspace_dir:
-            use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
-        guard = _make_guard(ctx)
         raw_action = req.get("action")
         action = (
             _ACTION_ALIASES.get(raw_action, raw_action)
             if isinstance(raw_action, str)
             else None
         )
+        ctx = parse_context(req.get("context"))
+        if ctx.config_path or ctx.workspace_dir:
+            use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
+        guard = _make_guard(ctx)
         handler = _ACTION_HANDLERS.get(action) if action is not None else None
         if handler is None:
             raise RequestError(
@@ -877,6 +878,7 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
         return response
     except Exception as exc:
         if action == ACTION_LOOKUP:
+            traceback.print_exc(file=sys.stderr)
             return _error_response(500, "internal", "Lookup failed.")
         return _error_response(500, "internal", f"Preflight failed: {exc}")
 

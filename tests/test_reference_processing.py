@@ -1761,6 +1761,7 @@ def test_template_matches_bcftools_definition(alias):
     external = (result.stdout or "") + (result.stderr or "")
     assert "chrX" in external and "*" in external, external
     assert rules(external) == rules(rp._PLOIDY_TEMPLATES[alias])
+    assert rules(rp._ploidy_content(alias)) == rules(external)
 
 
 @needs_htslib

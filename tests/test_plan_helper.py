@@ -474,7 +474,9 @@ def test_serve_helper_finishes_atexit_work_when_sigterm_follows_stdin_eof(
         try:
             assert proc.stdin is not None and proc.stdout is not None
             assert proc.stderr is not None
-            assert json.loads(proc.stdout.readline())["ready"] is True
+            ready_line = proc.stdout.readline()
+            assert not timed_out.is_set(), "helper timed out"
+            assert json.loads(ready_line)["ready"] is True
             proc.stdin.close()
             assert started.wait(20), "helper did not reach atexit"
             proc.send_signal(signal.SIGTERM)

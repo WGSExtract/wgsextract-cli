@@ -253,3 +253,31 @@ class TestVcfTrioSmoke:
         assert _verify_vcf(
             os.path.join(self.outdir, "trio_denovo.vcf.gz"), allow_empty=True
         )
+
+
+@pytest.mark.parametrize("use_pysam", [False, True], ids=["plain", "pysam"])
+def test_trio_fixture_without_bgzip_uses_existing_input_paths(
+    tmp_path, monkeypatch, use_pysam
+):
+    if use_pysam and _get_pysam() is None:
+        pytest.skip("pysam missing")
+    if not use_pysam:
+        monkeypatch.setattr("tests.test_smoke_real_vcf._get_pysam", lambda: None)
+    resolve = get_tool_path
+    monkeypatch.setattr(
+        "tests.test_smoke_real_vcf.get_tool_path",
+        lambda tool: None if tool == "bgzip" else resolve(tool),
+    )
+    case = TestVcfTrioSmoke()
+    TestVcfTrioSmoke.setup_trio_data.__wrapped__(case, tmp_path)
+    for name in (case.child_vcf, case.mom_vcf, case.dad_vcf):
+        path = Path(name)
+        assert path.is_file()
+        if use_pysam:
+            with gzip.open(path, "rt", encoding="utf-8") as stream:
+                content = stream.read()
+            assert Path(str(path) + ".tbi").is_file()
+        else:
+            content = path.read_text(encoding="utf-8")
+        assert content.startswith("##fileformat=VCFv4.2\n")
+        assert "chrM\t100\t.\tA\tG" in content

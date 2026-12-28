@@ -140,9 +140,14 @@ def test_1711_sparse_variant_search_stops_at_scan_budget(work, monkeypatch, boun
     assert (refused.value.status, refused.value.code) == (400, "query_limit")
 
 
+@pytest.mark.parametrize("action", ["lookup", "run_lookup"])
+@pytest.mark.parametrize("failure_stage", ["query", "context", "config"])
 def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
     work,
     monkeypatch,
+    capsys,
+    action,
+    failure_stage,
 ):
     path = work / "sample.manifest.json"
     path.write_text("{}", encoding="utf-8")
@@ -155,18 +160,33 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
             return zipfile.ZipFile(value)
         return real_open(value, *args, **kwargs)
 
-    monkeypatch.setattr(queries, "open_lookup_file", failing_open)
+    context = {"allowed": [str(work)]}
+    if failure_stage == "query":
+        monkeypatch.setattr(queries, "open_lookup_file", failing_open)
+    elif failure_stage == "context":
+        monkeypatch.setattr(
+            plan_helper, "parse_context", lambda _context: zipfile.ZipFile(path)
+        )
+    else:
+        context["config_path"] = str(path)
+        monkeypatch.setattr(
+            plan_helper, "use_config", lambda *args, **kwargs: zipfile.ZipFile(path)
+        )
     reply = plan_helper.handle_request(
         {
-            "action": "lookup",
+            "action": action,
             "name": "read_manifest",
             "args": {"path": str(path)},
-            "context": {"allowed": [str(work)]},
+            "context": context,
         }
     )
     assert reply["ok"] is False
     assert (reply["error"]["status"], reply["error"]["code"]) == (500, "internal")
     assert secret not in json.dumps(reply)
+
+    diagnostics = capsys.readouterr().err
+    assert "Traceback (most recent call last)" in diagnostics
+    assert secret in diagnostics
 
 
 def _pharmcat_run(sample: Path, folder: Path) -> None:
