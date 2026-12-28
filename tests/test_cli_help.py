@@ -218,6 +218,15 @@ def test_every_example_parses_to_its_own_command(entries, built_parser):
             assert args._command == entry.path, example
 
 
+def test_lookup_example_passes_alleles_without_shell_redirection():
+    examples = COMMAND_HELP["lookup variant"].examples
+    example = next(line for line in examples if "--locus" in line)
+    lexer = shlex.shlex(example, posix=True, punctuation_chars=">")
+    lexer.whitespace_split = True
+    words = list(lexer)
+    assert ">" in words[words.index("--locus") + 1]
+
+
 def test_example_genome_examples_name_catalog_entries():
     ids = {example.example_id for example in EXAMPLES}
     tags = {tag for example in EXAMPLES for tag in example.tags}
