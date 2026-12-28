@@ -5290,6 +5290,7 @@
 "next.shell.libraryCounts" = "%{people}, %{files}."
 "next.shell.libraryEditFailed" = "Couldn’t save the change. Check that the library is still available and try again."
 "next.shell.libraryHelp" = "They stay where they are on your disks; nothing is copied or uploaded."
+"next.shell.librarySavedRefreshRequired" = "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
 "next.shell.librarySource" = "Library source"
 "next.shell.lineageMarker" = "Marker: %{marker}"
 "next.shell.lineageQuality" = "Reported quality: %{quality}"

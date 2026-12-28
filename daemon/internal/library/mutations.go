@@ -536,7 +536,7 @@ func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutati
 		}
 	}
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return "", ierr
+		return "", nil
 	}
 	// A cancellation during the catalog transfer must not strand the edit
 	// without its receipt. Never carry a write deadline into the fresh scan.
@@ -545,7 +545,9 @@ func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutati
 	}
 	fresh, err := s.scanForMutationLocked(ctx)
 	if err != nil {
-		return "", err
+		// The guarded write committed. No fresh version exists; callers return
+		// a saved receipt that requires a read, never a replay of the mutation.
+		return "", nil
 	}
 	return fresh.lib.Version, nil
 }
@@ -589,8 +591,9 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 			return nil, verr
 		}
 		return &LibraryPersonCreated{
-			PersonID: PathID(entry.Folder),
-			Version:  newVersion,
+			PersonID:        PathID(entry.Folder),
+			Version:         newVersion,
+			RefreshRequired: newVersion == "",
 		}, nil
 	}
 
@@ -612,8 +615,9 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 		return nil, verr
 	}
 	return &LibraryPersonCreated{
-		PersonID: personID,
-		Version:  newVersion,
+		PersonID:        personID,
+		Version:         newVersion,
+		RefreshRequired: newVersion == "",
 	}, nil
 }
 
@@ -703,7 +707,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 		if verr != nil {
 			return nil, verr
 		}
-		return &LibraryRevision{Version: newVersion}, nil
+		return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
 	}
 
 	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
@@ -729,7 +733,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
 }
 
 // RemovePerson implements POST /v1/library/people/{id}/remove (and DELETE /v1/library/people/{id}).
@@ -895,7 +899,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	if verr != nil {
 		return nil, verr
 	}
-	res := &LibraryPersonRemoved{Version: newVersion}
+	res := &LibraryPersonRemoved{Version: newVersion, RefreshRequired: newVersion == ""}
 	if req.DeleteOutputs {
 		res.Deleted = deleted
 	}
@@ -1070,7 +1074,7 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
 }
 
 func isEmptyPersonEdit(e RegistryPerson) bool {
@@ -1396,7 +1400,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
 }
 
 // SetFileOrigin implements POST /v1/library/files/{id}/origin.
@@ -1544,7 +1548,7 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
 }
 
 // MoveFilePerson implements POST /v1/library/files/{id}/person.
@@ -1697,7 +1701,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			if verr != nil {
 				return nil, verr
 			}
-			return &LibraryFileMoved{Version: newVersion, PersonID: destPersonID}, nil
+			return &LibraryFileMoved{Version: newVersion, RefreshRequired: newVersion == "", PersonID: destPersonID}, nil
 		}
 	}
 
@@ -1748,7 +1752,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryFileMoved{Version: newVersion, PersonID: destPersonID}, nil
+	return &LibraryFileMoved{Version: newVersion, RefreshRequired: newVersion == "", PersonID: destPersonID}, nil
 }
 
 // Register implements POST /v1/library/register.
@@ -1937,11 +1941,12 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 		return nil, err
 	}
 	receipt := &LibraryRegistration{
-		PersonID: personID,
-		FileID:   fileID,
-		Version:  version,
+		PersonID:        personID,
+		FileID:          fileID,
+		Version:         version,
+		RefreshRequired: version == "",
 	}
-	if strings.TrimSpace(inv.opts.RegistryPath) != "" {
+	if version != "" && strings.TrimSpace(inv.opts.RegistryPath) != "" {
 		inv.reg.Registration = &RegistrationReplay{
 			Request:  requestID,
 			PersonID: personID,
@@ -1951,10 +1956,12 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 		// Keep the revision so the returned version stays valid for the next edit.
 		if werr := inv.writeRegistry(ctx); werr != nil {
 			_ = s.invalidateCacheDurable()
-			return nil, werr
+			receipt.Version, receipt.RefreshRequired = "", true
+			return receipt, nil
 		}
 		if ierr := s.invalidateCacheDurable(); ierr != nil {
-			return nil, ierr
+			receipt.Version, receipt.RefreshRequired = "", true
+			return receipt, nil
 		}
 	}
 	return receipt, nil
@@ -2056,5 +2063,5 @@ func (s *Service) SetFileFactOverrides(ctx context.Context, fileID string, req S
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: newVersion, RefreshRequired: newVersion == ""}, nil
 }

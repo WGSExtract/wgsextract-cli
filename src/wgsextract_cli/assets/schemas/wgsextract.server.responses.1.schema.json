@@ -1289,6 +1289,9 @@
         "version": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1413,6 +1416,18 @@
       ],
       "additionalProperties": false
     },
+    "LibraryMutationResult": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
+        }
+      }
+    },
     "LibraryPersonCreated": {
       "type": "object",
       "properties": {
@@ -1420,12 +1435,14 @@
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
+        "refresh_required": {
+          "type": "boolean"
+        },
         "person_id": {
           "type": "string"
         }
       },
       "required": [
-        "version",
         "person_id"
       ]
     },
@@ -1513,16 +1530,16 @@
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
+        "refresh_required": {
+          "type": "boolean"
+        },
         "deleted": {
           "type": "array",
           "items": {
             "type": "string"
           }
         }
-      },
-      "required": [
-        "version"
-      ]
+      }
     },
     "LibraryRemovableFile": {
       "type": "object",
@@ -1729,12 +1746,14 @@
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
+        "refresh_required": {
+          "type": "boolean"
+        },
         "person_id": {
           "type": "string"
         }
       },
       "required": [
-        "version",
         "person_id"
       ]
     },

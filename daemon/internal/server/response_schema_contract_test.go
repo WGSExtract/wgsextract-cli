@@ -970,7 +970,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			full:    library.LibraryRemovableOutputs{Version: hex64, DestructiveAllowed: true, Files: []library.LibraryRemovableFile{{ID: hex64b, Name: "a.bam", Path: "/g/a.bam", SizeBytes: 100, Indexes: []string{}}}},
 			minimal: library.LibraryRemovableOutputs{Version: hex64, DestructiveAllowed: false, Files: []library.LibraryRemovableFile{}},
 		},
-		{name: "library.LibraryRevision", defName: "LibraryRevision", full: library.LibraryRevision{Version: hex64}, minimal: library.LibraryRevision{Version: hex64}},
+		{name: "library.LibraryRevision", defName: "LibraryMutationResult", full: library.LibraryRevision{Version: hex64}, minimal: library.LibraryRevision{Version: hex64}},
 		{name: "library.LibrarySelection", defName: "LibrarySelection", full: libSel, minimal: libSel},
 		{name: "library.LibrarySex", defName: "LibrarySex", full: libSex, minimal: libSex},
 	}
@@ -1055,6 +1055,11 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{defName: "WorkingCopyRemoved", payload: jobs.WorkingCopyRemoved{Removed: true}},
 		{defName: "WorkingCopies", payload: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}},
 		{defName: "WorkingCopyView", payload: jobs.WorkingCopyView{}},
+		{defName: "LibraryMutationResult", payload: library.LibraryRevision{RefreshRequired: true}},
+		{defName: "LibraryPersonCreated", payload: library.LibraryPersonCreated{PersonID: hex64, RefreshRequired: true}},
+		{defName: "LibraryPersonRemoved", payload: library.LibraryPersonRemoved{Deleted: []string{"output.bam"}, RefreshRequired: true}},
+		{defName: "LibraryFileMoved", payload: library.LibraryFileMoved{PersonID: hex64, RefreshRequired: true}},
+		{defName: "LibraryRegistration", payload: library.LibraryRegistration{PersonID: hex64, FileID: hex64b, RefreshRequired: true}},
 	}
 	for _, ec := range envelopeCases {
 		t.Run("envelope."+ec.defName, func(t *testing.T) {

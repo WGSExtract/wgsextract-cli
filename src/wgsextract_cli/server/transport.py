@@ -375,6 +375,7 @@ class LibraryRegistrationIds(TypedDict):
 
 class LibraryRegistration(LibraryRegistrationIds, total=False):
     version: LibraryVersion
+    refresh_required: bool
 
 
 class LibrarySuggestionEvidence(TypedDict):
@@ -416,7 +417,13 @@ class LibraryPersonCreate(LibraryPersonCreateRequired, total=False):
     relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
 
 
-class LibraryPersonCreated(LibraryRevision):
+class LibraryMutationResult(TypedDict, total=False):
+    # A committed edit may lack a fresh inventory version. Refresh, do not replay.
+    version: LibraryVersion
+    refresh_required: bool
+
+
+class LibraryPersonCreated(LibraryMutationResult):
     person_id: str
 
 
@@ -441,7 +448,7 @@ class LibraryPersonRemove(LibraryConfirmation, total=False):
     ]
 
 
-class LibraryPersonRemoved(LibraryRevision, total=False):
+class LibraryPersonRemoved(LibraryMutationResult, total=False):
     deleted: list[str]
 
 
@@ -494,7 +501,7 @@ class LibraryFileMove(LibraryFileMoveRequired, total=False):
     name: Annotated[str, Constraints(pattern="^.{1,120}$")]
 
 
-class LibraryFileMoved(LibraryRevision):
+class LibraryFileMoved(LibraryMutationResult):
     person_id: str
 
 

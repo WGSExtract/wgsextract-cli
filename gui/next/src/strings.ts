@@ -706,6 +706,9 @@ export const text = {
   get dismiss() {
     return message("next.shell.dismiss");
   },
+  get librarySavedRefreshRequired() {
+    return message("next.shell.librarySavedRefreshRequired");
+  },
   get libraryChanged() {
     return message("next.shell.libraryChanged");
   },

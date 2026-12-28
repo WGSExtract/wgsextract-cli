@@ -65,6 +65,8 @@ export function nextFileOrigin(origin?: FileOrigin): FileOrigin {
 
 export function removeOutputsErrorMessage(reason: unknown): { stale: boolean; message: string } {
   if (reason instanceof LibraryError) {
+    if (reason.code === "library_saved_refresh_required")
+      return { stale: true, message: text.librarySavedRefreshRequired };
     if (reason.code === "library_changed") return { stale: true, message: text.libraryChanged };
     if (reason.code === labFileProtectedCode()) return { stale: false, message: metaText.deleteOutputsLabBlocked };
     if (reason.code === "path_not_allowed") return { stale: false, message: metaText.deleteOutputsPathBlocked };

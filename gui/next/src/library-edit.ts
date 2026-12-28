@@ -135,17 +135,34 @@ async function request<T>(path: `/v1/${string}`, signal: AbortSignal, data?: obj
   }
 }
 
+// A saved receipt is not a failed write. Keep committed details for callers,
+// while existing edit controls switch to their refresh-only state.
+export class LibrarySavedRefreshRequired extends LibraryError {
+  readonly receipt: object;
+
+  constructor(receipt: object) {
+    super(200, "library_saved_refresh_required");
+    this.receipt = receipt;
+  }
+}
+
+async function mutationRequest<T extends object>(path: `/v1/${string}`, signal: AbortSignal, data: object): Promise<T> {
+  const receipt = await request<T & { refresh_required?: boolean }>(path, signal, data);
+  if (receipt.refresh_required) throw new LibrarySavedRefreshRequired(receipt);
+  return receipt;
+}
+
 export function browse(location: Location | undefined, signal: AbortSignal) {
   const query = location ? `?${new URLSearchParams({ root: location.root, path: location.path })}` : "";
   return request<FolderListing>(`/v1/browse${query}`, signal);
 }
 
-export type Registration = { person_id: string; file_id: string; version?: string };
+export type Registration = { person_id: string; file_id: string; version?: string; refresh_required?: boolean };
 
 export type PersonCreated = { person_id: string; version: string };
 
 export function createPerson(name: string, note: string, relationship: string, version: string, signal: AbortSignal) {
-  return request<PersonCreated>("/v1/library/people", signal, {
+  return mutationRequest<PersonCreated>("/v1/library/people", signal, {
     name,
     ...(note ? { note } : {}),
     ...(relationship ? { relationship } : {}),
@@ -197,7 +214,7 @@ export function savePerson(
   signal: AbortSignal,
   firstTested?: string
 ) {
-  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}`, signal, {
+  return mutationRequest<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}`, signal, {
     name,
     note,
     relationship,
@@ -211,7 +228,7 @@ export function previewRemovableOutputs(id: string, signal: AbortSignal) {
 }
 
 export function removePerson(id: string, version: string, signal: AbortSignal, options?: PersonRemoveOptions) {
-  return request<PersonRemoveResult>(`/v1/library/people/${encodeURIComponent(id)}/remove`, signal, {
+  return mutationRequest<PersonRemoveResult>(`/v1/library/people/${encodeURIComponent(id)}/remove`, signal, {
     confirmed: true,
     version,
     ...(options ? { delete_outputs: true, delete_file_ids: options.deleteFileIds } : {}),
@@ -225,7 +242,7 @@ export function setPrimaryFile(
   signal: AbortSignal,
   mateFileId?: string
 ) {
-  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(personId)}/primary`, signal, {
+  return mutationRequest<{ version: string }>(`/v1/library/people/${encodeURIComponent(personId)}/primary`, signal, {
     file_id: fileId,
     ...(mateFileId ? { mate_file_id: mateFileId } : {}),
     version,
@@ -233,7 +250,7 @@ export function setPrimaryFile(
 }
 
 export function setFilesOrigin(fileIds: string[], origin: FileOrigin, version: string, signal: AbortSignal) {
-  return request<{ version: string }>("/v1/library/files/origin", signal, {
+  return mutationRequest<{ version: string }>("/v1/library/files/origin", signal, {
     file_ids: fileIds,
     origin,
     version,
@@ -241,7 +258,7 @@ export function setFilesOrigin(fileIds: string[], origin: FileOrigin, version: s
 }
 
 export function changeVisibility(id: string, listed: boolean, version: string, signal: AbortSignal) {
-  return request<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/visibility`, signal, {
+  return mutationRequest<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/visibility`, signal, {
     confirmed: true,
     listed,
     version,
@@ -249,7 +266,7 @@ export function changeVisibility(id: string, listed: boolean, version: string, s
 }
 
 export function changeFilesVisibility(fileIds: string[], listed: boolean, version: string, signal: AbortSignal) {
-  return request<{ version: string }>("/v1/library/files/visibility", signal, {
+  return mutationRequest<{ version: string }>("/v1/library/files/visibility", signal, {
     confirmed: true,
     listed,
     file_ids: fileIds,
@@ -258,7 +275,7 @@ export function changeFilesVisibility(fileIds: string[], listed: boolean, versio
 }
 
 export function setFileOrigin(id: string, origin: "lab" | "generated", version: string, signal: AbortSignal) {
-  return request<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/origin`, signal, {
+  return mutationRequest<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/origin`, signal, {
     origin,
     version,
   });
@@ -270,10 +287,14 @@ export function moveFilePerson(
   version: string,
   signal: AbortSignal
 ) {
-  return request<{ version: string; person_id: string }>(`/v1/library/files/${encodeURIComponent(id)}/person`, signal, {
-    ...destination,
-    version,
-  });
+  return mutationRequest<{ version: string; person_id: string }>(
+    `/v1/library/files/${encodeURIComponent(id)}/person`,
+    signal,
+    {
+      ...destination,
+      version,
+    }
+  );
 }
 
 export function scanFolder(path: string, layout: ScanLayoutMode, originMode: ScanOriginMode, signal: AbortSignal) {

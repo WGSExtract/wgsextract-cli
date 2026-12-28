@@ -688,9 +688,13 @@
       mainContent.focus();
     } catch (reason) {
       if (scope.signal.aborted) return;
-      if (reason instanceof LibraryError && reason.code === "library_changed") {
+      if (
+        reason instanceof LibraryError &&
+        (reason.code === "library_changed" || reason.code === "library_saved_refresh_required")
+      ) {
         undo = undefined;
-        undoError = text.libraryChanged;
+        undoError =
+          reason.code === "library_saved_refresh_required" ? text.librarySavedRefreshRequired : text.libraryChanged;
         await load(false);
         mainContent.focus();
       } else {
