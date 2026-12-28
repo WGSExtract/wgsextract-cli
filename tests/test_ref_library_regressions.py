@@ -786,28 +786,80 @@ def test_size_probe_handles_excessive_content_length(monkeypatch):
     assert remote_sizes.probe_size("https://example.org/ref.fa.gz") is None
 
 
-def test_microarray_incomplete_extraction_has_no_marker(tmp_path, monkeypatch):
+def _microarray_v1_archive(tmp_path):
     from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
+    from wgsextract_cli.core.microarray.all_sites import BUILD_TAGS, all_sites_name
+
+    archive = tmp_path / BOOTSTRAP_FILENAME
+    names = ["raw_file_templates/head/MyHeritage_V3.csv"]
+    names.extend(
+        "all_sites/" + all_sites_name(tag, prefixed) + suffix
+        for tag in BUILD_TAGS.values()
+        for prefixed in (True, False)
+        for suffix in ("", ".tbi")
+    )
+    with tarfile.open(archive, "w") as tar:
+        for name in names:
+            info = tarfile.TarInfo("microarray/" + name)
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+    return archive
+
+
+def test_microarray_incomplete_extraction_has_no_marker(tmp_path, monkeypatch):
     from wgsextract_cli.core.ref_library import processing
 
     if __import__("os").name == "nt":
         pytest.skip("POSIX symlink fixture")
     sites = tmp_path / "microarray" / "all_sites"
     sites.mkdir(parents=True)
-    (sites / "All_SNPs_hg38_ref.tab.gz").symlink_to(sites / "missing")
-    archive = tmp_path / BOOTSTRAP_FILENAME
-    with tarfile.open(archive, "w") as tar:
-        for name in [
-            "raw_file_templates/a.csv",
-            "all_sites/All_SNPs_hg19_ref.tab.gz",
-            "all_sites/All_SNPs_hg19_ref.tab.gz.tbi",
-            "all_sites/All_SNPs_hg38_ref.tab.gz",
-            "all_sites/All_SNPs_hg38_ref.tab.gz.tbi",
-        ]:
-            info = tarfile.TarInfo("microarray/" + name)
-            info.size = 1
-            tar.addfile(info, io.BytesIO(b"x"))
+    (sites / "All_SNPs_GRCh38_chr.tab.gz").symlink_to(sites / "missing")
+    _microarray_v1_archive(tmp_path)
     monkeypatch.setattr(processing, "verify_download_sha256", lambda *args: True)
     assert not processing.install_microarray_pack(str(tmp_path))
     assert not (tmp_path / "microarray" / processing._MICROARRAY_PACK_MARKER).exists()
     assert not processing.microarray_pack_installed(str(tmp_path))
+
+
+def test_microarray_v1_archive_installs_and_remains_installed(tmp_path, monkeypatch):
+    from wgsextract_cli.core.ref_library import processing
+
+    _microarray_v1_archive(tmp_path)
+    monkeypatch.setattr(processing, "verify_download_sha256", lambda *args: True)
+    assert processing.install_microarray_pack(str(tmp_path))
+    assert (tmp_path / "microarray" / processing._MICROARRAY_PACK_MARKER).is_file()
+    assert processing.microarray_pack_installed(str(tmp_path))
+
+
+def test_microarray_shipped_marker_remains_recognized(tmp_path):
+    from wgsextract_cli.core.ref_library import processing
+
+    root = tmp_path / "microarray"
+    (root / "raw_file_templates").mkdir(parents=True)
+    (root / "all_sites").mkdir()
+    (root / processing._MICROARRAY_PACK_MARKER).write_text("complete\n")
+    assert processing.microarray_pack_installed(str(tmp_path))
+
+
+def test_bgz_legacy_dictionary_and_ncounts_remain_readable(tmp_path):
+    from wgsextract_cli.core.ref_library.assets import sequence_dictionary
+    from wgsextract_cli.core.ref_library.removal import genome_paths
+
+    fasta = tmp_path / "ref.fa.bgz"
+    fasta.touch()
+    legacy = Path(str(fasta) + ".dict")
+    legacy.write_text("@SQ\tSN:chr1\tLN:4\n", encoding="utf-8")
+    counts = tuple(str(fasta) + suffix for suffix in ("_ncnt.csv", "_nbin.csv"))
+    for name in counts:
+        Path(name).write_text("counts\n", encoding="utf-8")
+    assert reference_dict_path(fasta) == str(legacy)
+    assert sequence_dictionary(fasta) == [{"SN": "chr1", "LN": "4"}]
+    assert n_count_paths(fasta) == counts
+    canonical = tmp_path / "ref.dict"
+    canonical.write_text("@SQ\tSN:chr2\tLN:8\n")
+    assert reference_dict_path(fasta) == str(canonical)
+    assert {legacy, canonical} <= set(genome_paths(fasta))
+    assert n_count_paths(fasta, tmp_path / "outputs") == (
+        str(tmp_path / "outputs/ref_ncnt.csv"),
+        str(tmp_path / "outputs/ref_nbin.csv"),
+    )

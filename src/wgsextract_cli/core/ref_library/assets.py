@@ -203,7 +203,20 @@ def n_count_paths(fasta: PathInput, outdir: PathInput | None = None) -> tuple[st
     prefix = fasta_prefix(fasta)
     if outdir:
         prefix = str(Path(outdir, Path(prefix).name))
-    return prefix + "_ncnt.csv", prefix + "_nbin.csv"
+
+    def sidecar(suffix: str) -> str:
+        canonical = prefix + suffix
+        legacy = fspath(fasta) + suffix
+        if (
+            not outdir
+            and fspath(fasta).lower().endswith(".bgz")
+            and not Path(canonical).is_file()
+            and Path(legacy).is_file()
+        ):
+            return legacy
+        return canonical
+
+    return sidecar("_ncnt.csv"), sidecar("_nbin.csv")
 
 
 def default_reference_library() -> str:

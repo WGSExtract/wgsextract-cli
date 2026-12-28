@@ -41,7 +41,16 @@ GENOME_SIDECARS = (
 
 def reference_dict_path(fasta: PathInput) -> str:
     """Sequence dictionary path GATK/Picard expect: hg38.fa.gz -> hg38.dict."""
-    return fasta_prefix(fasta) + ".dict"
+    canonical = fasta_prefix(fasta) + ".dict"
+    # Versions before #3160 indexed .bgz inputs without stripping the suffix.
+    legacy = fspath(fasta) + ".dict"
+    if (
+        fspath(fasta).lower().endswith(".bgz")
+        and not Path(canonical).is_file()
+        and Path(legacy).is_file()
+    ):
+        return legacy
+    return canonical
 
 
 def reference_indexes(path: Path) -> tuple[Path, ...]:

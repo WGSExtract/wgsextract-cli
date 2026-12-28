@@ -1003,6 +1003,23 @@ _MICROARRAY_PACK_MARKER = ".pack-complete"
 def microarray_pack_installed(reflib_dir: str) -> bool:
     """Return True when the microarray templates and all-sites pack is completely installed."""
     root = Path(reflib_dir, "microarray")
+    marker = root / _MICROARRAY_PACK_MARKER
+    if (
+        read_scope.may_follow(marker)
+        and read_scope.may_follow(root / "raw_file_templates")
+        and read_scope.may_follow(root / "all_sites")
+        and marker.is_file()
+        and (root / "raw_file_templates").is_dir()
+        and (root / "all_sites").is_dir()
+    ):
+        return True
+    return _microarray_pack_files_present(reflib_dir)
+
+
+def _microarray_pack_files_present(reflib_dir: str) -> bool:
+    from wgsextract_cli.core.microarray.all_sites import BUILD_TAGS, all_sites_name
+
+    root = Path(reflib_dir, "microarray")
     templates_dir = root / "raw_file_templates"
     all_sites_dir = root / "all_sites"
     if not (
@@ -1014,16 +1031,16 @@ def microarray_pack_installed(reflib_dir: str) -> bool:
         return False
     if not (templates_dir.is_dir() and all_sites_dir.is_dir()):
         return False
-    # Legacy installs prior to the marker file are valid only when templates and
-    # the complete required GRCh37/GRCh38 target + tabix index set are present.
+    # Validate extracted contents independently of any shipped completion marker.
     has_template = any(
         read_scope.may_follow(p) and p.is_file() for p in templates_dir.rglob("*.csv")
     )
     if not has_template:
         return False
     required_targets = (
-        all_sites_dir / "All_SNPs_hg19_ref.tab.gz",
-        all_sites_dir / "All_SNPs_hg38_ref.tab.gz",
+        all_sites_dir / all_sites_name(tag, prefixed)
+        for tag in BUILD_TAGS.values()
+        for prefixed in (True, False)
     )
     return all(
         read_scope.may_follow(t)
@@ -1086,7 +1103,7 @@ def install_microarray_pack(
                     if extracted is not None:
                         with extracted, target.open("wb") as out:
                             shutil.copyfileobj(extracted, out)
-        if not microarray_pack_installed(reflib_dir):
+        if not _microarray_pack_files_present(reflib_dir):
             raise WGSExtractError(
                 "Microarray pack is missing required templates or targets"
             )
