@@ -224,6 +224,26 @@ def test_repeated_overview_builds_cannot_hide_a_conflict(
     assert error.value.code == "delta_build_mismatch"
 
 
+def test_gene_status_changes_without_findings(
+    runs: dict[str, Path], tmp_path: Path
+) -> None:
+    def report(status: str) -> Path:
+        def edit(sections: dict[str, Any]) -> None:
+            sections["clinvar"].update(
+                findings=[], genes=[{"gene": "BRCA1", "status": status}]
+            )
+
+        return _edited(runs["november"], tmp_path / f"{status}.json", edit)
+
+    delta = _delta(report("negative"), report("uncertain"))
+    assert {
+        "area": "gene",
+        "key": "clinvar BRCA1",
+        "before": "status negative",
+        "after": "status uncertain",
+    } in delta["changes"]
+
+
 def test_1923_empty_shared_section_reports_source_failure(
     runs: dict[str, Path], tmp_path: Path
 ) -> None:

@@ -485,8 +485,10 @@ def _sections(
                         after=source_b,
                     )
                 )
+        genes_a, genes_b = _genes(a), _genes(b)
         if (
             not (a.get("findings") or b.get("findings"))
+            and genes_a == genes_b
             and status_a == status_b
             and len(changes) == change_start
         ):
@@ -513,7 +515,6 @@ def _sections(
         related = sorted(
             changed & set(resource_releases.SECTION_RESOURCES.get(name, ()))
         )
-        genes_a, genes_b = _genes(a), _genes(b)
         for gene in sorted(genes_a.keys() | genes_b.keys()):
             if genes_a.get(gene) != genes_b.get(gene):
                 changes.append(
