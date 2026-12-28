@@ -18,6 +18,7 @@ from scripts.installlab import (
     macos_policy,
 )
 from scripts.installlab.app_contract import load_contract
+from scripts.safe_kill import safe_killpg
 
 LAB_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "installlab"
 PLIST = "/Users/runner/Library/Preferences/dev.guiforcli.embed.wgsextract.plist"
@@ -463,7 +464,7 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
             assert found.returncode == 1, (found.returncode, found.stdout, found.stderr)
         finally:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                safe_killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             process.wait(timeout=10)
