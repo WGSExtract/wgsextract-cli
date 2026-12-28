@@ -24,7 +24,7 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.qc import QcContaminationParams
 from wgsextract_cli.core import contamination, sample_workspace
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
-from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.chromosomes import toggle_chr_prefix
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
@@ -299,15 +299,22 @@ def run_contamination(params: QcContaminationParams) -> None:
         estimate, log, relaxed = _estimate(command, aln, panel, work)
         if version := _VERSION.search(log):
             result.record_tool_version(TOOL, version[1])
-        for source, target in ((Path(work, aln.stem + ".selfSM"), report),
-                               (Path(work, aln.stem + ".Ancestry"), ancestry)):  # fmt: skip
-            if source.is_file():
-                with atomic_output(target) as staged:
-                    shutil.copyfile(source, staged)
+        source_ancestry = Path(work, aln.stem + ".Ancestry")
+        has_ancestry = source_ancestry.is_file()
+        with tempfile.TemporaryDirectory(dir=aln.outdir, prefix=".wgse_qc_") as stage:
+            files = {}
+            if has_ancestry:
+                staged_ancestry = Path(stage, ancestry.name)
+                shutil.copyfile(source_ancestry, staged_ancestry)
+                files[staged_ancestry] = ancestry
+            staged_report = Path(stage, report.name)
+            shutil.copyfile(Path(work, aln.stem + ".selfSM"), staged_report)
+            files[staged_report] = report
+            publish_output_set(files, retire=[] if has_ancestry else [ancestry])
 
     result.set_manifest_stem(Path(aln.outdir, stem))
     result.add_output(report, "contamination_report", kind="tsv")
-    if ancestry.is_file():
+    if has_ancestry:
         result.add_output(ancestry, "contamination_ancestry", kind="tsv")
     confidence = _confidence(estimate, relaxed)
     result.add_metrics(
