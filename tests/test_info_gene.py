@@ -392,6 +392,19 @@ def test_1166_reads_and_variants_named_differently_both_count(
     assert page["notices"] == []
 
 
+def test_one_low_depth_base_in_a_long_exon_still_counts_as_below() -> None:
+    from wgsextract_cli.core.gene_models import Transcript
+    from wgsextract_cli.core.gene_summary import _exon_coverage
+
+    exon = (0, 25_000)
+    transcript = Transcript("GENE", "NM_1", "chr1", "+", 0, 25_000, exon, (exon,))
+    depths = [10] * 25_000
+    depths[-1] = 9
+    (coverage,) = _exon_coverage(depths, 0, [transcript], 10)
+    assert coverage["callable_fraction"] == 1.0
+    assert coverage["below"] is True
+
+
 def test_2930_coverage_ploidy_classifies_haploid_and_par_loci(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
