@@ -414,6 +414,14 @@ func (d JobDetail) CreatedNs() int64    { return d.createdNs }
 func (d JobDetail) FinishedSeq() uint64 { return d.finishedSeq }
 func (d JobDetail) FinishedNs() int64   { return d.finishedNs }
 
+// ConfigFingerprints records content and metadata separately so hydration or
+// eviction can use the same metadata comparison without downloading contents.
+type ConfigFingerprints struct {
+	Content  string
+	Metadata string
+	AllLocal bool
+}
+
 // JobRecord is the durable on-disk representation saved at <stateDir>/jobs/<id>.json,
 // matching Job.record() in src/wgsextract_cli/server/job_record.py.
 type JobRecord struct {
@@ -427,6 +435,7 @@ type JobRecord struct {
 	CreatedNs           int64             `json:"created_ns,omitempty"`
 	CreatedSeq          uint64            `json:"created_seq,omitempty"`
 	Started             *string           `json:"started"`
+	ConfigFingerprint   string            `json:"config_fingerprint,omitempty"`
 	StartedNs           int64             `json:"started_ns,omitempty"`
 	Finished            *string           `json:"finished"`
 	FinishedNs          int64             `json:"finished_ns,omitempty"`
@@ -444,6 +453,9 @@ type JobRecord struct {
 	IsolatedOutdir      bool              `json:"isolated_outdir,omitempty"`
 	Invocation          *JobInvocation    `json:"invocation,omitempty"`
 	Origin              *JobOrigin        `json:"origin,omitempty"`
+
+	ConfigMetadataFingerprint string `json:"config_metadata_fingerprint,omitempty"`
+	ConfigAllLocal            bool   `json:"config_all_local,omitempty"`
 
 	// RerunOf is persisted in the sibling <id>.rerun sidecar, matching save_record() in job_record.py.
 	RerunOf *string `json:"-"`
@@ -690,6 +702,10 @@ func (s *JobSnapshot) Summary() JobSummary    { return s.rec.Summary() }
 func (s *JobSnapshot) Detail(includeInputs bool) JobDetail {
 	return s.rec.Detail(s.queue, includeInputs)
 }
+
+func (s *JobSnapshot) ConfigFingerprint() string         { return s.rec.ConfigFingerprint }
+func (s *JobSnapshot) ConfigMetadataFingerprint() string { return s.rec.ConfigMetadataFingerprint }
+func (s *JobSnapshot) ConfigAllLocal() bool              { return s.rec.ConfigAllLocal }
 
 // View projects the snapshot according to opts, enforcing desktop vs redacted remote parity
 // with Job.view() and JobSnapshot.view() in src/wgsextract_cli/server/job_record.py.

@@ -173,6 +173,9 @@ func (s *Server) readJobSnapshotWithSnapshot(ctx context.Context, ws workspaceSn
 		if uerr := json.Unmarshal(raw, &job); uerr != nil {
 			return nil, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not decode job snapshot.", Code: "internal"}
 		}
+		job.ConfigFingerprint = snap.ConfigFingerprint()
+		job.ConfigMetadataFingerprint = snap.ConfigMetadataFingerprint()
+		job.ConfigAllLocal = snap.ConfigAllLocal()
 		job.StartedNs = snap.StartedNs()
 		job.FinishedNs = snap.FinishedNs()
 		return &job, nil

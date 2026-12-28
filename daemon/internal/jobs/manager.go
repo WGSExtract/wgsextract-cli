@@ -169,6 +169,7 @@ type Manager struct {
 	history     *HistoryStore
 	hub         *EventHub
 
+	configFingerprint    func() ConfigFingerprints
 	mu                   sync.Mutex
 	cond                 *sync.Cond
 	closing              bool
@@ -670,6 +671,14 @@ func (m *Manager) HasDynamicAllowed() bool {
 
 // ConfigPath returns the configured config.toml path forwarded to workers and preflight.
 func (m *Manager) ConfigPath() string { return m.opts.ConfigPath }
+
+// SetConfigFingerprint supplies the configuration identity captured when a queued job starts.
+// The callback runs under the manager lock and must not call back into the manager.
+func (m *Manager) SetConfigFingerprint(capture func() ConfigFingerprints) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.configFingerprint = capture
+}
 
 // CheckJobIDAvailable validates that id is a valid UUIDv4 not currently in use in memory or disk history.
 func (m *Manager) CheckJobIDAvailable(id string) error {
@@ -2099,6 +2108,16 @@ func (m *Manager) startLocked(mj *managedJob) {
 	mj.rec.Status = StatusRunning
 	mj.rec.Started = &ts
 	mj.rec.StartedNs = now.UnixNano()
+	if m.configFingerprint != nil {
+		fingerprints := m.configFingerprint()
+		mj.rec.ConfigFingerprint = fingerprints.Content
+		mj.rec.ConfigMetadataFingerprint = fingerprints.Metadata
+		mj.rec.ConfigAllLocal = fingerprints.AllLocal
+		if mj.rec.ConfigFingerprint == "" {
+			// Distinguish a failed capture from a legacy record without metadata.
+			mj.rec.ConfigFingerprint = "unavailable"
+		}
+	}
 	aw := newActiveWorker()
 	m.active[mj.rec.ID] = aw
 	m.publishLocked(mj.rec, JobEvent{
