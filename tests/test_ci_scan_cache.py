@@ -299,6 +299,7 @@ def test_3112_scanner_versions_do_not_share_scans(tmp_path: Path) -> None:
     # Test-input scans depend on the marker rules, which no entry key covers.
     scripts = tmp_path / "scripts"
     scripts.mkdir()
+    (scripts / "__init__.py").write_text("", encoding="utf-8")
     source = Path(ci_scan_cache.__file__).parent
     for name in ("ci_scan_cache.py", "ci_test_dependencies.py", "ci_test_markers.py"):
         shutil.copyfile(source / name, scripts / name)
@@ -312,6 +313,9 @@ def test_3112_scanner_versions_do_not_share_scans(tmp_path: Path) -> None:
                 "print(c.shared_directory(Path('shared'), Path('fallback')))",
             ],
             cwd=tmp_path,
+            env={
+                key: value for key, value in os.environ.items() if key != "PYTHONPATH"
+            },
             text=True,
         )
 
