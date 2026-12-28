@@ -197,6 +197,7 @@ type Manager struct {
 
 	wg          sync.WaitGroup
 	closeOnce   sync.Once
+	closeErr    error
 	finishedGen atomic.Uint64
 
 	// Optional white-box test hooks (nil in production).
@@ -1805,7 +1806,6 @@ func (m *Manager) Close(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var closeErr error
 	m.closeOnce.Do(func() {
 		var (
 			queuedPersist []*JobRecord
@@ -1891,7 +1891,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		select {
 		case <-waitDone:
 		case <-ctx.Done():
-			closeErr = ctx.Err()
+			m.closeErr = ctx.Err()
 			// Force-terminate any stubborn remaining workers and wait for all mutators/reapers to unwind
 			// before releasing owner.guard.
 			m.mu.Lock()
@@ -1910,6 +1910,9 @@ func (m *Manager) Close(ctx context.Context) error {
 			<-waitDone
 		}
 
+		if err := m.persistFinished(nil); err != nil {
+			m.closeErr = errors.Join(m.closeErr, err)
+		}
 		m.mu.Lock()
 		for _, mj := range m.jobs {
 			mj.releaseLeases()
@@ -1921,7 +1924,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		_ = m.history.Close()
 		m.ownerLock.Release()
 	})
-	return closeErr
+	return m.closeErr
 }
 
 // Internals ------------------------------------------------------------------
@@ -2612,22 +2615,17 @@ func (m *Manager) saveOneRecord(rec *JobRecord) error {
 	return m.history.Save(rec)
 }
 
-func (m *Manager) persistFinished(rec *JobRecord) {
-	if rec == nil {
-		return
-	}
-
-	// Collect this record plus any previously unsaved records not currently being saved.
+// A nil record retries only pending writes, after the last worker has stopped.
+func (m *Manager) persistFinished(rec *JobRecord) error {
 	m.mu.Lock()
 	batch := make([]*JobRecord, 0, len(m.unsaved)+1)
-	if _, alreadySaving := m.saving[rec.ID]; !alreadySaving {
-		m.saving[rec.ID] = struct{}{}
-		batch = append(batch, rec)
+	if rec != nil {
+		if _, alreadySaving := m.saving[rec.ID]; !alreadySaving {
+			m.saving[rec.ID] = struct{}{}
+			batch = append(batch, rec)
+		}
 	}
 	for id, pending := range m.unsaved {
-		if id == rec.ID {
-			continue
-		}
 		if _, alreadySaving := m.saving[id]; alreadySaving {
 			continue
 		}
@@ -2637,8 +2635,12 @@ func (m *Manager) persistFinished(rec *JobRecord) {
 	m.mu.Unlock()
 
 	anySaved := false
+	var saveErrors []error
 	for _, item := range batch {
 		saveErr := m.saveOneRecord(item)
+		if saveErr != nil {
+			saveErrors = append(saveErrors, fmt.Errorf("save job %s: %w", item.ID, saveErr))
+		}
 		m.mu.Lock()
 		delete(m.saving, item.ID)
 		delete(m.finishing, item.ID)
@@ -2668,6 +2670,7 @@ func (m *Manager) persistFinished(rec *JobRecord) {
 			m.finishedGen.Add(1)
 		}
 	}
+	return errors.Join(saveErrors...)
 }
 
 func (m *Manager) canReleaseHistory(jobID string, removeRecord bool) bool {
