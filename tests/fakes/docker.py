@@ -146,7 +146,10 @@ elif args[0] == "run":
     try:
         code = process.wait()
     finally:
-        os.unlink(record)
+        try:
+            os.unlink(record)
+        except FileNotFoundError:
+            pass
     sys.exit(code)
 else:
     sys.exit(f"fake docker: unknown command {args}")
