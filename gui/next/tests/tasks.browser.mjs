@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./browser.mjs";
+import { advancePoll } from "./poll-clock.mjs";
 import { startPreview } from "./preview.mjs";
 
 const path = { type: "string", format: "path" };
@@ -221,25 +222,49 @@ const gordonSlug = `gordon-mcdonald-${slugFor(gordon.id)}`;
 const cramSlug = `gordon-cram-${slugFor("file-cram")}`;
 const helenSlug = `helen-mcdonald-${slugFor(helen.id)}`;
 
-async function triggerJobsPoll(page, getPollCount, urlPattern = /\/api\/next\/jobs(?:\?.*)?$/, maxBudgetMs = 6_000) {
-  const before = getPollCount();
-  const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
-  try {
-    let advanced = 0;
-    while (getPollCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getPollCount() > before) break;
-      const step = Math.min(1_000, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    assert.ok(getPollCount() > before, `Expected jobs poll within ${maxBudgetMs}ms of fake time`);
-    await response;
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
-  }
+async function triggerJobsPoll(page, getPollCount) {
+  await advancePoll(page, getPollCount, /\/api\/next\/jobs(?:\?.*)?$/);
 }
+
+test("#2294: tasks triggerJobsPoll waits for held route delivery before checking the poll count", async (t) => {
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  const origin = "http://tasks-poll.test";
+  const endpoint = `${origin}/api/next/jobs`;
+  const held = Promise.withResolvers();
+  t.after(held.resolve);
+  let polls = 0;
+  await page.route(`${origin}/`, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<main>Tasks poll fixture</main>" })
+  );
+  await page.route(endpoint, async (route) => {
+    await held.promise;
+    polls += 1;
+    await route.fulfill({ json: { jobs: [] } });
+  });
+  await page.goto(`${origin}/`);
+  await page.clock.install();
+  // Release only when the helper awaits real delivery. Registering a response
+  // listener alone must not let the fixture counter beat the assertion.
+  const waitForResponse = page.waitForResponse.bind(page);
+  page.waitForResponse = (...args) => {
+    const response = waitForResponse(...args);
+    return {
+      then(resolve, reject) {
+        held.resolve();
+        return response.then(resolve, reject);
+      },
+      catch(reject) {
+        return response.catch(reject);
+      },
+    };
+  };
+  await page.evaluate(() => {
+    globalThis.setTimeout(() => void globalThis.fetch("/api/next/jobs"), 3_000);
+  });
+  await triggerJobsPoll(page, () => polls);
+  assert.equal(polls, 1);
+});
 
 /** A desktop session with Gordon (a CRAM) and Helen (a VCF) by default. */
 async function openDesktop(

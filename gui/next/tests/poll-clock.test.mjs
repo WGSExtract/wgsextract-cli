@@ -101,10 +101,10 @@ test("withPausedPollClock resumes after the poll fails", async () => {
 /** An in-memory page whose poll was sent before the call; the next one follows `intervalMs` after its answer. */
 function pollingPage(
   intervalMs,
-  { answerAt = 1_000, countOldAnswer = false, firstPauseAt, priorPoll = true, delayedCount = false } = {}
+  { answerAt = 1_000, countOldAnswer = false, firstPauseAt, priorPoll = true, delayedCount = false, interruption } = {}
 ) {
   const url = "http://127.0.0.1/poll";
-  const listeners = { request: new Set(), response: new Set() };
+  const listeners = { request: new Set(), response: new Set(), requestfailed: new Set() };
   const waiters = new Set();
   const state = { reads: priorPoll ? 1 : 0, delivered: 0, now: 0 };
   const emit = (event, value) => [...listeners[event]].forEach((listener) => listener(value));
@@ -123,8 +123,23 @@ function pollingPage(
   };
   const old = request();
   let oldAnswered = !priorPoll;
+  let interrupted = false;
   const moveTo = (target) => {
     state.now = target;
+    if (interruption && !interrupted) {
+      interrupted = true;
+      const pending = {
+        url: () => url,
+        headers: () => (interruption === "stream" ? { accept: "text/event-stream" } : {}),
+      };
+      emit("request", pending);
+      if (interruption === "stream") {
+        answer(pending);
+      } else {
+        // Fail after the helper has started waiting for real I/O.
+        setImmediate(() => emit("requestfailed", pending));
+      }
+    }
     if (!oldAnswered && target >= answerAt) {
       oldAnswered = true;
       due = target + intervalMs;
@@ -173,7 +188,7 @@ function pollingPage(
       resume: async () => {},
     },
   };
-  return { page, state, url };
+  return { page, state, url, listeners };
 }
 
 test("#3039: a counted poll with a delayed reply stops the clock at the request", async () => {
@@ -228,3 +243,12 @@ test("#2294: advancePoll waits for a sent request before its server-side counter
   await advancePoll(page, () => state.reads, url, 3_000);
   assert.deepEqual(state, { reads: 1, delivered: 1, now: 3_000 });
 });
+
+for (const interruption of ["stream", "failure"]) {
+  test(`#2294: advancePoll keeps advancing after an uncounted ${interruption}`, async () => {
+    const { page, state, url, listeners } = pollingPage(5_000, { priorPoll: false, interruption });
+    await advancePoll(page, () => state.reads, url);
+    assert.deepEqual(state, { reads: 1, delivered: 1, now: 5_000 });
+    for (const callbacks of Object.values(listeners)) assert.equal(callbacks.size, 0);
+  });
+}

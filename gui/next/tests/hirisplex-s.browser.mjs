@@ -199,6 +199,7 @@ test(
     const submitted = page.waitForResponse(
       (response) => response.url() === `${url}/v1/ops/${op}` && response.request().method() === "POST"
     );
+    void submitted.catch(() => undefined);
     await create.click();
     submissionGate.resolve();
     await (await submitted).finished();

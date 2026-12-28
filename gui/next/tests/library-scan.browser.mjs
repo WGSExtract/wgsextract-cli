@@ -749,7 +749,12 @@ test("#2309: a progress check that crosses a cancel never shows the discarded de
     );
     try {
       await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
-      await raceStarted.promise;
+      const raceTimeout = setTimeout(() => raceStarted.reject(new Error("Expected held scan within 10000ms")), 10_000);
+      try {
+        await raceStarted.promise;
+      } finally {
+        clearTimeout(raceTimeout);
+      }
       assert.ok(state.raceHeld, race);
       await page.getByRole("button", { name: "Cancel scan" }).click();
       if (race === "get-first") {
@@ -822,8 +827,10 @@ test("#2309: a failed progress check keeps the deep scan, with Check again and C
   await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
   await stalled.waitFor();
   const cancelled = page.waitForResponse(
-    (response) => response.url().endsWith(`/v1/library/scan/${scanId}`) && response.request().method() === "DELETE"
+    (response) => response.url().endsWith(`/v1/library/scan/${scanId}`) && response.request().method() === "DELETE",
+    { timeout: 10_000 }
   );
+  void cancelled.catch(() => undefined);
   await page.getByRole("button", { name: "Choose files" }).click();
   await page.getByRole("heading", { name: "Scan a folder of genome files" }).waitFor({ state: "detached" });
   await cancelled;
