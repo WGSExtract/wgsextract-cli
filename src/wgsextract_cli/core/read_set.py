@@ -8,7 +8,7 @@ This module is not wired into discovery or read consumers yet.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 ReadRole = Literal["r1", "r2", "unlabelled", "alignment", "pacbio_reads"]
@@ -84,8 +84,14 @@ def _check_choice(choice: ReadChoice, excluded: frozenset[str]) -> ReadSetResolu
     files = tuple(f for f in (choice.r1, choice.r2) if f is not None)
     if not files:
         return ReadSetResolution("none")
-    if any(f.path in excluded for f in files):
-        return ReadSetResolution("missing_mate", choice, reason="excluded")
+    if choice.r1 is not None and choice.r1.path in excluded:
+        return ReadSetResolution(
+            "missing_mate", replace(choice, r1=None), reason="r1_excluded"
+        )
+    if choice.r2 is not None and choice.r2.path in excluded:
+        # Whether removing R2 means single-end or requires a stored marker is
+        # still an owner decision. Do not silently choose either behavior.
+        return ReadSetResolution("missing_mate", choice, reason="r2_excluded")
     if any(f.availability != "available" for f in files):
         return ReadSetResolution("unavailable", choice, reason="input_unavailable")
     if choice.r1 is not None and choice.r2 is not None:
@@ -103,10 +109,10 @@ def _anchored(
     choice: ReadChoice, inventory: tuple[ReadCandidate, ...], excluded: frozenset[str]
 ) -> ReadSetResolution:
     checked = _check_choice(choice, excluded)
-    if (
-        checked.status not in {"single_end", "missing_mate"}
-        or checked.reason == "excluded"
-    ):
+    if checked.status not in {"single_end", "missing_mate"} or checked.reason in {
+        "r1_excluded",
+        "r2_excluded",
+    }:
         return checked
     anchor = choice.r1 or choice.r2
     expected_role = "r1" if choice.r1 is not None else "r2"
@@ -126,11 +132,8 @@ def _anchored(
     if not local:
         suggestions = _unique_choices([paired(f) for f in matches])
         if suggestions:
-            return ReadSetResolution(
-                "missing_mate",
-                choice,
-                suggestions=suggestions,
-                reason="confirm_cross_folder",
+            return replace(
+                checked, suggestions=suggestions, reason="confirm_cross_folder"
             )
         return checked
     same_extension = [f for f in local if f.extension == anchor.extension]
@@ -153,9 +156,12 @@ def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
             key=lambda f: f.path,
         )
     )
-    choice = request.explicit if request.explicit is not None else request.saved
-    if choice is not None:
-        return _anchored(choice, inventory, request.excluded)
+    if request.explicit is not None:
+        # Exclusions constrain discovered mates, not files named by the user.
+        # The inventory above is filtered even for this explicit-anchor path.
+        return _anchored(request.explicit, inventory, frozenset())
+    if request.saved is not None:
+        return _anchored(request.saved, inventory, request.excluded)
     # Missing candidates cannot be silently replaced by generated candidates.
     lab = tuple(f for f in inventory if f.origin == "lab")
     inventory = lab or inventory

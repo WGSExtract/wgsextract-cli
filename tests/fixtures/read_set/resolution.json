@@ -1,18 +1,1589 @@
 [
- {"name":"orphan-r2","files":[["s_R2.fq","r2","s","lab"]],"status":"missing_mate"},
- {"name":"orphan-with-unlabelled","files":[["s_R2.fq","r2","s","lab"],["reads.fq","unlabelled","reads","lab"]],"status":"ambiguous"},
- {"name":"ordinary-pair","files":[["s_R1.fq","r1","s","lab"],["s_R2.fq","r2","s","lab"]],"status":"complete_pair","selected":["s_R1.fq","s_R2.fq"]},
- {"name":"single-r1","files":[["s_R1.fq","r1","s","lab"]],"status":"single_end","selected":["s_R1.fq",null]},
- {"name":"saved-r1-extension-preference","files":[["s_R1.fq","r1","s","lab"],["s_R2.fq","r2","s","lab"],["s_R2.fq.gz","r2","s","lab"]],"saved":["s_R1.fq",null],"status":"complete_pair","selected":["s_R1.fq","s_R2.fq"]},
- {"name":"explicit-r1-extension-preference","files":[["s_R1.fq","r1","s","lab"],["s_R2.fq","r2","s","lab"],["s_R2.fq.gz","r2","s","lab"]],"explicit":["s_R1.fq",null],"status":"complete_pair","selected":["s_R1.fq","s_R2.fq"]},
- {"name":"explicit-r2-extension-preference","files":[["s_R2.fq","r2","s","lab"],["s_R1.fq","r1","s","lab"],["s_R1.fq.gz","r1","s","lab"]],"explicit":[null,"s_R2.fq"],"status":"complete_pair","selected":["s_R1.fq","s_R2.fq"]},
- {"name":"duplicate-mates-ambiguous","files":[["s_R1.fq","r1","s","lab"],["s_R2.fastq","r2","s","lab"],["s_R2.fq.gz","r2","s","lab"]],"saved":["s_R1.fq",null],"status":"ambiguous"},
- {"name":"cross-folder-suggestion","files":[["run1/reads_R1.fq","r1","reads","lab"],["run2/reads_R2.fq","r2","reads","lab"]],"saved":[null,"run2/reads_R2.fq"],"status":"missing_mate","suggestions":1},
- {"name":"explicit-cross-folder","files":[["run1/reads_R1.fq","r1","reads","lab"],["run2/reads_R2.fq","r2","reads","lab"]],"explicit":["run1/reads_R1.fq","run2/reads_R2.fq"],"status":"complete_pair","selected":["run1/reads_R1.fq","run2/reads_R2.fq"]},
- {"name":"lab-before-generated","files":[["lab_R1.fq","r1","lab","lab"],["lab_R2.fq","r2","lab","lab"],["trim_R1.fq","r1","trim","generated"],["trim_R2.fq","r2","trim","generated"]],"status":"complete_pair","selected":["lab_R1.fq","lab_R2.fq"]},
- {"name":"multi-lane-ambiguous","files":[["L1_R1.fq","r1","L1","lab"],["L1_R2.fq","r2","L1","lab"],["L2_R1.fq","r1","L2","lab"],["L2_R2.fq","r2","L2","lab"]],"status":"ambiguous"},
- {"name":"unlabelled-single","files":[["reads.fq","unlabelled","reads","lab"]],"status":"single_end","selected":["reads.fq",null]},
- {"name":"alignment-single","files":[["reads.bam","alignment","reads","lab"]],"status":"single_end","selected":["reads.bam",null]},
- {"name":"alignment-fastq-coexist","files":[["reads.bam","alignment","reads","lab"],["reads.fq","unlabelled","reads","lab"]],"status":"ambiguous"},
- {"name":"empty","files":[],"status":"none"}
+  {
+    "name": "orphan-r2",
+    "files": [
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "missing_mate",
+      "selected": [
+        null,
+        "s_R2.fq"
+      ],
+      "reason": "r1_missing",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "orphan-with-unlabelled",
+    "files": [
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "reads.fq",
+        "role": "unlabelled",
+        "family": "reads",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_sets",
+      "candidates": [
+        [
+          "reads.fq",
+          null
+        ],
+        [
+          null,
+          "s_R2.fq"
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "ordinary-pair",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "s_R1.fq",
+        "s_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "single-r1",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "s_R1.fq",
+        null
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r1-extension-preference",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq.gz",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "s_R1.fq",
+      null
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "s_R1.fq",
+        "s_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-r1-extension-preference",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq.gz",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      "s_R1.fq",
+      null
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "s_R1.fq",
+        "s_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-r2-extension-preference",
+    "files": [
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R1.fq.gz",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      null,
+      "s_R2.fq"
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "s_R1.fq",
+        "s_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "duplicate-mates-ambiguous",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fastq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq.gz",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "s_R1.fq",
+      null
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_mates",
+      "candidates": [
+        [
+          "s_R1.fq",
+          "s_R2.fastq"
+        ],
+        [
+          "s_R1.fq",
+          "s_R2.fq.gz"
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "cross-folder-suggestion",
+    "files": [
+      {
+        "path": "run1/reads_R1.fq",
+        "role": "r1",
+        "family": "reads",
+        "origin": "lab"
+      },
+      {
+        "path": "run2/reads_R2.fq",
+        "role": "r2",
+        "family": "reads",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      null,
+      "run2/reads_R2.fq"
+    ],
+    "expected": {
+      "status": "missing_mate",
+      "selected": [
+        null,
+        "run2/reads_R2.fq"
+      ],
+      "reason": "confirm_cross_folder",
+      "candidates": [],
+      "suggestions": [
+        [
+          "run1/reads_R1.fq",
+          "run2/reads_R2.fq"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "explicit-cross-folder",
+    "files": [
+      {
+        "path": "run1/reads_R1.fq",
+        "role": "r1",
+        "family": "reads",
+        "origin": "lab"
+      },
+      {
+        "path": "run2/reads_R2.fq",
+        "role": "r2",
+        "family": "reads",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      "run1/reads_R1.fq",
+      "run2/reads_R2.fq"
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "run1/reads_R1.fq",
+        "run2/reads_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "lab-before-generated",
+    "files": [
+      {
+        "path": "lab_R1.fq",
+        "role": "r1",
+        "family": "lab",
+        "origin": "lab"
+      },
+      {
+        "path": "lab_R2.fq",
+        "role": "r2",
+        "family": "lab",
+        "origin": "lab"
+      },
+      {
+        "path": "trim_R1.fq",
+        "role": "r1",
+        "family": "trim",
+        "origin": "generated"
+      },
+      {
+        "path": "trim_R2.fq",
+        "role": "r2",
+        "family": "trim",
+        "origin": "generated"
+      }
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "lab_R1.fq",
+        "lab_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "multi-lane-ambiguous",
+    "files": [
+      {
+        "path": "L1_R1.fq",
+        "role": "r1",
+        "family": "L1",
+        "origin": "lab"
+      },
+      {
+        "path": "L1_R2.fq",
+        "role": "r2",
+        "family": "L1",
+        "origin": "lab"
+      },
+      {
+        "path": "L2_R1.fq",
+        "role": "r1",
+        "family": "L2",
+        "origin": "lab"
+      },
+      {
+        "path": "L2_R2.fq",
+        "role": "r2",
+        "family": "L2",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_sets",
+      "candidates": [
+        [
+          "L1_R1.fq",
+          "L1_R2.fq"
+        ],
+        [
+          "L2_R1.fq",
+          "L2_R2.fq"
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "unlabelled-single",
+    "files": [
+      {
+        "path": "reads.fq",
+        "role": "unlabelled",
+        "family": "reads",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "reads.fq",
+        null
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "alignment-single",
+    "files": [
+      {
+        "path": "reads.bam",
+        "role": "alignment",
+        "family": "reads",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "reads.bam",
+        null
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "alignment-fastq-coexist",
+    "files": [
+      {
+        "path": "reads.bam",
+        "role": "alignment",
+        "family": "reads",
+        "origin": "lab"
+      },
+      {
+        "path": "reads.fq",
+        "role": "unlabelled",
+        "family": "reads",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_sets",
+      "candidates": [
+        [
+          "reads.bam",
+          null
+        ],
+        [
+          "reads.fq",
+          null
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "empty",
+    "files": [],
+    "expected": {
+      "status": "none",
+      "selected": null,
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r1-cross-folder-single",
+    "files": [
+      {
+        "path": "run1/reads_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "run2/reads_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "run1/reads_R1.fq",
+      null
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "run1/reads_R1.fq",
+        null
+      ],
+      "reason": "confirm_cross_folder",
+      "candidates": [],
+      "suggestions": [
+        [
+          "run1/reads_R1.fq",
+          "run2/reads_R2.fq"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "explicit-r1-cross-folder-single",
+    "files": [
+      {
+        "path": "run1/reads_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "run2/reads_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      "run1/reads_R1.fq",
+      null
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "run1/reads_R1.fq",
+        null
+      ],
+      "reason": "confirm_cross_folder",
+      "candidates": [],
+      "suggestions": [
+        [
+          "run1/reads_R1.fq",
+          "run2/reads_R2.fq"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "explicit-excluded-pair",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "excluded": [
+      "s_R1.fq",
+      "s_R2.fq"
+    ],
+    "explicit": [
+      "s_R1.fq",
+      "s_R2.fq"
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "s_R1.fq",
+        "s_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-excluded-single",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "excluded": [
+      "s_R1.fq"
+    ],
+    "explicit": [
+      "s_R1.fq",
+      null
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "s_R1.fq",
+        null
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-anchor-still-filters-excluded-inferred-mate",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "excluded": [
+      "s_R1.fq",
+      "s_R2.fq"
+    ],
+    "explicit": [
+      "s_R1.fq",
+      null
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "s_R1.fq",
+        null
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-pair-removed-r1",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "excluded": [
+      "s_R1.fq"
+    ],
+    "saved": [
+      "s_R1.fq",
+      "s_R2.fq"
+    ],
+    "expected": {
+      "status": "missing_mate",
+      "selected": [
+        null,
+        "s_R2.fq"
+      ],
+      "reason": "r1_excluded",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-pair-removed-r2-undecided",
+    "files": [
+      {
+        "path": "s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "excluded": [
+      "s_R2.fq"
+    ],
+    "saved": [
+      "s_R1.fq",
+      "s_R2.fq"
+    ],
+    "expected": {
+      "status": "missing_mate",
+      "selected": [
+        "s_R1.fq",
+        "s_R2.fq"
+      ],
+      "reason": "r2_excluded",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r1-duplicate-mates",
+    "files": [
+      {
+        "path": "s.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "a.fastq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "b.fastq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "s.fq",
+      null
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_mates",
+      "candidates": [
+        [
+          "s.fq",
+          "a.fastq"
+        ],
+        [
+          "s.fq",
+          "b.fastq"
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r2-duplicate-mates",
+    "files": [
+      {
+        "path": "s.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "a.fastq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "b.fastq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      null,
+      "s.fq"
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_mates",
+      "candidates": [
+        [
+          "a.fastq",
+          "s.fq"
+        ],
+        [
+          "b.fastq",
+          "s.fq"
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-r1-duplicate-mates",
+    "files": [
+      {
+        "path": "s.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "a.fastq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "b.fastq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      "s.fq",
+      null
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_mates",
+      "candidates": [
+        [
+          "s.fq",
+          "a.fastq"
+        ],
+        [
+          "s.fq",
+          "b.fastq"
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-r2-duplicate-mates",
+    "files": [
+      {
+        "path": "s.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "a.fastq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "b.fastq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      null,
+      "s.fq"
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_mates",
+      "candidates": [
+        [
+          "a.fastq",
+          "s.fq"
+        ],
+        [
+          "b.fastq",
+          "s.fq"
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r1-missing",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "availability": "missing"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "availability": "available"
+      },
+      {
+        "path": "new.fq",
+        "role": "unlabelled",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "unavailable",
+      "selected": [
+        "old_R1.fq",
+        "old_R2.fq"
+      ],
+      "reason": "input_unavailable",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r2-missing",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "availability": "available"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "availability": "missing"
+      },
+      {
+        "path": "new.fq",
+        "role": "unlabelled",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "unavailable",
+      "selected": [
+        "old_R1.fq",
+        "old_R2.fq"
+      ],
+      "reason": "input_unavailable",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r1-online_only",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "availability": "online_only"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "availability": "available"
+      },
+      {
+        "path": "new.fq",
+        "role": "unlabelled",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "unavailable",
+      "selected": [
+        "old_R1.fq",
+        "old_R2.fq"
+      ],
+      "reason": "input_unavailable",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r2-online_only",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "availability": "available"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "availability": "online_only"
+      },
+      {
+        "path": "new.fq",
+        "role": "unlabelled",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "unavailable",
+      "selected": [
+        "old_R1.fq",
+        "old_R2.fq"
+      ],
+      "reason": "input_unavailable",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r1-unknown",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "availability": "unknown"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "availability": "available"
+      },
+      {
+        "path": "new.fq",
+        "role": "unlabelled",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "unavailable",
+      "selected": [
+        "old_R1.fq",
+        "old_R2.fq"
+      ],
+      "reason": "input_unavailable",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "saved-r2-unknown",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "availability": "available"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "availability": "unknown"
+      },
+      {
+        "path": "new.fq",
+        "role": "unlabelled",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "expected": {
+      "status": "unavailable",
+      "selected": [
+        "old_R1.fq",
+        "old_R2.fq"
+      ],
+      "reason": "input_unavailable",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "same-file-observed-aliases",
+    "files": [
+      {
+        "path": "a.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "identity": "inode1"
+      },
+      {
+        "path": "b.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "identity": "inode1"
+      }
+    ],
+    "explicit": [
+      "a.fq",
+      "b.fq"
+    ],
+    "expected": {
+      "status": "invalid",
+      "selected": [
+        "a.fq",
+        "b.fq"
+      ],
+      "reason": "same_file",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "same-path-two-slots",
+    "files": [
+      {
+        "path": "reads.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      "reads.fq",
+      "reads.fq"
+    ],
+    "expected": {
+      "status": "invalid",
+      "selected": [
+        "reads.fq",
+        "reads.fq"
+      ],
+      "reason": "same_file",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "linked-folder-original-spelling",
+    "files": [
+      {
+        "path": "linked/s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "folder": "physical",
+        "identity": "r1"
+      },
+      {
+        "path": "physical/s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "folder": "physical",
+        "identity": "r2"
+      }
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "linked/s_R1.fq",
+        "physical/s_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "pair-before-orphan-r2-alias",
+    "files": [
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "identity": "r2"
+      },
+      {
+        "path": "sub/s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "sub/s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "identity": "r2"
+      }
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "sub/s_R1.fq",
+        "sub/s_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "two-complete-alias-pairs-merge",
+    "files": [
+      {
+        "path": "b/s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "identity": "r1"
+      },
+      {
+        "path": "b/s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "identity": "r2"
+      },
+      {
+        "path": "a/s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "identity": "r1"
+      },
+      {
+        "path": "a/s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "identity": "r2"
+      }
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "a/s_R1.fq",
+        "a/s_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "removed-l001-r1-with-complete-l002",
+    "files": [
+      {
+        "path": "L001_R1.fq",
+        "role": "r1",
+        "family": "L001",
+        "origin": "lab"
+      },
+      {
+        "path": "L001_R2.fq",
+        "role": "r2",
+        "family": "L001",
+        "origin": "lab"
+      },
+      {
+        "path": "L002_R1.fq",
+        "role": "r1",
+        "family": "L002",
+        "origin": "lab"
+      },
+      {
+        "path": "L002_R2.fq",
+        "role": "r2",
+        "family": "L002",
+        "origin": "lab"
+      }
+    ],
+    "excluded": [
+      "L001_R1.fq"
+    ],
+    "saved": [
+      null,
+      "L001_R2.fq"
+    ],
+    "expected": {
+      "status": "missing_mate",
+      "selected": [
+        null,
+        "L001_R2.fq"
+      ],
+      "reason": "r1_missing",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-single-overrides-saved-pair",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "new.fq",
+        "role": "unlabelled",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "explicit": [
+      "new.fq",
+      null
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "new.fq",
+        null
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-pair-overrides-saved-pair",
+    "files": [
+      {
+        "path": "old_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "old_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R1.fq",
+        "role": "r1",
+        "family": "new",
+        "origin": "lab"
+      },
+      {
+        "path": "new_R2.fq",
+        "role": "r2",
+        "family": "new",
+        "origin": "lab"
+      }
+    ],
+    "saved": [
+      "old_R1.fq",
+      "old_R2.fq"
+    ],
+    "explicit": [
+      "new_R1.fq",
+      "new_R2.fq"
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "new_R1.fq",
+        "new_R2.fq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "local-mate-before-cross-folder-extension",
+    "files": [
+      {
+        "path": "local/s_R1.fq",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "local/s_R2.fastq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "other/s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      "local/s_R1.fq",
+      null
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "local/s_R1.fq",
+        "local/s_R2.fastq"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "pacbio-single",
+    "files": [
+      {
+        "path": "reads.ccs.bam",
+        "role": "pacbio_reads",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "reads.ccs.bam",
+        null
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "pacbio-fastq-coexist",
+    "files": [
+      {
+        "path": "reads.ccs.bam",
+        "role": "pacbio_reads",
+        "family": "s",
+        "origin": "lab"
+      },
+      {
+        "path": "reads.fq",
+        "role": "unlabelled",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "expected": {
+      "status": "ambiguous",
+      "selected": null,
+      "reason": "multiple_sets",
+      "candidates": [
+        [
+          "reads.ccs.bam",
+          null
+        ],
+        [
+          "reads.fq",
+          null
+        ]
+      ],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "unknown-identity-stream-pair",
+    "files": [
+      {
+        "path": "pipe1",
+        "role": "r1",
+        "family": "s",
+        "origin": "lab",
+        "identity": null
+      },
+      {
+        "path": "pipe2",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab",
+        "identity": null
+      }
+    ],
+    "explicit": [
+      "pipe1",
+      "pipe2"
+    ],
+    "expected": {
+      "status": "complete_pair",
+      "selected": [
+        "pipe1",
+        "pipe2"
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  },
+  {
+    "name": "explicit-r2-file-as-single-end",
+    "files": [
+      {
+        "path": "s_R2.fq",
+        "role": "r2",
+        "family": "s",
+        "origin": "lab"
+      }
+    ],
+    "explicit": [
+      "s_R2.fq",
+      null
+    ],
+    "expected": {
+      "status": "single_end",
+      "selected": [
+        "s_R2.fq",
+        null
+      ],
+      "reason": "",
+      "candidates": [],
+      "suggestions": []
+    }
+  }
 ]
