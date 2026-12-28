@@ -22,7 +22,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes, fast_bgzip_index
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
-from wgsextract_cli.commands.health import pharmcat
+from wgsextract_cli.commands.health import pharmcat, pharmcat_evidence
 from wgsextract_cli.commands.health.pharmcat import (
     merge_outside_calls,
     prepare_input,
@@ -33,6 +33,7 @@ from wgsextract_cli.core import process_registry, runtime
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA
+from wgsextract_cli.core.reference_evidence import State
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 try:
@@ -79,6 +80,24 @@ def _cli_parser() -> tuple[Any, Any]:
 def run_wgsextract(*argv: str) -> None:
     args, _ = parse_args(*_cli_parser(), list(argv))
     args.func(args)
+
+
+def test_lowercase_definition_is_filled_only_once():
+    site = ("chr1", 110)
+    found = pharmcat_evidence.ReferenceObservations(
+        states={site: State.CALLABLE_REFERENCE}, ploidy={site: 2}
+    )
+    report = pharmcat_evidence.EvidenceReport("alignment", {})
+    output = []
+    pharmcat_evidence._fill_definition_records(
+        output,
+        [["chr1", "110", ".", "a", alt] for alt in ("C", "G")],
+        pharmcat_evidence._IndexedRecords([], {}, {}, set()),
+        {site: "A"},
+        found,
+        report,
+    )
+    assert report.made_reference == len(output) == 1
 
 
 def test_summary_lists_called_genes_and_preserves_unknown(tmp_path):
