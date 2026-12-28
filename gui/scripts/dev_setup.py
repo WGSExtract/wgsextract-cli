@@ -478,7 +478,9 @@ def desktop_prerequisites() -> list[str]:
     return []
 
 
-def smoke(command: list[str] | None = None) -> None:
+def smoke(
+    command: list[str] | None = None, *, prebuilt_daemon: Path | None = None
+) -> None:
     """Exercise the actual server over HTTP, using an ephemeral loopback port."""
     if command is None:
         run("npm", "--prefix", "app", "run", "build")
@@ -496,9 +498,8 @@ def smoke(command: list[str] | None = None) -> None:
             **os.environ,
             "WGSEXTRACT_GUI_APP_DATA_NAME": f"wgsextract-gui-dev-{private_root.name}",
         }
-        daemon = prebuilt_daemon_path()
-        if daemon is not None:
-            child_env["WGSEXTRACTD_BIN"] = str(daemon.resolve())
+        if prebuilt_daemon is not None:
+            child_env["WGSEXTRACTD_BIN"] = str(prebuilt_daemon.resolve())
         if sys.platform == "win32":
             child_env["LOCALAPPDATA"] = str(data_root)
         elif sys.platform == "darwin":
@@ -755,8 +756,12 @@ def ensure_daemon_runtime(
     *,
     repo_root: Path = REPO_ROOT,
     go_mod_path: Path | None = None,
-) -> None:
-    """Verify either Go (matching daemon/go.mod) or a prebuilt wgsextractd binary is available."""
+) -> Path | None:
+    """Return a prebuilt fallback only when no suitable Go is available.
+
+    Verify either Go (matching daemon/go.mod) or a prebuilt wgsextractd binary
+    is available.
+    """
     resolved_go_mod = (
         go_mod_path if go_mod_path is not None else repo_root / "daemon" / "go.mod"
     )
@@ -790,8 +795,8 @@ def ensure_daemon_runtime(
             return
         too_old.append((executable, found_str))
 
-    if prebuilt_daemon_path() is not None:
-        return
+    if (prebuilt := prebuilt_daemon_path()) is not None:
+        return prebuilt
 
     requirement = (
         f"Go {required[0]} or newer (per daemon/go.mod)"
@@ -836,8 +841,9 @@ def main() -> int:
     for tool in ("uv", "node", "npm", "cargo", "rustc"):
         run(tool, "--version")
     run(sys.executable, "--version")
+    prebuilt_daemon = None
     if not args.skip_smoke:
-        ensure_daemon_runtime()
+        prebuilt_daemon = ensure_daemon_runtime()
     missing = desktop_prerequisites()
     for instruction in missing:
         print(f"Manual prerequisite (setup never elevates): {instruction}", flush=True)
@@ -854,7 +860,7 @@ def main() -> int:
         "app/web/packagers/tauri/Cargo.toml",
     )
     if not args.skip_smoke:
-        smoke()
+        smoke(prebuilt_daemon=prebuilt_daemon)
     advice = compile_cache_advice(cargo_home(), ROOT.parent, sccache_config())
     if advice:
         print(advice)
