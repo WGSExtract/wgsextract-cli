@@ -13,3 +13,5 @@
 - ACMG site extraction no longer blocks when the compressor produces lengthy diagnostics.
 
 - Annotation index validation no longer blocks when tabix produces lengthy diagnostics.
+
+- File metadata is refreshed after same-size replacements that preserve modification time, including replaced indexes.
