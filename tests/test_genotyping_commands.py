@@ -639,6 +639,43 @@ def test_hla_leaves_unconfident_genes_out_of_pharmcat(
     assert not pharmcat.exists()  # the earlier run's calls aren't left behind
 
 
+@pytest.mark.parametrize("missing", ["genotype", "alleles"])
+def test_hla_rerun_uses_only_current_t1k_outputs(
+    tmp_path, mhc_bam, hla_setup, monkeypatch, missing
+):
+    out = tmp_path / "out"
+    params = api.HealthHlaParams(
+        input=Path(mhc_bam), hla_index=hla_setup.index, outdir=out
+    )
+    api.health.hla(params)
+    original = hla.run_command
+
+    def incomplete_run(cmd, **kwargs):
+        result = original(cmd, **kwargs)
+        if "--od" in cmd:
+            work = Path(cmd[cmd.index("--od") + 1])
+            if missing == "genotype":
+                (work / "t1k_genotype.tsv").unlink()
+                (work / "t1k_allele.tsv").write_bytes(b"new")
+            else:
+                (work / "t1k_allele.tsv").unlink()
+                (work / "t1k_allele.vcf").unlink()
+        return result
+
+    monkeypatch.setattr(hla, "run_command", incomplete_run)
+    if missing == "genotype":
+        alleles = out / "NA12878.t1k_allele.tsv"
+        before = alleles.read_bytes()
+        with pytest.raises(api.CommandFailed, match="genotype file"):
+            api.health.hla(params)
+        assert alleles.read_bytes() == before
+    else:
+        result = api.health.hla(params)
+        roles = {item.role for item in result.outputs}
+        assert "hla_genotypes" in roles
+        assert not roles.intersection({"hla_alleles", "hla_allele_vcf"})
+
+
 def test_hla_reports_t1k_failure_with_its_stderr_tail(tmp_path, mhc_bam, hla_setup):
     hla_setup.genotype.unlink()
     with pytest.raises(WGSExtractError, match=r"T1K failed \(exit 1\)\. x{500}$"):
