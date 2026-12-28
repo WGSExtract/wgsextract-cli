@@ -627,7 +627,7 @@ def analyze(
                     positions=all_positions,
                     reference_sequence=reference_sequence,
                     min_quality=quality,
-                    min_reads=min_reads,
+                    min_reads=1 if engine == "callysnps" else min_reads,
                     majority=50 if engine == "callysnps" else majority,
                     work=Path(temp),
                     measure_marker_depth=suggest_ancient,
@@ -688,6 +688,25 @@ def analyze(
                     "Low-pass Y calls are not suitable for finding new branches.",
                     median_marker_reads=depth,
                 )
+            if engine == "callysnps":
+                _callysnps_report(
+                    output,
+                    selected,
+                    [(selected, markers), *extra_loaded],
+                    calls,
+                    build=build,
+                    marker_file=marker_file,
+                    panel_source=panel_source,
+                    polarity=polarity,
+                    min_reads=min_reads,
+                    quality=quality,
+                    ancient=ancient,
+                    reference_inference=is_vcf and not no_ref_inference,
+                    assume_reference=assume_reference,
+                    sample_age=sample_age,
+                    tmrca_file=tmrca_file,
+                )
+                return prediction
             passing, failed = match_markers(
                 markers,
                 calls,
@@ -715,25 +734,6 @@ def analyze(
             encoding="utf-8",
             newline="\n",
         )
-        if engine == "callysnps":
-            _callysnps_report(
-                output,
-                selected,
-                [(selected, markers), *extra_loaded],
-                calls,
-                build=build,
-                marker_file=marker_file,
-                panel_source=panel_source,
-                polarity=polarity,
-                min_reads=min_reads,
-                quality=quality,
-                ancient=ancient,
-                reference_inference=is_vcf and not no_ref_inference,
-                assume_reference=assume_reference,
-                sample_age=sample_age,
-                tmrca_file=tmrca_file,
-            )
-            return prediction
         if engine == "clade-finder" or cross_check:
             _clade_finder_report(
                 output,

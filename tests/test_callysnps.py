@@ -394,3 +394,49 @@ def test_callysnps_rejects_cfasta(tmp_path: Path) -> None:
     dummy.write_bytes(b"")
     with pytest.raises(WGSExtractError, match="cFASTA"):
         analyze(dummy, tmp_path / "out", build="hg38", engine="callysnps")
+
+
+def test_age_exclusion_propagates_across_undated_intermediate() -> None:
+    # A has TMRCA 5000 < sample_age 6000, B is missing from tmrca -> C must also be excluded
+    calls = [
+        SnpCall("R", "R", "+", "A", "G", "A", 0, 5),
+        SnpCall("C", "R>A>B>C", "+", "T", "A", "T", 0, 5),
+    ]
+    scored = score_haplogroups(
+        calls,
+        tmrca={"R": 28000, "A": 5000},
+        config=ScoringConfig(sample_age=6000),
+    )
+    top = top_scoring_haplogroups(scored, top=2)
+    assert [r.haplogroup for r in top] == ["R"]
+
+
+def test_canonical_single_parent_paths_ignore_duplicate_overlay(tmp_path: Path) -> None:
+    # FTDNA-style overlay where J appears under both CF (overlay) and IJ (native)
+    tree_path = tmp_path / "ftdna.json"
+    tree_path.write_text(
+        json.dumps(
+            {
+                Tree.ROOT_KEY: ["CF", "CF-P143"],
+                "CF": ["J"],
+                "CF-P143": ["IJ"],
+                "IJ": ["J"],
+                "J": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    tree = Tree(tree_path)
+    markers = [
+        Marker("chrY", "P143", "CF-P143", 100, "G->A", "G", "A"),
+        Marker("chrY", "M429", "IJ", 200, "A->C", "A", "C"),
+        Marker("chrY", "M304", "J", 300, "T->G", "T", "G"),
+    ]
+    calls = {
+        100: Call("A", 5, 100.0),
+        200: Call("C", 5, 100.0),
+        300: Call("G", 5, 100.0),
+    }
+    res = prediction(tree, markers, calls, min_reads=1)
+    assert res["haplogroup"] == "J"
+    assert res["score"] == 3

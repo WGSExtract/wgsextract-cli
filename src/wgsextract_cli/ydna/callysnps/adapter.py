@@ -8,9 +8,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.ydna.clade_finder import Lineages
 from wgsextract_cli.ydna.yleaf_native.markers import Call, Marker
-from wgsextract_cli.ydna.yleaf_native.tree import Tree
+from wgsextract_cli.ydna.yleaf_native.tree import Node, Tree
 
 from .scorer import (
     HaplogroupScore,
@@ -74,13 +73,18 @@ def load_tmrca_table(
 
 
 def _tree_paths(tree: Tree) -> dict[str, str]:
-    """Build root-to-node ``A>B>C`` path strings for every node in ``tree``."""
-    lineages = Lineages(tree)
-    root_name = Tree.ROOT_KEY
+    """Build canonical single-parent ``A>B>C`` paths for every node in ``tree``."""
     paths: dict[str, str] = {}
-    for name in tree.node_mapping:
-        chain = [n for n in lineages.path(name) if n != root_name]
+    for name, node in tree.node_mapping.items():
+        if name == Tree.ROOT_KEY:
+            continue
+        chain: list[str] = []
+        cur: Node | None = node
+        while cur is not None and cur.name != Tree.ROOT_KEY:
+            chain.append(cur.name)
+            cur = cur.parent
         if chain:
+            chain.reverse()
             paths[name] = ">".join(chain)
     return paths
 

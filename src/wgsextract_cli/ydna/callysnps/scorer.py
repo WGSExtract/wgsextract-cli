@@ -454,8 +454,11 @@ class _ScorerState:
     def _path_is_age_excluded(self, path: str) -> bool:
         if self.cfg.sample_age <= 0:
             return False
-        formed = self._find_formed_date(path)
-        return formed > 0 and self.cfg.sample_age > formed
+        for anc in path.split(">")[:-1]:
+            t = self._tmrca(anc)
+            if t > 0 and self.cfg.sample_age > t:
+                return True
+        return False
 
     def run(self, calls: Iterable[SnpCall]) -> list[HaplogroupScore]:
         sorted_calls = sorted(
