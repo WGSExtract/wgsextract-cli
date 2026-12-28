@@ -247,6 +247,21 @@ export async function streamCommand(
     scheduleRender();
     let exitCode: number | null = null;
     let savingFields = false;
+    const saveSuccessfulFields = async (): Promise<number | null> => {
+        if (!isBundleTokenCurrent(bundle)) return null;
+        if (exitCode === 0 && action.afterSuccessSetFields) {
+            savingFields = true;
+            try {
+                const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
+                await setFieldValues(values, bundle);
+            } catch (error) {
+                if (!isBundleTokenCurrent(bundle)) return null;
+                appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
+                throw error;
+            }
+        }
+        return exitCode;
+    };
     try {
         await apiStream<ActionStreamEvent>(
             endpoint,
@@ -277,29 +292,17 @@ export async function streamCommand(
                 },
             },
         );
-        if (isBundleTokenCurrent(bundle) && exitCode === 0 && action.afterSuccessSetFields) {
-            savingFields = true;
-            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
-            await setFieldValues(values, bundle);
-        }
-        return exitCode;
+        return await saveSuccessfulFields();
     }
     catch (error) {
         if (!isBundleTokenCurrent(bundle)) {
             return null;
         }
         // A persistence failure is not a stream failure and must not replay the save.
-        if (savingFields) {
-            appendTerminal("error", state.labels.terminalProcessErrorTitle, errorMessage(error));
-            throw error;
-        }
+        if (savingFields) throw error;
         const existing = findTerminalEntry(runningID);
         if (existing?.kind !== "command") {
-            if (isBundleTokenCurrent(bundle) && exitCode === 0 && action.afterSuccessSetFields) {
-            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
-            await setFieldValues(values, bundle);
-        }
-        return exitCode;
+            return await saveSuccessfulFields();
         }
         const unconfirmedID = existing.serverJobID ?? existing.pendingJobID;
         if (unconfirmedID !== undefined) {

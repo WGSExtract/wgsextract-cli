@@ -2,7 +2,7 @@ import { escapeAttribute, escapeHTML } from "./dom.js";
 
 export function viewerResourcePill(resource: string, build: string, name: string, installed: boolean, tooltipText: string, scopedMissingLabel?: string): string {
     if (!installed && scopedMissingLabel !== undefined) {
-        return `<span class="viewer-resource-pill missing">${escapeHTML(tooltipText || scopedMissingLabel)}</span>`;
+        return `<span class="viewer-resource-notice">${escapeHTML(tooltipText || `${name}: ${scopedMissingLabel}`)}</span>`;
     }
     if (installed) {
         return `<button type="button" class="viewer-resource-pill installed" aria-disabled="true" data-tip="${escapeAttribute(tooltipText)}" title="${escapeAttribute(tooltipText)}">Installed ${escapeHTML(name)}</button>`;

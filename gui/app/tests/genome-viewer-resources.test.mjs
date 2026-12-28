@@ -9,6 +9,6 @@ test("#3159 scoped missing resources are localized noninteractive notices", () =
   assert.match(html, /<span/);
   assert.ok(html.includes(notice));
   const fallback = viewerResourcePill("dbsnp", "hg38", "dbSNP rsIDs", false, "", "Non installé");
-  assert.match(fallback, /Non installé/);
+  assert.match(fallback, /dbSNP rsIDs: Non installé/);
   assert.match(viewerResourcePill("dbsnp", "hg38", "dbSNP rsIDs", false, notice), /data-viewer-install="dbsnp"/);
 });
