@@ -11,7 +11,7 @@ from wgsextract_cli.api.vcf_specs.files import VcfMergeParams
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core._header_parsing import sequence_lengths
 from wgsextract_cli.core.atomic_output import safe_output
-from wgsextract_cli.core.chromosomes import accession_chromosome, strip_chr_prefix
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path, same_path
@@ -162,9 +162,9 @@ def _refuse_mixed_builds(vcfs: list[str]) -> None:
                 )
             if name != contig:
                 raise _named_two_ways(name, first_vcf, contig, vcf)
-    # An accession and an ordinary name, though the latter has no length.
+    # Lengthless declarations still determine how concat groups records.
     for names in declared.values():
-        if len(names) > 1 and any(map(accession_chromosome, names)):
+        if len(names) > 1:
             (name, first_vcf), (contig, vcf), *_ = names.items()
             raise _named_two_ways(name, first_vcf, contig, vcf)
 
