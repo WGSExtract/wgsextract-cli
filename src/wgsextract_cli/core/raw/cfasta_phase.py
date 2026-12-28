@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.raw._cfasta_phase_alleles import (
@@ -509,7 +510,6 @@ def phase_cfasta_trio(
         mat_writer = HaploidFastaWriter(
             maternal_out, compress=compress, threads=threads
         )
-        publish_outputs = False
         try:
             pat_writer = HaploidFastaWriter(
                 paternal_out, compress=compress, threads=threads
@@ -748,12 +748,19 @@ def phase_cfasta_trio(
 
                 mat_writer.flush_insertions()
                 pat_writer.flush_insertions()
-                publish_outputs = True
+                paternal = pat_writer.stage()
+                maternal = mat_writer.stage()
+                if maternal_out.parent == paternal_out.parent:
+                    publish_output_set(paternal | maternal)
+                else:
+                    publish_output_set(
+                        paternal, finalize=lambda: publish_output_set(maternal)
+                    )
                 return res
             finally:
-                pat_writer.close(publish=publish_outputs)
+                pat_writer.close(publish=False)
         finally:
-            mat_writer.close(publish=publish_outputs)
+            mat_writer.close(publish=False)
     finally:
         proband_reader.close()
         if mom_reader is not None:
