@@ -10,7 +10,11 @@ export function rememberBundlePickerPath(selectedPath: string, storage: BundlePi
     const chosenBundle = /[\\/]manifest\.json$/i.test(selectedPath.trim()) ? parentDirectory(selectedPath) : selectedPath;
     const directory = parentDirectory(chosenBundle);
     if (directory) {
-        storage?.setItem(bundlePickerLastDirectoryKey, directory);
+        try {
+            storage?.setItem(bundlePickerLastDirectoryKey, directory);
+        } catch {
+            // Picker history is optional; a committed bundle switch must still finish.
+        }
     }
 }
 

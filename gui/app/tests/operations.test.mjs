@@ -3012,3 +3012,54 @@ test("1087 Basic mode ignores advanced-only overrides without erasing shared set
     globalThis.fetch = originalFetch;
   }
 });
+
+test("#3159 item 68: picker history failure cannot interrupt a committed bundle switch", async (t) => {
+  resetState();
+  state.networkSettings = { ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" };
+  t.mock.method(globalThis.localStorage, "setItem", () => { throw new Error("storage full"); });
+  t.mock.method(globalThis, "fetch", async (url) => Response.json(
+    url === "/api/path/pick" ? { path: "/bundles/new" } : {},
+  ));
+  const { completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  t.after(() => completeBundleInstall());
+  let bootstrapped = false;
+  await loadBundleFromPicker(async () => { bootstrapped = true; return true; });
+  assert.equal(bootstrapped, true);
+});
+
+test("#3159 item 71: quiet actions forward Force Run Again", async (t) => {
+  resetState();
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    const stream = setupStreamResponse();
+    stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    stream.close();
+    return stream.response;
+  });
+  for (const forceRerun of [true, false]) {
+    await runAction({ title: "Quiet", quiet: true, command: { executable: "tool" } }, {}, actionReference,
+      { forceRerun, prerequisitesChecked: true });
+  }
+  assert.equal(bodies[0].force, true);
+  assert.equal(Object.hasOwn(bodies[1], "force"), false);
+});
+
+test("#3159 item 72: a failed post-run save is attempted only once", async (t) => {
+  resetState();
+  let saves = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "/api/state/save") {
+      saves += 1;
+      return Response.json({ error: "save failed" }, { status: 500 });
+    }
+    assert.equal(url, "/api/run/stream");
+    const stream = setupStreamResponse();
+    stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    stream.close();
+    return stream.response;
+  });
+  await assert.rejects(runAction({ title: "Run", command: { executable: "tool" }, afterSuccessSetFields: { sample: "done" } },
+    {}, actionReference, { prerequisitesChecked: true }), /save failed/);
+  assert.equal(saves, 1);
+});
