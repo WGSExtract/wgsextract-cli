@@ -91,7 +91,10 @@ def _evaluated_on_import(node: ast.AST) -> Iterator[ast.AST]:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         defaults = (*node.args.defaults, *node.args.kw_defaults)
         children = [*node.decorator_list, *(d for d in defaults if d is not None)]
-    elif isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING":
+    elif isinstance(node, ast.If) and ast.unparse(node.test) in {
+        "TYPE_CHECKING",
+        "typing.TYPE_CHECKING",
+    }:
         children = list(node.orelse)
     for child in children:
         yield from _evaluated_on_import(child)
@@ -109,7 +112,7 @@ def _heavy_import_problems(source: str) -> list[str]:
     lazy_modules: set[str] = set()
     names: set[str] = set()
     problems: list[str] = []
-    for statement in tree.body:
+    for statement in _evaluated_on_import(tree):
         if isinstance(statement, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == "__lazy_modules__"
             for target in statement.targets
@@ -133,11 +136,10 @@ def _heavy_import_problems(source: str) -> list[str]:
                 if module not in lazy_modules:
                     problems.append(f"line {statement.lineno}: declare {module} lazy")
         # A dataclass field's annotation also counts: Python 3.15 resolves it.
-        problems += [
-            f"line {node.lineno}: {node.id} is used while the module loads"
-            for node in _evaluated_on_import(statement)
-            if isinstance(node, ast.Name) and node.id in names
-        ]
+        if isinstance(statement, ast.Name) and statement.id in names:
+            problems.append(
+                f"line {statement.lineno}: {statement.id} is used while the module loads"
+            )
     return problems
 
 
