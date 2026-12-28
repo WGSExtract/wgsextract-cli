@@ -242,6 +242,7 @@ def _manifest_status_for_source(
     source: Path,
     *,
     ref: Path | None = None,
+    sample: str | None = None,
     require_whole_genome_uncalled_n: bool = False,
 ) -> str:
     """Return ``"match"``, ``"mismatch"``, or ``"untracked"`` for ``artifact``.
@@ -319,6 +320,13 @@ def _manifest_status_for_source(
             continue
         if not any(_file_record_matches(i, source, src_desc) for i in inputs):
             continue
+        if sample is not None:
+            metrics = doc.get("metrics")
+            if (
+                not isinstance(metrics, dict)
+                or metrics.get("vcf_sample", metrics.get("sample")) != sample
+            ):
+                continue
         if (
             ref is not None
             and ref_desc is not None

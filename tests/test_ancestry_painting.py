@@ -29,6 +29,7 @@ from tests.microarray_template_cache import (
     packaged_templates as packaged_templates,
 )
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry import _cfasta, _painting, admixture
 from wgsextract_cli.core import ancestry, ancestry_reference, painting
@@ -315,10 +316,10 @@ def cfasta(
 
 @pytest.fixture
 def run_admixture(packaged_templates: Context):
-    def invoke(sample: dict, input: Path, outdir: Path, **kwargs):
+    def invoke(dataset: dict, input: Path, outdir: Path, **kwargs):
         params = api.AncestryAdmixtureParams(
             input=input,
-            ref=sample["fasta"],
+            ref=dataset["fasta"],
             build="hg38",
             bootstrap=0,
             threads=2,
@@ -515,6 +516,43 @@ def test_painting_needs_its_file(tmp_path, sample, groups, raw_kit, run_admixtur
     assert result.exit_code != 0
     assert "chromosome painting reference" in str(result.error)
     assert not (tmp_path / "out" / "kit.ancestry.tsv").exists()
+
+
+@needs_htslib
+def test_painting_reuses_consensus_only_for_the_selected_sample(
+    tmp_path, sample, run_admixture
+):
+    path = tmp_path / "pair.g.vcf.gz"
+    lines = [
+        "##fileformat=VCFv4.2",
+        *(f"##contig=<ID={c},length={sample['length']}>" for c in sample["contigs"]),
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB",
+    ]
+    for (chrom, pos, ref, alt), dosage in zip(
+        sample["sites"], sample["genotypes"], strict=True
+    ):
+        contig = sample["contigs"][chrom - 1]
+        gt = ("0/0", "0/1", "1/1")[dosage]
+        lines.append(
+            f"{contig}\t{pos}\t.\t{ref}\t{alt},<NON_REF>\t50\tPASS\t.\tGT\t{gt}\t0/1"
+        )
+    fast_bgzip_index_text(path, "\n".join(lines) + "\n")
+
+    def paint(name):
+        return run_admixture(
+            sample, path, tmp_path / "out", paint="continental", sample=name
+        )
+
+    first = paint("A")
+    assert first.exit_code == 0, first.error
+    second = paint("B")
+    assert second.exit_code == 0, second.error
+    assert any(o.role == _cfasta.ROLE for o in second.outputs)
+    again = paint("B")
+    assert again.exit_code == 0, again.error
+    assert any(i.role == _cfasta.ROLE for i in again.inputs)
+    assert "no sample named" in str(paint("missing").error)
 
 
 @needs_htslib
