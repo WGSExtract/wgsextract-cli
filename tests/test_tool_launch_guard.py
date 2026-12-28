@@ -262,11 +262,20 @@ def _is_launcher(names: set[str]) -> bool:
     )
 
 
+def _plain_reference(node: ast.expr) -> bool:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return isinstance(node, ast.Name)
+
+
 def _parts_outside(node: ast.AST) -> list[ast.expr]:
     """What a function or class evaluates in the scope around it, except types."""
     parts: list[ast.expr | None] = []
     if isinstance(node, _FUNCTIONS):
         parts += [*node.args.defaults, *node.args.kw_defaults]
+    if isinstance(node, ast.ClassDef):
+        parts.extend(base for base in node.bases if not _plain_reference(base))
+        parts.extend(keyword.value for keyword in node.keywords)
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         parts += node.decorator_list
     return [part for part in parts if part]
@@ -409,6 +418,17 @@ from wgsextract_cli.core.process_registry import launch_program
 def f(self, cmd, image, tools, other, registry): {body}
 """
     assert {function for function, _line in direct_launches(source)} == {"f"}
+
+
+def test_3066_guard_checks_class_creation_in_the_outer_scope() -> None:
+    source = """
+import subprocess
+def outer():
+    class Child(subprocess.Popen): ...
+    class Dynamic(make_base(subprocess.run(cmd)), option=subprocess.call(cmd)):
+        subprocess = None
+"""
+    assert list(direct_launches(source)) == [("outer", 5), ("outer", 5)]
 
 
 def test_3066_guard_keeps_each_scope_apart() -> None:
