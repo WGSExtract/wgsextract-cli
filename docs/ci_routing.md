@@ -953,6 +953,7 @@ platform = "windows-x64"
 [[certification.hosts]]
 alias = "mac-host"
 platform = "macos-arm64"
+checkout = "scratch/wgse-cert"
 ```
 
 Push the branch, then run from its clean **branch checkout** on the controller,
@@ -971,7 +972,11 @@ native-platform probe, or whose controller lock is busy. It does not retry a
 failed or interrupted test on another host. Only hosts listed in the
 remote-hosts configuration file are eligible; there is no built-in fallback.
 If `--remote-config` is omitted, the controller reads `config.toml` in its
-working directory.
+working directory. `checkout` is a directory relative to the SSH user's home;
+it defaults to `src/wgsextract-cli`. Use `scratch/wgse-cert` for an isolated
+Mac checkout under `~/scratch`. Absolute paths, traversal, spaces and shell
+syntax are rejected. Probe, bootstrap, heartbeat supervisor and cancellation
+all use the same configured checkout, including its retained inputs and logs.
 
 ##### macOS PR builds when hosted runners are unavailable
 
@@ -1064,8 +1069,9 @@ SSH agent, port and environment forwarding are disabled.
 Workers need neither `gh` nor a GitHub token; configure the worker checkout
 for public HTTPS, without credential-bearing remotes or extra Git hooks.
 
-Prepare an isolated clone at `~/src/wgsextract-cli` on each registered machine
-and ensure Git and locked-compatible Pixi are on the SSH user's PATH. Use a
+Prepare an isolated clone at the configured `checkout` on each registered
+machine (`~/src/wgsextract-cli` by default) and ensure Git and locked-compatible
+Pixi are on the SSH user's PATH. Use a
 dedicated **real directory** at that path, not a junction or symlink to another
 checkout: editable-package provenance compares resolved paths with the installed
 package URI. Pixi environments are not relocatable; after moving a checkout,
@@ -1078,7 +1084,7 @@ uses its resource lease and a worker-side `wgsextract-certification` lock.
 On hosts without it, coordinate explicitly with anyone else using the machine.
 
 The bootstrap fetches the exact pushed head and base SHAs over public HTTPS
-and creates `~/src/wgsextract-cli/scratch/certify-<head-sha>` as a detached
+and creates `<checkout>/scratch/certify-<head-sha>` as a detached
 worktree if absent. It starts the worker with isolated Python and puts the
 checkout after the standard library on the import path. Branch names never
 enter the remote command. Remote
@@ -1230,7 +1236,7 @@ coordinator releases the lock when the controller exits, even after SIGKILL.
 The worker admits only one bootstrap at a time and refuses retries until the
 previous run's cleanup is recorded. If the worker supervisor failed before
 recording cleanup, confirm the matching run and its descendants have stopped
-before removing `active` from `~/src/wgsextract-cli/out/certify/remote-control/`.
+before removing `active` from `<checkout>/out/certify/remote-control/`.
 The worker checks the native platform, clean tree and HEAD before and after
 execution. Logs stream to `out/certify/<sha>/remote-<alias>/<layer>/run.log`;
 only the controller publishes `local-ci/<platform>` and (if requested)

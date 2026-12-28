@@ -1541,3 +1541,39 @@ def test_3010_timeout_snapshot_does_not_wait_for_stuck_ps(
     finally:
         release.set()
     assert killed.wait(10)
+
+
+@pytest.mark.parametrize(
+    "checkout",
+    [
+        "/tmp/repo",
+        "../repo",
+        "scratch/../repo",
+        "scratch/a b",
+        "scratch/a;id",
+        "",
+        "scratch//repo",
+    ],
+)
+def test_host_checkout_refuses_unsafe_paths(checkout: str) -> None:
+    from scripts.ci_certify_hosts import RemoteHost
+
+    with pytest.raises(ValueError, match="home-relative"):
+        RemoteHost("mac-a", "macos-arm64", checkout=checkout)
+
+
+def test_host_checkout_applies_to_every_remote_phase(tmp_path: Path) -> None:
+    from scripts.ci_certify_hosts import hosts_for
+    from scripts.ci_certify_ssh import host_program
+
+    config = tmp_path / "config.toml"
+    config.write_text(
+        '[[certification.hosts]]\nalias="mac-a"\nplatform="macos-arm64"\ncheckout="scratch/certify"\n',
+        encoding="utf-8",
+    )
+    host = hosts_for("mac-a", config)[0]
+    assert host.checkout == "scratch/certify"
+    for program in (PROBE, BOOTSTRAP, SUPERVISOR, CANCEL):
+        rendered = host_program(program, host)
+        assert "src/wgsextract-cli" not in rendered
+        assert "pathlib.Path.home() / 'scratch/certify'" in rendered
