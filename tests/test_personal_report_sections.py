@@ -761,6 +761,24 @@ def test_report_falls_back_to_the_contamination_run_without_a_workspace(tmp_path
     assert not any("qc contamination" in m["command"] for m in overview["missing"])
 
 
+def test_acmg_reports_phase_sets_only_for_phased_genotypes(tmp_path: Path) -> None:
+    from wgsextract_cli.core import variant_confidence
+    from wgsextract_cli.core.personal_report import acmg_calls
+
+    vcf = tmp_path / "classified.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        '##INFO=<ID=ACMG_CLASS,Number=A,Type=String,Description="Research only">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "chr1\t100\t.\tA\tG\t50\tPASS\tACMG_CLASS=P\tGT:PS\t0/1:100\n"
+        "chr1\t200\t.\tT\tC\t50\tPASS\tACMG_CLASS=LP\tGT:PS\t0|1:200\n",
+        encoding="utf-8",
+    )
+    result = acmg_calls.scan(vcf, variant_confidence.thresholds_from())
+    assert result is not None
+    assert [call.phase_set for call in result.calls] == [None, "200"]
+
+
 @needs_htslib
 def test_629_acmg_section_lists_listed_genes_plp_calls_as_research_only(sample):
     _acmg_run(sample)
