@@ -1375,11 +1375,11 @@ func redactRemoteOutputs(raw any) []any {
 
 func remoteBasename(raw string) string {
 	// Handle both POSIX '/' and Windows '\' separators regardless of host OS.
-	idx := strings.LastIndexAny(raw, `/\`)
-	if idx >= 0 && idx+1 < len(raw) {
-		return raw[idx+1:]
+	trimmed := strings.TrimRight(raw, `/\`)
+	if len(trimmed) == 2 && trimmed[1] == ':' && trimmed != raw {
+		return "" // Drive root.
 	}
-	return filepath.Base(raw)
+	return trimmed[strings.LastIndexAny(trimmed, `/\`)+1:]
 }
 
 // Desktop analysis_key and guarded reference_download projections ------------

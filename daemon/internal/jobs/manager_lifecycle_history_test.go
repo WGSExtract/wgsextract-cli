@@ -103,6 +103,22 @@ func TestHelperStderrFlushWorker(t *testing.T) {
 	os.Exit(0)
 }
 
+func TestRemoteDirectoryOutputNames(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{
+		`C:\private\reports\`:  "reports",
+		`C:\private/reports\/`: "reports",
+		`/private/reports//`:   "reports",
+		`C:\`:                  "",
+		`/`:                    "",
+	} {
+		outputs := redactRemoteOutputs([]any{map[string]any{"path": path}})
+		if got := outputs[0].(map[string]any)["name"]; got != want {
+			t.Errorf("remote name for %q = %q, want %q", path, got, want)
+		}
+	}
+}
+
 // P0 #1: Explicit remote field allowlist across RemoteDetail, View(RedactRemote), and SSE frames.
 func TestRemoteAllowlistRedactsPathsAndWorkerText(t *testing.T) {
 	t.Parallel()
