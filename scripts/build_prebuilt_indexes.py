@@ -44,6 +44,7 @@ from collections.abc import Sequence
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 if TYPE_CHECKING or __package__:
     from scripts.maintainer_files import sha256_file as _sha256
@@ -61,6 +62,7 @@ from wgsextract_cli.core.dbsnp import (
     validate_rsid_sqlite,
     vcf_release,
 )
+from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.prebuilt_indexes import MANIFEST as DEFAULT_MANIFEST
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
@@ -168,7 +170,7 @@ def pack_reproducible_sidecars_tar_gz(
 ) -> str:
     """Create a byte-for-byte reproducible ``.tar.gz`` from ``(arcname, path)`` pairs."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = output_path.with_name(f".{output_path.name}.tmp")
+    tmp_path = output_path.with_name(f".{output_path.name}.{uuid4().hex}.tmp")
     try:
         with (
             tmp_path.open("wb") as raw_out,
@@ -191,11 +193,27 @@ def pack_reproducible_sidecars_tar_gz(
                 info.gname = ""
                 with source.open("rb") as fh:
                     archive.addfile(info, fh)
+        digest = _sha256(tmp_path)
         tmp_path.replace(output_path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
-    return _sha256(output_path)
+    return digest
+
+
+def _publish_asset(staged: Path, out: Path, record: dict[str, Any]) -> dict[str, Any]:
+    size = staged.stat().st_size
+    if size > MAX_ASSET_BYTES:
+        raise SystemExit(f"{staged.name} is {size:,} bytes, over GitHub's 2 GiB limit.")
+    record["size"] = size
+    metadata = staged.with_name(f"{staged.name}.json")
+    metadata.write_text(
+        json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    with shared_file_lock(out / staged.name, follow_symlinks=False) as dest:
+        staged.replace(dest)
+        metadata.replace(out / metadata.name)
+    return record
 
 
 def build_sidecars(
@@ -294,7 +312,7 @@ def build_sidecars(
         )
 
         asset_name = f"{final}.sidecars.tar.gz"
-        bundle_path = out / asset_name
+        bundle_path = work_dir / asset_name
         members = [
             (dict_name, staged_dict),
             (fai_name, staged_fai),
@@ -302,26 +320,19 @@ def build_sidecars(
         ]
         bundle_sha256 = pack_reproducible_sidecars_tar_gz(members, bundle_path)
 
-    size = bundle_path.stat().st_size
-    if size > MAX_ASSET_BYTES:
-        raise SystemExit(f"{asset_name} is {size:,} bytes, over GitHub's 2 GiB limit.")
-    record: dict[str, Any] = {
-        "kind": "genome_sidecars",
-        "final": final,
-        "code": code,
-        "fasta_url": fasta_url,
-        "fasta_sha256": fasta_sha256,
-        "tag": tag,
-        "asset_name": asset_name,
-        "url": f"{RELEASE_ROOT}/{tag}/{asset_name}",
-        "sha256": bundle_sha256,
-        "size": size,
-        "members": sorted(name for name, _ in members),
-    }
-    Path(f"{bundle_path}.json").write_text(
-        json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
-    return record
+        record: dict[str, Any] = {
+            "kind": "genome_sidecars",
+            "final": final,
+            "code": code,
+            "fasta_url": fasta_url,
+            "fasta_sha256": fasta_sha256,
+            "tag": tag,
+            "asset_name": asset_name,
+            "url": f"{RELEASE_ROOT}/{tag}/{asset_name}",
+            "sha256": bundle_sha256,
+            "members": sorted(name for name, _ in members),
+        }
+        return _publish_asset(bundle_path, out, record)
 
 
 def compress_file_reproducibly(
@@ -329,7 +340,7 @@ def compress_file_reproducibly(
 ) -> str:
     """Compress ``source`` to ``dest`` deterministically (``.zst`` or ``.gz``) and return SHA-256."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = dest.with_name(f".{dest.name}.tmp")
+    tmp_path = dest.with_name(f".{dest.name}.{uuid4().hex}.tmp")
     digest = hashlib.sha256()
     try:
         if fmt == "zst":
@@ -436,35 +447,28 @@ def build_dbsnp_index(
         uncompressed_sha256 = _sha256(sqlite_path)
 
         asset_name = f"dbsnp_common_{build}.rsid.sqlite.{fmt}"
-        compressed_path = out / asset_name
+        compressed_path = work_dir / asset_name
         logging.info("Compressing %s (%s)...", asset_name, fmt)
         compressed_sha256 = compress_file_reproducibly(
             sqlite_path, compressed_path, fmt=fmt, level=level
         )
 
-    size = compressed_path.stat().st_size
-    if size > MAX_ASSET_BYTES:
-        raise SystemExit(f"{asset_name} is {size:,} bytes, over GitHub's 2 GiB limit.")
-    record: dict[str, Any] = {
-        "kind": "dbsnp_sqlite",
-        "build": build,
-        "release": release,
-        "rsid_count": count,
-        "vcf_url": vcf_url,
-        "vcf_sha256": vcf_sha256,
-        "tag": tag,
-        "asset_name": asset_name,
-        "url": f"{RELEASE_ROOT}/{tag}/{asset_name}",
-        "format": fmt,
-        "sha256": compressed_sha256,
-        "size": size,
-        "uncompressed_sha256": uncompressed_sha256,
-        "uncompressed_size": uncompressed_size,
-    }
-    Path(f"{compressed_path}.json").write_text(
-        json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
-    return record
+        record: dict[str, Any] = {
+            "kind": "dbsnp_sqlite",
+            "build": build,
+            "release": release,
+            "rsid_count": count,
+            "vcf_url": vcf_url,
+            "vcf_sha256": vcf_sha256,
+            "tag": tag,
+            "asset_name": asset_name,
+            "url": f"{RELEASE_ROOT}/{tag}/{asset_name}",
+            "format": fmt,
+            "sha256": compressed_sha256,
+            "uncompressed_sha256": uncompressed_sha256,
+            "uncompressed_size": uncompressed_size,
+        }
+        return _publish_asset(compressed_path, out, record)
 
 
 def update_catalog(
