@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS process 
 _PROBE = """
 import os, sys
 fds = []
-for fd in range(256):
+for fd in sorted({*range(256), int(sys.argv.pop())}):
     try:
         os.fstat(fd)
         fds.append(fd)
@@ -76,20 +76,28 @@ def both(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., tuple[Any, A
         pytest.param({"process_group": 0}, id="group"),
     ],
 )
+@pytest.mark.parametrize("minimum_fd", [0, 300])
 def test_child_gets_the_same_setup_as_from_fork(
     both: Callable[..., tuple[Any, Any]],
     monkeypatch: pytest.MonkeyPatch,
     options: dict[str, Any],
+    minimum_fd: int,
 ) -> None:
     monkeypatch.setenv("PROBE_A", "inherited")
     leaked, writer = os.pipe()
+    if minimum_fd:
+        import fcntl
+
+        high_fd = fcntl.fcntl(leaked, fcntl.F_DUPFD, minimum_fd)
+        os.close(leaked)
+        leaked = high_fd
     os.set_inheritable(leaked, True)
 
     def check() -> tuple[Any, ...]:
         blocked = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR2])
         try:
             child = subprocess.Popen(
-                _PROBE_COMMAND,
+                [*_PROBE_COMMAND, str(leaked)],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 **{"stderr": subprocess.PIPE, **options},

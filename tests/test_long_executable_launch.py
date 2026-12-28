@@ -26,7 +26,7 @@ from wgsextract_cli.core.utils import (
 
 _TOO_LONG = 206
 
-windows_only = pytest.mark.skipif(sys.platform != "win32", reason="CreateProcess")
+windows_only = pytest.mark.skipif(os.name != "nt", reason="CreateProcess")
 
 
 @pytest.fixture
@@ -202,5 +202,7 @@ def test_missing_long_windows_program_keeps_its_message(tmp_path: Path) -> None:
     program = _long_folder(tmp_path) / "missing.exe"
     with pytest.raises(ToolLaunchError, match=r"Could not start missing\.exe: ") as e:
         run_command([str(program)])
-    assert "cannot find the file" in str(e.value)
+    original = e.value.__cause__
+    assert isinstance(original, OSError)
+    assert str(original.strerror or original) in str(e.value)
     assert process_registry.proc_registry.processes == {}

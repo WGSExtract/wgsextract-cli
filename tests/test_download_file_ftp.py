@@ -427,13 +427,21 @@ def test_ftp_same_length_replacement_with_new_mdtm_restarts_from_byte_zero(
 
 
 def test_ftp_recent_whole_second_mdtm_restarts_unpinned_to_prevent_same_second_splice(
-    ftp_server: LoopbackFtpServer, tmp_path: Path
+    ftp_server: LoopbackFtpServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from datetime import UTC, datetime
 
     old_payload = ftp_server.files["/pub/PR1.fa.gz"]
     new_payload = bytes((i + 37) % 251 for i in range(len(old_payload)))
-    recent_mdtm = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(downloads, "datetime", FrozenDatetime)
+    recent_mdtm = now.strftime("%Y%m%d%H%M%S")
     ftp_server.mtimes["/pub/PR1.fa.gz"] = recent_mdtm
     url = ftp_server.url_for("/pub/PR1.fa.gz")
     dest = tmp_path / "PR1.fa.gz"

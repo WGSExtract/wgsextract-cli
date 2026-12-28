@@ -262,10 +262,14 @@ def test_2606_htslib_helpers_stays_decoupled_from_cli_and_dispatch() -> None:
                 ):
                     found.append(f"htslib_helpers.py:{node.lineno}: {alias.name}")
         elif isinstance(node, ast.ImportFrom) and node.module:
-            if node.module in forbidden or node.module.startswith(
-                tuple(f"{p}." for p in forbidden)
+            for target in (
+                node.module,
+                *(f"{node.module}.{alias.name}" for alias in node.names),
             ):
-                found.append(f"htslib_helpers.py:{node.lineno}: {node.module}")
+                if target in forbidden or target.startswith(
+                    tuple(f"{p}." for p in forbidden)
+                ):
+                    found.append(f"htslib_helpers.py:{node.lineno}: {target}")
     assert not found, "\n".join(found)
 
 
@@ -557,10 +561,14 @@ assert not loaded, loaded
                 ):
                     found.append(f"spawn_hooks.py:{node.lineno}: {alias.name}")
         elif isinstance(node, ast.ImportFrom) and node.module:
-            if node.module in forbidden_hooks or node.module.startswith(
-                tuple(f"{p}." for p in forbidden_hooks)
+            for target in (
+                node.module,
+                *(f"{node.module}.{alias.name}" for alias in node.names),
             ):
-                found.append(f"spawn_hooks.py:{node.lineno}: {node.module}")
+                if target in forbidden_hooks or target.startswith(
+                    tuple(f"{p}." for p in forbidden_hooks)
+                ):
+                    found.append(f"spawn_hooks.py:{node.lineno}: {target}")
     assert not found, "\n".join(found)
 
 

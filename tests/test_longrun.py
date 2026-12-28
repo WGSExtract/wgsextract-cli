@@ -275,10 +275,8 @@ def test_2142_sigterm_before_wait_stops_worker_without_waiting_for_exit(
     interrupted = _driver(
         root,
         """\
-    import subprocess, time
+    import os, signal, subprocess, time
     ready = Path(sys.argv[2])
-    buf1 = b'a' * 16_000_000
-    buf2 = b'a' * 16_000_000
     real_popen = subprocess.Popen
     def delayed_return_popen(*args, **kwargs):
         proc = real_popen(*args, **kwargs)
@@ -286,9 +284,9 @@ def test_2142_sigterm_before_wait_stops_worker_without_waiting_for_exit(
         deadline = time.monotonic() + 2.0
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.001)
-        # Hold straight-line non-CALL bytecode across the child's SIGTERM so the
-        # signal arrives after Popen's child exec and before LongRun starts waiting.
-        _ = (buf1 * 4) == (buf2 * 4)
+        assert ready.exists(), "worker did not start"
+        os.kill(os.getpid(), signal.SIGTERM)
+        assert run._pending_signal == signal.SIGTERM
         return proc
     subprocess.Popen = delayed_return_popen
     try:
@@ -297,7 +295,7 @@ def test_2142_sigterm_before_wait_stops_worker_without_waiting_for_exit(
             [
                 '/bin/sh',
                 '-c',
-                'echo "$$"; echo ready > "$1"; sleep 0.01; kill -TERM "$PPID"; exec sleep 30',
+                'echo "$$"; echo ready > "$1"; exec sleep 30',
                 '_',
                 str(ready),
             ],

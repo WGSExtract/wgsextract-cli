@@ -105,7 +105,7 @@ def command_errors(root: argparse.ArgumentParser, example: str) -> list[str]:
             break
         if token.startswith("-"):
             # A placeholder value such as --input=<path> still has a real flag.
-            flag, _, attached = token.partition("=")
+            flag, separator, attached = token.partition("=")
             if _placeholder(flag):
                 i += 1
                 continue
@@ -118,9 +118,16 @@ def command_errors(root: argparse.ArgumentParser, example: str) -> list[str]:
                 continue
             if action.nargs != 0:
                 count = action.nargs if isinstance(action.nargs, int) else 1
-                values = [attached] if attached else tokens[i + 1 : i + 1 + count]
-                if not attached:
+                values = [attached] if separator else []
+                if not separator:
+                    for value in tokens[i + 1 : i + 1 + count]:
+                        if parser._parse_optional(value) is not None:
+                            break
+                        values.append(value)
                     i += len(values)
+                required = 0 if action.nargs in ("?", "*") else count
+                if len(values) < required:
+                    errors.append("missing value for " + flag)
                 for value in values:
                     if action.choices is not None and not _placeholder(value):
                         choices = {str(c) for c in action.choices}
@@ -219,3 +226,22 @@ def test_command_example_extraction() -> None:
         "Use `wgsextract help inspect`.\n"
         '<pre><code><span class="cmd">wgsextract tools check</span></code></pre>'
     ) == ["ref list", "inspect  --input sample.cram", "tools check", "help inspect"]
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        "inspect --input --not-an-option",
+        "inspect --input",
+        "inspect --input --detailed",
+    ],
+)
+def test_required_option_values_cannot_consume_flags(parser, example):
+    assert any("missing value" in error for error in command_errors(parser, example))
+
+
+def test_option_values_accept_negative_numbers_and_attached_empty_strings():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--number", type=float)
+    parser.add_argument("--label")
+    assert command_errors(parser, "--number -1.5 --label=") == []

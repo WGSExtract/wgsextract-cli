@@ -1041,10 +1041,11 @@ def test_ci12_app_release_watch_polls_daily_as_backstop() -> None:
         (WORKFLOWS / "app_release_watch.yml").read_text(encoding="utf-8")
     )
     crons = [item["cron"] for item in workflow[True]["schedule"]]
-    assert crons
-    for expr in crons:
-        minute, hour, *_ = expr.split()
-        assert hour != "*", f"app_release_watch.yml should not poll hourly: {expr!r}"
+    assert len(crons) == 1, "release watch must have exactly one daily schedule"
+    minute, hour, day, month, weekday = crons[0].split()
+    assert minute.isdecimal() and 0 <= int(minute) < 60, crons
+    assert hour.isdecimal() and 0 <= int(hour) < 24, crons
+    assert (day, month, weekday) == ("*", "*", "*"), crons
 
 
 def test_2786_scan_cache_is_pr_only_but_queue_still_routes() -> None:

@@ -1,5 +1,6 @@
 """Exercise gnomAD v4.1 setup and annotation against local VCFs (#1419)."""
 
+import errno
 import gzip
 import os
 import subprocess
@@ -436,7 +437,17 @@ def test_2194_gnomad_v4_refuses_symlinked_contig_part_and_partial(
 
     monkeypatch.setattr(gnomad_af, "GNOMAD_V4_CONTIGS", ["chr1"])
     partial = parts_dir / "chr1.tsv.gz.partial"
-    partial.symlink_to(secret)
+    try:
+        partial.symlink_to(secret)
+    except NotImplementedError:
+        pytest.skip("symlink creation is unavailable")
+    except OSError as error:
+        if (
+            error.errno not in {errno.EACCES, errno.EPERM, errno.ENOSYS, errno.ENOTSUP}
+            and getattr(error, "winerror", None) != 1314
+        ):
+            raise
+        pytest.skip(f"symlink creation is unavailable: {error}")
     with read_scope.limited_to_folders([allowed]):
         with pytest.raises(WGSExtractError, match="symbolic link"):
             gnomad_af.build_gnomad_af(str(library), download=True)
