@@ -265,15 +265,18 @@ def _argument_file(directory: str, suffix: str, text: str) -> Iterator[str]:
 
 def assigns_male(sex_args: Sequence[str]) -> bool:
     """Whether ``sex_samples_args`` assigned male ploidy, by sample or default."""
-    return "--samples-file" in sex_args or any(
-        arg.endswith(_MALE_PLOIDY_SUFFIX) for arg in sex_args
-    )
+    if "--samples-file" in sex_args:
+        return not sex_args[sex_args.index("--samples-file") + 1].endswith(
+            _FEMALE_SAMPLES_SUFFIX
+        )
+    return any(arg.endswith(_MALE_PLOIDY_SUFFIX) for arg in sex_args)
 
 
 _MALE_PLOIDY_SUFFIX = ".male.ploidy.txt"
+_FEMALE_SAMPLES_SUFFIX = ".female.samples.txt"
 
 
-def _male_default_ploidy(ploidy_args: list[str]) -> str:
+def _default_ploidy(ploidy_args: list[str], sex: str) -> str:
     option, source = ploidy_args
     if option == "--ploidy-file":
         lines = Path(source).read_text(encoding="utf-8").splitlines()
@@ -282,16 +285,16 @@ def _male_default_ploidy(ploidy_args: list[str]) -> str:
 
         lines = ["\t".join(row) for row in ploidy_definitions(ploidy_args)]
 
-    def is_male_rule(line: str) -> bool:
-        return not line.lstrip().startswith("#") and line.split()[3:4] == ["M"]
+    def selected(line: str) -> bool:
+        return not line.lstrip().startswith("#") and line.split()[3:4] == [sex[0]]
 
-    if not any(map(is_male_rule, lines)):
+    if not any(map(selected, lines)):
         raise WGSExtractError(
-            f"bcftools ploidy {source!r} has no rules for male samples."
+            f"bcftools ploidy {source!r} has no rules for {sex.lower()} samples."
         )
     # Without a sample list bcftools uses the last distinct sex encountered.
     # Keep other rows: even an interval for another sex can affect defaults.
-    return "".join(f"{line}\n" for line in sorted(lines, key=is_male_rule))
+    return "".join(f"{line}\n" for line in sorted(lines, key=selected))
 
 
 @contextlib.contextmanager
@@ -303,7 +306,7 @@ def sex_samples_args(
     region: str | None = None,
     reference: str | None = None,
 ) -> Iterator[list[str]]:
-    """Call arguments assigning male ploidy, or no override for female.
+    """Call arguments assigning the sample's sex for sex-dependent ploidy.
     Unknown sex refuses sex-dependent calling. Regions whose ploidy is the
     same for both sexes need no whole-alignment sex scan."""
     from wgsextract_cli.core.ref_library.models import sequence_lengths
@@ -357,8 +360,14 @@ def _sex_args(
             "or explicitly choose numeric --ploidy or a sex-independent ploidy file."
         )
     if sex == "Female":
-        yield []
-        return
+        from wgsextract_cli.core.reference_evidence import ploidy_definitions
+
+        # Presets default to F, but a custom table may introduce M last.
+        if "--ploidy-file" not in ploidy_args or not any(
+            row[3] == "F" for row in ploidy_definitions(ploidy_args)
+        ):
+            yield []
+            return
     names = alignment_samples(alignment)
     # call's samples-file parser splits on whitespace and treats # as a
     # comment. Set the default for all samples instead of renaming/subsetting.
@@ -366,11 +375,13 @@ def _sex_args(
         not name or name.startswith("#") or any(c.isspace() for c in name)
         for name in names
     ):
-        option, suffix = "--ploidy-file", _MALE_PLOIDY_SUFFIX
-        text = _male_default_ploidy(ploidy_args)
+        option = "--ploidy-file"
+        suffix = _MALE_PLOIDY_SUFFIX if sex == "Male" else ".female.ploidy.txt"
+        text = _default_ploidy(ploidy_args, sex)
     else:
-        option, suffix = "--samples-file", ".samples.txt"
-        text = "".join(f"{name}\tM\n" for name in names)
+        option = "--samples-file"
+        suffix = ".samples.txt" if sex == "Male" else _FEMALE_SAMPLES_SUFFIX
+        text = "".join(f"{name}\t{sex[0]}\n" for name in names)
     with _argument_file(directory, suffix, text) as path:
         yield [option, path]
 

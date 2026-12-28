@@ -110,7 +110,11 @@ def test_1925_terminal_crlf_sample_tag_is_not_a_second_sample():
 
 
 def _build_snp_bam_dir(
-    folder: Path, contigs: tuple[str, ...], *, sex: str | None = None
+    folder: Path,
+    contigs: tuple[str, ...],
+    *,
+    sex: str | None = None,
+    sample: str = "man",
 ) -> tuple[str, str]:
     folder.mkdir(parents=True, exist_ok=True)
     rng = random.Random(1)
@@ -119,7 +123,7 @@ def _build_snp_bam_dir(
     ref = write_fasta(folder / "ref.fa", dict.fromkeys(contigs, seq))
     rows = ["@HD\tVN:1.6\tSO:coordinate"]
     rows += [f"@SQ\tSN:{contig}\tLN:3000" for contig in contigs]
-    rows.append("@RG\tID:r\tSM:man")
+    rows.append(f"@RG\tID:r\tSM:{sample}")
     for contig in contigs:
         for i in range(30):
             start = 900 + i * 3
@@ -348,6 +352,16 @@ def test_accession_named_chrx_refuses_unknown_sex(tmp_path, region):
             bam, str(tmp_path), ["--ploidy-file", str(library)], region=region
         ):
             pass
+
+
+@pytest.mark.parametrize("sample", ["sample", "sample one"])
+def test_female_chry_exclusion_is_independent_of_table_order(tmp_path, sample):
+    ref, bam = _build_snp_bam_dir(
+        tmp_path / "sample", ("chrY",), sex="Female", sample=sample
+    )
+    table = tmp_path / "custom.ploidy"
+    table.write_text("chrY 1 3000 F 0\nchrY 1 3000 M 1\n", encoding="utf-8")
+    assert _snp(ref, bam, tmp_path / "out", "--ploidy-file", str(table)) == []
 
 
 def test_female_only_chry_rule_requires_known_sex(tmp_path):
