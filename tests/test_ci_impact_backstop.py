@@ -305,3 +305,36 @@ def test_confirmed_file_can_have_an_unresolved_case_without_receipt_link() -> No
     )
     assert "100.00% | measured:" in body
     assert body.count("Selector coverage [PR selection receipt 9]") == 1
+
+
+def test_receipt_download_is_bounded(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(
+        GitHub,
+        "api",
+        lambda *a: {"artifacts": [{"expired": False, "size_in_bytes": 100, "id": 8}]},
+    )
+
+    def stalled(command, **kwargs):
+        assert kwargs.get("timeout") is not None
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", stalled)
+    assert backstop.receipt_from_run(GitHub("owner/repo"), 1) == {}
+
+
+def test_empty_failures_do_not_query_github(tmp_path, monkeypatch):
+    junit = tmp_path / "empty.xml"
+    junit.write_text("<testsuite/>")
+    monkeypatch.chdir(tmp_path)
+
+    def unavailable(*args):
+        raise RuntimeError("GitHub unavailable")
+
+    monkeypatch.setattr(backstop, "green_nightly", unavailable)
+    monkeypatch.setattr(backstop, "git", unavailable)
+    stats = backstop.investigate(
+        GitHub("owner/repo"), junit, 1, tmp_path / "report.json"
+    )
+    assert stats["observed_failures"] == 0
