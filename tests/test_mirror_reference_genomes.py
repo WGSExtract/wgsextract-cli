@@ -120,3 +120,26 @@ def test_1707_mirror_build_publishes_verified_fallback(
     assert record["sha256"] == hashlib.sha256(asset.read_bytes()).hexdigest()
     assert not (tmp_path / "library").exists()
     assert "UCSC bigZips" in mirror.notes([record])
+
+
+def test_3155_listing_failure_is_not_empty_release(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from scripts import mirror_reference_genomes as mirror
+
+    original = subprocess.run
+
+    def failed_child(command, **kwargs):
+        return original(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('listing failed'); sys.exit(1)",
+            ],
+            **kwargs,
+        )
+
+    monkeypatch.setattr(mirror.subprocess, "run", failed_child)
+    with pytest.raises(subprocess.CalledProcessError):
+        mirror._uploaded("tag")

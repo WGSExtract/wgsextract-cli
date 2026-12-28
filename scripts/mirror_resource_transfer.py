@@ -72,6 +72,13 @@ class RetryPolicy:
         self.stalled = 0 if progress else self.stalled + 1
         if self.stalled >= ATTEMPTS:
             return False
+        if retry_after > 60.0:
+            logging.error(
+                "%s: Retry-After %.1f s exceeds the 60 s retry budget",
+                label,
+                retry_after,
+            )
+            return False
         base = min(60.0, 2.0 ** max(0, self.stalled - 1))
         delay = max(random.uniform(base, min(60.0, base * 1.25)), retry_after)
         logging.warning(

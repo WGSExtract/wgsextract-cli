@@ -121,7 +121,7 @@ def validate_registry(
             if node.get("scientific"):
                 owners = [
                     key
-                    for key in fields
+                    for key in sorted(fields, key=lambda key: (-len(key), key))
                     if covers(key, path) and fields[key].get("validation")
                 ]
                 evidence = fields[owners[0]]["validation"] if owners else None
@@ -162,11 +162,7 @@ def validate_registry(
                 "can prove it is still written.",
             )
     for entry in registry.get("approved_breaks", []):
-        if (
-            not {"document", "path", "code", "approval", "reason"} <= set(entry)
-            or not APPROVAL.search(str(entry.get("approval", "")))
-            or not approvable(str(entry.get("code", "")))
-        ):
+        if not valid_approval(entry):
             error(
                 "approved_break_invalid",
                 str(entry.get("document", "")),
@@ -303,6 +299,14 @@ def approvable(code: str) -> bool:
     )
 
 
+def valid_approval(entry: Mapping[str, Any]) -> bool:
+    return (
+        {"document", "path", "code", "approval", "reason"} <= set(entry)
+        and bool(APPROVAL.search(str(entry.get("approval", ""))))
+        and approvable(str(entry.get("code", "")))
+    )
+
+
 def settle(
     found: list[Finding], approved: list[Mapping[str, Any]], notes: str
 ) -> list[Finding]:
@@ -314,7 +318,8 @@ def settle(
             (
                 index
                 for index, entry in enumerate(approved)
-                if (entry.get("document"), entry.get("path"), entry.get("code"))
+                if valid_approval(entry)
+                and (entry.get("document"), entry.get("path"), entry.get("code"))
                 == (item.document, item.path, item.code)
             ),
             None,

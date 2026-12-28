@@ -147,6 +147,17 @@ class Mutator(ast.NodeTransformer):
             node.value = ast.Constant(None)
         return node
 
+    def visit_FunctionDef(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef
+    ) -> ast.AST:
+        annotation = node.returns
+        node.returns = None
+        self.generic_visit(node)
+        node.returns = annotation
+        return node
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
     # Annotations and docstrings hold no behaviour worth mutating.
     def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AST:
         if node.value is not None:
@@ -460,6 +471,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--mutants must be at least 1")
     if args.tests and not args.module:
         parser.error("--tests needs --module")
+    if (
+        args.module
+        and not args.tests
+        and any(module not in SAMPLE for module in args.module)
+    ):
+        parser.error("--tests is required for modules outside SAMPLE")
     modules = (
         {module: tuple(args.tests or SAMPLE[module]) for module in args.module}
         if args.module

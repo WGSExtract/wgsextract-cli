@@ -167,9 +167,11 @@ def phase1(work: Path, scores: Path, samples: list[str]) -> None:
                     "GRCh38",
                     (scoring,),
                 )
-                acc = reference.accumulator(pgs_id)
-                pgs.score(scoring, genotypes, calibration=acc)
-                genotypes.close()
+                try:
+                    acc = reference.accumulator(pgs_id)
+                    pgs.score(scoring, genotypes, calibration=acc)
+                finally:
+                    genotypes.close()
                 missing = np.isnan(acc.dosage)
                 total = float(acc.weight @ np.where(missing, 2 * panel_f, acc.dosage))
                 built = float(sums[order.index(s)])

@@ -252,7 +252,11 @@ def effective_baselines(
                     ),
                 )
             )
-    valid = {name: b for name, b in baselines.items() if RELEASE.match(name)}
+    valid = {
+        name: b
+        for name, b in baselines.items()
+        if RELEASE.match(name) and b.get("release") == name
+    }
     bootstraps = sorted(
         n for n, b in valid.items() if b.get("tiers_source") == "bootstrap"
     )

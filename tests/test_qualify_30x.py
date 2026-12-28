@@ -696,3 +696,51 @@ def test_1114_slice_and_full_execute_real_realign_snp_indel(
         "chr1",
         "chr22",
     }
+
+
+@pytest.mark.parametrize("failure", ["initial-write", "copy"])
+def test_3155_qualification_io_failures_release_handles(tmp_path, failure):
+    result = subprocess.run(
+        [
+            str(PWSH),
+            "-NoProfile",
+            "-File",
+            str(ROOT / "tests/powershell/qualify_30x_cleanup.ps1"),
+            "-Helpers",
+            str(HELPERS),
+            "-Root",
+            str(tmp_path),
+            "-Failure",
+            failure,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Expected IO failure" not in (tmp_path / "caught.txt").read_text()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows qualification entry point")
+def test_3155_summary_failure_is_reported_before_success(tmp_path):
+    root = tmp_path / "run"
+    result = subprocess.run(
+        [
+            str(PWSH),
+            "-NoProfile",
+            "-File",
+            str(ROOT / "tests/powershell/qualify_30x_summary_failure.ps1"),
+            "-Script",
+            str(SCRIPT),
+            "-Root",
+            str(root),
+            "-InstallDir",
+            str(tmp_path / "install"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert (root / "evidence/failure.txt").is_file(), result.stdout + result.stderr
+    assert "Qualification phase complete" not in result.stdout
