@@ -1439,3 +1439,44 @@ def test_concurrent_somalier_installations_share_one_library(
     assert installed[0] == installed[1]
     _, sketches = somalier_resources.require_ancestry(str(tmp_path))
     assert len(sketches) == 3
+
+
+@pytest.mark.parametrize("cancel_wait", [False, True])
+def test_somalier_install_waits_for_slow_owner_and_honors_cancellation(
+    tmp_path, fake_somalier_downloads, monkeypatch, cancel_wait
+):
+    from contextlib import ExitStack
+    from threading import Event
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import file_lock
+    from wgsextract_cli.core.download_progress import DownloadCancelled
+
+    fake_somalier_downloads()
+    base = tmp_path / "somalier"
+    base.mkdir()
+    now = 0.0
+    cancel = Event()
+    with ExitStack() as owner:
+        owner.enter_context(file_lock.exclusive_lock(base / ".install"))
+
+        def wait(_seconds):
+            nonlocal now
+            now += 31
+            if cancel_wait:
+                cancel.set()
+            elif now > 31:
+                owner.close()
+
+        monkeypatch.setattr(
+            file_lock, "time", SimpleNamespace(monotonic=lambda: now, sleep=wait)
+        )
+        if cancel_wait:
+            with pytest.raises(DownloadCancelled, match="cancelled"):
+                somalier_resources.install(str(tmp_path), cancel=cancel)
+            assert not (base / "1kg-somalier").exists()
+        else:
+            installed = somalier_resources.install(str(tmp_path), cancel=cancel)
+            assert base / "1kg-somalier" in installed
+            _, sketches = somalier_resources.require_ancestry(str(tmp_path))
+            assert len(sketches) == 3
