@@ -491,6 +491,8 @@ def test_2364_gnomad_partial_with_another_hard_link_is_not_truncated(
 def test_gnomad_symlink_setup_does_not_skip_posix_permission_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root bypasses the directory permissions used by this regression")
     symlink_to = Path.symlink_to
 
     def denied_by_filesystem(path, target, **kwargs):
