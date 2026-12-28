@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
@@ -230,7 +231,11 @@ func safeEntryFolderName(name, kind string) string {
 	cleaned = strings.Trim(cleaned, " .")
 	cleaned = multiSpaceRe.ReplaceAllString(cleaned, " ")
 	if len(cleaned) > 80 {
-		cleaned = cleaned[:80]
+		end := 80
+		for end > 0 && !utf8.RuneStart(cleaned[end]) {
+			end--
+		}
+		cleaned = cleaned[:end]
 	}
 	cleaned = strings.TrimRight(cleaned, " .")
 	if cleaned == "" {
@@ -512,7 +517,7 @@ func checkEnclosingUnreadableCatalogs(inv *mutationInventory, loc, action string
 }
 
 func (inv *mutationInventory) writeRegistry(ctx context.Context) error {
-	if inv.ownershipTransferred && ctx != nil {
+	if inv.ownershipTransferred && ctx != nil && ctx.Err() != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
 	stamp, err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
