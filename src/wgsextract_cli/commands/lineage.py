@@ -482,17 +482,19 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
         logging.info(LOG_MESSAGES["running_haplogrep"].format(input=input_file))
         from wgsextract_cli.core import online_only
 
+        primary_out = Path(tmp, "haplogrep_results.txt")
         try:
             with online_only.reference_reads(*(p for _, p in tree.files)):
                 run_command(
                     cmd
                     + ["classify", "--tree", tree.spec, "--extend-report"]
                     + ["--in", java_local_path(absolute_path(input_file))]
-                    + ["--out", java_local_path(absolute_path(out_file))],
+                    + ["--out", java_local_path(absolute_path(str(primary_out)))],
                     cwd=tmp,
                 )
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Haplogrep failed: {e}") from e
+        primary_row = _haplogrep_row(primary_out, reference)
 
         extra_tree_calls: list[dict[str, Any]] = []
         for extra in resolved_trees[1:]:
@@ -555,11 +557,13 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 Path(reference_library_for(params.ref)),
                 int(get_resource_threads(params.threads)),
             )
+        move_file(primary_out, out_file)
 
     _print_haplogrep_result(
         out_file,
         reference,
         tree_links,
+        row=primary_row,
         details={
             "haplogrep_version": version,
             "tree": {"id": tree.id, "version": tree.version, "name": tree.name},
@@ -937,15 +941,7 @@ _LONG_COLUMNS = {
 }
 
 
-def _print_haplogrep_result(
-    out_file: str,
-    reference: str | None,
-    tree_links: bool = False,
-    *,
-    details: dict[str, Any] | None = None,
-    contamination: dict[str, str] | None = None,
-    extra_tree_calls: list[dict[str, Any]] | None = None,
-) -> None:
+def _haplogrep_row(out_file: str | Path, reference: str | None) -> dict[str, str]:
     rows = _read_tsv(out_file, "Haplogrep")
     # Haplogrep writes a header alone when the input has no mtDNA variants, as
     # when the alignment was called against a reference of another build.
@@ -960,9 +956,23 @@ def _print_haplogrep_result(
             f"Haplogrep could not predict an mtDNA haplogroup: it found no "
             f"mtDNA variants. {hint}"
         )
+    return rows[0]
+
+
+def _print_haplogrep_result(
+    out_file: str,
+    reference: str | None,
+    tree_links: bool = False,
+    *,
+    row: dict[str, str] | None = None,
+    details: dict[str, Any] | None = None,
+    contamination: dict[str, str] | None = None,
+    extra_tree_calls: list[dict[str, Any]] | None = None,
+) -> None:
+    if row is None:
+        row = _haplogrep_row(out_file, reference)
     result = current_result()
     result.add_output(out_file, "haplogroup_report")
-    row = rows[0]
     primary_tree = (details or {}).get("tree") or {}
     tree_calls: list[dict[str, Any]] = []
     if primary_tree:

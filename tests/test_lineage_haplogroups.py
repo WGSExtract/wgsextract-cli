@@ -1699,6 +1699,17 @@ def test_mt_haplogroup_vcf_without_mtdna_fails(tmp_path):
     assert not (tmp_path / "temp_haplogrep_input.vcf.gz").exists()
 
 
+def test_mt_haplogroup_requires_a_new_report(tmp_path):
+    vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
+    report = tmp_path / "haplogrep_results.txt"
+    previous = _HAPLOGREP + '"other"\t"1-16569"\t"H1c"\t"1"\t"0.93"\n'
+    report.write_text(previous, encoding="utf-8")
+    tool = _fake_tool(tmp_path / "empty.py", 'if not argv: print("Haplogrep 3 3.2.2")')
+    with pytest.raises(CommandFailed, match="Haplogrep did not write"):
+        _classify(vcf, tmp_path, haplogrep_path=tool)
+    assert report.read_text(encoding="utf-8") == previous
+
+
 def test_mt_haplogroup_haplogrep_failure_cleans_up(tmp_path):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     with pytest.raises(WGSExtractError, match="Haplogrep failed"):
@@ -1706,9 +1717,7 @@ def test_mt_haplogroup_haplogrep_failure_cleans_up(tmp_path):
             "lineage", "mt", "--input", vcf, "--outdir", str(tmp_path / "o"),
             "--haplogrep-path", _haplogrep(tmp_path, code=2),
         )  # fmt: skip
-    assert sorted(p.name for p in (tmp_path / "o").iterdir()) == [
-        "haplogrep_results.txt"
-    ]
+    assert not (tmp_path / "o" / "haplogrep_results.txt").exists()
 
 
 def _mito_bam(
