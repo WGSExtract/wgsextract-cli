@@ -410,6 +410,20 @@ func TestNativeLibraryInvalidationOnAllowedRootsAndJobCompletion(t *testing.T) {
 	if len(lib3.People) != 2 {
 		t.Fatalf("expected 2 people immediately after adding root2, got %+v", lib3.People)
 	}
+	respNoop, bodyNoop := doJSONString(t, client, http.MethodPost, ts.URL+"/api/next/settings/allowed-roots", map[string]any{
+		"path": cfgPath, "target": realTarget, "action": "add", "expected": []string{canonRoot1, canonRoot2}, "folder": canonRoot2, "confirmedCanonicalPath": canonRoot2, "accessOnly": true,
+	}, headers)
+	if respNoop.StatusCode != http.StatusOK {
+		t.Fatalf("duplicate root: %d %s", respNoop.StatusCode, bodyNoop)
+	}
+	r4, b4 := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library", nil, headers)
+	var lib4 library.Library
+	if err := json.Unmarshal([]byte(b4), &lib4); err != nil {
+		t.Fatal(err)
+	}
+	if r4.StatusCode != http.StatusOK || len(lib4.People) != 2 {
+		t.Fatalf("duplicate root changed live accessOnly: %d %s", r4.StatusCode, b4)
+	}
 }
 
 func TestPhase1ProxyIntactWhenNativeLibraryUnset(t *testing.T) {

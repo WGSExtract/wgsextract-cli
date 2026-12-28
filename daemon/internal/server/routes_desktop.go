@@ -1145,6 +1145,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var updatedRoots []string
+	var committedAccessOnly bool
 	var changed bool
 	err = auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
 		if lockedTarget != expectedTarget {
@@ -1158,7 +1159,9 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		if rerr != nil {
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Refusing to update malformed config.toml."}
 		}
-		current := extractAllowedRoots(mergeConfigTOMLDocs(baseDoc, doc))
+		mergedDoc := mergeConfigTOMLDocs(baseDoc, doc)
+		current := extractAllowedRoots(mergedDoc)
+		committedAccessOnly = extractAllowedRootsAccessOnly(mergedDoc)
 		if len(current) != len(body.Expected) {
 			return &auth.HTTPError{Status: http.StatusConflict, Message: "allowedRootsChanged", Code: "allowedRootsChanged"}
 		}
@@ -1213,6 +1216,9 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 			return werr
 		}
 		updatedRoots = next
+		if body.AccessOnly != nil {
+			committedAccessOnly = *body.AccessOnly
+		}
 		return nil
 	})
 	if err != nil {
@@ -1224,7 +1230,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		lib := s.workspace.nativeLibrary
 		s.workspaceMu.RUnlock()
 		if lib != nil {
-			lib.SetAllowedRootsAccessOnly(*body.AccessOnly)
+			lib.SetAllowedRootsAccessOnly(committedAccessOnly)
 		}
 	}
 
@@ -1466,7 +1472,6 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 
 	type externalCandidate struct {
 		canon string
-		bytes int64
 	}
 	folders := make(map[string]storageUsageEntry, len(items))
 	var externalCandidates []externalCandidate
@@ -1487,7 +1492,7 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 			}
 		}
 		if !insideCore && item.canon != "" {
-			externalCandidates = append(externalCandidates, externalCandidate{canon: item.canon, bytes: b})
+			externalCandidates = append(externalCandidates, externalCandidate{canon: item.canon})
 		}
 	}
 
@@ -1523,22 +1528,7 @@ func (s *Server) computeStorageSummary() storageSummaryResponse {
 
 	var externalBytes int64
 	for _, folder := range topExternal {
-		containsCore := false
-		for _, core := range coreCanons {
-			if classic.PathContains(folder.canon, core) {
-				containsCore = true
-				break
-			}
-		}
-		if containsCore {
-			externalBytes += classic.RecursiveDirectoryBytes(folder.canon, &classic.DiskUsageOptions{ExcludePaths: coreCanons})
-		} else {
-			for _, cand := range uniqueExternal {
-				if classic.PathContains(folder.canon, cand.canon) {
-					externalBytes += cand.bytes
-				}
-			}
-		}
+		externalBytes += classic.RecursiveDirectoryBytes(folder.canon, &classic.DiskUsageOptions{ExcludePaths: coreCanons, SeenInodes: seen})
 	}
 
 	appContribution := appDataBytes
