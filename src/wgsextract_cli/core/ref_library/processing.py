@@ -1304,7 +1304,7 @@ def missing_shipped_resources(reflib_dir: str) -> list[str]:
             shipped = json.loads(manifest.read_text(encoding="utf-8"))["files"]
     except (OSError, ValueError, KeyError, TypeError):
         return []
-    if not isinstance(shipped, list) or not all(
+    if not isinstance(shipped, (list, dict)) or not all(
         isinstance(name, str) for name in shipped
     ):
         return []
