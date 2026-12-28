@@ -281,10 +281,10 @@ def _result(finding: Mapping[str, Any]) -> object:
     pgx = _mapping(finding.get("pgx"))
     alternatives = pgx.get("alternatives")
     if alternatives:
-        return sorted(
+        return {
             (str(a.get("diplotype")), str(a.get("phenotype")))
             for a in map(_mapping, alternatives)
-        ), pgx.get("phenotype_consistent")
+        }, pgx.get("phenotype_consistent")
     return finding.get("value"), finding.get("detail")
 
 
