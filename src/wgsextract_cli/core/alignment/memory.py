@@ -44,7 +44,9 @@ from wgsextract_cli.core.alignment._host_memory import (
 from wgsextract_cli.core.alignment._host_memory import (
     total_memory as total_memory,
 )
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.online_only import may_read, reference_read
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.ref_library.metadata_io import read_fai_lengths
 from wgsextract_cli.core.result_context import warn
@@ -402,12 +404,16 @@ def _fasta_bases_bound(ref: str | None) -> int:
     except OSError:
         return 0
     if ref:
+        if not may_read(ref):
+            return _HUMAN_REFERENCE_BASES
         try:
-            with open(ref, "rb") as stream:
+            with reference_read(ref), open(ref, "rb") as stream:
                 if stream.read(2) == b"\x1f\x8b":
                     # Compression ratio cannot bound sequence length. Use the
                     # same conservative estimate as other unknown references.
                     return _HUMAN_REFERENCE_BASES
+        except OnlineOnlyError:
+            return _HUMAN_REFERENCE_BASES
         except OSError:
             return 0
     return size

@@ -1106,3 +1106,37 @@ def test_compressed_reference_bound_covers_repetitive_bases(tmp_path):
     path = tmp_path / "ref.fa.gz"
     path.write_bytes(gzip.compress(b">1\n" + b"A" * 1_000_000 + b"\n"))
     assert alignment_memory._fasta_bases_bound(str(path)) >= 1_000_000
+
+
+@pytest.mark.parametrize("planning", [False, True])
+def test_reference_memory_bound_does_not_recall_placeholder(
+    tmp_path, monkeypatch, planning
+):
+    import builtins
+    from contextlib import nullcontext
+
+    from wgsextract_cli.core import online_only
+    from wgsextract_cli.core.execution_context import bound
+
+    ref = tmp_path / "ref.fa"
+    ref.write_bytes(b">chr1\nAAAA\n")
+    opened = []
+    real_open = builtins.open
+
+    def record_open(path, *args, **kwargs):
+        opened.append(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", record_open)
+    monkeypatch.setattr(
+        online_only, "is_cloud_offline_path", lambda path: Path(path) == ref
+    )
+    with (
+        bound(server_job=True),
+        online_only.local_reads_only() if planning else nullcontext(),
+    ):
+        assert (
+            alignment_memory._fasta_bases_bound(str(ref))
+            == alignment_memory._HUMAN_REFERENCE_BASES
+        )
+    assert opened == []
