@@ -311,6 +311,7 @@ def _default_title(run: RunRecord | None, redactor: Redactor) -> str:
         title = f"{run.command} failed ({detail})"
     else:
         title = f"Problem with '{run.command}'"
+    title = redactor.text(title, results=False).strip()
     return title if len(title) <= 100 else title[:97] + "..."
 
 
