@@ -96,7 +96,10 @@ def _environment_bindings(
 
 
 def _scoped_environment_bindings(
-    tree: ast.Module, nodes: list[ast.AST], parents: Mapping[ast.AST, ast.AST]
+    tree: ast.Module,
+    nodes: list[ast.AST],
+    parents: Mapping[ast.AST, ast.AST],
+    constants: Mapping[str, str] | None = None,
 ) -> dict[ast.AST, dict[str, str]]:
     node_scopes: dict[ast.AST, ast.AST] = {tree: tree}
     scope_nodes: dict[ast.AST, list[ast.AST]] = {tree: []}
@@ -132,9 +135,21 @@ def _scoped_environment_bindings(
             while isinstance(outer, ast.ClassDef):
                 outer = node_scopes[outer]
             inherited = scope_bindings[outer]
-        scope_bindings[scope] = _environment_bindings(
-            members, inherited, _local_names(scope, members)
-        )
+        local_names = _local_names(scope, members)
+        if constants is not None:
+            scope_bindings[scope] = (
+                dict(constants)
+                if scope is tree
+                else {
+                    name: value
+                    for name, value in inherited.items()
+                    if name not in local_names
+                }
+            )
+        else:
+            scope_bindings[scope] = _environment_bindings(
+                members, inherited, local_names
+            )
     return {node: scope_bindings[scope] for node, scope in node_scopes.items()}
 
 
@@ -184,10 +199,17 @@ def environment_sites(tree: ast.Module) -> Iterator[tuple[int, str]]:
                 (t.id, node.value) for t in node.targets if isinstance(t, ast.Name)
             )
 
+    scoped_constants = _scoped_environment_bindings(
+        tree,
+        nodes,
+        parents,
+        {name: ast.unparse(value) for name, value in constants.items()},
+    )
+
     def key(expr: ast.expr) -> str:
-        return ast.unparse(
-            constants.get(expr.id, expr) if isinstance(expr, ast.Name) else expr
-        )
+        if isinstance(expr, ast.Name):
+            return scoped_constants[expr].get(expr.id, expr.id)
+        return ast.unparse(expr)
 
     for node in nodes:
         if not isinstance(node, (ast.Attribute, ast.Name)):
