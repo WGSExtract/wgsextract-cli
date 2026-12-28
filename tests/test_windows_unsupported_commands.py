@@ -32,7 +32,6 @@ UNSUPPORTED = [
     (["data", "get", "vep", "--engine", "ensembl"], "Ensembl VEP"),
     (["data", "check", "vep", "--engine", "ensembl"], "Ensembl VEP"),
     (["health", "cyp2d6"], "Cyrius"),
-    (["health", "hla"], "T1K"),
     (["health", "smn"], "SMNCopyNumberCaller"),
     (["health", "repeats"], "ExpansionHunter"),
     (["qc", "contamination"], "VerifyBamID2"),
