@@ -611,16 +611,18 @@ def test_1929_nightly_accepts_linux_receipt_after_a_failed_windows_job_rerun(
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("test-selection-shadow.json", json.dumps(receipt))
     payload = buffer.getvalue()
-    check_output = subprocess.check_output
+    run = subprocess.run
+    downloads = []
 
     def download_artifact(args: list[str], **kwargs: Any) -> Any:
         if args == ["gh", "api", f"repos/{repository}/actions/artifacts/12/zip"]:
-            return payload
+            downloads.append(args)
+            return subprocess.CompletedProcess(args, 0, stdout=payload, stderr=b"")
         if args[0] == "gh":
             pytest.fail(f"Unexpected GitHub request: {args}")
-        return check_output(args, **kwargs)
+        return run(args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "check_output", download_artifact)
+    monkeypatch.setattr(subprocess, "run", download_artifact)
 
     class RunServer(GitHub):
         def request(self, method: str, path: str, data: object = None) -> object:
@@ -654,6 +656,7 @@ def test_1929_nightly_accepts_linux_receipt_after_a_failed_windows_job_rerun(
             raise AssertionError(path)
 
     miss = attribution(RunServer(repository), root, commit, test)
+    assert downloads == [["gh", "api", f"repos/{repository}/actions/artifacts/12/zip"]]
     if attributed:
         assert miss is not None
         assert (miss["pr"], miss["pr_run"], miss["test"]) == (20, 4, test)
