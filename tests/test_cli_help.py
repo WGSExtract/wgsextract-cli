@@ -1172,3 +1172,18 @@ def test_next_step_quotes_powershell_literals(monkeypatch):
 
     monkeypatch.setattr(argv, "current_shell", lambda: "powershell")
     assert _next_steps.quote(r"C:\Data\$sample's.vcf") == "'C:\\Data\\$sample''s.vcf'"
+
+
+@pytest.mark.parametrize(
+    "shell,path", [("cmd", r"C:\Data\%sample%.vcf"), ("powershell", 'sample"one.vcf')]
+)
+def test_next_step_hints_skip_unrepresentable_arguments(monkeypatch, shell, path):
+    from wgsextract_cli.cli import argv
+
+    monkeypatch.setattr(argv, "current_shell", lambda: shell)
+    args = parser.argparse.Namespace(input=path)
+    assert hints.next_steps("inspect", args, [], details={"inspect_kind": "vcf"}) == []
+    args = parser.argparse.Namespace(
+        input="sample.vcf", config_path=path, _explicit_dests={"config_path"}
+    )
+    assert hints.next_steps("inspect", args, [], details={"inspect_kind": "vcf"}) == []

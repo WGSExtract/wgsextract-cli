@@ -16,6 +16,7 @@ from wgsextract_cli.commands._next_steps import quote as quote
 from wgsextract_cli.core.input_kinds import detect_input_kind
 from wgsextract_cli.core.results import CommandResult, FileRecord
 
+from . import argv
 from ._style import _heading, use_color
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -35,7 +36,7 @@ def _fastq_align_values(details: Mapping[str, Any] | None) -> dict[str, str]:
     if layout == "single-end" and len(files) == 1:
         path = files[0].get("path") if isinstance(files[0], Mapping) else None
         if isinstance(path, str) and path:
-            return {"fastq_single": quote(_display_path(path))}
+            return {"fastq_single": _hint_word(_display_path(path))}
         return {}
     if layout == "paired (R1 and R2 files)" and len(files) == 2:
         r1 = next(
@@ -56,8 +57,8 @@ def _fastq_align_values(details: Mapping[str, Any] | None) -> dict[str, str]:
         )
         if isinstance(r1, str) and isinstance(r2, str):
             return {
-                "fastq_r1": quote(_display_path(r1)),
-                "fastq_r2": quote(_display_path(r2)),
+                "fastq_r1": _hint_word(_display_path(r1)),
+                "fastq_r2": _hint_word(_display_path(r2)),
             }
     return {}
 
@@ -72,23 +73,46 @@ def next_steps(
     """The filled-in hints for a finished command; a hint whose placeholder
     this run can't fill is left out. An --input given with --genome, and an
     explicit --ref or --config, are kept."""
+    try:
+        return _filled_next_steps(command, args, outputs, details=details)
+    except _UnquotableHint:
+        return []
+
+
+class _UnquotableHint(ValueError):
+    """A hint cannot preserve one of this run's arguments in the current shell."""
+
+
+def _hint_word(value: str) -> str:
+    if argv._unquotable(value, argv.current_shell()):
+        raise _UnquotableHint(value)
+    return quote(value)
+
+
+def _filled_next_steps(
+    command: str,
+    args: argparse.Namespace,
+    outputs: Iterable[FileRecord],
+    *,
+    details: Mapping[str, Any] | None,
+) -> list[str]:
     explicit: set[str] = getattr(args, "_explicit_dests", set())
     values: dict[str, str] = {}
     genome = getattr(args, "genome", None)
     source = getattr(args, "input", None)
     words = []
     if genome:
-        words.append(f"--genome {quote(str(genome))}")
+        words.append(f"--genome {_hint_word(str(genome))}")
     if source and (not genome or "input" in explicit):
-        words.append(f"--input {quote(str(source))}")
+        words.append(f"--input {_hint_word(str(source))}")
     if words:
         values["source"] = " ".join(words)
     if source:
-        values["vcf_in"] = quote(str(source))
+        values["vcf_in"] = _hint_word(str(source))
     values.update(_fastq_align_values(details))
     # Settings the user chose for this run must carry over to the next.
     context = "".join(
-        f" {flag} {quote(str(getattr(args, dest)))}"
+        f" {flag} {_hint_word(str(getattr(args, dest)))}"
         for dest, flag in (("ref", "--ref"), ("config_path", "--config"))
         if dest in explicit and getattr(args, dest, None)
     )
@@ -96,7 +120,7 @@ def next_steps(
     for name, kinds in (("bam", {"bam", "cram"}), ("vcf", {"vcf"})):
         found = next((o.path for o in outputs if o.kind in kinds), None)
         if found:
-            values[name] = quote(_display_path(found))
+            values[name] = _hint_word(_display_path(found))
     if command == "inspect":
         recorded_kind = (
             details.get("inspect_kind") if isinstance(details, Mapping) else None
