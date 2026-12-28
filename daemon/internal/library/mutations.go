@@ -517,7 +517,7 @@ func checkEnclosingUnreadableCatalogs(inv *mutationInventory, loc, action string
 }
 
 func (inv *mutationInventory) writeRegistry(ctx context.Context) error {
-	if inv.ownershipTransferred && ctx != nil && ctx.Err() != nil {
+	if inv.ownershipTransferred && ctx != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
 	stamp, err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
@@ -545,7 +545,7 @@ func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutati
 	}
 	// A cancellation during the catalog transfer must not strand the edit
 	// without its receipt. Never carry a write deadline into the fresh scan.
-	if inv.ownershipTransferred && ctx != nil && ctx.Err() != nil {
+	if inv.ownershipTransferred && ctx != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
 	fresh, err := s.scanForMutationLocked(ctx)
