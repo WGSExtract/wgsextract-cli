@@ -3,11 +3,12 @@ package library
 import (
 	"context"
 	"errors"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 func TestSnapshotReadDirFailureNotPublished(t *testing.T) {
