@@ -238,7 +238,7 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         ("call/small", {}, 400, "usage"),
         (
             "lineage/y",
-            {"input": "{work}/a.bam", "min_reads": None},
+            {"input": "{work}/a.bam", "base_quality": None},
             400,
             "usage",
         ),

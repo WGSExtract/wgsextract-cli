@@ -388,6 +388,8 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     cross_check: ["next.data.field.y-cross-check", "next.data.field.y-cross-check-help"],
     base_quality: ["next.data.field.base-quality", "next.data.field.y-base-quality-help"],
     min_reads: ["next.data.recipe.minimum-supporting-reads", "next.data.field.y-min-reads-help"],
+    sample_age: ["next.data.field.y-sample-age", "next.data.field.y-sample-age-help"],
+    tmrca_file: ["next.data.field.y-tmrca-file", "next.data.field.y-tmrca-file-help"],
   },
   "lineage/y-private": {
     input: ["next.data.recipe.input-file", "next.data.field.y-private-input-help"],
