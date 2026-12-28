@@ -209,8 +209,20 @@ class RawCompareSummary:
     def with_mismatches_file(self, filename: str | None) -> RawCompareSummary:
         return replace(self, mismatches_file=filename)
 
+    @property
+    def mismatches_count(self) -> int:
+        """Report rows before any cap, including mixed-indel differences."""
+        return self.mismatches + self.mixed_indels
+
+    @property
+    def mismatches_truncated(self) -> bool:
+        return len(self.mismatch_records) < self.mismatches_count
+
     def to_dict(self) -> dict[str, Any]:
-        inline = len(self.mismatch_records) < self.inline_mismatch_limit
+        inline = (
+            not self.mismatches_truncated
+            and self.mismatches_count < self.inline_mismatch_limit
+        )
         return {
             "compared_on": self.compared_on,
             "file1": self.file1.to_dict(),
@@ -238,7 +250,8 @@ class RawCompareSummary:
             "identical_distribution": [
                 g.to_dict() for g in self.identical_distribution
             ],
-            "mismatches_count": len(self.mismatch_records),
+            "mismatches_count": self.mismatches_count,
+            "mismatches_truncated": self.mismatches_truncated,
             "mismatches_inline": inline,
             "mismatches_file": self.mismatches_file,
             "mismatched_snps": [m.to_dict() for m in self.mismatch_records]

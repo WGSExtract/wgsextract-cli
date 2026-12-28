@@ -68,7 +68,7 @@ def fastq_platform(path: str) -> FastqPlatform:
     """
     data, consumed, exact, _size = _decoded_prefix(path)
     lines = data.splitlines()
-    if not exact and not data.endswith(b"\n"):
+    if lines and not exact and not data.endswith(b"\n"):
         lines.pop()
     lengths: list[int] = []
     qualities: list[float] = []

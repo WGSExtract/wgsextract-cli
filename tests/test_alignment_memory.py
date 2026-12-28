@@ -1092,3 +1092,51 @@ def test_2977_tiny_reference_workflows_ignore_this_computers_memory(
     request.getfixturevalue("reference_memory_capacity")
 
     assert memory.total_memory() == memory.available_memory() == 16 * 1024**3
+
+
+def test_commit_budget_keeps_known_job_when_system_unknown():
+    limits = alignment_memory.WindowsCommitLimits(None, 3 * GIB)
+    assert limits.system is None
+    assert limits.budget(alignment_memory.BwaCommit(6 * GIB, 2 * GIB, 0)).short
+
+
+def test_compressed_reference_bound_covers_repetitive_bases(tmp_path):
+    import gzip
+
+    path = tmp_path / "ref.fa.gz"
+    path.write_bytes(gzip.compress(b">1\n" + b"A" * 1_000_000 + b"\n"))
+    assert alignment_memory._fasta_bases_bound(str(path)) >= 1_000_000
+
+
+@pytest.mark.parametrize("planning", [False, True])
+def test_reference_memory_bound_does_not_recall_placeholder(
+    tmp_path, monkeypatch, planning
+):
+    import builtins
+    from contextlib import nullcontext
+
+    from wgsextract_cli.core import online_only
+    from wgsextract_cli.core.execution_context import bound
+
+    ref = tmp_path / "ref.fa"
+    ref.write_bytes(b">chr1\nAAAA\n")
+    opened = []
+    real_open = builtins.open
+
+    def record_open(path, *args, **kwargs):
+        opened.append(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", record_open)
+    monkeypatch.setattr(
+        online_only, "is_cloud_offline_path", lambda path: Path(path) == ref
+    )
+    with (
+        bound(server_job=True),
+        online_only.local_reads_only() if planning else nullcontext(),
+    ):
+        assert (
+            alignment_memory._fasta_bases_bound(str(ref))
+            == alignment_memory._HUMAN_REFERENCE_BASES
+        )
+    assert opened == []

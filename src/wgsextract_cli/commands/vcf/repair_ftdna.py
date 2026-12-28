@@ -95,6 +95,6 @@ def _repair_vcf_to(
 
 
 def _open_text_variant_input(path: str) -> TextIO:
-    if path.lower().endswith(".gz"):
+    if path.lower().endswith((".gz", ".bgz", ".bgzf")):
         return gzip.open(path, "rt", encoding="utf-8", errors="replace")
     return open(path, encoding="utf-8", errors="replace")

@@ -9,6 +9,7 @@ from typing import Any
 
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.config import output_directory
+from wgsextract_cli.core.file_probes import ProbeError
 from wgsextract_cli.core.output_location import LEGACY_OUTPUT_FOLDER
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import fingerprint, manifest_dir_for
@@ -88,12 +89,15 @@ def cached_info(
             continue
         # The header signature is shared by every sample on that reference, so
         # the cache must also be from this very file.
-        if (
-            isinstance(info, dict)
-            and info.get(key)
-            and (this_file := input_signature(input_path)) is not None
-            and info.get("input_signature") == this_file
-            and info.get("md5_signature") == calculate_bam_md5(input_path, None)
-        ):
-            return info
+        try:
+            if (
+                isinstance(info, dict)
+                and info.get(key)
+                and (this_file := input_signature(input_path)) is not None
+                and info.get("input_signature") == this_file
+                and info.get("md5_signature") == calculate_bam_md5(input_path, None)
+            ):
+                return info
+        except ProbeError:
+            return None
     return None

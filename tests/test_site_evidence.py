@@ -477,3 +477,11 @@ def test_failed_sample_check_removes_default_output_folder(tmp_path: Path) -> No
             )
         )
     assert not (tmp_path / "WGSEv6").exists()
+
+
+def test_read_sites_uppercase_gzip(tmp_path):
+    import gzip
+
+    path = tmp_path / "SITES.VCF.GZ"
+    path.write_bytes(gzip.compress(b"1\t3\t.\tA\tG\t.\tPASS\t.\n"))
+    assert read_sites(path) == [Site("1", 3, "A", "G")]

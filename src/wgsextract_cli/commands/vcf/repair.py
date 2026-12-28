@@ -586,8 +586,22 @@ def repair_delly_vcf_file(params: VcfRepairParams) -> None:
             if input_compression(vcf_in) == "bgzf"
             else Path(work, "reheaded.vcf")
         )
+        reheader_input = vcf_in
+        if input_compression(vcf_in) == "gzip":
+            decoded = Path(work, "input.vcf")
+            with gzip.open(vcf_in, "rb") as source, decoded.open("wb") as dest:
+                shutil.copyfileobj(source, dest)
+            reheader_input = str(decoded)
         run_command(
-            ["bcftools", "reheader", "-h", str(hdr_file), "-o", str(reheaded), vcf_in]
+            [
+                "bcftools",
+                "reheader",
+                "-h",
+                str(hdr_file),
+                "-o",
+                str(reheaded),
+                reheader_input,
+            ]
         )
         if reheaded != staged:
             run_command(["bcftools", "view", "-Oz", "-o", str(staged), str(reheaded)])

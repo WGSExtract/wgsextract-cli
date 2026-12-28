@@ -520,7 +520,7 @@ def _bwa_gpu_fit(
             continue
         if ram_fitting is None:
             ram_fitting = candidate
-        if not windows_cuda or (limits.shared is not None and not committed.short):
+        if not windows_cuda or (limits.system is not None and not committed.short):
             fitting = candidate
             break
     preferred_memory = memory if job.memory_explicit or mib <= 256 else "256M"
@@ -601,7 +601,7 @@ def _bwa_gpu_fit(
         limit = budget
         if job.staging_disk_short and native.gpu == "metal":
             reason = "disk_budget_cpu"
-        elif windows_cuda and limits.shared is None:
+        elif windows_cuda and limits.system is None:
             reason = "windows_commit_unavailable_cpu"
             logging.info(
                 "Running %s on the CPU because the memory limit set by Windows or "
