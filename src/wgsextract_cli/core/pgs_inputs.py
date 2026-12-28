@@ -68,6 +68,8 @@ class Reference:
             if not gzi.is_file():
                 raise UsageError("BGZF --ref needs an existing samtools .gzi index.")
             data = gzi.read_bytes()
+            if len(data) < 8:
+                raise WGSExtractError("Invalid reference .gzi index.")
             count = struct.unpack_from("<Q", data)[0]
             if len(data) != 8 + count * 16:
                 raise WGSExtractError("Invalid reference .gzi index.")

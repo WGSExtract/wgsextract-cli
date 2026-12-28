@@ -749,12 +749,12 @@ def test_overlapping_full_coverage_runs_publish_independent_tables(
         if covered == 50:
             # The other writer finishes before this one publishes its table.
             other = render.run_full_coverage(str(sample), None, str(out))
-            assert other["1"] == "75 %"
+            assert other["1"] == "75.00 %"
             assert stage.exists()
 
     monkeypatch.setattr(render, "run_command", run_coverage)
     result = render.run_full_coverage(str(sample), None, str(out))
-    assert result["1"] == "50 %"
+    assert result["1"] == "50.00 %"
     assert render.parse_samtools_coverage(str(out)) == {"chr1": (50, 100)}
 
 

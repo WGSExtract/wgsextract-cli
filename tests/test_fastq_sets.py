@@ -652,3 +652,72 @@ def test_reads_merge_multiple_positional_fastqs_verifies_every_named_file(tmp_pa
     assert result.error is not None
     assert "s_S16_L003_R1_001.fastq.gz" in result.error.message
     assert not (tmp_path / "o").exists() or not list((tmp_path / "o").glob("*.gz"))
+
+
+def test_split_expands_home_input(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    _fastq(
+        tmp_path / "mixed.fastq.gz", [_read("RUN1", 1, 0, 1), _read("RUN2", 1, 1, 1)]
+    )
+    result = api.reads.split(
+        ReadsSplitParams(
+            input=Path("~/mixed.fastq.gz"), split_runs=True, outdir=tmp_path / "out"
+        )
+    )
+    assert len(result.outputs) == 2
+
+
+def test_split_closes_every_compressor_after_failure(tmp_path, monkeypatch):
+    import sys
+
+    from wgsextract_cli.commands.reads import fastq_sets
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    children = []
+
+    def compressor(command, **kwargs):
+        code = 1 if not children else 0
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                f"import sys; sys.stdin.buffer.read(); sys.exit({code})",
+            ],
+            **kwargs,
+        )
+        children.append(proc)
+        return proc
+
+    monkeypatch.setattr(fastq_sets, "popen", compressor)
+    source = _fastq(
+        tmp_path / "mixed.fastq.gz", [_read("RUN1", 1, 0, 1), _read("RUN2", 1, 1, 1)]
+    )
+    try:
+        with pytest.raises(WGSExtractError, match="bgzip failed"):
+            fastq_sets.run_split(
+                ReadsSplitParams(input=source, split_runs=True, outdir=tmp_path / "out")
+            )
+        assert len(children) == 2
+        for proc in children:
+            proc.wait(timeout=3)
+    finally:
+        for proc in children:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+
+
+def test_merge_expands_home_input(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    _lane_pair(tmp_path, "HAAAAAAXX", 1, 2)
+    _lane_pair(tmp_path, "HAAAAAAXX", 2, 3)
+    result = api.reads.merge(
+        ReadsMergeParams(
+            input=Path("~/s_S16_L001_R1_001.fastq.gz"),
+            merge_lanes=True,
+            outdir=tmp_path / "out",
+        )
+    )
+    assert [output.metrics["reads"] for output in result.outputs] == [5, 5]

@@ -182,13 +182,19 @@ try {
             Invoke-GenomeQualification $part $InputBam $Ref $Work
         }
         Remove-Item (Join-Path $Evidence 'failure.txt') -ErrorAction SilentlyContinue
+        Save-Summary
         Write-Host "Qualification phase complete. Attach $Evidence/summary.md and $Root/evidence.zip to issue #1024 (Windows whole-genome qualification)."
     } finally { Pop-Location }
 } catch {
-    if ($Lock) { $_ | Out-String | Set-Content (Join-Path $Evidence 'failure.txt') }
-    Write-Error "Qualification FAILED: $_ Evidence: $Evidence" -ErrorAction Continue
+    $Failure = $_
+    if ($Lock) {
+        $Failure | Out-String | Set-Content (Join-Path $Evidence 'failure.txt')
+        if (Get-Command Save-Summary -ErrorAction SilentlyContinue) {
+            try { Save-Summary } catch { Write-Warning "Could not save summary: $_" }
+        }
+    }
+    Write-Error "Qualification FAILED: $Failure Evidence: $Evidence" -ErrorAction Continue
     exit 1
 } finally {
-    if ($Lock -and (Get-Command Save-Summary -ErrorAction SilentlyContinue)) { Save-Summary }
     if ($Lock) { $Lock.Dispose() }
 }

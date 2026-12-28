@@ -18,6 +18,8 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
+var errWorkspaceLocationSave = errors.New("could not save moved workspace location")
+
 func isSameOrInsidePath(parent, child string) bool {
 	p := filepath.Clean(parent)
 	c := filepath.Clean(child)
@@ -515,6 +517,7 @@ func (s *Server) defaultMoveWorkspace(
 		origCfgMode         os.FileMode = 0o600
 		origCfgTarget       string
 		rewroteCfg          bool
+		rewriteErr          error
 	)
 
 	canonFrom, ferr := auth.RealPathAllowingMissing(from)
@@ -534,7 +537,7 @@ func (s *Server) defaultMoveWorkspace(
 		if perm := info.Mode().Perm(); perm != 0 {
 			origCfgMode = perm
 		}
-		_ = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
+		rewriteErr = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
 			raw, rerr := os.ReadFile(lockedTarget)
 			if rerr != nil {
 				return rerr
@@ -631,6 +634,13 @@ func (s *Server) defaultMoveWorkspace(
 		return false, nil
 	}
 
+	if rewriteErr != nil {
+		if rolledBack, restoreErr := rollbackMove(); rolledBack {
+			return "", "", errors.Join(rewriteErr, restoreErr)
+		}
+		return dest, remainingSource, rewriteErr
+	}
+
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {
 		_, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
@@ -672,7 +682,9 @@ func (s *Server) defaultMoveWorkspace(
 	}
 
 	// Persist the relocated workspace path in app settings.
-	_ = s.persistUsersWorkspace(bundleRoot, manifest, dest)
+	if err := s.persistUsersWorkspace(bundleRoot, manifest, dest); err != nil {
+		return dest, remainingSource, fmt.Errorf("%w: %w", errWorkspaceLocationSave, err)
+	}
 
 	return dest, remainingSource, nil
 }

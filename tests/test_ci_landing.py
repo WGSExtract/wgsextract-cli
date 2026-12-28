@@ -518,3 +518,28 @@ def test_867_ready_run_found_by_workflow_file_not_run_name() -> None:
         pr_number=802,
     )
     assert found == 30
+
+
+def test_3155_null_run_repository_does_not_associate(monkeypatch):
+    fixture = json.loads(
+        (
+            Path(__file__).parent / "fixtures/ci_failures/cancelled_draft_gate.json"
+        ).read_text()
+    )
+    run = {**fixture["run"], "pull_requests": [], "head_repository": None}
+    pr = {
+        "headRefOid": run["head_sha"],
+        "headRefName": run["head_branch"],
+        "headRepository": {"nameWithOwner": "owner/repo"},
+        "isDraft": False,
+        "createdAt": run["created_at"],
+        "timelineItems": {"nodes": []},
+    }
+
+    def response(*arguments):
+        if arguments[:2] == ("api", "graphql"):
+            return {"data": {"repository": {"pullRequest": pr}}}
+        return [{"workflow_runs": [run]}]
+
+    monkeypatch.setattr(pr_checks_ready, "github_json", response)
+    assert pr_checks_ready.current_ready_run(875, "owner/repo") == (None, [])

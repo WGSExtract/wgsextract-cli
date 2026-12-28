@@ -47,16 +47,27 @@ function Add-Tree([string]$Root, [int]$Depth) {
 # Raw (unexpanded) data and type: %USERPROFILE%\... turning into a literal
 # path, or REG_EXPAND_SZ into REG_SZ, is a change an uninstall must undo.
 function Add-RegistryValues([string]$Key) {
-    $item = Get-Item -LiteralPath $Key
-    if (-not $item) { return }
-    foreach ($name in $item.GetValueNames()) {
-        $raw = $item.GetValue($name, $null, "DoNotExpandEnvironmentNames")
-        Add-Line "reg" "$Key\$name" ("{0}:{1}" -f $item.GetValueKind($name), ($raw -join "|"))
+    try {
+        $item = Get-Item -LiteralPath $Key -ErrorAction Stop
+        foreach ($name in $item.GetValueNames()) {
+            $raw = $item.GetValue($name, $null, "DoNotExpandEnvironmentNames")
+            Add-Line "reg" "$Key\$name" ("{0}:{1}" -f $item.GetValueKind($name), ($raw -join "|"))
+        }
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        # An absent key has no values to inventory.
+    } catch {
+        $lines.Add("error`tinventory registry $Key failed: $($_.Exception.Message)")
     }
 }
 
 function Add-RegistrySubkeys([string]$Key) {
-    Get-ChildItem -LiteralPath $Key | ForEach-Object { Add-Line "regkey" ($_.Name) }
+    try {
+        Get-ChildItem -LiteralPath $Key -ErrorAction Stop | ForEach-Object { Add-Line "regkey" ($_.Name) }
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        # An absent key has no subkeys to inventory.
+    } catch {
+        $lines.Add("error`tinventory registry $Key failed: $($_.Exception.Message)")
+    }
 }
 
 Add-Tree $env:USERPROFILE 6
@@ -82,7 +93,16 @@ Add-RegistrySubkeys "HKCU:\Software"
 Add-RegistrySubkeys "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 Add-RegistrySubkeys "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 Add-RegistrySubkeys "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
-Get-ScheduledTask | ForEach-Object { Add-Line "task" ($_.TaskPath + $_.TaskName) }
+try {
+    # The Task Scheduler CIM provider denies standard SSH logons. The native
+    # client lists the same task paths without requiring access to that provider.
+    $tasks = @(schtasks.exe /Query /FO CSV /NH 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw "schtasks exited ${LASTEXITCODE}: $($tasks -join ' ')" }
+    $tasks | ConvertFrom-Csv -Header TaskName,NextRunTime,Status -ErrorAction Stop |
+        ForEach-Object { Add-Line "task" $_.TaskName }
+} catch {
+    $lines.Add("error`tinventory scheduled tasks failed: $($_.Exception.Message)")
+}
 # Programs left running (an installer's background agent locks its files and
 # outlives the uninstall). Windows' own are skipped; others' paths aren't
 # visible to this user anyway.

@@ -105,7 +105,13 @@ class _HttpRange(io.RawIOBase):
             try:
                 request = urllib.request.Request(self.url, headers=span)
                 with urllib.request.urlopen(request, timeout=300) as response:
-                    data = response.read()
+                    expected = f"bytes {self.pos}-{self.pos + size - 1}/{self.size}"
+                    if (
+                        response.status != 206
+                        or response.headers.get("Content-Range") != expected
+                    ):
+                        raise OSError("invalid range response")
+                    data = response.read(size + 1)
                 if len(data) == size:
                     break
             except OSError as error:
@@ -185,7 +191,6 @@ def corpus(workdir: Path) -> None:
                 try:
                     export = parse_raw_export(_member_text(data), f"member {index}")
                     record.update(_export_record(export))
-                    _save_sites(sites_dir, export.fingerprint, _member_text(data))
                 except (
                     WGSExtractError,
                     UnicodeDecodeError,
@@ -196,6 +201,8 @@ def corpus(workdir: Path) -> None:
                     zlib.error,
                 ) as e:
                     record["error"] = str(e).split(":")[0][:80]
+                else:
+                    _save_sites(sites_dir, export.fingerprint, _member_text(data))
             out.write(json.dumps(record, sort_keys=True) + "\n")
             out.flush()
             print(index, record.get("vendor"), record.get("markers"), flush=True)
@@ -269,9 +276,9 @@ def build(workdir: Path, roots: list[str], spec_path: Path, output: Path) -> Non
     """
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     records = [
-        json.loads(line)
+        record
         for line in (workdir / "fingerprints.jsonl").open(encoding="utf-8")
-        if "error" not in line
+        if "error" not in (record := json.loads(line))
     ]
     groups: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
     for record in records:
@@ -501,7 +508,7 @@ def main() -> None:
     if args.cmd == "corpus":
         corpus(args.workdir)
     elif args.cmd == "survey":
-        from wgsextract_cli.commands.dev.benchmark.chip import CONSUMER_FORMATS
+        from wgsextract_cli.core.microarray.formats import CONSUMER_FORMATS
 
         survey(args.workdir, [*args.templates, packaged], list(CONSUMER_FORMATS))
     elif args.cmd == "extend":

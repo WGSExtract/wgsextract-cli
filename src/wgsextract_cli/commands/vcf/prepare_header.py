@@ -41,6 +41,8 @@ class Scan:
     records: int = 0
     # Each contig's highest position, in the order the records first use it.
     max_pos: dict[str, int] = field(default_factory=dict)
+    max_right_breakend_pos: dict[str, int] = field(default_factory=dict)
+    max_ordinary_pos: dict[str, int] = field(default_factory=dict)
     # Records that come before the one above them in coordinate order.
     out_of_order: int = 0
     multiallelic: int = 0
@@ -89,8 +91,14 @@ def scan_records(
                     elif pos < last:
                         scan.out_of_order += 1
                     last = pos
-                    if pos > scan.max_pos.get(chrom, 0):
+                    if chrom not in scan.max_pos or pos > scan.max_pos[chrom]:
                         scan.max_pos[chrom] = pos
+                    positions = (
+                        scan.max_right_breakend_pos
+                        if all(_is_right_telomeric_breakend(a) for a in alt.split(","))
+                        else scan.max_ordinary_pos
+                    )
+                    positions[chrom] = max(pos, positions.get(chrom, 0))
                     alleles = alt.count(",") + 1
                     if alleles > 1:
                         scan.multiallelic += 1
@@ -114,6 +122,19 @@ def scan_records(
         tail = "\n".join(stderr.strip().splitlines()[-5:])
         raise WGSExtractError(f"bcftools could not read {vcf} (exit {code}): {tail}")
     return scan
+
+
+def _is_right_telomeric_breakend(alt: str) -> bool:
+    # A paired right telomere joins the mate before the local sequence. Keep
+    # the single-breakend form A. used for the right boundary by VCF chaining.
+    return (
+        re.fullmatch(
+            r"(?:\[[^\[\]\s]+:[0-9]+\[|\][^\[\]\s]+:[0-9]+\])(?:[ACGTNacgtn]+|\.)"
+            r"|[ACGTNacgtn]+\.",
+            alt,
+        )
+        is not None
+    )
 
 
 def _refuse_invalid_ids(scan: Scan, vcf: str) -> None:
@@ -229,10 +250,8 @@ def plan_header(
             continue
         if contig.line is not None:
             lengths_added.append(contig.final)
-            given = f"ID={contig.name}"
-            lines.append(
-                contig.line.replace(given, f"{given},length={reference_length}", 1)
-            )
+            assert reference_length is not None
+            lines.append(_with_contig_length(contig.line, reference_length))
         else:
             lines.append(
                 f"{_CONTIG}ID={contig.name}"
@@ -260,6 +279,18 @@ def plan_header(
             for kind, names in scan.undeclared.items()
             for name in names
         ],
+    )
+
+
+def _with_contig_length(line: str, length: int) -> str:
+    if "length" not in header_attributes(line[len(_CONTIG) : -1]):
+        return line[:-1] + f",length={length}>"
+    # Match quoted strings whole before considering an attribute, so commas
+    # and length= text inside descriptions stay untouched.
+    return re.sub(
+        r'"(?:\\.|[^"\\])*"|(?P<key>[<,]\s*length=)(?:"(?:\\.|[^"\\])*"|[^,>]*)',
+        lambda match: f"{match['key']}{length}" if match["key"] else match[0],
+        line,
     )
 
 
@@ -306,7 +337,13 @@ def refuse_records_beyond_reference(
     beyond = [
         f"{plan.final_name(name)}:{pos:,} > {length:,}"
         for name, pos in scan.max_pos.items()
-        if (length := ref_lengths.get(plan.final_name(name))) and pos > length
+        if (length := ref_lengths.get(plan.final_name(name)))
+        and pos > length
+        and not (
+            pos == length + 1
+            and scan.max_right_breakend_pos.get(name) == pos
+            and scan.max_ordinary_pos.get(name, 0) <= length
+        )
     ]
     if beyond:
         raise WGSExtractError(

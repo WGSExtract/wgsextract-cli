@@ -14,6 +14,7 @@ from wgsextract_cli.core.alignment.cram_counts import (
     cram_read_counts,
     multi_ref_contigs,
 )
+from wgsextract_cli.core.alignment.splice import CRAM3_EOF
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.warnings import indexed_read_count
 
@@ -50,7 +51,7 @@ def _file(*containers: bytes, version: bytes = b"\3\0") -> bytes:
         + b"\0" * 20
         + _container(0, 0)
         + b"".join(containers)
-        + _container(-1, 0, 0x454F46, b"\0" * 15)
+        + CRAM3_EOF
     )
 
 
@@ -76,7 +77,7 @@ def test_container_base_totals_keep_multi_ref_apart(tmp_path: Path):
     path.write_bytes(_file(*containers))
     offsets: set[int] = set()
     assert cram_container_totals(path, offsets) == {0: (3, 45), MULTI_REF: (4, 60)}
-    multi = len(_file()) - len(_container(-1, 0, 0x454F46, b"\0" * 15))
+    multi = len(_file()) - len(CRAM3_EOF)
     multi += sum(map(len, containers[:2]))
     assert offsets == {multi}
     crai = tmp_path / "reads.cram.crai"
@@ -163,3 +164,14 @@ def test_real_cram_counts_preserve_placed_unmapped_split(
     assert indexed_read_count(cram) == mapped + unmapped
     assert rows[0]["mapped"] == (0 if unmapped_only else 1)
     assert rows[0]["unmapped"] == (0 if unmapped_only else 1)
+
+
+def test_corrupted_eof_body_requests_fallback(tmp_path):
+    from wgsextract_cli.core.alignment.splice import CRAM3_EOF
+
+    path = tmp_path / "broken.cram"
+    data = _file(_container(0, 2))[: -len(CRAM3_EOF)] + CRAM3_EOF
+    path.write_bytes(data)
+    assert cram_read_counts(path) == {0: 2}
+    path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    assert cram_read_counts(path) is None

@@ -75,7 +75,10 @@ def companion(vcf: PathInput) -> str | None:
             continue
         if not isinstance(document, dict) or document.get("status") != "ok":
             continue
-        outputs = [o for o in document.get("outputs") or [] if isinstance(o, dict)]
+        raw_outputs = document.get("outputs")
+        if not isinstance(raw_outputs, list):
+            continue
+        outputs = [o for o in raw_outputs if isinstance(o, dict)]
         if not any(
             o.get("role") != ROLE
             and (p := _recorded_file(o, manifest, document)) is not None

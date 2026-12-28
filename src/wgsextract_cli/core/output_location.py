@@ -176,16 +176,21 @@ def make_output_folder(folder: str | PathLike[str]) -> Path | None:
             f"The output folder {path} isn't writable. "
             "Choose another output folder with --outdir or output_directory in Settings.",
         )
-    existed = path.exists()
     try:
-        path.mkdir(parents=True, exist_ok=True)
+        path.mkdir(parents=True, exist_ok=False)
+    except FileExistsError:
+        if path.is_dir():
+            return None
+        raise
     except PermissionError as error:
+        if path.is_dir():
+            return None
         raise CodedError(
             "output_not_writable",
             f"The output folder {path} isn't writable. "
             "Choose another output folder with --outdir or output_directory in Settings.",
         ) from error
-    return None if existed else path
+    return path
 
 
 def remove_if_empty(folder: Path | None) -> None:

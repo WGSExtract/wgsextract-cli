@@ -329,15 +329,16 @@ def write_isolated_denovo(denovo_vcf: str, out_vcf: str) -> tuple[int, int]:
         run_command(["bcftools", "view", "-h", "-Oz", "-o", out_vcf, denovo_vcf])
         ensure_vcf_indexed(out_vcf)
         return 0, len(sites)
-    with tempfile.NamedTemporaryFile(
+    targets = tempfile.NamedTemporaryFile(
         "w",
         encoding="utf-8",
         suffix=".tsv",
         dir=str(Path(out_vcf).parent),
         delete=False,
-    ) as targets:
-        targets.writelines(f"{c}\t{p}\n" for c, p in isolated)
+    )
     try:
+        with targets:
+            targets.writelines(f"{c}\t{p}\n" for c, p in isolated)
         run_command(
             ["bcftools", "view", "-T", targets.name, "-Oz", "-o", out_vcf, denovo_vcf],
             capture_output=True,

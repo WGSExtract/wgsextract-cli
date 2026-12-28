@@ -2439,3 +2439,17 @@ def test_force_step_align_restarts_interrupted_chunks(
     run_wgsextract("reads", "realign", *argv, "--no-preflight", "--force-step", "align")
     assert not (out / "x_aligned.bam.chunks").exists()
     _view("quickcheck", str(out / "x_aligned.bam"))
+
+
+def test_crai_rejects_truncated_mapped_row(tmp_path):
+    from wgsextract_cli.core.alignment._chunk_index import crai_segments, crai_unplaced
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    path = tmp_path / "input.crai"
+    path.write_text("0\t1\t100\t80\t0\n")
+    for read in (
+        lambda: crai_segments(str(path), ["1"]),
+        lambda: crai_unplaced(str(path)),
+    ):
+        with pytest.raises(WGSExtractError, match="CRAI"):
+            read()

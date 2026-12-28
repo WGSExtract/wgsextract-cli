@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 from bisect import bisect_right
@@ -25,7 +24,7 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.region_selection import (
     Intervals,
-    bed_intervals,
+    bed_intervals_and_sha256,
     merge_ranges,
     selected_intervals,
 )
@@ -166,15 +165,11 @@ def _panel_loci(
 
 def _bed_rows(path: Path) -> tuple[list[tuple[str, int, int]], str]:
     try:
-        rows = bed_intervals(str(path))
-        digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            while chunk := stream.read(1 << 20):
-                digest.update(chunk)
+        rows, digest = bed_intervals_and_sha256(path)
     except (OSError, ValueError, EOFError) as exc:
         raise UsageError(f"--bed {path}: {exc}") from exc
     current_result().add_input(path, "regions_bed")
-    return rows, digest.hexdigest()
+    return rows, digest
 
 
 def _region_ranges(region: str, lengths: dict[str, int]) -> Intervals:

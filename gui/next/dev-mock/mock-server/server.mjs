@@ -84,7 +84,9 @@ export function loadDemoData(M) {
 export function fileStorage(file) {
   let data = {};
   try {
-    data = JSON.parse(fs.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected a state object");
+    data = parsed;
   } catch (err) {
     if (err.code !== "ENOENT") console.warn(`Ignoring unreadable state ${file}: ${err.message}`);
   }

@@ -116,3 +116,15 @@ def test_missing_candidate_pin_does_not_write_a_partial_lock(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="missing from lock"):
         restore_hashes(manifest, lock, require_all=True)
     assert lock.read_text(encoding="utf-8") == original
+
+
+def test_3155_exact_duplicate_conflicting_digest():
+    from scripts.restore_pixi_hashes import declared_digests
+
+    with pytest.raises(ValueError, match="Conflicting"):
+        declared_digests(
+            [
+                {"url": "https://example.org/a", "sha256": "a" * 64},
+                {"url": "https://example.org/a", "sha256": "b" * 64},
+            ]
+        )

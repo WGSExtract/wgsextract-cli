@@ -493,7 +493,7 @@ def github_body(body: str, tag: str, *, notes: Path | None = None) -> str:
     base = REPOSITORY_URL + "/blob/" + tag + "/"
 
     def publish(target: str) -> str:
-        relative = urljoin("docs/release-notes/", target).lstrip("/")
+        relative = urljoin(f"docs/release-notes/{tag}.md", target).lstrip("/")
         if notes is not None:
             path = notes.parents[1] / unquote(urlsplit(relative).path)
             if not path.exists():

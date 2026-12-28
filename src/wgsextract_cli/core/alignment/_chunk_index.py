@@ -19,7 +19,9 @@ def _crai_rows(index: str) -> list[list[int]]:
         data = handle.read()
     text = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
     lines = [line.split() for line in text.decode().splitlines()]
-    return [[int(field) for field in line[:6]] for line in lines if len(line) >= 6]
+    if any(line and len(line) < 6 for line in lines):
+        raise WGSExtractError(f"{index} contains a truncated CRAI row.")
+    return [[int(field) for field in line[:6]] for line in lines if line]
 
 
 def crai_unplaced(index: str) -> tuple[int, int] | None:

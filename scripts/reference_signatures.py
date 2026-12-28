@@ -57,12 +57,20 @@ def streamed_lengths(url: str) -> dict[str, int]:
             subprocess.run(
                 ["curl", "-sfL", "--retry", "5", "-o", str(archive), url], check=True
             )
-            pipeline = f"unzip -p '{archive}' | {count}"
+            pipeline = f'unzip -p "$1" | {count}'
+            source = str(archive)
         else:
             decode = "gzip -dc" if url.endswith((".gz", ".bgz")) else "cat"
-            pipeline = f"curl -sfL --retry 5 '{url}' | {decode} | {count}"
+            pipeline = f'curl -sfL --retry 5 "$1" | {decode} | {count}'
+            source = url
         out = subprocess.run(
-            ["bash", "-c", f"set -o pipefail; {pipeline}"],
+            [
+                "bash",
+                "-c",
+                f"set -o pipefail; {pipeline}",
+                "reference-signatures",
+                source,
+            ],
             check=True,
             capture_output=True,
             text=True,

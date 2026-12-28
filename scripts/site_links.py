@@ -77,8 +77,12 @@ class PageLinks(HTMLParser):
         if anchor := values.get("id"):
             self.ids.add(anchor)
         if values.get("http-equiv", "").lower() == "refresh":
-            self.redirect = values["content"].split("url=", 1)[1]
-            self.links.append((self.redirect, False))
+            match = re.search(
+                r"[;,]\s*url\s*=\s*(.*)", values.get("content", ""), re.IGNORECASE
+            )
+            if match:
+                self.redirect = match[1].strip().strip("\"'")
+                self.links.append((self.redirect, False))
         if href := values.get("href"):
             self.links.append((href, tag != "a" and values.get("rel") != "canonical"))
         if src := values.get("src"):

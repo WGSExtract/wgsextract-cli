@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.commands.dev.benchmark.chip import (
-    CONSUMER_FORMATS,
     ChipCall,
     read_chip_export,
 )
@@ -43,6 +42,7 @@ from wgsextract_cli.core.genotype_qc import (
     region_targets,
     target_depths,
 )
+from wgsextract_cli.core.microarray.formats import CONSUMER_FORMATS
 from wgsextract_cli.core.microarray.templates import is_autosome
 from wgsextract_cli.core.ref_library.assets import input_stem
 

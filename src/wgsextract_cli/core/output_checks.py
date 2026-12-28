@@ -6,8 +6,10 @@ usually means the reference or build doesn't match the input. These checks say
 so, so the command doesn't look like it worked.
 """
 
+import logging
 import os
 import subprocess
+import threading
 
 from wgsextract_cli.core.alignment.cram_counts import cram_container_totals
 from wgsextract_cli.core.alignment.idxstats import try_idxstats
@@ -20,6 +22,9 @@ from wgsextract_cli.core.utils import popen, run_command
 # Fewer variants than this can legitimately miss every annotation (a chrM VCF
 # has no ClinVar hits); a whole sample's VCF can't.
 MIN_VARIANTS_TO_EXPECT_ANNOTATION = 1000
+PROBE_TIMEOUT = 10.0
+# An absent INFO tag requires a complete VCF scan, not just its first record.
+ANNOTATION_SCAN_TIMEOUT = 3600.0
 
 
 def vcf_record_count(vcf: PathInput) -> int | None:
@@ -121,16 +126,44 @@ def record_alignment_output(
     return counts
 
 
-def _first_line_or_none(proc: subprocess.Popen[str]) -> bool | None:
+def _first_line_or_none(
+    proc: subprocess.Popen[str], *, timeout: float | None = None
+) -> bool | None:
     """Whether a process printed a line, stopping it at the first; None if it
     failed before printing one."""
     assert proc.stdout is not None
-    found = bool(proc.stdout.readline())
-    if found:
-        proc.kill()
-    proc.stdout.close()
-    code = proc.wait()
-    return True if found else (False if code == 0 else None)
+    timed_out = threading.Event()
+
+    def expire() -> None:
+        timed_out.set()
+        if proc.poll() is None:
+            proc.kill()
+
+    limit = PROBE_TIMEOUT if timeout is None else timeout
+    deadline = threading.Timer(limit, expire)
+    deadline.daemon = True
+    deadline.start()
+    try:
+        found = bool(proc.stdout.readline())
+        if found and proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+        code = proc.wait()
+        if timed_out.is_set():
+            logging.warning(
+                "Output probe timed out after %s seconds; its result is unknown.", limit
+            )
+            return None
+        return True if found else (False if code == 0 else None)
+    except (OSError, UnicodeError):
+        return None
+    finally:
+        deadline.cancel()
+        deadline.join()
+        if proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+        proc.wait()
 
 
 def warn_if_no_variants(
@@ -180,7 +213,7 @@ def vcf_has_info(vcf: PathInput, tag: str) -> bool | None:
         )
     except OSError:
         return None
-    return _first_line_or_none(proc)
+    return _first_line_or_none(proc, timeout=ANNOTATION_SCAN_TIMEOUT)
 
 
 def annotation_tags(columns: str) -> list[str]:

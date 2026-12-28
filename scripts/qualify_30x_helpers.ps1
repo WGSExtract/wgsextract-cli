@@ -137,8 +137,8 @@ function Invoke-Step {
     foreach ($Argument in $Command[1..($Command.Count - 1)]) { $Info.ArgumentList.Add($Argument) }
     $Process = [Diagnostics.Process]::new()
     $Process.StartInfo = $Info
-    $OutStream = [IO.File]::Create($StdoutPath)
-    $ErrStream = [IO.File]::Create($StderrPath)
+    $OutStream = $null
+    $ErrStream = $null
     $Watch = [Diagnostics.Stopwatch]::StartNew()
     $Row = [ordered]@{
         step = $Name; started_utc = [DateTime]::UtcNow.ToString('o')
@@ -146,12 +146,15 @@ function Invoke-Step {
         peak_tree_ws_gib = 0; peak_system_used_gib = 0; output_records = $null
         outputs = @(); command = $Command; stdout = $StdoutPath; stderr = $StderrPath
     }
-    Save-StepAttempt $Row $AttemptDir $Watch
+    $Failure = $null
     $Started = $false
     $OutTask = $null
     $ErrTask = $null
     Write-Host "START $Name (logs: $StdoutPath / $StderrPath)"
     try {
+        $OutStream = [IO.File]::Create($StdoutPath)
+        $ErrStream = [IO.File]::Create($StderrPath)
+        Save-StepAttempt $Row $AttemptDir $Watch
         $Started = $Process.Start()
         if (-not $Started) { throw "Could not start $Name" }
         $OutTask = $Process.StandardOutput.BaseStream.CopyToAsync($OutStream)
@@ -175,8 +178,8 @@ function Invoke-Step {
             $Row.peak_system_used_gib = [math]::Max($Row.peak_system_used_gib, ($Memory.TotalVisibleMemorySize - $Memory.FreePhysicalMemory) / 1MB)
             Save-StepAttempt $Row $AttemptDir $Watch
         } while (-not $Process.WaitForExit(1000))
-        [void]$OutTask.GetAwaiter().GetResult()
-        [void]$ErrTask.GetAwaiter().GetResult()
+        try { [void]$OutTask.GetAwaiter().GetResult() } finally { $OutTask = $null }
+        try { [void]$ErrTask.GetAwaiter().GetResult() } finally { $ErrTask = $null }
         $OutStream.Dispose()
         $ErrStream.Dispose()
         $Row.exit_code = $Process.ExitCode
@@ -208,14 +211,23 @@ function Invoke-Step {
         }
         $Row.status = 'complete'
         Write-Host "COMPLETE $Name"
+    } catch {
+        $Failure = $_
     } finally {
         if ($Row.status -ne 'complete') { $Row.status = 'failed' }
         if ($Started -and -not $Process.HasExited) { $Process.Kill($true); $Process.WaitForExit() }
-        if ($null -ne $OutTask) { [void]$OutTask.GetAwaiter().GetResult() }
-        if ($null -ne $ErrTask) { [void]$ErrTask.GetAwaiter().GetResult() }
-        $OutStream.Dispose()
-        $ErrStream.Dispose()
-        $Process.Dispose()
+        foreach ($Task in @($OutTask, $ErrTask)) {
+            if ($null -ne $Task) {
+                try { [void]$Task.GetAwaiter().GetResult() }
+                catch { if ($null -eq $Failure) { $Failure = $_ } }
+            }
+        }
+        try {
+            if ($null -ne $OutStream) { $OutStream.Dispose() }
+        } finally {
+            try { if ($null -ne $ErrStream) { $ErrStream.Dispose() } }
+            finally { $Process.Dispose() }
+        }
         $Row.peak_tree_ws_gib = [math]::Round($Row.peak_tree_ws_gib, 3)
         $Row.peak_system_used_gib = [math]::Round($Row.peak_system_used_gib, 3)
         Save-StepAttempt $Row $AttemptDir $Watch
@@ -229,8 +241,10 @@ function Invoke-Step {
         $Summary.peak_system_used_gib = ($Attempts | Measure-Object peak_system_used_gib -Maximum).Maximum
         $Summary.attempts = $Attempts
         $Summary | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Evidence "$Name.step.json")
-        Save-Summary
+        try { Save-Summary }
+        catch { if ($null -eq $Failure) { $Failure = $_ } }
     }
+    if ($null -ne $Failure) { throw $Failure }
 }
 
 function Invoke-Wgse {

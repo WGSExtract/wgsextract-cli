@@ -944,34 +944,53 @@ func TestViewerRemoteRoutes_NetworkMode_Consent_Picker_And_CancelInFlight(t *tes
 	gateMu.Unlock()
 
 	ownerID := "inflight-owner-42"
-	openDone := make(chan int, 1)
+	releaseHead := sync.OnceFunc(func() { close(gate) })
+	defer releaseHead()
+	type openResult struct {
+		status int
+		err    error
+	}
+	openDone := make(chan openResult, 1)
 	go func() {
-		r := f.postJSON(t, "/api/viewer/remote/open", viewerRemoteOpenRequest{
-			RequestID: ownerID,
-			ID:        connStatus.ID,
-			Path:      "/srv/sample.bam",
-			Index:     "/srv/sample.bam.bai",
-			Reference: "/srv/ref.fa",
-			Locus:     "chr1:1-4",
-			Confirmed: true,
-		}, f.apiToken)
-		_ = r.Body.Close()
-		openDone <- r.StatusCode
+		raw, err := json.Marshal(viewerRemoteOpenRequest{RequestID: ownerID, ID: connStatus.ID, Path: "/srv/sample.bam", Index: "/srv/sample.bam.bai", Reference: "/srv/ref.fa", Locus: "chr1:1-4", Confirmed: true})
+		if err != nil {
+			openDone <- openResult{err: err}
+			return
+		}
+		req, err := http.NewRequest(http.MethodPost, f.baseURL+"/api/viewer/remote/open", bytes.NewReader(raw))
+		if err != nil {
+			openDone <- openResult{err: err}
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(auth.APITokenHeader, f.apiToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			openDone <- openResult{err: err}
+			return
+		}
+		resp.Body.Close()
+		openDone <- openResult{status: resp.StatusCode}
 	}()
-
 	select {
 	case <-started:
+	case result := <-openDone:
+		t.Fatalf("remote open ended before HEAD: %+v", result)
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for first HEAD")
 	}
 	rClose := f.postJSON(t, "/api/viewer/close", viewerCloseRequest{ID: ownerID}, f.apiToken)
-	_ = rClose.Body.Close()
-	close(gate)
-
-	statusCode := <-openDone
-	if statusCode < 400 {
-		t.Fatalf("cancelled in-flight open should fail, got %d", statusCode)
+	rClose.Body.Close()
+	releaseHead()
+	select {
+	case result := <-openDone:
+		if result.err != nil || result.status < 400 {
+			t.Fatalf("cancelled remote open: %+v", result)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for remote open completion")
 	}
+
 	if headCount.Load() != 1 {
 		t.Fatalf("owner close must stop pending open after 1 HEAD, got %d", headCount.Load())
 	}

@@ -7,6 +7,7 @@ import hashlib
 import io
 import os
 import re
+import stat
 from collections.abc import Iterable, Mapping
 from itertools import chain
 from pathlib import Path
@@ -271,7 +272,11 @@ def bed_intervals_and_sha256(path: Path) -> tuple[list[tuple[str, int, int]], st
             with io.TextIOWrapper(binary, encoding="utf-8") as source:
                 rows = _parse_bed(source, bedpe=lower.endswith((".bedpe", ".bedpe.gz")))
         after = os.fstat(raw.fileno())
-        if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+        if stat.S_ISREG(before.st_mode) and (
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        ) != (
             after.st_size,
             after.st_mtime_ns,
             after.st_ctime_ns,

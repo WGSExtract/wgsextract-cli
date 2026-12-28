@@ -95,3 +95,43 @@ def test_a_server_ignoring_the_range_fails():
         server.ignore_ranges = True
         with pytest.raises(WGSExtractError, match="range"):
             copy_range(server.url, 1000, None, io.BytesIO())
+
+
+def test_3157_short_index_is_not_published(tmp_path):
+    with serving(b"x" * 100) as server:
+        server.drop_paths.add("sample.bam.bai")
+        with pytest.raises(WGSExtractError):
+            fetch_index(server.url_for("sample.bam"), tmp_path)
+    assert not (tmp_path / ".sample.bam.bai").exists()
+
+
+def test_3157_impossible_content_range_is_rejected():
+    from wgsextract_cli.core.remote_input import _content_range
+
+    assert _content_range("bytes 0-199/150") is None
+    assert _content_range("bytes 0-149/150") == (0, 149, 150)
+
+
+def test_3157_chunked_index_ignores_inapplicable_content_length(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from http.client import HTTPResponse
+
+    from wgsextract_cli.core import cancellable_http
+
+    class ResponseSocket:
+        def makefile(self, mode):
+            return io.BytesIO(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                b"Content-Length: 100\r\n\r\n3\r\nbai\r\n0\r\n\r\n"
+            )
+
+    @contextmanager
+    def response(*args, **kwargs):
+        with HTTPResponse(ResponseSocket()) as reply:
+            reply.begin()
+            yield reply
+
+    monkeypatch.setattr(cancellable_http, "http_response", response)
+    downloaded = fetch_index("https://example.org/sample.bam", tmp_path)
+    assert downloaded == str(tmp_path / ".sample.bam.bai")
+    assert (tmp_path / ".sample.bam.bai").read_bytes() == b"bai"

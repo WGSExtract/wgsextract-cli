@@ -18,7 +18,7 @@ from pathlib import Path
 
 import psutil
 
-from wgsextract_cli.commands.dev.benchmark.chip import CONSUMER_FORMATS
+from wgsextract_cli.core.microarray.formats import CONSUMER_FORMATS
 from wgsextract_cli.core.paths import absolute_path
 
 

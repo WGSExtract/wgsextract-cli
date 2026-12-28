@@ -422,6 +422,9 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 		parentFD = d
 		return nil
 	})
+	if parentFD != nil {
+		defer parentFD.Close()
+	}
 	if scopeErr != nil {
 		return viewerSettingsTOML{}, false, scopeErr
 	}
@@ -431,7 +434,6 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 		}
 		return viewerSettingsTOML{}, false, openErr
 	}
-	defer parentFD.Close()
 
 	base := filepath.Base(canonical)
 	var preMeta confined.FileMeta
@@ -1408,7 +1410,25 @@ func viewerTrackKindForName(name string) string {
 	}
 }
 
-func collectOverlayTracksInDir(dir string, seen map[string]struct{}, existing []viewerLibraryTrackItem) []viewerLibraryTrackItem {
+// Case-folded collisions are aliases only when the filesystem identifies the same file.
+// This preserves distinct names on case-sensitive volumes without duplicating aliases.
+func viewerTrackAlreadySeen(seen map[string][]string, path string) bool {
+	key := strings.ToLower(filepath.Clean(path))
+	for _, previous := range seen[key] {
+		if previous == path {
+			return true
+		}
+		currentInfo, currentErr := os.Stat(path)
+		previousInfo, previousErr := os.Stat(previous)
+		if currentErr == nil && previousErr == nil && os.SameFile(currentInfo, previousInfo) {
+			return true
+		}
+	}
+	seen[key] = append(seen[key], path)
+	return false
+}
+
+func collectOverlayTracksInDir(dir string, seen map[string][]string, existing []viewerLibraryTrackItem) []viewerLibraryTrackItem {
 	if dir == "" {
 		return existing
 	}
@@ -1426,11 +1446,9 @@ func collectOverlayTracksInDir(dir string, seen map[string]struct{}, existing []
 			continue
 		}
 		full := filepath.Clean(filepath.Join(dir, name))
-		key := strings.ToLower(full)
-		if _, dup := seen[key]; dup {
+		if viewerTrackAlreadySeen(seen, full) {
 			continue
 		}
-		seen[key] = struct{}{}
 		existing = append(existing, viewerLibraryTrackItem{
 			Name:   name,
 			Path:   full,
@@ -1468,7 +1486,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 	ws := s.snapshotWorkspace()
 	groups := make([]viewerLibraryTrackGroup, 0)
 	truncated := false
-	seen := make(map[string]struct{})
+	seen := make(map[string][]string)
 
 	addLibraryFiles := func(files []library.LibraryFile, extraDirs map[string]struct{}) []viewerLibraryTrackItem {
 		items := make([]viewerLibraryTrackItem, 0, len(files))
@@ -1482,11 +1500,9 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 				continue
 			}
 			clean := filepath.Clean(loc)
-			key := strings.ToLower(clean)
-			if _, dup := seen[key]; dup {
+			if viewerTrackAlreadySeen(seen, clean) {
 				continue
 			}
-			seen[key] = struct{}{}
 			extraDirs[filepath.Dir(clean)] = struct{}{}
 			items = append(items, viewerLibraryTrackItem{
 				Name:   f.Name,
@@ -1583,11 +1599,9 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 							continue
 						}
 						p := filepath.Clean(filepath.Join(full, sub.Name()))
-						key := strings.ToLower(p)
-						if _, dup := seen[key]; dup {
+						if viewerTrackAlreadySeen(seen, p) {
 							continue
 						}
-						seen[key] = struct{}{}
 						items = append(items, viewerLibraryTrackItem{
 							Name:   sub.Name(),
 							Path:   p,
@@ -1611,11 +1625,9 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 						continue
 					}
 					p := filepath.Clean(full)
-					key := strings.ToLower(p)
-					if _, dup := seen[key]; dup {
+					if viewerTrackAlreadySeen(seen, p) {
 						continue
 					}
-					seen[key] = struct{}{}
 					rootItems = append(rootItems, viewerLibraryTrackItem{
 						Name:   entry.Name(),
 						Path:   p,

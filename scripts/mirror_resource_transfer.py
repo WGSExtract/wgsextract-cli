@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 
 USER_AGENT = "wgsextract-cli-mirror"
 ATTEMPTS = 5
+MAX_RETRY_WAIT_SECONDS = 600.0
 MAX_FULL_DOWNLOAD_BYTES = 10 * 1024**3
 DISK_RESERVE_BYTES = 2 * 1024**3
 
@@ -62,6 +63,7 @@ def retry_after_seconds(error: OSError | HTTPException) -> float:
 @dataclass
 class RetryPolicy:
     stalled: int = 0
+    waited: float = 0.0
 
     def pause(
         self, error: OSError | HTTPException, *, progress: bool, label: str
@@ -74,6 +76,15 @@ class RetryPolicy:
             return False
         base = min(60.0, 2.0 ** max(0, self.stalled - 1))
         delay = max(random.uniform(base, min(60.0, base * 1.25)), retry_after)
+        remaining = MAX_RETRY_WAIT_SECONDS - self.waited
+        if delay > remaining:
+            logging.error(
+                "%s: retry wait %.1f s exceeds the remaining %.1f s wait budget",
+                label,
+                delay,
+                remaining,
+            )
+            return False
         logging.warning(
             "%s interrupted (%s); retrying in %.1f s (%s consecutive stalled failures)",
             label,
@@ -82,6 +93,7 @@ class RetryPolicy:
             self.stalled,
         )
         time.sleep(delay)
+        self.waited += delay
         return True
 
 

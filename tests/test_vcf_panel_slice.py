@@ -408,3 +408,42 @@ def test_vcf_panel_filter_rejects_hg18_with_supported_build_usage_error(tmp_path
             "BRCA1",
         )
     assert not (tmp_path / "filtered.vcf.gz").exists()
+
+
+def test_panel_bed_digest_uses_parsed_snapshot(tmp_path, monkeypatch):
+    import io
+
+    from wgsextract_cli.commands.vcf.panel_slice import _bed_rows
+
+    path = tmp_path / "panel.bed"
+    original = b"1\t0\t10\n"
+    changed = b"2\t20\t30\n"
+    path.write_bytes(original)
+
+    class ReplaceOnClose(io.FileIO):
+        def close(self):
+            replace = not self.closed
+            super().close()
+            if replace:
+                replacement = tmp_path / "replacement.bed"
+                replacement.write_bytes(changed)
+                replacement.replace(path)
+
+    monkeypatch.setattr(io, "FileIO", ReplaceOnClose)
+    rows, digest = _bed_rows(path)
+    assert path.read_bytes() == changed
+    assert rows == [("1", 0, 10)]
+    assert digest == hashlib.sha256(original).hexdigest()
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_panel_bed_cr_only_lines(tmp_path, compressed):
+    from wgsextract_cli.commands.vcf.panel_slice import _bed_rows
+
+    content = b"1\t0\t10\r2\t20\t30\r"
+    data = gzip.compress(content) if compressed else content
+    path = tmp_path / ("panel.bed.gz" if compressed else "panel.bed")
+    path.write_bytes(data)
+    rows, digest = _bed_rows(path)
+    assert rows == [("1", 0, 10), ("2", 20, 30)]
+    assert digest == hashlib.sha256(data).hexdigest()

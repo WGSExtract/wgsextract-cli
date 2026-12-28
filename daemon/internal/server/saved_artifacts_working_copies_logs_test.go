@@ -647,7 +647,13 @@ func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
 		release()
 		<-admissionDone
 	}()
-	<-admissionEntered
+	select {
+	case <-admissionEntered:
+	case <-admissionDone:
+		t.Fatalf("admission ended before upstream: status=%d body=%s", admissionRec.Code, admissionRec.Body)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for admission")
+	}
 	select {
 	case ws.admissionGate <- struct{}{}:
 		<-ws.admissionGate
@@ -795,7 +801,13 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 			}{resp.StatusCode, string(b)}
 		}()
 
-		<-entered
+		select {
+		case <-entered:
+		case result := <-done:
+			t.Fatalf("report ended before lookup: %+v", result)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for lookup")
+		}
 		srv.UpdateNativeJobManager(mgr2, true)
 		if !<-ctxCancelled {
 			t.Fatal("expected lookup context to be cancelled when workspace swapped")
@@ -810,6 +822,7 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 	t.Run("swap_without_cancel_still_refuses_stale_result", func(t *testing.T) {
 		entered := make(chan struct{})
 		release := make(chan struct{})
+		releaseLookup := sync.OnceFunc(func() { close(release) })
 		pref := &lookupCapturePreflight{
 			runLookupFn: func(_ context.Context, _ string, _ map[string]any, _ jobs.PreflightContext) (jobs.LookupResult, error) {
 				close(entered)
@@ -828,6 +841,7 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 		}
 		defer srv.Close()
 		ts, _ := startDesktopTestServer(t, srv)
+		defer releaseLookup()
 
 		done := make(chan struct {
 			status int
@@ -852,9 +866,15 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 			}{resp.StatusCode, string(b)}
 		}()
 
-		<-entered
+		select {
+		case <-entered:
+		case result := <-done:
+			t.Fatalf("report ended before lookup: %+v", result)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for lookup")
+		}
 		srv.UpdateNativeJobManager(mgr2, false)
-		close(release)
+		releaseLookup()
 		res := <-done
 		if res.status != http.StatusConflict || !strings.Contains(res.body, "workspace_changed") || strings.Contains(res.body, "STALE-OLD-REPORT") {
 			t.Fatalf("expected 409 workspace_changed without stale report, got status=%d body=%s", res.status, res.body)
@@ -1012,12 +1032,17 @@ func TestGuidedSourceLookupSampleIdentityAndLatestFinishOrder(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET /v1/jobs?source=%s failed: status=%d body=%v", src, resp.StatusCode, body)
 		}
-		rawJobs, _ := body["jobs"].([]any)
+		rawJobs, ok := body["jobs"].([]any)
+		if !ok {
+			t.Fatalf("invalid jobs array: %v", body)
+		}
 		out := make([]map[string]any, 0, len(rawJobs))
 		for _, item := range rawJobs {
-			if m, ok := item.(map[string]any); ok {
-				out = append(out, m)
+			m, ok := item.(map[string]any)
+			if !ok {
+				t.Fatalf("invalid job entry: %v", item)
 			}
+			out = append(out, m)
 		}
 		return out
 	}
@@ -1027,8 +1052,8 @@ func TestGuidedSourceLookupSampleIdentityAndLatestFinishOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.Wait(context.Background(), jUnknown.ID(), 5*time.Second); err != nil {
-		t.Fatal(err)
+	if done, err := mgr.Wait(context.Background(), jUnknown.ID(), 5*time.Second); err != nil || done.Status() != jobs.StatusSucceeded {
+		t.Fatalf("fixture did not succeed: snapshot=%v err=%v", done, err)
 	}
 	if got := querySource(vcfPath); len(got) != 0 {
 		t.Fatalf("expected VCF without vcf_multisample=false to be omitted, got %v", got)
@@ -1039,8 +1064,8 @@ func TestGuidedSourceLookupSampleIdentityAndLatestFinishOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.Wait(context.Background(), jMulti.ID(), 5*time.Second); err != nil {
-		t.Fatal(err)
+	if done, err := mgr.Wait(context.Background(), jMulti.ID(), 5*time.Second); err != nil || done.Status() != jobs.StatusSucceeded {
+		t.Fatalf("fixture did not succeed: snapshot=%v err=%v", done, err)
 	}
 	if got := querySource(vcfPath); len(got) != 0 {
 		t.Fatalf("expected multisample VCF to be omitted, got %v", got)
@@ -1051,8 +1076,8 @@ func TestGuidedSourceLookupSampleIdentityAndLatestFinishOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.Wait(context.Background(), jSel.ID(), 5*time.Second); err != nil {
-		t.Fatal(err)
+	if done, err := mgr.Wait(context.Background(), jSel.ID(), 5*time.Second); err != nil || done.Status() != jobs.StatusSucceeded {
+		t.Fatalf("fixture did not succeed: snapshot=%v err=%v", done, err)
 	}
 	if got := querySource(vcfPath); len(got) != 0 {
 		t.Fatalf("expected proband_sample job to be omitted, got %v", got)

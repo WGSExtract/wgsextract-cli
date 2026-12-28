@@ -1631,3 +1631,49 @@ def test_2181_imputation_check_and_list_reject_interrupted_install(
     )
     assert imp_row_after["installed"] is True
     assert imp_row_after["status"] == "installed"
+
+
+def test_3157_require_uses_one_receipt(tmp_path, monkeypatch):
+    base = tmp_path / "chr20"
+    base.mkdir()
+    for name in ("panel.vcf.gz", "map.gmap.gz", "chunk.bin"):
+        (base / name).write_bytes(b"data")
+    marker = {
+        "layout": imputation_panel.LAYOUT_VERSION,
+        "panel_sha256": imputation_panel._PANEL["chr20"][1],
+    }
+    final = dict(marker, chunks=[["a", "b", "chunk.bin"]])
+    receipt = base / imputation_panel._MARKER
+    receipt.write_text(json.dumps(marker))
+    original_read = Path.read_text
+
+    def replacing_read(path, *args, **kwargs):
+        text = original_read(path, *args, **kwargs)
+        if path == receipt:
+            receipt.write_text(json.dumps(final))
+        return text
+
+    monkeypatch.setattr(imputation_panel, "folder", lambda ref: tmp_path)
+    monkeypatch.setattr(Path, "read_text", replacing_read)
+    from wgsextract_cli.core.errors import DownloadRequired
+
+    with pytest.raises(DownloadRequired):
+        imputation_panel.require("chr20", None, None)
+
+
+def test_3157_disk_probe_stops_at_unavailable_root(monkeypatch):
+    monkeypatch.setattr(imputation_panel, "needed_bytes", lambda *a, **kw: 1)
+    monkeypatch.setattr(imputation_panel, "glimpse_version", lambda: "test")
+    monkeypatch.setattr(imputation_panel, "folder", lambda ref: Path("/missing"))
+    calls = 0
+
+    def absent(path):
+        nonlocal calls
+        calls += 1
+        assert calls < 5, "ancestor probe revisited inaccessible root"
+        return False
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "exists", absent)
+        with pytest.raises(WGSExtractError, match="inaccessible"):
+            imputation_panel.check_disk(["chr20"])

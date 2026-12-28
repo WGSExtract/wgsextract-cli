@@ -676,3 +676,14 @@ def test_2885_assembly_rebases_desktop_links_for_each_destination(
     assert "[Guide](guide.md)" in changelog.read_text(encoding="utf-8")
     assert run(notes, "github-body", "v0.9.0", "--output", str(output)) == 0
     assert "/blob/v0.9.0/gui/docs/guide.md" in output.read_text(encoding="utf-8")
+
+
+def test_3155_query_only_link_targets_version_file(tmp_path):
+    from scripts.release_notes import github_body
+
+    notes = tmp_path / "docs/release-notes"
+    notes.mkdir(parents=True)
+    (notes / "v1.0.0.md").write_text("notes")
+    assert github_body("[x](?plain=1)", "v1.0.0", notes=notes).endswith(
+        "/docs/release-notes/v1.0.0.md?plain=1)"
+    )

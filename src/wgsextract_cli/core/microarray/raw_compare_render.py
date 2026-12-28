@@ -157,7 +157,7 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
             )
             lines.append(cells)
 
-    total_records = len(summary.mismatch_records)
+    total_records = summary.mismatches_count
     lines += [
         "",
         "MISMATCHED SNPs",
@@ -165,6 +165,14 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
     ]
     if total_records == 0:
         lines.append("None (0 mismatched SNPs).")
+    elif summary.mismatches_truncated:
+        lines.append(
+            f"{total_records:,} mismatched SNPs; report limited to {len(summary.mismatch_records):,} rows."
+        )
+        if summary.mismatches_file:
+            lines.append(
+                f"Limited mismatches table saved to: {summary.mismatches_file}"
+            )
     elif total_records < summary.inline_mismatch_limit:
         lines.append(
             f"{'SNP ID':<18} {'Chr':<5} {'Position':<12} {'File 1':<8} {'File 2':<8} Notes"
@@ -302,9 +310,16 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
             cells.append("<td></td><td></td>")
         dist_rows.append(f"<tr>{''.join(cells)}</tr>")
 
-    total_records = len(summary.mismatch_records)
+    total_records = summary.mismatches_count
     if total_records == 0:
         mismatch_body = '<p class="muted-note">No mismatched SNPs.</p>'
+    elif summary.mismatches_truncated:
+        mismatch_body = (
+            f'<p class="muted-note">{total_records:,} mismatched SNPs; report limited to '
+            f"{len(summary.mismatch_records):,} rows.</p>"
+        )
+        if summary.mismatches_file:
+            mismatch_body += f'<p class="muted-note">Limited table written to <code>{esc(summary.mismatches_file)}</code>.</p>'
     elif total_records < summary.inline_mismatch_limit:
         mm_rows = "".join(
             "<tr>"

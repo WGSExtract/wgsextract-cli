@@ -283,3 +283,10 @@ def test_multiqc_report_shows_wgsextract_sections(tmp_path):
     assert [p.name for p in out.iterdir() if not p.match(".wgse_publish-*.guard")] == [
         "multiqc_report.html"
     ]
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf")])
+def test_3157_multiqc_omits_infinite_metrics(value):
+    section = multiqc.Section("alignment", "Alignment", "Reads")
+    section.add("sample", {"ard_mapped": value, "reads": 2})
+    assert section.rows == {"sample": {"reads": 2}}

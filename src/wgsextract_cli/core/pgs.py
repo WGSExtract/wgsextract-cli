@@ -743,7 +743,12 @@ def score(
     rate = matched / total if total else 0.0
     if total == 0:
         raise WGSExtractError("The scoring file contains no variants.")
-    total_score = math.fsum(sums)
+    try:
+        total_score = math.fsum(sums)
+    except (OverflowError, ValueError) as exc:
+        raise WGSExtractError(
+            "The weighted score sum is non-finite; check the scoring weights."
+        ) from exc
     if not math.isfinite(total_score):
         raise WGSExtractError(
             "The weighted score sum is non-finite; check the scoring weights."
