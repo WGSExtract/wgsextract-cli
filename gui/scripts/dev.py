@@ -33,9 +33,12 @@ class SigningIdentity:
 
 
 TEAM_ID_PATTERN = re.compile(r"\(([A-Z0-9]{10})\)")
-SIGNING_IDENTITY_PATTERN = re.compile(r'\)\s+([0-9A-F]+)\s+"([^"]+)"(?:\s+\(([^)]+)\))?')
-DELETE_EXPIRED_COMMAND = "uv run python scripts/dev.py signing delete-expired-identities"
-
+SIGNING_IDENTITY_PATTERN = re.compile(
+    r'\)\s+([0-9A-F]+)\s+"([^"]+)"(?:\s+\(([^)]+)\))?'
+)
+DELETE_EXPIRED_COMMAND = (
+    "uv run python scripts/dev.py signing delete-expired-identities"
+)
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
@@ -43,7 +46,6 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(args, capture_output=True, text=True, check=False)
     except FileNotFoundError as error:
         return subprocess.CompletedProcess(args, 127, "", str(error))
-
 
 
 def load_xcode_teams() -> list[Team]:
@@ -67,7 +69,6 @@ def load_xcode_teams() -> list[Team]:
     return teams
 
 
-
 def load_last_selected_team_id() -> str | None:
     plist_path = Path.home() / "Library/Preferences/com.apple.dt.Xcode.plist"
     if not plist_path.exists():
@@ -76,7 +77,6 @@ def load_last_selected_team_id() -> str | None:
         data = plistlib.load(handle)
     value = data.get("IDEProvisioningTeamManagerLastSelectedTeamID")
     return value if isinstance(value, str) and value else None
-
 
 
 def identity_kind(identity_name: str) -> str:
@@ -89,7 +89,6 @@ def identity_kind(identity_name: str) -> str:
     if identity_name.startswith("Apple Development:"):
         return "apple_development"
     return "other"
-
 
 
 def parse_signing_identities(output: str) -> list[SigningIdentity]:
@@ -106,9 +105,16 @@ def parse_signing_identities(output: str) -> list[SigningIdentity]:
         seen.add(key)
         team_match = TEAM_ID_PATTERN.search(identity_name)
         team_id = team_match.group(1) if team_match else None
-        identities.append(SigningIdentity(identity_hash, identity_name, team_id, identity_kind(identity_name), status))
+        identities.append(
+            SigningIdentity(
+                identity_hash,
+                identity_name,
+                team_id,
+                identity_kind(identity_name),
+                status,
+            )
+        )
     return identities
-
 
 
 def load_signing_identities(*, valid_only: bool = True) -> list[SigningIdentity]:
@@ -121,15 +127,20 @@ def load_signing_identities(*, valid_only: bool = True) -> list[SigningIdentity]
     return parse_signing_identities(result.stdout)
 
 
+def expired_signing_identities(
+    identities: list[SigningIdentity],
+) -> list[SigningIdentity]:
+    return [
+        identity
+        for identity in identities
+        if identity.status and "EXPIRED" in identity.status.upper()
+    ]
 
-def expired_signing_identities(identities: list[SigningIdentity]) -> list[SigningIdentity]:
-    return [identity for identity in identities if identity.status and "EXPIRED" in identity.status.upper()]
 
-
-
-def invalid_signing_identities(identities: list[SigningIdentity]) -> list[SigningIdentity]:
+def invalid_signing_identities(
+    identities: list[SigningIdentity],
+) -> list[SigningIdentity]:
     return [identity for identity in identities if identity.status]
-
 
 
 def describe_signing_identity(identity: SigningIdentity) -> str:
@@ -137,31 +148,38 @@ def describe_signing_identity(identity: SigningIdentity) -> str:
     return f'{identity.hash} "{identity.name}"{status}'
 
 
-
 def identity_noun(count: int) -> str:
     return "identity" if count == 1 else "identities"
-
 
 
 def choose_team(teams: list[Team], preferred_team_id: str | None) -> Team | None:
     if not teams:
         return None
     if preferred_team_id:
-        preferred = next((team for team in teams if team.team_id == preferred_team_id), None)
+        preferred = next(
+            (team for team in teams if team.team_id == preferred_team_id), None
+        )
         if preferred is not None:
             return preferred
     non_free = [team for team in teams if not team.is_free]
     if non_free:
-        return sorted(non_free, key=lambda team: (team.apple_id.lower(), team.team_name.lower()))[0]
-    return sorted(teams, key=lambda team: (team.apple_id.lower(), team.team_name.lower()))[0]
+        return sorted(
+            non_free, key=lambda team: (team.apple_id.lower(), team.team_name.lower())
+        )[0]
+    return sorted(
+        teams, key=lambda team: (team.apple_id.lower(), team.team_name.lower())
+    )[0]
 
 
-
-def choose_signing_identity(identities: list[SigningIdentity], team_id: str | None) -> SigningIdentity | None:
+def choose_signing_identity(
+    identities: list[SigningIdentity], team_id: str | None
+) -> SigningIdentity | None:
     for kind in ("developer_id_application", "apple_distribution", "apple_development"):
         matching = [identity for identity in identities if identity.kind == kind]
         if team_id:
-            team_matching = [identity for identity in matching if identity.team_id == team_id]
+            team_matching = [
+                identity for identity in matching if identity.team_id == team_id
+            ]
             if team_matching:
                 return team_matching[0]
         if matching:
@@ -169,17 +187,25 @@ def choose_signing_identity(identities: list[SigningIdentity], team_id: str | No
     return None
 
 
-
 def quote(value: str) -> str:
-    escaped = value.replace('\\', '\\\\').replace('"', '\\"')
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
 
-
-def render_devconfig(team: Team | None, identity: SigningIdentity | None, existing: dict) -> str:
-    packaging = existing.get("packaging", {}) if isinstance(existing.get("packaging"), dict) else {}
-    signing = existing.get("apple", {}) if isinstance(existing.get("apple"), dict) else {}
-    signing_section = signing.get("signing", {}) if isinstance(signing.get("signing"), dict) else {}
+def render_devconfig(
+    team: Team | None, identity: SigningIdentity | None, existing: dict
+) -> str:
+    packaging = (
+        existing.get("packaging", {})
+        if isinstance(existing.get("packaging"), dict)
+        else {}
+    )
+    signing = (
+        existing.get("apple", {}) if isinstance(existing.get("apple"), dict) else {}
+    )
+    signing_section = (
+        signing.get("signing", {}) if isinstance(signing.get("signing"), dict) else {}
+    )
 
     lines = [
         "# Local developer configuration. This file is gitignored.",
@@ -195,10 +221,10 @@ def render_devconfig(team: Team | None, identity: SigningIdentity | None, existi
         "[packaging]",
         f"embedded_bundle_path = {quote(packaging.get('embedded_bundle_path', '') or '')}",
         f"app_name = {quote(packaging.get('app_name', '') or '')}",
+        f"app_version = {quote(packaging.get('app_version', '') or '')}",
         "",
     ]
     return "\n".join(lines)
-
 
 
 def signing_autosetup(_args: argparse.Namespace) -> int:
@@ -209,12 +235,18 @@ def signing_autosetup(_args: argparse.Namespace) -> int:
     all_identities = load_signing_identities(valid_only=False)
     expired_identities = expired_signing_identities(all_identities)
     invalid_identities = [
-        identity for identity in invalid_signing_identities(all_identities) if identity not in expired_identities
+        identity
+        for identity in invalid_signing_identities(all_identities)
+        if identity not in expired_identities
     ]
     chosen_team = choose_team(teams, preferred_team_id)
-    chosen_identity = choose_signing_identity(identities, chosen_team.team_id if chosen_team else None)
+    chosen_identity = choose_signing_identity(
+        identities, chosen_team.team_id if chosen_team else None
+    )
 
-    DEVCONFIG_PATH.write_text(render_devconfig(chosen_team, chosen_identity, existing), encoding="utf-8")
+    DEVCONFIG_PATH.write_text(
+        render_devconfig(chosen_team, chosen_identity, existing), encoding="utf-8"
+    )
 
     print(f"Wrote {DEVCONFIG_PATH}")
     if chosen_team:
@@ -240,17 +272,22 @@ def signing_autosetup(_args: argparse.Namespace) -> int:
         print(f"Detected signing identity: {chosen_identity.name}")
     else:
         print("No usable macOS signing identity was found in the login keychain.")
-        print("Open Xcode → Settings → Accounts, manage certificates, and create/download a Developer ID Application certificate.")
+        print(
+            "Open Xcode → Settings → Accounts, manage certificates, and create/download a Developer ID Application certificate."
+        )
         return 2
 
     if chosen_identity.kind != "developer_id_application":
-        print("Warning: detected identity is not a Developer ID Application certificate, so public distribution notarization may still fail.")
+        print(
+            "Warning: detected identity is not a Developer ID Application certificate, so public distribution notarization may still fail."
+        )
     return 0
 
 
-
 def signing_delete_expired_identities(args: argparse.Namespace) -> int:
-    expired_identities = expired_signing_identities(load_signing_identities(valid_only=False))
+    expired_identities = expired_signing_identities(
+        load_signing_identities(valid_only=False)
+    )
     if not expired_identities:
         print("No expired code-signing identities were found.")
         return 0
@@ -264,7 +301,9 @@ def signing_delete_expired_identities(args: argparse.Namespace) -> int:
     keychain_args = [args.keychain] if args.keychain else []
     failures = 0
     for identity in expired_identities:
-        print(f"Deleting expired code-signing identity: {describe_signing_identity(identity)}")
+        print(
+            f"Deleting expired code-signing identity: {describe_signing_identity(identity)}"
+        )
         result = run("security", "delete-identity", "-Z", identity.hash, *keychain_args)
         if result.returncode != 0:
             failures += 1
@@ -272,13 +311,15 @@ def signing_delete_expired_identities(args: argparse.Namespace) -> int:
             print(f"Failed to delete {identity.hash}: {error}", file=sys.stderr)
 
     if failures:
-        print(f"Failed to delete {failures} expired code-signing {identity_noun(failures)}.", file=sys.stderr)
+        print(
+            f"Failed to delete {failures} expired code-signing {identity_noun(failures)}.",
+            file=sys.stderr,
+        )
         return 1
 
     count = len(expired_identities)
     print(f"Deleted {count} expired code-signing {identity_noun(count)}.")
     return 0
-
 
 
 def main() -> int:
@@ -288,7 +329,10 @@ def main() -> int:
     signing = subparsers.add_parser("signing", help="Signing and notarization helpers.")
     signing_subparsers = signing.add_subparsers(dest="signing_command", required=True)
 
-    autosetup = signing_subparsers.add_parser("autosetup", help="Detect Xcode/keychain signing config and write .devconfig.toml.")
+    autosetup = signing_subparsers.add_parser(
+        "autosetup",
+        help="Detect Xcode/keychain signing config and write .devconfig.toml.",
+    )
     autosetup.set_defaults(func=signing_autosetup)
 
     delete_expired = signing_subparsers.add_parser(

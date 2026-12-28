@@ -8,11 +8,15 @@ from tempfile import TemporaryDirectory
 from .paths import PathInput
 
 
-def apply_source_read_mode(output: PathInput, source: PathInput) -> None:
+def apply_source_read_mode(
+    output: PathInput, source: PathInput, *, restrict_only: bool = False
+) -> None:
     if os.name == "nt":
         return
     output = Path(output)
     allowed_reads = stat.S_IMODE(Path(source).stat().st_mode) & 0o444
+    if restrict_only:
+        allowed_reads &= output.stat().st_mode
     # Let the kernel apply the umask (and directory's default ACL); never change
     # the process-wide umask to read it, since jobs can run concurrently.
     with TemporaryDirectory(dir=output.parent, prefix=".wgse_mode_") as folder:

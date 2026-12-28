@@ -307,7 +307,7 @@ func (s *SessionStore) reloadFromDiskLocked(target string) []func() {
 		s.sessions = make(map[string]*storedSession)
 		s.loadedPath = target
 		s.loadedStoreReadErr = markerErr
-		return nil
+		return s.collectAllStreamsLocked()
 	}
 	if hasMarker {
 		s.signOutAllIntents[target] = struct{}{}
@@ -318,7 +318,7 @@ func (s *SessionStore) reloadFromDiskLocked(target string) []func() {
 		s.sessions = make(map[string]*storedSession)
 		s.loadedPath = target
 		s.loadedStoreReadErr = readErr
-		return nil
+		return s.collectAllStreamsLocked()
 	}
 	if _, intent := s.signOutAllIntents[target]; intent {
 		s.sessions = make(map[string]*storedSession)

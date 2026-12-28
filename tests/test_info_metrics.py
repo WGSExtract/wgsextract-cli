@@ -512,6 +512,34 @@ def test_body_sample_skips_secondary_supplementary_and_qc_fail(tmp_path):
     assert sorted(sample.lengths) == [60, 80, 100, 100]
 
 
+@needs_htslib
+def test_body_sample_counts_one_base_but_not_missing_sequence(tmp_path):
+    bam = sam_to_bam(
+        [
+            "@SQ\tSN:chr1\tLN:10",
+            "a\t0\tchr1\t1\t60\t1M\t*\t0\t0\tA\tI",
+            "b\t0\tchr1\t2\t60\t3M\t*\t0\t0\tAAA\tIII",
+            "c\t0\tchr1\t3\t60\t1M\t*\t0\t0\t*\t*",
+        ],
+        tmp_path / "short.bam",
+    )
+    sample = metrics.run_body_sample(bam, [])
+    assert sample.avg_len == 2
+    assert sample.lengths == (1, 3)
+
+    _info(bam)
+    cache = tmp_path / "manifests" / "short.bam.wgse_info.json"
+    stale = json.loads(cache.read_text(encoding="utf-8"))
+    stale.pop("body_sample_version", None)
+    stale["avg_read_len"] = 3
+    stale["avg_insert_size"] = 3
+    cache.write_text(json.dumps(stale), encoding="utf-8")
+    _info(bam)
+    refreshed = json.loads(cache.read_text(encoding="utf-8"))
+    assert refreshed["avg_read_len"] == 2
+    assert refreshed["avg_insert_size"] == 2
+
+
 def test_body_sample_of_unreadable_file_returns_nothing(tmp_path):
     bad = tmp_path / "bad.bam"
     bad.write_bytes(b"junk")

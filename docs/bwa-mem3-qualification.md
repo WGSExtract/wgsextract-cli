@@ -26,6 +26,8 @@ stays Experimental until a full genome passes (#3052).
   from BWA-MEM2). `result.json` keeps the first 20 examples.
 - **Calls.** bcftools with the default caller's SNP and indel settings,
   scored by position and allele inside the truth BED, not by genotype.
+  Calling and scoring cover chr1 through chr22 by default. With `--region`,
+  both use only the requested intervals.
   Duplicates are not marked. A slice calls every distinct record set. A full
   run calls once for modes whose records agree in all columns before the
   tags.
@@ -53,7 +55,9 @@ python -m scripts.bwa_mem3_qualification full "${common[@]}" "${truth[@]}" \
 ```
 
 `pins.sha256` has `sha256sum` lines for every index file, read file and
-truth file. The driver refuses an input without a matching pin. The index
+truth file. Include the FASTA's `.fai` and any `.gzi`, and the truth VCF's
+index (`.csi` takes precedence over `.tbi`). The driver refuses an input
+without a matching pin. The index
 pins are in `native/bench/data.tsv`. `plan.json` records the checked SHA-256 of
 every input, so an output directory can't be resumed after an input and its pin
 change.

@@ -339,6 +339,21 @@ def test_1166_missing_data_is_named_with_the_command_that_makes_it(
 
 
 @needs_htslib
+def test_gene_filter_counts_include_rows_beyond_the_page(
+    tmp_path: Path, library: Path, _shared_inputs: dict[str, Path], monkeypatch
+) -> None:
+    from wgsextract_cli.core import gene_summary
+
+    monkeypatch.setattr(gene_summary, "MAX_ROWS", 1)
+    args = ["--config", str(_config(tmp_path, library)), "--gene", "BRCA1"]
+    args.extend(["--vcf-input", str(_shared_inputs["vcf_ann"])])
+    code, stdout, stderr = run_cli_in_process(["lookup", "gene", *args])
+    assert code == 0, stderr
+    assert "3 carried" in stdout
+    assert "clinvar plp: 1" in stdout
+
+
+@needs_htslib
 def test_1166_export_writes_one_filter_as_tsv(
     tmp_path: Path, library: Path, _shared_inputs: dict[str, Path]
 ) -> None:
@@ -390,6 +405,19 @@ def test_1166_reads_and_variants_named_differently_both_count(
     assert len(page["variants"]["rows"]) == 3
     assert page["coverage"]["exons_below"] == 2
     assert page["notices"] == []
+
+
+def test_one_low_depth_base_in_a_long_exon_still_counts_as_below() -> None:
+    from wgsextract_cli.core.gene_models import Transcript
+    from wgsextract_cli.core.gene_summary import _exon_coverage
+
+    exon = (0, 25_000)
+    transcript = Transcript("GENE", "NM_1", "chr1", "+", 0, 25_000, exon, (exon,))
+    depths = [10] * 25_000
+    depths[-1] = 9
+    (coverage,) = _exon_coverage(depths, 0, [transcript], 10)
+    assert coverage["callable_fraction"] == 1.0
+    assert coverage["below"] is True
 
 
 def test_2930_coverage_ploidy_classifies_haploid_and_par_loci(

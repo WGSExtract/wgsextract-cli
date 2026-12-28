@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.atomic_output import atomic_output, publication_lock
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.chromosomes import (
     accession_chromosome,
@@ -17,10 +18,16 @@ from wgsextract_cli.core.chromosomes import (
     match_chromosome_name,
 )
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.paths import absolute_path, expand_path, file_generation
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
+from wgsextract_cli.core.read_scope import may_follow
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
+from wgsextract_cli.core.result_files import (
+    OUTSIDE_CALL_SOURCE_SUFFIX,
+    fingerprint,
+    manifest_dir_for,
+)
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import (
@@ -218,15 +225,48 @@ def write_bed(path: str, regions: Iterable[tuple[str, int, int]]) -> str:
     return path
 
 
+def _outside_call_receipt(path: Path) -> bytes | None:
+    generation = file_generation(path)
+    digest = fingerprint(path)
+    if not digest or generation != file_generation(path):
+        return None
+    return f"{generation} {digest}\n".encode("ascii")
+
+
 def write_outside_calls(path: str, calls: list[tuple[str, str]]) -> str | None:
     """A PharmCAT outside-call file (gene, diplotype), or None without calls."""
-    if not calls:
-        if Path(path).exists():
-            Path(path).unlink()
+    output = Path(path)
+    receipt = (
+        manifest_dir_for(output.parent) / f".{output.name}{OUTSIDE_CALL_SOURCE_SUFFIX}"
+    )
+    if not calls and (not may_follow(receipt) or not receipt.is_file()):
         return None
-    # PharmCAT reads outside calls as UTF-8 (CYP2D6 copy numbers use "≥").
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(f"{gene}\t{diplotype}\n" for gene, diplotype in calls)
+    receipt.parent.mkdir(exist_ok=True)
+    with publication_lock(receipt):
+        if not calls:
+            if (
+                not receipt.is_symlink()
+                and receipt.is_file()
+                and may_follow(output)
+                and not output.is_symlink()
+                and output.is_file()
+                and receipt.read_bytes() == _outside_call_receipt(output)
+            ):
+                output.unlink()
+                receipt.unlink()
+            return None
+        # PharmCAT reads outside calls as UTF-8 (CYP2D6 copy numbers use "≥").
+        with atomic_output(
+            output, retire_indexes=False, preserve_permissions=True
+        ) as staged:
+            Path(staged).write_text(
+                "".join(f"{gene}\t{diplotype}\n" for gene, diplotype in calls),
+                encoding="utf-8",
+                newline="\n",
+            )
+        if identity := _outside_call_receipt(output):
+            with atomic_output(receipt, retire_indexes=False) as staged:
+                Path(staged).write_bytes(identity)
     current_result().add_output(path, "pharmcat_outside_call")
     logging.info(
         f"PharmCAT outside call: {path} (wgsextract health pgx --outside-call)"

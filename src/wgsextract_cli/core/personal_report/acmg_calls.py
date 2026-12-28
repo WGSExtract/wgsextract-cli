@@ -208,7 +208,7 @@ def _calls(
                 label.label if label else "not_assessed",
                 list(label.reasons) if label else [],
                 label.alt_fraction if label else None,
-                fmt.get("PS") if fmt.get("PS") not in (None, "", ".") else None,
+                str(row["phase_set"]) if row["phase_set"] is not None else None,
             )
         )
     return calls, rare

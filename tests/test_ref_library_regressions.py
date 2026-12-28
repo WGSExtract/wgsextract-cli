@@ -473,13 +473,39 @@ def test_archive_extraction_rejects_path_traversal(tmp_path):
     assert not (tmp_path / "escape.txt").exists()
 
 
+def test_n_count_files_roll_back_together_on_replace_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_bytes(b">chr1\nNNAA\n")
+    counts, bins = map(Path, n_count_paths(str(fasta)))
+    counts.write_bytes(b"previous counts")
+    bins.write_bytes(b"previous bins")
+    replace = Path.replace
+    failed = False
+
+    def fail_once(path: Path, target: str | Path) -> Path:
+        nonlocal failed
+        if Path(target) == bins and not failed:
+            failed = True
+            raise PermissionError("bins locked")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_once)
+    with pytest.raises(PermissionError, match="bins locked"):
+        reference_ncount.write_n_count_files(str(fasta), str(counts), str(bins))
+    assert counts.read_bytes() == b"previous counts"
+    assert bins.read_bytes() == b"previous bins"
+
+
 def test_n_count_files_match_wgse_layout(tmp_path, monkeypatch):
     monkeypatch.setattr(reference_ncount, "_READ_SIZE", 7)  # force chunk splits
     seq1 = "N" * 400 + "ACGT" * 100 + "NN" + "ACGT" * 25 + "N" * 500
     fasta = tmp_path / "toy.fa.gz"
     lines = [seq1[i : i + 60] for i in range(0, len(seq1), 60)]
     with gzip.open(fasta, "wt", encoding="utf-8") as f:
-        f.write(">chrA desc\n" + "\n".join(lines) + "\n>chrB\nACGTACGT\n")
+        # The first read ends at the second '>', within the description.
+        f.write(">chrA >300 bp runs\n" + "\n".join(lines) + "\n>chrB\nACGTACGT\n")
     ncnt, nbin = n_count_paths(str(fasta))
 
     totals = reference_ncount.write_n_count_files(str(fasta), ncnt, nbin)

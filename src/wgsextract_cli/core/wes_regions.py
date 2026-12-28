@@ -210,4 +210,4 @@ def screen_wes(
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         logging.warning(f"Could not measure the depth over the exome regions: {e}")
         return None
-    return WesScreen(round(depth, 2), genome_depth, source.name)
+    return WesScreen(depth, genome_depth, source.name)

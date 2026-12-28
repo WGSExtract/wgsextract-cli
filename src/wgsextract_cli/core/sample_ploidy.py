@@ -142,7 +142,7 @@ def sex_dependent_ploidy(
     contigs: set[str] | None = None,
 ) -> bool:
     """Whether the ploidy distinguishes the sexes: a predefined assembly or a
-    file with M lines. bcftools rejects a samples file declaring a sex the
+    file with M or F lines. bcftools rejects a samples file declaring a sex the
     ploidy doesn't (a numeric --ploidy 1 or 2)."""
     contigs = _region_contigs(region) if region else contigs
     if "--ploidy" in ploidy_args:
@@ -166,7 +166,7 @@ def sex_dependent_ploidy(
             for line in lines
             if line.strip() and not line.lstrip().startswith("#")
         ]
-        if not any(row[3:4] == ["M"] for row in rows):
+        if not any(len(row) >= 4 and row[3] in {"M", "F"} for row in rows):
             return False
         if contigs is None:
             contigs = {row[0] for row in rows if row}
@@ -265,15 +265,18 @@ def _argument_file(directory: str, suffix: str, text: str) -> Iterator[str]:
 
 def assigns_male(sex_args: Sequence[str]) -> bool:
     """Whether ``sex_samples_args`` assigned male ploidy, by sample or default."""
-    return "--samples-file" in sex_args or any(
-        arg.endswith(_MALE_PLOIDY_SUFFIX) for arg in sex_args
-    )
+    if "--samples-file" in sex_args:
+        return not sex_args[sex_args.index("--samples-file") + 1].endswith(
+            _FEMALE_SAMPLES_SUFFIX
+        )
+    return any(arg.endswith(_MALE_PLOIDY_SUFFIX) for arg in sex_args)
 
 
 _MALE_PLOIDY_SUFFIX = ".male.ploidy.txt"
+_FEMALE_SAMPLES_SUFFIX = ".female.samples.txt"
 
 
-def _male_default_ploidy(ploidy_args: list[str]) -> str:
+def _default_ploidy(ploidy_args: list[str], sex: str) -> str:
     option, source = ploidy_args
     if option == "--ploidy-file":
         lines = Path(source).read_text(encoding="utf-8").splitlines()
@@ -282,16 +285,16 @@ def _male_default_ploidy(ploidy_args: list[str]) -> str:
 
         lines = ["\t".join(row) for row in ploidy_definitions(ploidy_args)]
 
-    def is_male_rule(line: str) -> bool:
-        return not line.lstrip().startswith("#") and line.split()[3:4] == ["M"]
+    def selected(line: str) -> bool:
+        return not line.lstrip().startswith("#") and line.split()[3:4] == [sex[0]]
 
-    if not any(map(is_male_rule, lines)):
+    if not any(map(selected, lines)):
         raise WGSExtractError(
-            f"bcftools ploidy {source!r} has no rules for male samples."
+            f"bcftools ploidy {source!r} has no rules for {sex.lower()} samples."
         )
     # Without a sample list bcftools uses the last distinct sex encountered.
     # Keep other rows: even an interval for another sex can affect defaults.
-    return "".join(f"{line}\n" for line in sorted(lines, key=is_male_rule))
+    return "".join(f"{line}\n" for line in sorted(lines, key=selected))
 
 
 @contextlib.contextmanager
@@ -303,7 +306,7 @@ def sex_samples_args(
     region: str | None = None,
     reference: str | None = None,
 ) -> Iterator[list[str]]:
-    """Call arguments assigning male ploidy, or no override for female.
+    """Call arguments assigning the sample's sex for sex-dependent ploidy.
     Unknown sex refuses sex-dependent calling. Regions whose ploidy is the
     same for both sexes need no whole-alignment sex scan."""
     from wgsextract_cli.core.ref_library.models import sequence_lengths
@@ -335,6 +338,7 @@ def _sex_args(
     reference: str | None,
 ) -> Iterator[list[str]]:
     from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
+    from wgsextract_cli.core.reference_evidence import ploidy_definitions
     from wgsextract_cli.core.results import current_result
 
     if not sex_dependent_ploidy(ploidy_args, region, contigs=contigs):
@@ -356,23 +360,41 @@ def _sex_args(
             "Declare sex with `library facts set --input FILE --sex Male|Female`, "
             "or explicitly choose numeric --ploidy or a sex-independent ploidy file."
         )
-    if sex == "Female":
+    rows = ploidy_definitions(ploidy_args) if "--ploidy-file" in ploidy_args else []
+    # Presets default to F, but a custom table may introduce M last.
+    if sex == "Female" and not any(row[3] == "F" for row in rows):
         yield []
         return
+    table = None
+    if sex == "Male" and rows and not any(row[3] == "M" for row in rows):
+        # bcftools requires M to be declared even when the wildcard applies.
+        # Introduce it last so it is also the default for unlistable names.
+        for row in reversed(rows):
+            if row[:4] == ["*", "*", "*", "*"]:
+                table = "".join("\t".join(rule) + "\n" for rule in rows)
+                table += f"*\t*\t*\tM\t{row[4]}\n"
+                break
     names = alignment_samples(alignment)
     # call's samples-file parser splits on whitespace and treats # as a
     # comment. Set the default for all samples instead of renaming/subsetting.
-    if any(
+    use_default = any(
         not name or name.startswith("#") or any(c.isspace() for c in name)
         for name in names
-    ):
-        option, suffix = "--ploidy-file", _MALE_PLOIDY_SUFFIX
-        text = _male_default_ploidy(ploidy_args)
-    else:
-        option, suffix = "--samples-file", ".samples.txt"
-        text = "".join(f"{name}\tM\n" for name in names)
-    with _argument_file(directory, suffix, text) as path:
-        yield [option, path]
+    )
+    if use_default and table is None:
+        table = _default_ploidy(ploidy_args, sex)
+    with contextlib.ExitStack() as files:
+        args = []
+        if table is not None:
+            suffix = _MALE_PLOIDY_SUFFIX if sex == "Male" else ".female.ploidy.txt"
+            path = files.enter_context(_argument_file(directory, suffix, table))
+            args.extend(["--ploidy-file", path])
+        if not use_default:
+            suffix = ".samples.txt" if sex == "Male" else _FEMALE_SAMPLES_SUFFIX
+            text = "".join(f"{name}\t{sex[0]}\n" for name in names)
+            path = files.enter_context(_argument_file(directory, suffix, text))
+            args.extend(["--samples-file", path])
+        yield args
 
 
 _SEX_LABELS = {

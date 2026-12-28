@@ -23,6 +23,45 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
+func TestRemoteForgetPreservesCommittedReplacement(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "remote.toml")
+	rc := NewRemoteConnection(cfg)
+	rc.opMu.Lock()
+	done := make(chan *auth.HTTPError, 1)
+	go func() { done <- rc.Forget() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rc.stateMu.Lock()
+		revoked := rc.loaded
+		rc.stateMu.Unlock()
+		if revoked {
+			break
+		}
+		if time.Now().After(deadline) {
+			rc.opMu.Unlock()
+			t.Fatal("Forget did not revoke the connection immediately")
+		}
+		runtime.Gosched()
+	}
+	// Finish a replacement while Forget is still waiting for the disk lock.
+	gen, herr := rc.BeginImport("replacement")
+	if herr != nil {
+		rc.opMu.Unlock()
+		t.Fatal(herr)
+	}
+	addr := remoteConfigTOML{URL: "https://replacement.example.test/v1", Token: strings.Repeat("a", 32)}
+	imported, herr := rc.persistImportedAddressLocked(addr, gen)
+	rc.FinishImport("replacement")
+	rc.opMu.Unlock()
+	if err := <-done; err != nil || herr != nil {
+		t.Fatalf("Forget: %v, replacement import: %v", err, herr)
+	}
+	reloaded, err := NewRemoteConnection(cfg).Status()
+	if err != nil || reloaded.Destination != imported.Destination {
+		t.Fatalf("replacement lost after restart: got %q (%v), want %q", reloaded.Destination, err, imported.Destination)
+	}
+}
+
 // P1 #2: Forget propagates non-ENOENT removal errors while still revoking in-memory state immediately.
 func TestRemoteConnection_ForgetPropagatesNonENOENTAndRevokesInMemory(t *testing.T) {
 	dir := t.TempDir()

@@ -2,6 +2,7 @@
 
 import csv
 import json
+import random
 import re
 import subprocess
 import sys
@@ -473,6 +474,38 @@ def test_issue_1155_panel_builder_finds_inverted_and_duplicated_tracts():
     assert [doubled[lo:hi] for lo, hi, _strand in placed] == ["ATCTCT" * 10] * 2
     # A unique anchor pair on each strand still does not identify a single tract.
     assert locate(original, start, end, original + "N" * 500 + inverted) is None
+
+
+def test_sum_marker_covers_nested_and_out_of_order_tracts(tmp_path, monkeypatch):
+    from scripts import build_ystr_panel as builder
+
+    reference = "".join(random.Random(3145).choices("ACGT", k=6000))
+    cores = {
+        "outer": builder.Core(3001, 3050, "STRBase", None),
+        "inner": builder.Core(3021, 3040, "STRBase", None),
+        "earlier": builder.Core(2501, 2520, "STRBase", None),
+    }
+    sources = builder.Sources({}, cores, {}, {}, {})
+    monkeypatch.setattr(builder, "load_sources", lambda *a, **kw: sources)
+    monkeypatch.setattr(builder, "SOURCES", {})
+    monkeypatch.setattr(builder, "y_contig", lambda _: "chrY")
+    monkeypatch.setattr(builder, "chrom_seq", lambda *_: reference)
+    monkeypatch.setattr(
+        builder, "SPEC", "TEST\t1\t1\tkit\t4\tsum\touter;inner;earlier\t0"
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["build", "--hg38", "a", "--hg19", "b", "--t2t", "c", "--out", str(tmp_path)],
+    )
+    builder.main()
+    with (tmp_path / "loci.tsv").open(encoding="utf-8") as stream:
+        spans = [
+            (row["part"], row["start"], row["end"])
+            for row in csv.DictReader(stream, delimiter="\t")
+            if row["build"] == "hg38"
+        ]
+    assert spans == [("1", "2501", "2520"), ("2", "3001", "3050")]
 
 
 def test_ystr_panel_builder_missing_sources_require_explicit_download(tmp_path):

@@ -287,9 +287,13 @@ agent-coord run --cores 2 --mem 6G --disk /home:40G --label "coverage sweep" -- 
 
 The truth is the GRCh37 Omni release listed at the top of this page, with
 its `.tbi`; markers are matched by rsID and chromosome, so its build does not
-matter. The script resumes from completed depths and deletes each
+matter. Before resuming completed depths, the script checks the SHA-256 of
+the alignment, reference, truth VCF and active configuration files. Use a
+new `--outdir` if these files changed or `run.json` predates those checks.
+The script deletes each
 downsampled CRAM after use unless `--keep-downsampled` is given. It writes
-`summary.json` and `summary.md` with aggregate counts only.
+`summary.json` and `summary.md` with aggregate counts only. The local
+`run.json` records the sample identifier and input paths for resuming.
 
 ## Coverage boundaries
 

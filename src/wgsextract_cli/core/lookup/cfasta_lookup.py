@@ -182,29 +182,55 @@ def _call_doc(
 
 def _fetch_site_and_slice(
     path: Path, chrom: str, start: int, end: int
-) -> tuple[str | None, str, dict[int, InsertionContig]]:
-    """Fetch ``(local_chrom, raw_seq, insertions)`` for 1-based inclusive ``[start, end]``."""
+) -> tuple[str | None, int, str, dict[int, InsertionContig]]:
+    """Fetch local contig, its full length, sequence and insertions for the interval."""
     with ConsensusFastaReader(path) as reader:
         if reader.indexed:
             local = local_contig(chrom, list(reader.contig_lengths))
             if local is None:
-                return None, "", {}
+                return None, 0, "", {}
             entry = reader.main_contigs[local]
             if start > entry.length:
-                return local, "", {}
+                return local, entry.length, "", {}
             hi = min(end, entry.length)
             region = reader.fetch_region(local, start, hi, include_insertions=True)
-            return local, region.sequence, region.insertions
+            return local, entry.length, region.sequence, region.insertions
         for header, seq, ins_map in reader.iter_contigs():
             if match_chromosome_name(chrom, [header.name]) is not None:
                 if start > len(seq):
-                    return header.name, "", {}
+                    return header.name, len(seq), "", {}
                 hi = min(end, len(seq))
                 sub_ins = {
                     pos: ins for pos, ins in ins_map.items() if start <= pos <= hi
                 }
-                return header.name, seq[start - 1 : hi], sub_ins
-    return None, "", {}
+                return header.name, len(seq), seq[start - 1 : hi], sub_ins
+    return None, 0, "", {}
+
+
+def _reference_slice(
+    path: Path, locus: Locus, local: str, contig_length: int
+) -> str | None:
+    with ConsensusFastaReader(path, reference=True) as reader:
+        if not reader.indexed:
+            return None
+        refuse_mixed_accessions(reader.contig_lengths, str(path))
+        build = build_name(reader.build)
+        if build and build != locus.build:
+            raise UsageError(
+                f"--ref {path} is on {build}, but the consensus is on {locus.build}."
+            )
+        contig = reader.resolve_contig(local)
+        if contig is None:
+            return None
+        entry = reader.main_contigs[contig]
+        if entry.length != contig_length:
+            raise UsageError(
+                f"Contig length mismatch for {local}: --ref has {entry.length:,} bp, "
+                f"the consensus has {contig_length:,} bp."
+            )
+        return reader.fetch_raw_slice(
+            entry, locus.start - 1, min(locus.end, contig_length)
+        ).upper()
 
 
 def cfasta_site_result(
@@ -212,7 +238,7 @@ def cfasta_site_result(
 ) -> dict[str, object]:
     """Lookup one site directly from a ``.cfa`` / ``.cfa.gz`` file."""
     expected_len = locus.end - locus.start + 1
-    local, seq, insertions = _fetch_site_and_slice(
+    local, contig_length, seq, insertions = _fetch_site_and_slice(
         path, locus.chrom, locus.start, locus.end
     )
     if local is None or len(seq) < expected_len:
@@ -261,15 +287,7 @@ def cfasta_site_result(
     # Determine reference base(s) from allele-qualified locus or optional --ref FASTA.
     ref_base = locus.ref.upper() if locus.ref else None
     if ref_base is None and ref_fasta is not None and ref_fasta.is_file():
-        with ConsensusFastaReader(ref_fasta, reference=True) as ref_reader:
-            if ref_reader.indexed:
-                r_contig = ref_reader.resolve_contig(local)
-                if r_contig is not None:
-                    r_entry = ref_reader.main_contigs[r_contig]
-                    if locus.end <= r_entry.length:
-                        ref_base = ref_reader.fetch_raw_slice(
-                            r_entry, locus.start - 1, locus.end
-                        ).upper()
+        ref_base = _reference_slice(ref_fasta, locus, local, contig_length)
 
     doc = _call_doc(local, locus.start, a1, a2, ref_base)
     if ref_base is not None and a1 == ref_base and a2 == ref_base:
@@ -317,7 +335,7 @@ def cfasta_region_result(
 ) -> dict[str, object]:
     """Lookup a gene or genomic interval directly from a ``.cfa`` / ``.cfa.gz``."""
     length = locus.end - locus.start + 1
-    local, seq, insertions = _fetch_site_and_slice(
+    local, contig_length, seq, insertions = _fetch_site_and_slice(
         path, locus.chrom, locus.start, locus.end
     )
     if local is None or not seq:
@@ -338,16 +356,7 @@ def cfasta_region_result(
 
     ref_seq: str | None = None
     if ref_fasta is not None and ref_fasta.is_file():
-        with ConsensusFastaReader(ref_fasta, reference=True) as ref_reader:
-            if ref_reader.indexed:
-                r_contig = ref_reader.resolve_contig(local)
-                if r_contig is not None:
-                    r_entry = ref_reader.main_contigs[r_contig]
-                    hi = min(locus.start + len(seq) - 1, r_entry.length)
-                    if hi >= locus.start:
-                        ref_seq = ref_reader.fetch_raw_slice(
-                            r_entry, locus.start - 1, hi
-                        ).upper()
+        ref_seq = _reference_slice(ref_fasta, locus, local, contig_length)
 
     called_bases = 0
     nocall_bases = 0

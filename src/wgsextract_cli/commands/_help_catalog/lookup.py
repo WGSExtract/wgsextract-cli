@@ -7,7 +7,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "Prints the genotype, evidence state and report findings; writes no "
         "files (--json: the wgsextract.lookup/1 document in details).",
         "wgsextract lookup variant --input sample.vcf.gz --rsid rs429358",
-        "wgsextract lookup variant --input sample.vcf.gz --locus GRCh38:chr19:44908684:T>C",
+        'wgsextract lookup variant --input sample.vcf.gz --locus "GRCh38:chr19:44908684:T>C"',
         "wgsextract lookup variant --input sample.vcf.gz --gene APOE --json",
     ),
     "lookup gene": _h(

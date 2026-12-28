@@ -463,6 +463,17 @@ Developer tasks select `dev` automatically:
 | `pixi run site-build` | Rebuild [site](site_generation.md) |
 | `pixi run benchmark-dataset` | Rebuild release-backed mini-genome |
 | `pixi run stats` | Statistics; install [cloc](https://github.com/AlDanial/cloc) separately |
+| `pixi run clean` | Remove `out/` and `tmp/`, including their contents |
+
+Use `pixi run clean --dry-run` to preview cleanup. Explicit targets must be
+`out/`, `tmp/` or directories inside them, relative to the repository root
+(or absolute paths to those directories). For example, `pixi run clean out/foo tmp`
+removes `out/foo/` and all of `tmp/`. The `out/` and `tmp/` folders themselves
+are allowed targets and are removed with their contents. All explicit targets
+are checked before anything is deleted, including with `--dry-run`. Paths that
+resolve elsewhere through `..` or symlinks are refused with a nonzero exit;
+`src/`, the repository root and directories outside the repository are not
+cleanup targets. With no targets, cleanup still removes `out/` and `tmp/`.
 
 With [just](https://github.com/casey/just), `just run <args>` runs the CLI.
 `just test`, `lint`, `fmt` and `typecheck` are aliases; `just check` runs

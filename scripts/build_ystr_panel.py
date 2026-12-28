@@ -629,12 +629,17 @@ def main() -> None:
                 spec["note"] = f"Not called: {err}."
                 tracts = []
                 break
-            # Overlapping parts are measured as one tract.
-            if spec["kind"] == "sum" and tracts and s < tracts[-1][3]:
-                part, first, prev_s, _prev_e = tracts.pop()
-                tracts.append((part, first, prev_s, e))
-            else:
-                tracts.append((len(tracts) + 1, core, s, e))
+            tracts.append((len(tracts) + 1, core, s, e))
+        if spec["kind"] == "sum":
+            # Overlapping parts are measured as one tract, in genomic order.
+            ordered = sorted(tracts, key=lambda tract: tract[2])
+            tracts = []
+            for _, core, s, e in ordered:
+                if tracts and s < tracts[-1][3]:
+                    part, first, prev_s, prev_e = tracts[-1]
+                    tracts[-1] = (part, first, prev_s, max(prev_e, e))
+                else:
+                    tracts.append((len(tracts) + 1, core, s, e))
         ref_value: float | None = None
         ref_source = ""
         nist = sources.nist.get(NIST_NAMES.get(name, name))

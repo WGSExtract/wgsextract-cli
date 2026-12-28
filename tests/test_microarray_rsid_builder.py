@@ -43,7 +43,9 @@ def test_public_template_census_handles_csv_api_order_and_gzip(tmp_path):
     (body / "api.txt").write_text("1\t1000\trs10\nrs20\tX\t2000\n", encoding="utf-8")
     with gzip.open(body / "vendor.csv.gz", "wt", encoding="utf-8") as output:
         output.write('"rs30","1","3000"\n"i123","2","4000"\n')
-    assert template_ids([tmp_path]) == {10, 20, 30}
+    with gzip.open(body / "vendor.txt.delta.gz", "wt", encoding="utf-8") as output:
+        output.write("#base\tapi\n=1\n-1\n+rs123\t1\t5000\n")
+    assert template_ids([tmp_path]) == {10, 20, 30, 123}
 
 
 def test_transitive_history_converges_or_fails_closed_and_is_reproducible(tmp_path):

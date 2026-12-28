@@ -801,9 +801,14 @@ def refresh_data_catalog(
     except Exception as exc:
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
-        logging.warning("Could not fetch remote data catalog %s: %s", url, exc)
+        from wgsextract_cli.core.download_progress import redact_url, redact_urls
+
+        detail = redact_urls(str(exc), sources=(url,))
+        logging.warning(
+            "Could not fetch remote data catalog %s: %s", redact_url(url), detail
+        )
         return CatalogRefreshResult(
-            status="error", catalog=existing, path=target, error=str(exc)
+            status="error", catalog=existing, path=target, error=detail
         )
     try:
         document = parse_catalog_bytes(raw)

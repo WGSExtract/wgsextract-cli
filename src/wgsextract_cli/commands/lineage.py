@@ -28,6 +28,7 @@ from wgsextract_cli.core.haplogrep_trees import (
     selected_tree_ids,
     write_config,
 )
+from wgsextract_cli.core.input_kinds import detect_input_kind
 from wgsextract_cli.core.mt_closest_vcf import MtVcfSample
 from wgsextract_cli.core.paths import absolute_path, java_local_path
 from wgsextract_cli.core.pixi_lock import file_stamp
@@ -234,7 +235,14 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     input_lower = input_file.lower()
     is_alignment = input_lower.endswith((".bam", ".cram"))
     is_cfasta = is_consensus_fasta_path(input_file)
-    if not is_alignment and not is_cfasta and not is_vcf_path(input_file, bcf=False):
+    is_vcf = is_vcf_path(input_file, bcf=False)
+    is_microarray = (
+        not is_alignment
+        and not is_cfasta
+        and not is_vcf
+        and detect_input_kind(input_file) == "microarray"
+    )
+    if not is_alignment and not is_cfasta and not is_vcf and not is_microarray:
         hint = (
             " A plain FASTA has the reference's bases where the sample has no "
             "call; use `consensus hfasta --target mt`, which marks them N."
@@ -242,10 +250,20 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             else ""
         )
         raise WGSExtractError(
-            f"--input must be a BAM, CRAM, VCF, cFASTA, or hFASTA file.{hint}"
+            f"--input must be a BAM, CRAM, VCF, cFASTA, hFASTA, or microarray RAW file.{hint}"
         )
-    if (is_alignment or is_cfasta) and params.sample is not None:
+    if (is_alignment or is_cfasta or is_microarray) and params.sample is not None:
         raise WGSExtractError("--sample requires VCF input.")
+    if is_microarray and params.contamination:
+        raise WGSExtractError(
+            "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
+            "or heteroplasmy VCF; a microarray RAW file does not store allele fractions."
+        )
+    if is_microarray and params.closest is not None:
+        raise WGSExtractError(
+            "--closest requires at least 95% of rCRS positions to be callable; "
+            "microarray RAW files probe only a small fraction of mtDNA sites."
+        )
     if params.closest is not None and is_alignment and not params.contamination:
         raise WGSExtractError(
             "--closest needs --contamination on a BAM or CRAM: it ranks from "
@@ -281,7 +299,9 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     haplogrep_path = resolve_lineage_tool(
         params.haplogrep_path, "haplogrep3", "--haplogrep-path"
     )
-    tools = ["haplogrep3", "bcftools"]
+    tools = ["haplogrep3"]
+    if not is_microarray:
+        tools.append("bcftools")
     haplocheck_cmd: list[str] = []
     if params.contamination:
         haplocheck_cmd = _jar_command(
@@ -290,7 +310,10 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
         tools.append("haplocheck")
     if is_alignment or is_cfasta:
         tools.append("samtools")
-    verify_dependencies(["bcftools"] + (["samtools"] if "samtools" in tools else []))
+    if is_alignment or is_cfasta:
+        verify_dependencies(["bcftools", "samtools"])
+    elif not is_microarray:
+        verify_dependencies(["bcftools"])
     log_dependency_info(tools)
 
     cmd = _jar_command(haplogrep_path, "haplogrep3.jar")
@@ -312,6 +335,25 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     closest: dict[str, object] = {}
     closest_outputs: list[tuple[Path, str]] = []
     closest_sample: tuple[MtVcfSample, str] | None = None
+    microarray_details: dict[str, object] | None = None
+
+    if is_microarray:
+        from wgsextract_cli.commands.microarray.compare import _template_roots
+        from wgsextract_cli.mtdna.microarray_calls import (
+            MICROARRAY_LINEAGE_WARNING,
+            read_microarray_mt,
+        )
+
+        ref_arg = str(params.ref) if params.ref else None
+        mt_calls = read_microarray_mt(
+            Path(input_file),
+            build=params.build,
+            template_roots=_template_roots(ref_arg),
+        )
+        microarray_details = mt_calls.record()
+        warn("mt_microarray_limited_data", MICROARRAY_LINEAGE_WARNING)
+    else:
+        mt_calls = None
 
     with tempfile.TemporaryDirectory(
         prefix=".wgse_haplogrep_", dir=scratch_parent(outdir)
@@ -438,6 +480,11 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                     ),
                     "consensus FASTA",
                 )
+        elif is_microarray:
+            assert mt_calls is not None
+            hsd_path = Path(tmp, "mtdna.hsd")
+            hsd_path.write_text(mt_calls.to_hsd(), encoding="utf-8", newline="\n")
+            input_file = str(hsd_path)
         else:
             # Filter VCF to chrM to avoid Haplogrep errors on large VCFs
             from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
@@ -482,17 +529,19 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
         logging.info(LOG_MESSAGES["running_haplogrep"].format(input=input_file))
         from wgsextract_cli.core import online_only
 
+        primary_out = Path(tmp, "haplogrep_results.txt")
         try:
             with online_only.reference_reads(*(p for _, p in tree.files)):
                 run_command(
                     cmd
                     + ["classify", "--tree", tree.spec, "--extend-report"]
                     + ["--in", java_local_path(absolute_path(input_file))]
-                    + ["--out", java_local_path(absolute_path(out_file))],
+                    + ["--out", java_local_path(absolute_path(str(primary_out)))],
                     cwd=tmp,
                 )
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Haplogrep failed: {e}") from e
+        primary_row = _haplogrep_row(primary_out, reference)
 
         extra_tree_calls: list[dict[str, Any]] = []
         for extra in resolved_trees[1:]:
@@ -555,18 +604,21 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 Path(reference_library_for(params.ref)),
                 int(get_resource_threads(params.threads)),
             )
+        move_file(primary_out, out_file)
 
     _print_haplogrep_result(
         out_file,
         reference,
         tree_links,
+        row=primary_row,
         details={
             "haplogrep_version": version,
             "tree": {"id": tree.id, "version": tree.version, "name": tree.name},
         }
         | ({"mt_reference": f"{CHM13_CHRM}, mapped onto the rCRS"} if mapped else {})
         | ({"heteroplasmy": kept} if kept else {})
-        | ({"closest_mitogenomes": closest} if closest else {}),
+        | ({"closest_mitogenomes": closest} if closest else {})
+        | ({"microarray": microarray_details} if microarray_details else {}),
         contamination=contamination,
         extra_tree_calls=extra_tree_calls,
     )
@@ -903,10 +955,10 @@ def _mito_check(
     if origin == CHM13_CHRM:
         return (
             f"{chr_m} is {CHM13_CHRM}, whose positions aren't the rCRS's that "
-            "Haplogrep classifies, and this VCF has variants only: mapping it "
-            "onto the rCRS needs calls at every site, since a sample matching "
-            "CHM13 at 10208 has no record there yet carries 10208C against the "
-            "rCRS. Use the BAM or CRAM, or a VCF called at all sites (`bcftools "
+            "Haplogrep classifies. This VCF has variants only or lacks a complete "
+            "call at CHM13 position 9631. Mapping needs calls at every site: a "
+            "sample matching CHM13 there carries 10208C against the rCRS. "
+            "Use the BAM or CRAM, or a VCF called at all sites (`bcftools "
             "call -m` without `-v`, or a gVCF).",
             origin,
         )
@@ -937,15 +989,7 @@ _LONG_COLUMNS = {
 }
 
 
-def _print_haplogrep_result(
-    out_file: str,
-    reference: str | None,
-    tree_links: bool = False,
-    *,
-    details: dict[str, Any] | None = None,
-    contamination: dict[str, str] | None = None,
-    extra_tree_calls: list[dict[str, Any]] | None = None,
-) -> None:
+def _haplogrep_row(out_file: str | Path, reference: str | None) -> dict[str, str]:
     rows = _read_tsv(out_file, "Haplogrep")
     # Haplogrep writes a header alone when the input has no mtDNA variants, as
     # when the alignment was called against a reference of another build.
@@ -960,9 +1004,23 @@ def _print_haplogrep_result(
             f"Haplogrep could not predict an mtDNA haplogroup: it found no "
             f"mtDNA variants. {hint}"
         )
+    return rows[0]
+
+
+def _print_haplogrep_result(
+    out_file: str,
+    reference: str | None,
+    tree_links: bool = False,
+    *,
+    row: dict[str, str] | None = None,
+    details: dict[str, Any] | None = None,
+    contamination: dict[str, str] | None = None,
+    extra_tree_calls: list[dict[str, Any]] | None = None,
+) -> None:
+    if row is None:
+        row = _haplogrep_row(out_file, reference)
     result = current_result()
     result.add_output(out_file, "haplogroup_report")
-    row = rows[0]
     primary_tree = (details or {}).get("tree") or {}
     tree_calls: list[dict[str, Any]] = []
     if primary_tree:

@@ -7,7 +7,7 @@ writes none; nothing is sent over the network.
 
 ```console
 $ wgsextract lookup variant --input HG002.vcf.gz --rsid rs429358
-$ wgsextract lookup variant --input HG002.vcf.gz --locus GRCh38:chr19:44908684:T>C
+$ wgsextract lookup variant --input HG002.vcf.gz --locus "GRCh38:chr19:44908684:T>C"
 $ wgsextract lookup variant --input HG002.vcf.gz --gene APOE --json
 ```
 

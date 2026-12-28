@@ -1054,6 +1054,14 @@ func (s *Service) tryResolveCachedFileLocation(
 	}
 	s.cache.mu.Unlock()
 
+	// An assignment link may be outside the scanned tree. Only full validation
+	// re-resolves it and checks whether the assignment still overrides an exclusion.
+	for _, dep := range pub.externalDeps {
+		if dep.IsAlias {
+			return nil, false
+		}
+	}
+
 	resolved, _ := resolveVisibleFileFromFullWithFolder(
 		pub.snapshot,
 		pub.locations,

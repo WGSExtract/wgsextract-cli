@@ -30,7 +30,7 @@ from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.ref_library.models import sequence_lengths
-from wgsextract_cli.core.results import current_result, human_output
+from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,
@@ -271,6 +271,7 @@ def _run_microarray(params: LineageYParams, *, tree_links: bool) -> None:
     """Score a microarray file's chrY calls; needs no reference FASTA or tools."""
     from wgsextract_cli.commands.microarray.compare import _template_roots
     from wgsextract_cli.core.ref_library.resolver import library_roots
+    from wgsextract_cli.mtdna.microarray_calls import MICROARRAY_LINEAGE_WARNING
     from wgsextract_cli.ydna.microarray_calls import read_microarray_y
     from wgsextract_cli.ydna.yleaf_native.analysis import analyze
     from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree
@@ -286,6 +287,7 @@ def _run_microarray(params: LineageYParams, *, tree_links: bool) -> None:
     calls = read_microarray_y(
         params.input, build=params.build, template_roots=_template_roots(ref)
     )
+    warn("y_microarray_limited_data", MICROARRAY_LINEAGE_WARNING)
     outdir = absolute_path(params.outdir or params.input.absolute().parent)
     library = library_roots(ref).root
     prediction = analyze(

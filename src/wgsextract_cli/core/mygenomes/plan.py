@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import shutil
 import stat
 from collections.abc import Callable, Iterator
@@ -37,6 +38,8 @@ from wgsextract_cli.core.mygenomes.catalog import (
 )
 from wgsextract_cli.core.mygenomes.facts import file_facts, file_facts_from_stream
 from wgsextract_cli.core.mygenomes.files import (
+    BOOKKEEPING,
+    OS_METADATA,
     ROLES,
     Origin,
     Role,
@@ -48,7 +51,7 @@ from wgsextract_cli.core.mygenomes.files import (
 )
 from wgsextract_cli.core.mygenomes.library import LibraryOrigins
 from wgsextract_cli.core.mygenomes.library import entries as library_entries
-from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
+from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS, RECORD_SUFFIXES
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 from wgsextract_cli.core.mygenomes.walk import WalkedFile, file_fingerprint
 from wgsextract_cli.core.paths import (
@@ -58,6 +61,7 @@ from wgsextract_cli.core.paths import (
     is_reparse_link,
 )
 from wgsextract_cli.core.pinned_folder import pin_folder
+from wgsextract_cli.core.result_files import OUTSIDE_CALL_SOURCE_SUFFIX
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -591,16 +595,16 @@ def entry_generated_outputs(target: Entry) -> list[Path]:
     ]
 
 
-def _refuse_unlisted_contents(target: Entry) -> None:
-    """Refuse to delete an entry folder holding what ``entry_files`` doesn't
-    list: another entry in a subfolder, or a file removed from this entry
-    (kept on disk under ``excluded``)."""
-    for dirpath, dirnames, _ in os.walk(target.folder):
-        dirnames[:] = [
-            d
-            for d in dirnames
-            if not d.startswith(".") and d.lower() not in RECORD_FOLDERS
-        ]
+def _refuse_unlisted_contents(target: Entry, listed: set[Path]) -> None:
+    """Check everything rmtree would remove, including folders hidden from display."""
+    kept = {rel for rel in target.excluded if os.path.lexists(target.folder / rel)}
+
+    def unreadable(exc: OSError) -> None:
+        raise UsageError(
+            f"Could not check the contents of {target.folder}: {exc}"
+        ) from exc
+
+    for dirpath, _, filenames in os.walk(target.folder, onerror=unreadable):
         folder = Path(dirpath)
         if folder != target.folder and any(
             os.path.lexists(folder / name)
@@ -611,13 +615,24 @@ def _refuse_unlisted_contents(target: Entry) -> None:
                 f"({folder.relative_to(target.folder).as_posix()}); move it out "
                 "of this entry's folder before removing this entry."
             )
-    kept = sorted(
-        rel for rel in set(target.excluded) if os.path.lexists(target.folder / rel)
-    )
+        for name in filenames:
+            path = folder / name
+            if path in listed or name in OS_METADATA:
+                continue
+            if folder == target.folder and name in BOOKKEEPING:
+                continue
+            if folder.name.lower() in RECORD_FOLDERS and (
+                name.lower().endswith(RECORD_SUFFIXES)
+                or path.match(f".?*{OUTSIDE_CALL_SOURCE_SUFFIX}")
+            ):
+                continue
+            if re.fullmatch(r"\.wgse_publish-[0-9a-f]{32}\.guard", name):
+                continue
+            kept.add(path.relative_to(target.folder).as_posix())
     if kept:
         raise UsageError(
-            f"{target.folder} holds files removed from this entry "
-            f"({', '.join(kept[:3])}); move them out of the library before "
+            f"{target.folder} holds files removed from this entry or not listed in it "
+            f"({', '.join(sorted(kept)[:3])}); move them out of the library before "
             "removing this entry."
         )
 
@@ -633,8 +648,11 @@ def remove_entry(target: Entry, *, remove_outputs: bool) -> list[str]:
     target.require_readable_catalog(
         "deleting outputs" if remove_outputs else "removing this entry"
     )
-    _refuse_unlisted_contents(target)
-    inside = [v.file for v in entry_files(target, include_hidden=True) if v.in_folder]
+    views = [v for v in entry_files(target, include_hidden=True) if v.in_folder]
+    _refuse_unlisted_contents(
+        target, {path for view in views for path in (view.file.path, *view.indexes)}
+    )
+    inside = [v.file for v in views]
     lab = [f.path.name for f in inside if f.origin == "lab"]
     if lab:
         raise UsageError(

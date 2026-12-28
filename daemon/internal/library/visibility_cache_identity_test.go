@@ -65,6 +65,16 @@ excluded = ["excluded_only.bam"]
 	}
 }
 
+func TestRegistryUnreadableOnThreadPolicyFailure(t *testing.T) {
+	path := filepath.Join(realTempDir(t), "library.json")
+	writeFile(t, path, []byte(`{}`))
+	failure := errors.New("could not set thread policy")
+	defer dataless.SetThreadPolicyHookForTest(func(int32, func() error) error { return failure })()
+	if got := ReadRegistryFile(context.Background(), path, nil); got.Status != RegistryUnreadable || !errors.Is(got.Err, failure) {
+		t.Fatalf("expected unreadable registry with thread policy failure, got %+v", got)
+	}
+}
+
 // Finding 4 (P0): Unavailable registry (online-only or corrupt JSON) must fail closed for remote,
 // and truncated directory listings must still probe genome-config.toml independently of budget.
 func TestUnavailableVisibilityMetadataFailsClosedAndProbesIndependently(t *testing.T) {

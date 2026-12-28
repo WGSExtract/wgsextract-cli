@@ -71,6 +71,7 @@ export function openGenePage(opener: HTMLElement) {
     const bindModalFocus = createModalFocusBinder("[data-prerequisites-dialog]", "[data-prerequisites-install], [data-prerequisites-continue]");
     let current: { inputs: GenePageInputs; doc: GeneDocument; transcript: number; filter: GeneFilter | "all" } | undefined;
     let request: AbortController | undefined;
+    const fixes = new AbortController();
     let suggestRequest: AbortController | undefined;
     let suggestTimer: number | undefined;
     let checkingPrerequisites = false;
@@ -196,6 +197,7 @@ export function openGenePage(opener: HTMLElement) {
     });
     const closePage = (restoreFocus = true) => {
         prerequisites.dispose();
+        fixes.abort();
         request?.abort();
         suggestRequest?.abort();
         if (suggestTimer !== undefined) window.clearTimeout(suggestTimer);
@@ -259,8 +261,10 @@ export function openGenePage(opener: HTMLElement) {
             report("loading");
             void api<{ ok?: boolean; vcfPath?: string } | GenePageProblem>("/api/gene/fix", {
                 bundleGeneration: bundle.bundleGeneration,
+                signal: fixes.signal,
                 body: { code, annotation, annotations, needVcf, alignment: fixingInputs.alignment, vcf: fixingInputs.vcf },
             }).then((res) => {
+                if (pane !== container || !isBundleTokenCurrent(bundle)) return;
                 if (!res || "problem" in res) {
                     allFixButtons.forEach((b) => { b.disabled = false; });
                     btn.textContent = prevLabel;
@@ -275,6 +279,7 @@ export function openGenePage(opener: HTMLElement) {
                 }
                 void loadGene(inputs());
             }).catch(() => {
+                if (pane !== container || !isBundleTokenCurrent(bundle)) return;
                 allFixButtons.forEach((b) => { b.disabled = false; });
                 btn.textContent = prevLabel;
                 problem({ problem: "unavailable" });

@@ -619,6 +619,20 @@ def test_catalogue_builder_labels_corpus_groups_against_templates(tmp_path):
     assert (group.template_added, group.template_removed) == (25, 40)
 
 
+def test_ref_base_builder_rejects_broken_known_delta(tmp_path: Path) -> None:
+    from scripts.build_microarray_ref_bases import _collect_template_sites
+
+    body = tmp_path / "body"
+    body.mkdir()
+    with gzip.open(body / "23andMe_V2.txt.gz", "wt", encoding="ascii") as stream:
+        stream.write("rs1\t1\t100\n")
+    delta = body / "23andMe_V4.txt.delta.gz"
+    with gzip.open(delta, "wt", encoding="ascii") as stream:
+        stream.write("#base\t23andMe_V2\n+rs397507452\tMT\t7444\n?1\n")
+    with pytest.raises(WGSExtractError, match="bad line"):
+        _collect_template_sites([str(tmp_path)], None, None, None)
+
+
 def test_ref_bases_roundtrip_and_packaged_tables(tmp_path):
     from wgsextract_cli.core.microarray.ref_bases import (
         decode_ref_bases,

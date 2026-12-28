@@ -520,6 +520,27 @@ def test_failed_annotation_reports_the_label_and_bcftools_error(tmp_path):
                        "--outdir", str(tmp_path / "out"))  # fmt: skip
 
 
+@needs_bcftools
+def test_overlapping_filters_publish_their_own_indexed_result(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.annotate import annotation_helpers as helpers
+
+    sample = _sample(tmp_path, SAMPLE_ROWS)
+    output = str(tmp_path / "filtered.vcf.gz")
+    original = helpers.run_command
+
+    def overlap(cmd, **kwargs):
+        result = original(cmd, **kwargs)
+        monkeypatch.setattr(helpers, "run_command", original)
+        helpers.run_filter(sample, output, "POS=200", "second")
+        assert _query(output, "%POS\n") == ["200"]
+        return result
+
+    monkeypatch.setattr(helpers, "run_command", overlap)
+    helpers.run_filter(sample, output, "POS=100", "first")
+    assert _query(output, "%POS\n") == ["100"]
+    assert Path(output + ".tbi").is_file()
+
+
 def test_failed_filter_is_reported_with_its_label(tmp_path):
     from wgsextract_cli.commands.annotate.annotation_helpers import run_filter
 

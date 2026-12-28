@@ -22,6 +22,7 @@ from wgsextract_cli.core.result_warnings import Scalar
 SCHEMA_ID: Final = "wgsextract.result/1"
 MANIFEST_SUFFIX = ".manifest.json"
 MANIFESTS_DIR: Final = "manifests"
+OUTSIDE_CALL_SOURCE_SUFFIX: Final = ".outside-call-source"
 _COMPRESSION_SUFFIXES = (".gz", ".bgz", ".zst", ".bz2", ".xz")
 
 FINGERPRINT_PREFIX = "wgse-fp1:"

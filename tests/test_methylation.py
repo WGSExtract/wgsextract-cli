@@ -663,6 +663,39 @@ def test_parquet_format_also_writes_the_sites(tmp_path, fake_modkit, tagged):
 
 
 @needs_samtools
+def test_atomic_pileup_rolls_back_companions_if_bed_replace_fails(
+    tmp_path, fake_modkit, tagged, monkeypatch
+):
+    from wgsextract_cli.core.config import settings
+
+    monkeypatch.setitem(settings, "atomic_outputs", True)
+    bam, ref = tagged
+    out = tmp_path / "out"
+    out.mkdir()
+    bed = out / "reads.cpg.bedmethyl.gz"
+    previous = [bed, Path(f"{bed}.tbi"), out / "reads.cpg.methylation.tsv"]
+    for path in previous:
+        path.write_bytes(b"previous")
+    replace = os.replace
+    failed = False
+
+    def fail_once(src, dst, **kwargs):
+        nonlocal failed
+        if not failed and Path(dst) == bed:
+            failed = True
+            raise OSError("BED replacement failed")
+        return replace(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, "replace", fail_once)
+    result = api.methylation.pileup(
+        MethylationPileupParams(input=bam, ref=ref, outdir=out), check=False
+    )
+    assert result.status == "failed" and failed
+    for path in previous:
+        assert path.read_bytes() == b"previous"
+
+
+@needs_samtools
 def test_a_cancelled_rerun_keeps_the_previous_results_with_atomic_outputs(
     tmp_path, fake_modkit, tagged, monkeypatch
 ):

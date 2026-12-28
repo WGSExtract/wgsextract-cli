@@ -427,8 +427,9 @@ def install(
         parts.append(part)
         if part.is_file() and stamp.is_file():
             with reference_read(stamp):
-                if stamp.read_text(encoding="utf-8") == source.sha256:
-                    continue  # done by an earlier, interrupted run
+                saved = stamp.read_bytes()
+            if saved == f"{source.sha256} {_sha256(part)}".encode("ascii"):
+                continue  # done by an earlier, interrupted run
         name = download.name
         logging.info(
             f"{cat.label}: downloading {name} ({index} of {len(cat.files)}, "
@@ -449,7 +450,7 @@ def install(
         if cancel and cancel.is_set():
             raise WGSExtractError("Cancelled.")
         download.unlink()
-        stamp.write_text(source.sha256, encoding="utf-8", newline="\n")
+        stamp.write_bytes(f"{source.sha256} {_sha256(part)}".encode("ascii"))
         logging.info(f"{cat.label}: {rows:,} SVs from {name}")
     dest = base / cat.table
     _write_table(parts, dest, cat)

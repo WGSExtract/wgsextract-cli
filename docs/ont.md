@@ -1142,8 +1142,10 @@ wgsextract qc coverage --input run.bam --by panel_pharmacogenes_hla_hg38_pad100k
   and the contig names, so `chr1`/`1` and `chrM`/`MT` match the FASTA MinKNOW
   aligns to. A reference of another build than `--build`, or with other contig
   lengths, is refused. A chrM that isn't rCRS (UCSC hg19's 16,571 bp) is
-  targeted whole, with a warning. Without a reference the BED uses `chr` names
-  of `--build` (default hg38).
+  targeted whole, with a warning. For T2T mitochondrial targets, the command
+  uses `samtools faidx` to check the reference sequence. If it cannot confirm
+  rCRS, it targets all of chrM or stops if you requested `--no-merge`.
+  Without a reference the BED uses `chr` names of `--build` (default hg38).
 - **Size.** ONT recommends targets of no more than 5% of the genome, best
   around 1%, for the best enrichment. Each run reports the fraction and warns
   above 5%. At 100 kb padding on hg38, `pharmacogenes` is 0.21%, `hla` 0.13%,

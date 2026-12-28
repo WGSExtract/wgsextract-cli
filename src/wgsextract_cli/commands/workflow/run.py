@@ -391,6 +391,8 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
             Path(job.outdir if job.outdir else os.getcwd(), "analyze")
         )
 
+        destinations: dict[str, str] = {}
+        jobs = []
         for row_number, row in enumerate(reader, 1):
             samples += 1
             # Each sample gets its own folder, so a blank name gets a unique one
@@ -400,9 +402,16 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
                 logging.error(f"Sample name {name!r} isn't a plain folder name.")
                 failed_samples.append(name)
                 continue
-            input_path = row.get(input_col)
-            vcf_paths = row.get(vcf_col) or ""
+            key = _filename_key(name)
+            if key in destinations:
+                raise UsageError(
+                    f"Batch names {destinations[key]!r} and {name!r} use the same "
+                    "output folder. Give each sample a unique name."
+                )
+            destinations[key] = name
+            jobs.append((name, row.get(input_col), row.get(vcf_col) or ""))
 
+        for name, input_path, vcf_paths in jobs:
             # Clean up vcf_paths - handle comma or space separated
             vcf_list = []
             if vcf_paths:

@@ -27,6 +27,50 @@ func (f funcSpawner) Spawn(_ context.Context, spec WorkerLaunchSpec) (WorkerProc
 	return f(spec), nil
 }
 
+func TestCloseRetriesUnsavedTerminalRecords(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []string{"transient", "persistent"} {
+		t.Run(failure, func(t *testing.T) {
+			mgr, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: t.TempDir()}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mgr.Close(context.Background())
+			rec := &JobRecord{
+				Schema: RecordSchema, ID: "20261212-100000-r00001", Kind: KindJob,
+				Op: "bam/verify-conversion", Status: StatusSucceeded, Created: JobTimestamp(time.Now()),
+			}
+			path := filepath.Join(mgr.jobsDir, rec.ID+".json")
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			mgr.mu.Lock()
+			mgr.setUnsavedLocked(rec)
+			mgr.mu.Unlock()
+			mgr.persistFinished(rec)
+			if failure == "transient" {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = mgr.Close(context.Background())
+			if failure == "persistent" {
+				if err == nil {
+					t.Fatal("Close reported success while the terminal record was still unwritable")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadRecord(path)
+			if err != nil || got.Status != StatusSucceeded {
+				t.Fatalf("terminal record not saved at shutdown: got %v, error %v", got, err)
+			}
+		})
+	}
+}
+
 // TestHelperOwnerGuardHolder holds owner.guard in a separate OS process for cross-process lock tests.
 func TestHelperOwnerGuardHolder(t *testing.T) {
 	dir := os.Getenv("WGSE_TEST_OWNER_LOCK_DIR")
@@ -57,6 +101,22 @@ func TestHelperStderrFlushWorker(t *testing.T) {
 		fmt.Fprintf(os.Stderr, "final-stderr-diagnostic-line-%02d\n", i)
 	}
 	os.Exit(0)
+}
+
+func TestRemoteDirectoryOutputNames(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{
+		`C:\private\reports\`:  "reports",
+		`C:\private/reports\/`: "reports",
+		`/private/reports//`:   "reports",
+		`C:\`:                  "",
+		`/`:                    "",
+	} {
+		outputs := redactRemoteOutputs([]any{map[string]any{"path": path}})
+		if got := outputs[0].(map[string]any)["name"]; got != want {
+			t.Errorf("remote name for %q = %q, want %q", path, got, want)
+		}
+	}
 }
 
 // P0 #1: Explicit remote field allowlist across RemoteDetail, View(RedactRemote), and SSE frames.

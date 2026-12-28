@@ -600,6 +600,44 @@ func parseKeyValueArg(raw, optionName string) (string, string, error) {
 	return key, raw[sep+1:], nil
 }
 
+func openBundleTestLog(logPath, reportPath string) (*os.File, error) {
+	report, err := filepath.Abs(reportPath)
+	if err != nil {
+		return nil, err
+	}
+	log, err := filepath.Abs(logPath)
+	if err != nil {
+		return nil, err
+	}
+	conflict := errors.New("--report and --log must name different files")
+	if log == report {
+		return nil, conflict
+	}
+	// Open without truncating so aliases through links or directory names can be compared.
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY, 0o666)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil {
+		if other, statErr := os.Stat(report); statErr == nil {
+			if os.SameFile(info, other) {
+				err = conflict
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			err = statErr
+		}
+	}
+	if err == nil && info.Mode().IsRegular() {
+		err = f.Truncate(0)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // RunBundleTestCLI implements the `wgsextractd test-bundle` subcommand. Returns exit code (0 or 1).
 func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writer, beforeWrite func(folders ...string) error) int {
 	if stdout == nil {
@@ -651,7 +689,7 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 		fmt.Fprintf(stderr, "Bundle test failed: %v\n", err)
 		return 1
 	}
-	logFile, err := os.Create(logPath)
+	logFile, err := openBundleTestLog(logPath, reportPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "Bundle test failed: %v\n", err)
 		return 1

@@ -8,7 +8,8 @@ export function ancestrySource(path: string) {
 }
 
 export function supportsLineage(path: string, line: "y" | "mt") {
-  return ancestrySource(path) === "genome" && !(line === "mt" && /\.bcf$/i.test(path.trim()));
+  const kind = ancestrySource(path);
+  return (kind === "genome" || kind === "kit") && !(line === "mt" && /\.bcf$/i.test(path.trim()));
 }
 
 export const lineageOptions = [

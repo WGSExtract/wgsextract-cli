@@ -1575,7 +1575,7 @@ func ReadRegistryFile(ctx context.Context, registryPath string, isOnlineOnly fun
 	baseName := filepath.Base(abs)
 
 	var res RegistryReadResult
-	_ = dataless.WithoutMaterialization(func() error {
+	err = dataless.WithoutMaterialization(func() error {
 		dirFD, derr := confined.OpenDirNoFollow(parentDir)
 		if derr != nil {
 			if errors.Is(derr, os.ErrNotExist) {
@@ -1627,6 +1627,9 @@ func ReadRegistryFile(ctx context.Context, registryPath string, isOnlineOnly fun
 		res = RegistryReadResult{Status: RegistryOK, File: &reg, Stamp: &stCopy}
 		return nil
 	})
+	if err != nil {
+		return RegistryReadResult{Status: RegistryUnreadable, Err: err}
+	}
 	return res
 }
 
@@ -2161,18 +2164,19 @@ func WriteSampleWorkspaceOverrideConfined(
 				return errConflict(fmt.Sprintf("wgsextract.sample.toml is not valid TOML: %v", err))
 			}
 			if parsed != nil {
-				if schema, ok := parsed["schema"].(string); ok && schema != "" && schema != WorkspaceSchemaID {
+				schema, _ := parsed["schema"].(string)
+				if schema != "" && schema != WorkspaceSchemaID {
 					if strings.HasPrefix(schema, WorkspaceSchemaPref) {
 						ver, verr := strconv.Atoi(strings.TrimPrefix(schema, WorkspaceSchemaPref))
 						if verr != nil || ver > WorkspaceSchemaVer {
 							return errConflict(fmt.Sprintf("wgsextract.sample.toml was written by a newer release (%s).", schema))
 						}
-						delete(parsed, "detected")
-						parsed["schema"] = WorkspaceSchemaID
 					} else {
 						return errConflict(fmt.Sprintf("wgsextract.sample.toml has unknown schema %q.", schema))
 					}
-				} else {
+				}
+				if schema != WorkspaceSchemaID {
+					delete(parsed, "detected")
 					parsed["schema"] = WorkspaceSchemaID
 				}
 				raw = parsed
@@ -2542,6 +2546,10 @@ func migrateLegacyRegistryToMyGenomes(
 		if !ok {
 			continue
 		}
+		// The grouped pass must not consume a removal if its catalog read or write fails.
+		if edit.Removed {
+			deferred[personID] = true
+		}
 		var entry *MyGenomesEntry
 		if dirFD, err := confined.OpenDirNoFollow(folder); err == nil {
 			res, _ := ReadGenomeConfigConfined(ctx, dirFD, folder, isOnlineOnly)
@@ -2582,6 +2590,11 @@ func migrateLegacyRegistryToMyGenomes(
 		}
 		if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
 			continue
+		}
+		if edit.Removed {
+			for _, it := range grouped[personID] {
+				delete(reg.Assignments, it.fileID)
+			}
 		}
 		if len(unresolvedPrimary) > 0 {
 			reg.People[personID] = RegistryPerson{Primary: unresolvedPrimary}

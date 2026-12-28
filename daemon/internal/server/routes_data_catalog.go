@@ -23,19 +23,25 @@ type dataCatalogRefreshResponse struct {
 	Error          string `json:"error,omitempty"`
 }
 
-func (s *Server) handleDataCatalogRefresh(w http.ResponseWriter, r *http.Request, _ requestAuthInfo) {
-	if err := defaultDesktopExtraPolicy.RequireNetworkActivity(
-		s.policyNetworkSettings(),
-		policy.NetworkActivityStartupUpdate,
-	); err != nil {
+func (s *Server) catalogRefreshMode(w http.ResponseWriter) (string, bool) {
+	settings := s.policyNetworkSettings()
+	mode := defaultDesktopExtraPolicy.EffectiveNetworkMode(settings)
+	if err := defaultDesktopExtraPolicy.RequireNetworkActivity(settings, policy.NetworkActivityStartupUpdate); err != nil {
 		status := "disabled"
-		if !errors.Is(err, policy.ErrNetworkActivityDenied) || s.effectiveNetworkMode() == "off" {
+		if !errors.Is(err, policy.ErrNetworkActivityDenied) || mode == policy.NetworkModeOff {
 			status = "offline"
 		}
 		writeJSON(w, http.StatusOK, dataCatalogRefreshResponse{
 			Status: status,
 			Error:  err.Error(),
 		})
+		return "", false
+	}
+	return string(mode), true
+}
+
+func (s *Server) handleDataCatalogRefresh(w http.ResponseWriter, r *http.Request, _ requestAuthInfo) {
+	if _, ok := s.catalogRefreshMode(w); !ok {
 		return
 	}
 
@@ -48,7 +54,10 @@ func (s *Server) handleDataCatalogRefresh(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	mode := s.effectiveNetworkMode()
+	mode, ok := s.catalogRefreshMode(w)
+	if !ok {
+		return
+	}
 	args := []string{
 		"-m", "wgsextract_cli.core.data_catalog",
 		"--allow-update-checks",

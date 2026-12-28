@@ -25,6 +25,7 @@ from wgsextract_cli.commands.qc import contamination
 from wgsextract_cli.core import sample_ploidy
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.artifact_facts import header_samples
+from wgsextract_cli.core.reference_evidence import ReferenceEvidence
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
@@ -110,7 +111,11 @@ def test_1925_terminal_crlf_sample_tag_is_not_a_second_sample():
 
 
 def _build_snp_bam_dir(
-    folder: Path, contigs: tuple[str, ...], *, sex: str | None = None
+    folder: Path,
+    contigs: tuple[str, ...],
+    *,
+    sex: str | None = None,
+    sample: str = "man",
 ) -> tuple[str, str]:
     folder.mkdir(parents=True, exist_ok=True)
     rng = random.Random(1)
@@ -119,7 +124,7 @@ def _build_snp_bam_dir(
     ref = write_fasta(folder / "ref.fa", dict.fromkeys(contigs, seq))
     rows = ["@HD\tVN:1.6\tSO:coordinate"]
     rows += [f"@SQ\tSN:{contig}\tLN:3000" for contig in contigs]
-    rows.append("@RG\tID:r\tSM:man")
+    rows.append(f"@RG\tID:r\tSM:{sample}")
     for contig in contigs:
         for i in range(30):
             start = 900 + i * 3
@@ -346,6 +351,50 @@ def test_accession_named_chrx_refuses_unknown_sex(tmp_path, region):
     with pytest.raises(WGSExtractError, match="refusing sex-dependent ploidy"):
         with sample_ploidy.sex_samples_args(
             bam, str(tmp_path), ["--ploidy-file", str(library)], region=region
+        ):
+            pass
+
+
+@pytest.mark.parametrize("sample", ["sample", "sample one"])
+def test_female_chry_exclusion_is_independent_of_table_order(tmp_path, sample):
+    ref, bam = _build_snp_bam_dir(
+        tmp_path / "sample", ("chrY",), sex="Female", sample=sample
+    )
+    table = tmp_path / "custom.ploidy"
+    table.write_text("chrY 1 3000 F 0\nchrY 1 3000 M 1\n", encoding="utf-8")
+    assert _snp(ref, bam, tmp_path / "out", "--ploidy-file", str(table)) == []
+
+
+@pytest.mark.parametrize(
+    "sample,default,expected",
+    [("sample", 2, "1/1"), ("sample one", 2, "1/1"), ("sample", 1, "1")],
+)
+def test_male_uses_default_with_female_only_chry_rule(
+    tmp_path, sample, default, expected
+):
+    ref, bam = _build_snp_bam_dir(
+        tmp_path / "sample", ("chrY",), sex="Male", sample=sample
+    )
+    table = tmp_path / "custom.ploidy"
+    table.write_text(f"chrY 1 3000 F 0\n* * * * {default}\n", encoding="utf-8")
+    out = tmp_path / "out"
+    calls = _snp(
+        ref, bam, out, "--ploidy-file", str(table), "--reference-evidence", "gvcf"
+    )
+    assert [(row[0], row[1], row[-1]) for row in calls] == [("chrY", "1000", expected)]
+    evidence = ReferenceEvidence(str(out / "man_snp.indel.g.vcf.gz"))
+    assert evidence.provenance is not None
+    assert evidence.provenance.sex == "M"
+    assert not evidence.provenance.ploidy_zero
+
+
+def test_female_only_chry_rule_requires_known_sex(tmp_path):
+    _ref, bam = _snp_bam(tmp_path / "sample", "chrY")
+    table = tmp_path / "custom.ploidy"
+    table.write_text("chrY 1 100 F 0\n* * * * 2\n", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="refusing sex-dependent ploidy"):
+        with sample_ploidy.sex_samples_args(
+            bam, str(tmp_path), ["--ploidy-file", str(table)], region="chrY"
         ):
             pass
 

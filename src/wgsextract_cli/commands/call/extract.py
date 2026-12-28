@@ -18,14 +18,7 @@ from wgsextract_cli.commands._extract_common import (
     require_reference,
     y_selection,
 )
-from wgsextract_cli.commands._extract_helpers import (
-    cleanup_files,
-    derive_output_path,
-)
-from wgsextract_cli.core.alignment.publication import (
-    guard_alignment_output,
-)
-from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
+from wgsextract_cli.commands._extract_helpers import derive_output_path
 from wgsextract_cli.core.command_messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -99,19 +92,14 @@ def run_mito_vcf(params: CallMtParams) -> None:
     print_warning("ButtonMitoVCF", threads=base.threads)
 
     chr_m = get_chr_name(input_path, "MT", base.cram_opt)
-    out_bam = derive_output_path(input_path, base.outdir, "_MT_temp.bam")
     out_vcf = derive_output_path(input_path, base.outdir, "_MT.vcf.gz")
-    guard_alignment_output(out_bam, ref)
 
     try:
-        with cleanup_files(
-            temp=[out_bam, out_bam + ".bai"],
-            on_failure=[out_vcf],
-            preserve_outputs=atomic_outputs_enabled(),
-        ):
+        with scratch_directory(base.outdir, prefix=".mito_vcf_") as work:
+            out_bam = str(Path(work, "mt.bam"))
             _extract_regions(base, input_path, out_bam, [chr_m], temporary=True)
             logging.info(LOG_MESSAGES["calling_mito_variants"].format(output=out_vcf))
-            _call_haploid_variants(out_bam, ref, out_vcf)
+            _call_haploid_variants(out_bam, ref, out_vcf, original_alignment=input_path)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"Mito VCF extraction failed: {e}") from e
     _published(out_vcf, "mt_vcf")

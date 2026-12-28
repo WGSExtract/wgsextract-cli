@@ -13,6 +13,9 @@ from wgsextract_cli.core.wes_regions import (
     screen_wes,
 )
 
+# Earlier screens classified rounded rather than measured target depth.
+WES_SCREEN_VERSION = 1
+
 
 def is_wes(data: dict[str, Any]) -> bool:
     return data.get("sequencing_type") == SEQUENCING_WES
@@ -30,25 +33,36 @@ def screen_sequencing(
     shallower than `WES_SCREEN_MAX_DEPTH` is measured, through its index;
     deeper ones are whole genomes. True when ``data`` changed."""
     metrics = data.get("metrics") or {}
+    changed = False
+    if (
+        data.get("sequencing_type")
+        and data.get("wes_screen_version") != WES_SCREEN_VERSION
+    ):
+        data.pop("sequencing_type", None)
+        data.pop("wes_regions", None)
+        metrics.pop("ard_wes", None)
+        changed = True
     depth = metrics.get("ard_mapped")
     if depth is None or data.get("sequencing_type"):
-        return False
+        return changed
     if depth >= WES_SCREEN_MAX_DEPTH:
         data["sequencing_type"] = SEQUENCING_WGS
+        data["wes_screen_version"] = WES_SCREEN_VERSION
         return True
     # Long reads aren't exome-captured; an unindexed file can't be sampled
     # cheaply, so it is left untagged until it is indexed.
     if data.get("avg_read_len", 0) > LONG_READ_MIN_LEN:
-        return False
+        return changed
     if alignment_index(input_file) is None:
-        return False
+        return changed
     screen = screen_wes(
         input_file, sequence_lengths(header), float(depth), scratch, reference
     )
     if screen is None:
-        return False
-    metrics["ard_wes"] = screen.target_depth
+        return changed
+    metrics["ard_wes"] = round(screen.target_depth, 2)
     data["metrics"] = metrics
     data["sequencing_type"] = SEQUENCING_WES if screen.is_wes else SEQUENCING_WGS
     data["wes_regions"] = screen.bed
+    data["wes_screen_version"] = WES_SCREEN_VERSION
     return True

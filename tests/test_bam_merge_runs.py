@@ -1,6 +1,7 @@
 """``reads merge`` of several flow-cell runs of one sample (#339)."""
 
 import array
+import io
 import os
 import random
 import shutil
@@ -20,10 +21,11 @@ from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.commands.reads._merge import _check_read_groups
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 _pysam: Any
 try:
@@ -401,6 +403,44 @@ def _run(
     sam_to_bam(lines, path)
     _RUN_BYTES_CACHE[key] = (path.read_bytes(), Path(f"{path}.bai").read_bytes())
     return path
+
+
+@needs_samtools
+def test_merge_rejects_a_damaged_data_block_after_a_valid_header(tmp_path):
+    path = _run(tmp_path / "corrupt.bam", 42, rg="@RG\tID:a\tSM:S")
+    data = bytearray(path.read_bytes())
+    # Damage the last data block's CRC, leaving the header and EOF intact.
+    data[-len(_BGZF_EOF) - 8] ^= 1
+    path.write_bytes(data)
+    with pytest.raises(WGSExtractError, match="Could not read the alignments"):
+        _check_read_groups("samtools", str(path), None)
+
+
+@pytest.mark.parametrize("tag", ["", "\tRG:Z:unknown"])
+def test_read_group_rejection_kills_child_before_wait(monkeypatch, tag):
+    from wgsextract_cli.commands.reads import _merge as merge_module
+
+    class Child:
+        stdout = io.StringIO(f"read\t0\tchr1\t1\t60\t1M\t*\t0\t0\tA\tI{tag}\n")
+        killed = False
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self):
+            assert self.killed, "waiting on a child still decoding the rejected file"
+            return -9
+
+    child = Child()
+    monkeypatch.setattr(
+        merge_module,
+        "run_command",
+        lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout="@RG\tID:known\n"),
+    )
+    monkeypatch.setattr(merge_module, "popen", lambda *a, **kw: child)
+    with pytest.raises(WGSExtractError, match="Read read of the merged file has"):
+        _check_read_groups("samtools", "merged.bam", None)
+    assert child.stdout.closed
 
 
 def _merge(tmp_path: Path, inputs, **fields) -> api.Result:

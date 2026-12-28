@@ -271,8 +271,16 @@ func (rc *RemoteConnection) Forget() *auth.HTTPError {
 	rc.stateMu.Unlock()
 
 	rc.opMu.Lock()
+	defer rc.opMu.Unlock()
+	// A replacement may have committed while Forget waited for the disk lock.
+	// A pending or cancelled import alone must not preserve the old file.
+	rc.stateMu.Lock()
+	replaced := rc.connection != nil
+	rc.stateMu.Unlock()
+	if replaced {
+		return nil
+	}
 	err := os.Remove(rc.configFile)
-	rc.opMu.Unlock()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not remove remote viewer configuration."}
 	}

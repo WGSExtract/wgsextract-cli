@@ -19,7 +19,7 @@ from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import gene_lists, read_scope
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
@@ -347,6 +347,17 @@ def test_1177_an_exon_model_missing_an_exon_is_refused(
     assert "gene GENEA has exons [1, 2, 4]" in _error(result)
 
 
+@pytest.mark.parametrize("span", ["4670-4650", "0-4601", "4650-6001"])
+def test_exon_model_rejects_invalid_limitation_bounds(
+    tmp_path: Path, span: str
+) -> None:
+    model = _model(tmp_path / "invalid.tsv")
+    text = model.read_text(encoding="utf-8").replace(PARALOG, f"dup:{span}")
+    model.write_text(text, encoding="utf-8")
+    with pytest.raises(UsageError, match="limitation"):
+        ec.load_model(model)
+
+
 _GQ_GVCF = """##fileformat=VCFv4.2
 ##contig=<ID=chr7,length=6000>
 ##INFO=<ID=END,Number=1,Type=Integer,Description="End">
@@ -516,6 +527,34 @@ def test_1357_passing_alt_does_not_mask_overlapping_failed_call(
     )
     exon = _exons(tmp_path)[("GENEE", 1)]
     assert (exon["status"], exon[f"{unread}_bases"]) == ("partial", "1")
+
+
+def test_exon_past_the_contig_end_cannot_be_clipped_to_callable(tmp_path: Path) -> None:
+    model = _model(tmp_path / "short.tsv", length=5949)
+    with pytest.raises(UsageError, match="GENED"):
+        ec.load_model(model)
+
+
+@needs_htslib
+def test_exon_flank_stops_at_the_contig_end(tmp_path: Path) -> None:
+    gvcf = tmp_path / "sample.g.vcf"
+    gvcf.write_text(_GQ_GVCF.replace("0/0:5:30", "0/0:50:30"), encoding="utf-8")
+    model = _model(tmp_path / "exons.tsv")
+    text = model.read_text(encoding="utf-8").replace("5950", "6000")
+    model.write_text(text, encoding="utf-8")
+    api.health.callability(
+        api.HealthCallabilityParams(
+            vcf_input=Path(bgzip_index_fast(gvcf)),
+            exons=model,
+            gene_list=str(_genes(tmp_path)),
+            flank=2,
+            outdir=tmp_path,
+        )
+    )
+    exon = _exons(tmp_path)[("GENED", 1)]
+    assert exon["end"] == "6000"
+    assert exon["status"] == "callable"
+    assert exon["readable_bases"] == exon["bases"] == "152"
 
 
 @needs_htslib

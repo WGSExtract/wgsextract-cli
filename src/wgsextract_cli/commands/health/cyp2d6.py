@@ -31,6 +31,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     check_samtools_merge_fds,
     samtools_sort_options,
 )
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.cyp2d6_calls import (
     pharmcat_copy_numbers as pharmcat_copy_numbers,
 )
@@ -110,7 +111,12 @@ def _present(*parts: str | None) -> str:
 
 def parse_cyrius(json_path: str) -> CyriusCall:
     with open(json_path, encoding="utf-8") as f:
-        result = next(iter(json.load(f).values()))
+        document = json.load(f)
+    if not isinstance(document, dict) or len(document) != 1:
+        raise WGSExtractError("Expected one sample in the Cyrius JSON report.")
+    result = next(iter(document.values()))
+    if not isinstance(result, dict):
+        raise WGSExtractError("Invalid sample in the Cyrius JSON report.")
     raw = result.get("Raw_star_allele")
     # A list of candidate haplotype sets ("*1_*4"); a plain string for the
     # deletion/hybrid groups Cyrius names directly ("*5/*5").
@@ -257,18 +263,28 @@ def run_cyp2d6(params: HealthCyp2d6Params) -> None:
             run_command(command)
         except subprocess.CalledProcessError as e:
             raise WGSExtractError(f"Cyrius failed (exit {e.returncode}).") from e
-        for suffix in (".tsv", ".json"):
-            if not Path(work, prefix + suffix).is_file():
-                raise WGSExtractError(
-                    f"Cyrius finished without writing {prefix}{suffix}."
-                )
-            move_file(
-                str(Path(work, prefix + suffix)),
-                str(Path(aln.outdir, prefix + suffix)),
+        report = Path(work, f"{prefix}.json")
+        table = Path(work, f"{prefix}.tsv")
+        for source in (table, report):
+            if not source.is_file() or not source.stat().st_size:
+                raise WGSExtractError(f"Cyrius finished without writing {source.name}.")
+        try:
+            call = parse_cyrius(str(report))
+            depth = (
+                f"{call.median_depth:g}x"
+                if call.median_depth is not None
+                else "unknown"
             )
+        except (TypeError, ValueError) as e:
+            raise WGSExtractError(f"Invalid Cyrius JSON report: {e}") from e
+        with tempfile.TemporaryDirectory(dir=aln.outdir, prefix=".cyrius-") as stage:
+            files = {}
+            for source in (report, table):
+                staged = Path(stage, source.name)
+                move_file(source, staged)
+                files[staged] = Path(aln.outdir, source.name)
+            publish_output_set(files)
 
-    call = parse_cyrius(str(Path(aln.outdir, f"{prefix}.json")))
-    depth = f"{call.median_depth:g}x" if call.median_depth is not None else "unknown"
     alternatives = ";".join(call.raw_star_alleles) or None
     result = current_result()
     result.set_reference(aln.reference)

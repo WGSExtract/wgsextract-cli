@@ -1725,3 +1725,7 @@
 "groups.mygenomes.files.microarray" = "Microarray (RAW)"  # i18n-ignore
 "groups.mygenomes.files.fasta" = "Consenso (FASTA)"  # i18n-source-hash:2a02c2ea
 "groups.mygenomes.files.other" = "Relatórios e outros"  # i18n-source-hash:8aa27bce
+"sections.origins.title" = "Origens"  # i18n-source-hash:0ce7f440
+"sections.origins.microarray-warning" = "Arquivos brutos de microarranjo contêm muito menos marcadores de DNA-Y e mtDNA do que o sequenciamento do genoma completo. As chamadas de haplogrupo a partir desses arquivos são mais amplas e menos certas, e arquivos sem marcadores Y ou de mtDNA não podem ser analisados."  # i18n-source-hash:3aa4b5bb
+"actions.ancestry.microarray-missing-y.disabledTooltip" = "Este arquivo de microarranjo não contém marcadores utilizáveis do cromossomo Y."  # i18n-source-hash:225c2675
+"actions.ancestry.microarray-missing-mt.disabledTooltip" = "Este arquivo de microarranjo não contém marcadores utilizáveis de mtDNA."  # i18n-source-hash:7ae90ff3

@@ -80,6 +80,30 @@ def test_install_strips_samples_aggregates_only_matching_alleles_and_detects_cor
     assert ybrowse.installed_snapshot(library)[0] == installed
 
 
+@needs_htslib
+def test_replaced_local_snapshot_cannot_change_installed_identity(
+    tmp_path, monkeypatch
+):
+    source = mini_snapshot(tmp_path / "source.vcf")
+    original = ybrowse.file_sha256(source)
+    replacement = mini_snapshot(
+        tmp_path / "replacement.vcf", ["chrY\t42\tSECOND\tA\tC\t.\t.\t.\tGT\t1"]
+    )
+    compress = ybrowse.compress_resource
+
+    def swap_source(directory):
+        replacement.replace(source)
+        compress(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ybrowse, "compress_resource", swap_source)
+        first = ybrowse.install_snapshot(tmp_path, source)
+    assert first.name == original
+    second = ybrowse.install_snapshot(tmp_path, source)
+    with gzip.open(second / "sites.vcf.gz", "rt", encoding="utf-8") as stream:
+        assert "chrY\t42\tSECOND" in stream.read()
+
+
 def test_invalid_download_fails_without_replacing_installed_pointer(
     tmp_path, monkeypatch
 ):

@@ -1,6 +1,7 @@
 import logging
 import random
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
@@ -12,6 +13,7 @@ from wgsextract_cli.core.builds import (
 )
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -302,7 +304,6 @@ def generate_fake_genomics_data(
 
     # 2. Create fake BAM with reads on all chromosomes based on coverage
     # We generate reads in sorted order to avoid a massive sort operation
-    sam_path = str(Path(outdir, "fake.sam"))
     bam_path = str(Path(outdir, "fake.bam"))
     base_read_len = 100
     base_insert_size = 300
@@ -320,8 +321,15 @@ def generate_fake_genomics_data(
                 threads,
             )
         else:
-            with open(sam_path, "w", encoding="utf-8", newline="\n") as f:
-                _write_sam_header(f.write, chroms, target_md5)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                newline="\n",
+                dir=scratch_parent(outdir),
+                suffix=".sam",
+                delete_on_close=False,
+            ) as sam:
+                _write_sam_header(sam.write, chroms, target_md5)
 
                 # Generate reads chromosome by chromosome (sorted)
                 for idx, (name, length) in enumerate(chroms.items()):
@@ -388,14 +396,13 @@ def generate_fake_genomics_data(
                     # Write in batches
                     batch_size = 10000
                     for i in range(0, len(reads), batch_size):
-                        f.write("".join([r[1] for r in reads[i : i + batch_size]]))
+                        sam.write("".join([r[1] for r in reads[i : i + batch_size]]))
 
-            # Convert SAM to BAM (already sorted)
-            run_sam_view(sam_path, bam_path, is_input_sam=True)
+                # Close before samtools opens it; the context still owns cleanup.
+                sam.close()
+                run_sam_view(sam.name, bam_path, is_input_sam=True)
 
         run_sam_index(bam_path)
-        if Path(sam_path).exists():
-            Path(sam_path).unlink()
         if "bam" in types:
             current_result().add_output(bam_path, "alignment")
         logging.info(f"Created {bam_path} ({len(chroms)} chromosomes)")

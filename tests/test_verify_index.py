@@ -18,6 +18,7 @@ import pytest
 from wgsextract_cli.api import reads, vcf
 from wgsextract_cli.api._specs.reads import ReadsIndexParams
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
+from wgsextract_cli.commands.vcf import index_files
 from wgsextract_cli.core import verify_index as verify_index_mod
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.verify_index import (
@@ -210,6 +211,41 @@ def test_cram_verify_stale_valid_without_reference(tmp_path: Path) -> None:
     assert res.metrics["index_valid"] is True
     assert res.metrics["contigs_sampled"] == 3
     _assert_refreshed_if_supported(res.metrics["timestamp_refreshed"], cram, crai)
+
+
+@pytest.mark.parametrize("during_publish", [False, True])
+def test_vcf_index_discards_offsets_if_source_changes(
+    tmp_path, monkeypatch, during_publish
+):
+    contigs = (("chr1", 1000),)
+    source, index = _make_vcf(
+        tmp_path, "sample", (("chr1", 10, "A", "G"),), contigs, index=False
+    )
+    other, _ = _make_vcf(
+        tmp_path, "other", (("chr1", 500, "G", "A"),), contigs, index=False
+    )
+    if during_publish:
+        replace = os.replace
+
+        def swap_on_publish(src, dst):
+            replace(src, dst)
+            if Path(dst) == index:
+                replace(other, source)
+
+        monkeypatch.setattr(os, "replace", swap_on_publish)
+    else:
+        run = index_files.run_command
+
+        def swap_after_index(cmd, **options):
+            done = run(cmd, **options)
+            if cmd[:2] == ["bcftools", "index"]:
+                other.replace(source)
+            return done
+
+        monkeypatch.setattr(index_files, "run_command", swap_after_index)
+    result = vcf.index(VcfIndexParams(vcf_input=source), check=False)
+    assert not index.exists()
+    assert result.error is not None and "changed while indexing" in result.error.message
 
 
 def test_vcf_and_bcf_verify_stale_valid_refreshes_mtime(tmp_path: Path) -> None:

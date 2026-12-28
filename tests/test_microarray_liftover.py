@@ -166,6 +166,19 @@ def test_liftover_keeps_quoted_csv_layout_and_crlf(tmp_path, lift):
     )
 
 
+def test_liftover_preserves_csv_quotes_in_a_marker_id(tmp_path, lift):
+    lib = tmp_path / "lib"
+    _write_chain(lib, "GRCh37_to_GRCh38.chain.gz", _HG19_TO_HG38)
+    raw = tmp_path / "kit.csv"
+    raw.write_bytes(b'RSID,CHROMOSOME,POSITION,RESULT\n"rs""one,x",1,1501,"AG"\n')
+
+    result = lift(input=raw, target="GRCh38", ref=lib)
+
+    assert result.status == "ok", result.error
+    out = tmp_path / "WGSEv6" / "kit_GRCh38.csv"
+    assert out.read_bytes().endswith(b'"rs""one,x",1,11501,"AG"\n')
+
+
 def test_liftover_two_chain_route_and_source_override(tmp_path, lift):
     lib = tmp_path / "lib"
     # NCBI36 -> GRCh37 inverts the region; GRCh37 -> GRCh38 inverts it back.

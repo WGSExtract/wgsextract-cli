@@ -1129,6 +1129,7 @@ def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
     selected = select_tests(paths)
     assert "tests/test_microarray_chip_benchmark.py" in selected
     assert "tests/test_ci_ledger.py" not in selected
+    assert "tests/test_clean_outputs.py" not in selected
     assert len(set(selected).difference(repository_guard_targets(paths))) < 19
 
 

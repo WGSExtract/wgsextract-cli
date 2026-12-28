@@ -28,7 +28,7 @@ _enabled: ContextVar[bool | None] = ContextVar("atomic_outputs", default=None)
 _publication_locks: ContextVar[contextlib.ExitStack | None] = ContextVar(
     "publication_locks", default=None
 )
-_INDEX_EXTENSIONS = {".bai", ".crai", ".fai", ".gzi"}
+_INDEX_EXTENSIONS = {".bai", ".crai", ".csi", ".fai", ".gzi", ".tbi"}
 
 
 @contextlib.contextmanager
@@ -156,22 +156,23 @@ def atomic_output(
                     os.link(final, previous)
                 except OSError:
                     if staging_directory is not None:
+                        # Crash recovery needs the original file ID, whereas
+                        # rollback after a failed rename needs the bytes too.
                         identity = _file_identity(final)
                         if not identity[1]:
                             raise
                         Path(f"{previous}.identity").write_text(
                             json.dumps(identity), encoding="ascii", newline="\n"
                         )
-                    else:
-                        if private_dir is None:
-                            private_dir = tempfile.TemporaryDirectory(
-                                dir=final.parent, prefix=".wgse_stage_"
-                            )
-                            previous = Path(private_dir.name) / previous.name
-                        shutil.copy2(final, previous)
-                        info = final.stat()
-                        if stat.S_ISREG(info.st_mode):
-                            _preserve_output_permissions(final, previous, info)
+                    elif private_dir is None:
+                        private_dir = tempfile.TemporaryDirectory(
+                            dir=final.parent, prefix=".wgse_stage_"
+                        )
+                        previous = Path(private_dir.name) / previous.name
+                    shutil.copy2(final, previous)
+                    info = final.stat()
+                    if stat.S_ISREG(info.st_mode):
+                        _preserve_output_permissions(final, previous, info)
             for number, index in enumerate(indexes):
                 if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
@@ -256,9 +257,8 @@ def publication_lock(
 ) -> contextlib.AbstractContextManager[None]:
     """The lock cooperating publishers hold while they put a file at ``final``.
 
-    Inside an output directory (``WGSEv6/``, ``wgse/``, or any folder that
-    already has a ``manifests/`` subfolder), the guard file lives under
-    ``manifests/`` so the output folder itself only holds user-facing files.
+    Inside a standard output directory the temporary guard lives under
+    ``manifests/``. The last publisher removes it when releasing the lock.
     """
     from wgsextract_cli.core.file_lock import exclusive_lock
     from wgsextract_cli.core.output_location import _OUTPUT_FOLDERS
@@ -271,7 +271,10 @@ def publication_lock(
         lock_dir = lock_dir / "manifests"
         lock_dir.mkdir(parents=True, exist_ok=True)
     return exclusive_lock(
-        lock_dir / f".wgse_publish-{key}", timeout=timeout, checkpoint=checkpoint
+        lock_dir / f".wgse_publish-{key}",
+        timeout=timeout,
+        checkpoint=checkpoint,
+        transient=True,
     )
 
 
@@ -625,7 +628,13 @@ def _publish_output_set(
                     mode_source = (
                         data if preserve_permissions and data.is_file() else staged_data
                     )
-                    apply_source_read_mode(staged, mode_source)
+                    # A staged variant index may already carry a retired
+                    # short-name index's stricter read permissions.
+                    apply_source_read_mode(
+                        staged,
+                        mode_source,
+                        restrict_only=final.suffix in {".csi", ".tbi"},
+                    )
             continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
             raise WGSExtractError(

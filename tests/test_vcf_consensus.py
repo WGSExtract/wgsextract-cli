@@ -18,7 +18,7 @@ from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.consensus import apply as consensus
 from wgsextract_cli.core import file_lock
-from wgsextract_cli.core.atomic_output import atomic_output_mode
+from wgsextract_cli.core.atomic_output import atomic_output_mode, publication_lock
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -386,12 +386,7 @@ def test_missing_reference_fails_before_writing(tmp_path):
 
 
 def _consensus_outputs(out: Path) -> dict[str, bytes]:
-    # The persistent lock serializes publishers; it is not a result artifact.
-    return {
-        path.name: path.read_bytes()
-        for path in out.iterdir()
-        if not path.match(".wgse_publish-*.guard")
-    }
+    return {path.name: path.read_bytes() for path in out.iterdir()}
 
 
 @pytest.mark.parametrize("previous_result", [False, True], ids=["first-run", "retry"])
@@ -518,7 +513,6 @@ def test_1236_cancelled_api_retry_waiting_to_publish_preserves_outputs(
         input=vcf, ref=ref, outdir=out, chain=True, threads=1
     )
     cancel = api.CancelToken()
-    lock_path = next(out.glob(".wgse_publish-*.guard")).with_suffix("")
     exclusive_lock = file_lock.exclusive_lock
 
     def cancel_during_lock_wait(path, *args, checkpoint=None, **kwargs):
@@ -536,7 +530,8 @@ def test_1236_cancelled_api_retry_waiting_to_publish_preserves_outputs(
 
         return exclusive_lock(path, *args, checkpoint=checkpoint_retry, **kwargs)
 
-    with exclusive_lock(lock_path):
+    with publication_lock(out / "v_consensus.fa.gz"):
+        lock_path = next(out.glob(".wgse_publish-*.guard")).with_suffix("")
         monkeypatch.setattr(file_lock, "exclusive_lock", cancel_during_lock_wait)
         assert (
             api.consensus.apply(params, cancel=cancel, check=False).status

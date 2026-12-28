@@ -6,6 +6,7 @@ import atexit
 import csv
 import json
 import logging
+import os
 import random
 import shutil
 import sys
@@ -22,7 +23,7 @@ import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_callers import install_in_process_scripts
-from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.htslib_helpers import caller_output_names, needs_tools, sam_to_bam
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
@@ -663,6 +664,58 @@ def test_hla_leaves_unconfident_genes_out_of_pharmcat(
     assert not pharmcat.exists()  # the earlier run's calls aren't left behind
 
 
+@pytest.mark.parametrize("problem", ["genotype", "malformed", "empty", "alleles"])
+def test_hla_rerun_uses_only_current_t1k_outputs(
+    tmp_path, mhc_bam, hla_setup, monkeypatch, problem
+):
+    out = tmp_path / "out"
+    params = api.HealthHlaParams(
+        input=Path(mhc_bam), hla_index=hla_setup.index, outdir=out
+    )
+    api.health.hla(params)
+    tools = _fake_t1k_tools(hla_setup.reads, hla_setup.genotype)
+    if problem == "alleles":
+        tools["genotyper"] += 'pathlib.Path(f"{prefix}_allele.tsv").unlink()\n'
+        tools["analyzer"] = ""
+    else:
+        tools["genotyper"] += (
+            'pathlib.Path(f"{prefix}_allele.tsv").write_bytes(b"new")\n'
+        )
+        if problem == "genotype":
+            tools["genotyper"] += 'pathlib.Path(f"{prefix}_genotype.tsv").unlink()\n'
+        else:
+            hla_setup.genotype.write_text(
+                T1K_GENOTYPE.replace("\t60\t", "\tbad\t")
+                if problem == "malformed"
+                else "",
+                encoding="utf-8",
+            )
+    fake_tools(monkeypatch, tmp_path, tools)
+    if problem != "alleles":
+        alleles = out / "NA12878.t1k_allele.tsv"
+        before = alleles.read_bytes()
+        with pytest.raises(WGSExtractError, match="genotype file"):
+            run_wgsextract(
+                "health",
+                "hla",
+                "-i",
+                mhc_bam,
+                "--hla-index",
+                str(hla_setup.index),
+                "-o",
+                str(out),
+            )
+        assert alleles.read_bytes() == before
+        assert (out / "NA12878.t1k_genotype.tsv").read_text(
+            encoding="utf-8"
+        ) == T1K_GENOTYPE
+    else:
+        result = api.health.hla(params)
+        roles = {item.role for item in result.outputs}
+        assert "hla_genotypes" in roles
+        assert not roles.intersection({"hla_alleles", "hla_allele_vcf"})
+
+
 def test_hla_reports_t1k_failure_with_its_stderr_tail(tmp_path, mhc_bam, hla_setup):
     hla_setup.genotype.unlink()
     with pytest.raises(WGSExtractError, match=r"T1K failed \(exit 1\)\. x{500}$"):
@@ -931,7 +984,7 @@ def test_cyp2d6_runs_cyrius_on_the_input_and_writes_the_pharmcat_call(
     assert "-r" not in command  # a BAM needs no reference
     assert cyrius.seen.read_text(encoding="utf-8").count("\tchr22\t42127000\t") == 1
 
-    assert outputs(out) == {
+    assert set(caller_output_names(out)) == {
         "NA12878.cyrius.tsv",
         "NA12878.cyrius.json",
         "NA12878.cyp2d6.pharmcat.tsv",
@@ -969,7 +1022,7 @@ def test_cyp2d6_writes_only_calls_cyrius_stands_behind(
     path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
     stale = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     stale.parent.mkdir()
-    stale.write_text("CYP2D6\t*1/*1\n", encoding="utf-8")
+    common.write_outside_calls(str(stale), [("CYP2D6", "*1/*1")])
     cyrius.set_result(**result)
     run_wgsextract("health", "cyp2d6", "-i", path)
     assert (stale.read_text(encoding="utf-8") if stale.exists() else None) == pharmcat
@@ -1060,6 +1113,37 @@ def test_cyp2d6_names_three_copies_as_pharmcat_does(tmp_path, cyrius):
     run_wgsextract("health", "cyp2d6", "-i", path)
     pharmcat = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     assert pharmcat.read_text(encoding="utf-8") == "CYP2D6\t*1/*2x≥3\n"
+
+
+@pytest.mark.parametrize("failure", ["missing", "malformed"])
+def test_failed_cyrius_rerun_preserves_report_pair(
+    tmp_path, cyrius, monkeypatch, failure
+):
+    from wgsextract_cli.commands.health import cyp2d6
+
+    path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
+    params = api.HealthCyp2d6Params(input=Path(path), outdir=tmp_path)
+    api.health.cyp2d6(params)
+    tsv = tmp_path / "NA12878.cyrius.tsv"
+    report = tmp_path / "NA12878.cyrius.json"
+    previous = tsv.read_bytes(), report.read_bytes()
+    cyrius.set_result(Genotype="*1/*1")
+    original = cyp2d6.run_command
+
+    def incomplete_run(cmd, **kwargs):
+        result = original(cmd, **kwargs)
+        if "-o" in cmd:
+            scratch = Path(cmd[cmd.index("-o") + 1], report.name)
+            if failure == "missing":
+                scratch.unlink()
+            else:
+                scratch.write_text("not JSON", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(cyp2d6, "run_command", incomplete_run)
+    with pytest.raises(api.CommandFailed, match="Cyrius"):
+        api.health.cyp2d6(params)
+    assert (tsv.read_bytes(), report.read_bytes()) == previous
 
 
 def test_cyp2d6_failure_is_reported(tmp_path, cyrius):
@@ -1704,7 +1788,7 @@ def test_smn_reports_copy_numbers_and_says_it_is_not_a_diagnosis(tmp_path, smn, 
 
     [command] = smn.calls("smn_caller.py")
     assert command[command.index("--genome") + 1] == "38"
-    assert outputs(out) == {
+    assert set(caller_output_names(out)) == {
         "NA12878.smn.tsv",
         "NA12878.smn.json",
         "manifests",
@@ -1785,6 +1869,26 @@ def test_smn_rerun_with_unreadable_output_keeps_the_previous_calls(tmp_path, smn
     with pytest.raises(WGSExtractError, match="unreadable"):
         run_wgsextract("health", "smn", "-i", path, "-o", str(out))
     assert (out / "NA12878.smn.tsv").read_text(encoding="utf-8") == before
+
+
+def test_smn_failed_publication_restores_both_reports(tmp_path, smn, monkeypatch):
+    out = tmp_path / "out"
+    params = api.HealthSmnParams(input=Path(smn_bam(tmp_path)), outdir=out)
+    api.health.smn(params)
+    reports = [out / f"NA12878.smn.{ext}" for ext in ("tsv", "json")]
+    before = [path.read_bytes() for path in reports]
+    smn.set_result(SMN1=1)
+    replace = os.replace
+
+    def fail_report(source, destination):
+        if Path(destination) == reports[1] and Path(source).suffix == ".json":
+            raise OSError("report disk full")
+        return replace(source, destination)
+
+    monkeypatch.setattr(os, "replace", fail_report)
+    with pytest.raises((OSError, api.CommandFailed), match="report disk full"):
+        api.health.smn(params)
+    assert [path.read_bytes() for path in reports] == before
 
 
 def test_smn_report_labels_a_caller_filter_low(tmp_path, smn):

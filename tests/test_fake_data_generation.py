@@ -553,6 +553,20 @@ def test_fastq_pairs_stay_in_step_at_high_coverage(tmp_path, monkeypatch):
 
 
 @needs_htslib
+@pytest.mark.parametrize("legacy_bam", [False, True])
+def test_generating_bam_preserves_existing_sam(tmp_path, monkeypatch, legacy_bam):
+    sam = tmp_path / "fake.sam"
+    sam.write_bytes(b"previous alignment\n")
+
+    _generate(
+        tmp_path, monkeypatch, coverage=0.02, types=["bam"], legacy_bam=legacy_bam
+    )
+
+    assert sam.read_bytes() == b"previous alignment\n"
+    _samtools("quickcheck", str(tmp_path / "fake.bam"))
+
+
+@needs_htslib
 def test_legacy_bam_is_valid_and_marks_deletions(tmp_path, monkeypatch):
     _generate(
         tmp_path, monkeypatch, coverage=0.2, seed=5, types=["bam"], legacy_bam=True

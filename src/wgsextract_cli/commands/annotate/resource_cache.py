@@ -10,6 +10,7 @@ from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.cache_records import record_cache_use
 from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.result_warnings import (
     RESOURCE_REF_MISMATCH_EXCLUDED,
     ResultWarning,
@@ -28,8 +29,7 @@ def normalized_resource(
     identity = []
     for name in (source, reference, reference + ".fai"):
         path = Path(name).resolve()
-        stat = path.stat()
-        identity.append((str(path), stat.st_size, stat.st_mtime_ns))
+        identity.append((str(path), file_generation(path)))
     version = run_command(
         ["bcftools", "--version"], capture_output=True
     ).stdout.splitlines()[0]

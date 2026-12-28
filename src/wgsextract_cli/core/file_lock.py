@@ -122,17 +122,86 @@ def _reclaim_guard(
 
 
 @contextlib.contextmanager
+def _try_publication_guard(guard: Path) -> Iterator[bool]:
+    if sys.platform == "win32":
+        import _winapi
+
+        # OPEN_ALWAYS, no sharing, DELETE_ON_CLOSE | OPEN_REPARSE_POINT.
+        # Only the owner gets a handle. Even a crashed owner releases it;
+        # waiters retry by name through the delete-pending interval.
+        try:
+            handle = _winapi.CreateFile(str(guard), 0xC0000000, 0, 0, 4, 0x04200000, 0)
+        except OSError as error:
+            if error.winerror not in {5, 32}:  # Access denied or sharing violation.
+                raise
+            yield False
+        else:
+            try:
+                yield True
+            finally:
+                _winapi.CloseHandle(handle)
+        return
+
+    fd = os.open(guard, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o666)
+    try:
+        try:
+            _try_lock(fd)
+        except OSError as error:
+            if error.errno not in {errno.EAGAIN, errno.EACCES}:
+                raise
+            yield False
+            return
+        # An earlier holder may have unlinked our inode after open. Only
+        # enter on the current name, and retire it before dropping the lock.
+        try:
+            current = guard.lstat()
+        except FileNotFoundError:
+            yield False
+            return
+        if not os.path.samestat(os.fstat(fd), current):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                if os.path.samestat(current, guard.lstat()):
+                    guard.unlink()
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
 def exclusive_lock(
     path: Path,
     timeout: float = 30,
     *,
     checkpoint: Callable[[], None] | None = None,
+    transient: bool = False,
 ) -> Iterator[None]:
-    """Hold an advisory lock on ``<path>.guard`` (kept between runs) for a short
+    """Hold an advisory lock on ``<path>.guard`` (kept unless transient) for a short
     read-modify-write; waits up to ``timeout`` seconds for another holder.
     ``checkpoint``, when supplied, may raise to cancel acquisition or waiting."""
-    with _reclaim_guard(path, time.monotonic() + timeout, checkpoint):
-        yield
+    deadline = time.monotonic() + timeout
+    if not transient:
+        with _reclaim_guard(path, deadline, checkpoint):
+            yield
+        return
+
+    guard = Path(f"{path}.guard")
+    while True:
+        if checkpoint is not None:
+            checkpoint()
+        with _try_publication_guard(guard) as acquired:
+            if acquired:
+                if checkpoint is not None:
+                    checkpoint()
+                yield
+                return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise LockTimeoutError(f"Timed out waiting for lock: {guard}")
+        time.sleep(min(0.05, remaining))
 
 
 # Where Linux keeps the ID it gives this installation; containers may lack both.

@@ -355,6 +355,28 @@ def test_858_repointed_link_in_directory_input_reruns(tmp_path: Path) -> None:
     assert flow.run()["annotation"].startswith("ran: its database")
 
 
+@pytest.mark.parametrize(
+    "stem,partial",
+    [
+        ("sample[1]", ".sample[1].id.partial.vcf.gz"),
+        ("case.sample[1]", ".case.id.partial.sample[1].vcf.gz"),
+    ],
+)
+def test_cleanup_treats_output_name_literally(
+    tmp_path: Path, stem: str, partial: str
+) -> None:
+    from wgsextract_cli.core.step_hygiene import remove_partials
+
+    final = tmp_path / f"{stem}.vcf.gz"
+    staged = tmp_path / partial
+    other = staged.with_name(staged.name.replace("[1]", "1"))
+    staged.touch()
+    other.touch()
+    remove_partials(final)
+    assert other.exists()
+    assert not staged.exists()
+
+
 def test_process_exiting_during_the_tag_scan_is_skipped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

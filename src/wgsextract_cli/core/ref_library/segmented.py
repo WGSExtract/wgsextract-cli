@@ -150,15 +150,14 @@ def _http_date(value: str) -> str:
 
 
 def _strong_date(last_modified: str, date: str) -> str:
-    """Last-Modified as a validator, else "": only when the reply's Date is a
-    second or more later (RFC 9110 8.8.2.2), as a file rewritten within the
-    second it was served in keeps its Last-Modified."""
+    """Allow a minute for clock skew: Date and Last-Modified need not come
+    from the same clock (RFC 9110 section 8.8.2.2)."""
     modified, sent = _http_date(last_modified), _http_date(date)
     try:
         age = parsedate_to_datetime(sent) - parsedate_to_datetime(modified)
     except (TypeError, ValueError, OverflowError, IndexError):
         return ""
-    return modified if age.total_seconds() >= 1 else ""
+    return modified if age.total_seconds() >= 60 else ""
 
 
 def range_start(content_range: str | None) -> int | None:
@@ -173,7 +172,7 @@ class Revision:
 
     Bytes appended to a partial download must come from the version that wrote
     it (#1225): ``validator`` (a strong ETag, else a Last-Modified at least a
-    second before the reply's Date) goes in If-Range, so a server whose file
+    minute before the reply's Date) goes in If-Range, so a server whose file
     changed sends the whole new file, and a reply naming another version is
     refused. Without a validator a partial can't be tied to a version, and
     resuming it is not safe. A reply's weak ETag and any Last-Modified it sent
@@ -186,6 +185,7 @@ class Revision:
     mdtm: str = ""
     shown_etag: str = field(default="", compare=False, repr=False)
     shown_last_modified: str = field(default="", compare=False, repr=False)
+    response_date: str = field(default="", compare=False, repr=False)
 
     @classmethod
     def from_headers(cls, headers: Message) -> Revision:
@@ -197,13 +197,15 @@ class Revision:
             size = int(length) if _DIGITS.fullmatch(length) else None
         etag = (headers.get("ETag") or "").strip()
         last_modified = (headers.get("Last-Modified") or "").strip()
+        date = (headers.get("Date") or "").strip()
         return cls(
             size,
             _strong_etag(etag),
-            _strong_date(last_modified, headers.get("Date") or ""),
+            _strong_date(last_modified, date),
             "",
             etag,
             last_modified,
+            date,
         )
 
     @classmethod
@@ -224,7 +226,13 @@ class Revision:
             return None
         if not isinstance(mdtm, str) or (mdtm and normalize_ftp_mdtm(mdtm) != mdtm):
             return None
-        return cls(size, etag, last_modified, mdtm)
+        # Old partials did not record Date, so their age cannot be verified.
+        date = record.get("response_date", "")
+        if not isinstance(date, str):
+            return None
+        return cls(
+            size, etag, _strong_date(last_modified, date), mdtm, response_date=date
+        )
 
     def to_json(self) -> dict[str, int | str | None]:
         out: dict[str, int | str | None] = {
@@ -234,6 +242,8 @@ class Revision:
         }
         if self.mdtm:
             out["mdtm"] = self.mdtm
+        if self.last_modified:
+            out["response_date"] = self.response_date
         return out
 
     @property

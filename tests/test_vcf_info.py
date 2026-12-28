@@ -506,6 +506,45 @@ def test_qc_vcf_rejects_bad_configured_tool_even_with_path_fallback(
 
 
 @needs_tools("bcftools")
+@pytest.mark.parametrize(
+    ("engine", "tool", "suffix"),
+    [
+        ("granite", "granite", "granite_qc.json"),
+        ("variantqc", "discvrseq", "variantqc.html"),
+    ],
+)
+def test_vcf_qc_requires_new_report_on_rerun(
+    tmp_path, monkeypatch, engine, tool, suffix
+):
+    from wgsextract_cli.commands.qc import vcf_tools
+
+    ref = write_fasta(tmp_path / "hg38.fa", {"chr1": "ACGT" * 25})
+    vcf = _write_vcf(
+        tmp_path / "sample.vcf",
+        [
+            "##fileformat=VCFv4.2",
+            "##contig=<ID=chr1,length=248956422>",
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS",
+        ],
+        ["chr1\t10\t.\tC\tG\t50\tPASS\t.\tGT\t0/1"],
+    )
+    wrapper = python_tool(tmp_path, tool, "pass\n")
+    monkeypatch.setattr(vcf_tools, "find_discvrseq_jar", lambda *_: None)
+    monkeypatch.setattr(
+        vcf_tools,
+        "get_tool_path",
+        lambda t: str(wrapper) if t == tool else get_tool_path(t),
+    )
+    report = tmp_path / f"sample.{suffix}"
+    previous = '{"old": {"TiTv": 2}}' if engine == "granite" else "<html>old</html>"
+    report.write_text(previous, encoding="utf-8")
+    with pytest.raises(api.CommandFailed, match="produced no report"):
+        api.qc.vcf(QcVcfParams(engine=engine, vcf_input=vcf, ref=ref, outdir=tmp_path))
+    assert report.read_text(encoding="utf-8") == previous
+
+
+@needs_tools("bcftools")
 def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
     tmp_path, monkeypatch
 ):

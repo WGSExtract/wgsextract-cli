@@ -371,13 +371,17 @@ func copyDirWithProgress(ctx context.Context, from, to string, emit func(map[str
 	return nil
 }
 
-func moveDirectoryTree(ctx context.Context, from, to string, emit func(map[string]any)) (remainingSource string, err error) {
+func (s *Server) moveDirectoryTree(ctx context.Context, from, to string, emit func(map[string]any)) (remainingSource string, err error) {
+	rename := os.Rename
+	if s.renameForMove != nil {
+		rename = s.renameForMove
+	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return "", err
 	}
 	// Remove an empty pre-existing target directory so os.Rename succeeds cleanly.
 	_ = os.Remove(to)
-	if err := os.Rename(from, to); err == nil {
+	if err := rename(from, to); err == nil {
 		if emit != nil {
 			emit(map[string]any{"type": "progress", "percent": 100})
 		}
@@ -389,7 +393,7 @@ func moveDirectoryTree(ctx context.Context, from, to string, emit func(map[strin
 		return "", err
 	}
 	recovery := fmt.Sprintf("%s.moved-%d", from, time.Now().UnixMilli())
-	if rerr := os.Rename(from, recovery); rerr != nil {
+	if rerr := rename(from, recovery); rerr != nil {
 		return from, nil
 	}
 	return recovery, nil
@@ -485,7 +489,7 @@ func (s *Server) defaultMoveWorkspace(
 	movedFromDisk := false
 	createdDestOnly := false
 	if _, serr := os.Stat(from); serr == nil {
-		remainingSource, err = moveDirectoryTree(ctx, from, dest, emit)
+		remainingSource, err = s.moveDirectoryTree(ctx, from, dest, emit)
 		if err != nil {
 			return "", "", err
 		}
@@ -629,7 +633,7 @@ func (s *Server) defaultMoveWorkspace(
 
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {
-		state, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
+		_, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
 		if serr != nil {
 			mapped := mapBundleStateError(serr)
 			if rolledBack, restoreErr := rollbackMove(); rolledBack {
@@ -641,24 +645,28 @@ func (s *Server) defaultMoveWorkspace(
 			return dest, remainingSource, mapped
 		}
 		if status == bundleStateOK {
-			relocated, _ := relocateAnyStrings(state, from, dest).(map[string]any)
-			if relocated != nil {
-				if _, perr := s.saveBundleStatePatch(bundleRoot, relocated, func() error {
-					s.bundleMu.RLock()
-					defer s.bundleMu.RUnlock()
-					if s.setupContextChanging || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
-						return &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
-					}
-					return nil
-				}); perr != nil {
-					if rolledBack, restoreErr := rollbackMove(); rolledBack {
-						if restoreErr != nil {
-							return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", perr, restoreErr)
-						}
-						return "", "", perr
-					}
-					return dest, remainingSource, perr
+			_, perr := s.saveBundleStatePatchIf(bundleRoot, nil, func() error {
+				s.bundleMu.RLock()
+				defer s.bundleMu.RUnlock()
+				if s.setupContextChanging || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
+					return &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
 				}
+				return nil
+			}, func(current map[string]any) error {
+				// Relocate the latest state under the lock, including jobs saved during the move.
+				for key, value := range current {
+					current[key] = relocateAnyStrings(value, from, dest)
+				}
+				return nil
+			})
+			if perr != nil {
+				if rolledBack, restoreErr := rollbackMove(); rolledBack {
+					if restoreErr != nil {
+						return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", perr, restoreErr)
+					}
+					return "", "", perr
+				}
+				return dest, remainingSource, perr
 			}
 		}
 	}
@@ -723,64 +731,79 @@ func (s *Server) defaultMoveSettingFolder(
 	if herr != nil {
 		return "", herr
 	}
-	doc, rerr := readConfigTOMLDoc(cfgPath)
-	if rerr != nil {
-		return "", &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read config file.", Code: "config_read_failed"}
-	}
-	rawCur := doc[target.Key]
-	if rawCur == nil {
-		rawCur = setting.Value
-	}
-	curStr, _ := rawCur.(string)
-	current := ""
-	if curStr != "" {
-		current = filepath.Clean(runner.ExpandPathTokens(curStr, bundleRoot, wsDir, s.cfg.AppSupportDir, cfgPath))
-	}
-
-	if target.Expected != nil {
-		expPath, _ := target.Expected["path"].(string)
-		expTarget, _ := target.Expected["target"].(string)
-		expVal, _ := target.Expected["value"].(string)
-		realCfg, _ := auth.RealPathAllowingMissing(cfgPath)
-		expValResolved := runner.ResolveUserPath(expVal, bundleRoot)
-		curResolved := runner.ResolveUserPath(current, bundleRoot)
-		if (expPath != "" && expPath != cfgPath) ||
-			(expTarget != "" && expTarget != realCfg) ||
-			(expVal != "" && expValResolved != curResolved) {
-			return "", &auth.HTTPError{Status: http.StatusConflict, Message: "workspaceMoveStale", Code: "workspaceMoveStale"}
-		}
-	}
-
 	var remaining string
-	if current != "" && filepath.IsAbs(current) && current != dest {
-		if isSameOrInsidePath(current, dest) || isSameOrInsidePath(dest, current) {
-			return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Target folder cannot overlap with the current folder.", Code: "usage"}
+	err = auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
+		doc, rerr := readConfigTOMLDoc(lockedTarget)
+		if rerr != nil {
+			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read config file.", Code: "config_read_failed"}
 		}
-		if empty, _ := isDirEmptyOrMissing(current); !empty {
-			destEmpty, derr := isDirEmptyOrMissing(dest)
-			if derr != nil || !destEmpty {
-				return "", &auth.HTTPError{Status: http.StatusConflict, Message: "Target folder must be empty.", Code: "target_not_empty"}
-			}
-			remaining, err = moveDirectoryTree(ctx, current, dest, emit)
-			if err != nil {
-				return "", err
-			}
+		rawCur := doc[target.Key]
+		if rawCur == nil {
+			rawCur = setting.Value
 		}
-	}
+		curStr, _ := rawCur.(string)
+		current := ""
+		if curStr != "" {
+			current = filepath.Clean(runner.ExpandPathTokens(curStr, bundleRoot, wsDir, s.cfg.AppSupportDir, cfgPath))
+		}
 
-	if err := auth.WithSettingsFileLock(cfgPath, func(lockedTarget string) error {
-		latest, lerr := readConfigTOMLDoc(lockedTarget)
-		if lerr != nil {
-			return lerr
+		if target.Expected != nil {
+			expPath, _ := target.Expected["path"].(string)
+			expTarget, _ := target.Expected["target"].(string)
+			expVal, _ := target.Expected["value"].(string)
+			expValResolved := runner.ResolveUserPath(expVal, bundleRoot)
+			curResolved := runner.ResolveUserPath(current, bundleRoot)
+			if (expPath != "" && expPath != cfgPath) ||
+				(expTarget != "" && expTarget != lockedTarget) ||
+				(expVal != "" && expValResolved != curResolved) {
+				return &auth.HTTPError{Status: http.StatusConflict, Message: "workspaceMoveStale", Code: "workspaceMoveStale"}
+			}
+		}
+
+		moved := false
+		if current != "" && filepath.IsAbs(current) && current != dest {
+			if isSameOrInsidePath(current, dest) || isSameOrInsidePath(dest, current) {
+				return &auth.HTTPError{Status: http.StatusBadRequest, Message: "Target folder cannot overlap with the current folder.", Code: "usage"}
+			}
+			if empty, _ := isDirEmptyOrMissing(current); !empty {
+				destEmpty, derr := isDirEmptyOrMissing(dest)
+				if derr != nil || !destEmpty {
+					return &auth.HTTPError{Status: http.StatusConflict, Message: "Target folder must be empty.", Code: "target_not_empty"}
+				}
+				var moveErr error
+				remaining, moveErr = s.moveDirectoryTree(ctx, current, dest, emit)
+				if moveErr != nil {
+					return moveErr
+				}
+				moved = true
+			}
 		}
 		if target.Key == "mygenomes_library" {
-			delete(latest, "dataset_library")
-			delete(latest, "genome_library")
+			delete(doc, "dataset_library")
+			delete(doc, "genome_library")
 		}
-		latest[target.Key] = dest
-		return writeConfigTOMLDocAtomically(lockedTarget, latest)
-	}); err != nil {
-		return remaining, err
-	}
-	return remaining, nil
+		doc[target.Key] = dest
+		writeErr := writeConfigTOMLDocAtomically(lockedTarget, doc)
+		if writeErr == nil || !moved {
+			return writeErr
+		}
+		// Cross-volume moves retire the original beside its previous location.
+		restoreFrom := dest
+		if remaining != "" {
+			restoreFrom = remaining
+		}
+		if restoreFrom != current {
+			if restoreErr := restoreSettingFolder(restoreFrom, current); restoreErr != nil {
+				return fmt.Errorf("%w (could not restore folder from %s: %v)", writeErr, restoreFrom, restoreErr)
+			}
+		}
+		if remaining != "" {
+			remaining = ""
+			if cleanupErr := os.RemoveAll(dest); cleanupErr != nil {
+				return fmt.Errorf("%w (could not remove copied folder %s: %v)", writeErr, dest, cleanupErr)
+			}
+		}
+		return writeErr
+	})
+	return remaining, err
 }

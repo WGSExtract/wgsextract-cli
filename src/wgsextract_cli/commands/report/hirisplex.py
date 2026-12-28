@@ -60,6 +60,7 @@ from wgsextract_cli.core.variant_files import (
     vcf_index_chromosomes,
     verify_paths_exist,
 )
+from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.variant_sample import subset_vcf_sample
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
@@ -422,6 +423,14 @@ def _read_calls(
 
 
 def _indexed_contigs(path: Path) -> list[str]:
+    # HTSlib may read any of the long or short TBI and CSI names.
+    modified = path.stat().st_mtime_ns
+    for index in variant_index_candidates(path):
+        try:
+            if index.stat().st_mtime_ns < modified:
+                return []
+        except FileNotFoundError:
+            continue
     return optional_probe(vcf_index_chromosomes, path) or []
 
 

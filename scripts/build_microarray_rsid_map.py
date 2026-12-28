@@ -43,10 +43,13 @@ def template_ids(roots: list[Path]) -> set[int]:
             if not path.is_file():
                 continue
             opener = gzip.open if path.suffix == ".gz" else open
+            delta = path.name.endswith(".delta.gz")
             with opener(path, "rt", encoding="utf-8-sig") as source:
                 for line in source:
                     if not line.strip() or line.startswith("#"):
                         continue
+                    if delta:
+                        line = line.removeprefix("+")
                     fields = next(
                         csv.reader([line], delimiter="\t" if "\t" in line else ",")
                     )

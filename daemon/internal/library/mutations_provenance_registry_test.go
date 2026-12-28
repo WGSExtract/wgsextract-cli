@@ -12,6 +12,82 @@ import (
 	"time"
 )
 
+func TestLegacyMigrationRetainsRemovalUntilCatalogSaved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := realTempDir(t)
+	folder := filepath.Join(root, "Alice")
+	cfg := filepath.Join(folder, GenomeConfigFileName)
+	writeFile(t, cfg, []byte("[entry]\nname = 'Alice'\n"))
+	lock := filepath.Join(folder, "."+GenomeConfigFileName+".lock")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := realTempDir(t)
+	bam := filepath.Join(state, "sample.bam")
+	writeFile(t, bam, buildTestBAM(t, "@HD\tVN:1.6\n"))
+	registry := filepath.Join(state, "library.json")
+	personID, fileID := PathID(folder), PathID(bam)
+	data, err := json.Marshal(RegistryFile{
+		Revision:    "r1",
+		People:      map[string]RegistryPerson{personID: {Removed: true}},
+		Assignments: map[string]RegistryAssignment{fileID: {Person: personID, Location: bam}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, registry, data)
+	migrateLegacyRegistryToMyGenomes(ctx, root, registry, nil)
+	res := ReadRegistryFile(ctx, registry, nil)
+	if res.File == nil || !res.File.People[personID].Removed || res.File.Assignments[fileID].Person != personID {
+		t.Fatal("migration discarded removal or assignment after failed catalog write")
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	migrateLegacyRegistryToMyGenomes(ctx, root, registry, nil)
+	res = ReadRegistryFile(ctx, registry, nil)
+	saved, err := os.ReadFile(cfg)
+	if err != nil || !bytes.Contains(saved, []byte("removed = true")) || res.File == nil || len(res.File.People)+len(res.File.Assignments) != 0 {
+		t.Fatalf("retry did not migrate removal: catalog=%s err=%v registry=%+v", saved, err, res.File)
+	}
+}
+
+func TestOverrideDoesNotReactivateSchemalessDetections(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	folder := realTempDir(t)
+	bam := filepath.Join(folder, "sample.bam")
+	writeFile(t, bam, buildTestBAM(t, "@HD\tVN:1.6\n"))
+	dir, err := os.Open(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	fp, err := ComputeFingerprint(dir, filepath.Base(bam))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(folder, WorkspaceFileName), []byte(fmt.Sprintf(`
+[detected."sample.bam"]
+fingerprint = %q
+[detected."sample.bam".build]
+value = "hg19"
+version = 4
+`, fp)))
+	before, stamp := ReadSampleWorkspaceConfined(ctx, dir, folder, true, false, nil)
+	if before == nil || !before.Valid || len(before.Detected) != 0 {
+		t.Fatalf("unexpected original workspace: %+v", before)
+	}
+	if err := WriteSampleWorkspaceOverrideConfined(ctx, folder, bam, true, map[string]string{"sex": "Female"}, stamp, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := ReadSampleWorkspaceConfined(ctx, dir, folder, true, false, nil)
+	if after == nil || !after.Valid || len(after.Detected) != 0 {
+		t.Fatalf("override reactivated stale detections: %+v", after)
+	}
+}
+
 // TestP3S2CatalogProtectedLabIndexPreservedInPreviewAndDeletion verifies P0-2:
 // an index sidecar (.bai) explicitly catalogued as role="other", origin="lab" is excluded
 // from PreviewRemovableOutputs and preserved by both DeleteOutputs and RemovePerson.

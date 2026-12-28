@@ -10,12 +10,14 @@ from pathlib import Path
 
 import pytest
 
+from scripts.installlab import housekeeping
 from scripts.installlab.apt_cache import (
     UBUNTU_IMAGE,
     cache_path,
     container_apt,
     staged_cache,
 )
+from scripts.installlab.docker_machine import DockerMachine
 
 CI_POLICY = True
 
@@ -24,6 +26,63 @@ SCRIPTS = ROOT / "scripts" / "installlab"
 WORKFLOW = ROOT / ".github" / "workflows" / "install_lab.yml"
 # pytest isolates HOME; keep Docker's selected context for this opt-in test.
 DOCKER_CONFIG = Path(os.environ.get("DOCKER_CONFIG", Path.home() / ".docker"))
+
+
+@pytest.fixture
+def lab_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DockerMachine:
+    monkeypatch.setattr(housekeeping, "mark_used", lambda _: None)
+    monkeypatch.chdir(tmp_path)
+    fake = tmp_path / "docker"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        "  network) echo 127.0.0.1 ;;\n"
+        "  create|run) [ ! -f collision ] || exit 125; echo owned-id\n"
+        '    if [ "$1" = run ] && [ -f fail-start ]; then exit 125; fi ;;\n'
+        '  start) echo "$2" > started; [ ! -f fail-start ] || exit 125 ;;\n'
+        '  exec) echo "$2" >> targets; exit 1 ;;\n'
+        '  rm) echo "removed:$2:$3" >> targets ;;\n'
+        "esac\n",
+        encoding="ascii",
+    )
+    fake.chmod(0o755)
+    machine = DockerMachine("shared-name", tmp_path, tmp_path)
+    machine.docker = str(fake)
+    machine.use_apt_cache = False
+    return machine
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX Docker host")
+@pytest.mark.parametrize("collision", [True, False])
+def test_container_cleanup_uses_only_the_id_created_by_this_run(
+    tmp_path: Path, lab_container: DockerMachine, collision: bool
+) -> None:
+    targets = tmp_path / "targets"
+    if collision:
+        (tmp_path / "collision").touch()
+        with pytest.raises(subprocess.CalledProcessError):
+            lab_container.create()
+        assert not targets.exists()
+    else:
+        with pytest.raises(SystemExit, match="prerequisites"):
+            lab_container.create()
+        assert set(targets.read_text(encoding="ascii").splitlines()) == {
+            "owned-id",
+            "removed:-f:owned-id",
+        }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX Docker host")
+def test_container_cleanup_removes_created_container_when_start_fails(
+    tmp_path: Path, lab_container: DockerMachine
+) -> None:
+    (tmp_path / "fail-start").touch()
+    targets = tmp_path / "targets"
+    targets.touch()
+    with pytest.raises(subprocess.CalledProcessError):
+        lab_container.create()
+    assert "removed:-f:owned-id" in targets.read_text(encoding="ascii").splitlines()
+    assert (tmp_path / "started").read_text(encoding="ascii").strip() == "owned-id"
 
 
 def test_1465_install_lab_cannot_bypass_the_container_apt_cache() -> None:

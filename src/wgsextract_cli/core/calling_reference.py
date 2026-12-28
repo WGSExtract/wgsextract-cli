@@ -135,7 +135,7 @@ def _validate_assembly(
     model = identify_reference(header, sequence_signature(sequence_lengths(header)))
     aligned = (
         canonical_build(model.name)
-        if model and model.evidence in {"signature", "chr1 length"}
+        if model and model.evidence in {"signature", "chr1 length", "chrY length"}
         else None
     )
     requested = build_from_path(assembly) if assembly else None

@@ -12,6 +12,7 @@ import struct
 import subprocess
 import tarfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -873,6 +874,35 @@ def test_download_plan_discloses_pinned_sidecar_and_dbsnp_sqlite_sizes_offline(
 
 
 # --- Reproducible build/publish script tests ----------------------------------
+
+
+def test_overlapping_sidecar_writers_report_their_own_bundle(tmp_path: Path) -> None:
+    output = tmp_path / "reference.sidecars.tar.gz"
+    barrier = threading.Barrier(2)
+
+    class ConcurrentMember(Path):
+        def read_bytes(self) -> bytes:
+            barrier.wait(timeout=10)
+            return super().read_bytes()
+
+    sources = [tmp_path / "first", tmp_path / "second"]
+    for source in sources:
+        source.write_bytes(source.name.encode())
+    expected = [
+        builder.pack_reproducible_sidecars_tar_gz(
+            [("ref.fai", source)], source.with_suffix(".tar.gz")
+        )
+        for source in sources
+    ]
+
+    def pack(source: Path) -> str:
+        return builder.pack_reproducible_sidecars_tar_gz(
+            [("ref.fai", ConcurrentMember(source))], output
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(pack, sources)) == expected
+    assert hashlib.sha256(output.read_bytes()).hexdigest() in expected
 
 
 @needs_htslib

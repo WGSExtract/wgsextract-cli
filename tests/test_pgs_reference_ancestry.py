@@ -1,6 +1,7 @@
 """Reference evidence for PGS scoring and ancestry calibration."""
 
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -32,6 +33,56 @@ from wgsextract_cli.core.results import fingerprint
 from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.mark.parametrize("bad_side", ["base", "rebuilt"])
+def test_package_rejects_nonfinite_shared_scores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_side: str
+) -> None:
+    import numpy as np
+
+    from scripts.pgs_reference import package
+
+    monkeypatch.setattr(package.pgs, "CURATED", {"test": "PGS1"})
+    monkeypatch.setattr(
+        package, "fit", lambda *_: {"norm1_resid_std": 1, "norm2_converged": True}
+    )
+    ancestry = tmp_path / "ancestry.npz"
+    np.savez(ancestry, pca_scores=np.zeros((2, 5)), pca_region=["A", "A"])
+    (tmp_path / "pcs").mkdir()
+    (tmp_path / "pcs/samples.tsv").write_text(
+        "IID\ttraining_row\na\t0\nb\t1\n", encoding="ascii"
+    )
+    scores = tmp_path / "scores"
+    scores.mkdir()
+    for filename, text in {
+        "summary.json": '{"PGS1":{"offset":0,"rows":1,"sha256":"same","reasons":{}}}',
+        "panel.sscore": "IID\tPGS1_SUM\na\t1\nb\t2\n",
+        "panel.afreq": "ID\tALT_FREQS\nrs1\t0.5\n",
+        "region_A.afreq": "ID\tALT_FREQS\nrs1\t0.5\n",
+        "PGS1.rows.tsv": "row\tid\teffect_is_alt\n0\trs1\t1\n",
+    }.items():
+        (scores / filename).write_text(text, encoding="ascii")
+    np.save(
+        scores / "PGS1.overlap_correction.npy",
+        [np.nan if bad_side == "rebuilt" else 0, 0],
+    )
+    base = tmp_path / "base.npz"
+    info = {
+        "ancestry_reference_sha256": hashlib.sha256(ancestry.read_bytes()).hexdigest(),
+        "scores": {"PGS1": {"scoring_file_sha256": "same"}},
+        "populations": {},
+    }
+    np.savez(
+        base,
+        info=json.dumps(info),
+        training_rows=[0, 1],
+        PGS1_scores=[np.nan if bad_side == "base" else 1, 999],
+        PGS1_rows=[1],
+        PGS1_frequency=[32768],
+    )
+    with pytest.raises(SystemExit, match="PGS1.*non-finite"):
+        package.package(tmp_path, ancestry, ["PGS1"], base)
 
 
 @needs_htslib

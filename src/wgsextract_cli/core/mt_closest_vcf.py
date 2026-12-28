@@ -105,6 +105,8 @@ class _Record:
         """Each ALT's share of the reads, by allele index, where given."""
         count = len(self.alts)
         fractions = _numbers(self.values.get("AF") or self.values.get("VAF"))
+        if any(fraction > 1 for fraction in fractions):
+            fractions = []
         carried = list(dict.fromkeys(allele for allele in called if allele))
         if len(fractions) == count and not (
             self.genotype_order and len(carried) == count

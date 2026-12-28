@@ -19,7 +19,7 @@ from wgsextract_cli.core.bgzf import is_bgzf_stream
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.online_only import fasta_body_read
 from wgsextract_cli.core.operation_signals import checkpoint
-from wgsextract_cli.core.par_regions import x_par_intervals
+from wgsextract_cli.core.par_regions import PAR_REGIONS, normalize_par_build
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
@@ -95,8 +95,7 @@ class _ContigAccum:
         "unread",
         "insertions",
         "invalid_chars",
-        "non_par_called",
-        "non_par_het",
+        "par_counts",
     )
 
     def __init__(
@@ -119,8 +118,7 @@ class _ContigAccum:
         self.unread = 0
         self.insertions = 0
         self.invalid_chars = 0
-        self.non_par_called = 0
-        self.non_par_het = 0
+        self.par_counts: dict[str, tuple[int, int]] = {}
 
     @property
     def called(self) -> int:
@@ -158,34 +156,12 @@ def _norm_chrom_key(name: str) -> str:
     return bare
 
 
-def _outside_par(
-    start1: int, end1: int, par: tuple[tuple[int, int], tuple[int, int]] | None
-) -> list[tuple[int, int]]:
-    """Return 0-based slice ranges within ``[start1, end1]`` outside PAR intervals."""
-    if par is None:
-        return [(0, end1 - start1 + 1)]
-    spans = [(start1, end1)]
-    for p_start, p_end in par:
-        next_spans: list[tuple[int, int]] = []
-        for lo, hi in spans:
-            if hi < p_start or lo > p_end:
-                next_spans.append((lo, hi))
-            else:
-                if lo < p_start:
-                    next_spans.append((lo, p_start - 1))
-                if hi > p_end:
-                    next_spans.append((p_end + 1, hi))
-        spans = next_spans
-    return [(lo - start1, hi - start1 + 1) for lo, hi in spans if lo <= hi]
-
-
 def _accumulate_chunk(
     acc: _ContigAccum,
     chunk: str,
     code_counts: dict[str, int],
     *,
     is_x: bool,
-    par: tuple[tuple[int, int], tuple[int, int]] | None,
 ) -> None:
     chunk_len = len(chunk)
     if chunk_len == 0:
@@ -225,22 +201,31 @@ def _accumulate_chunk(
     code_counts["N"] += unread
 
     if is_x:
-        for lo, hi in _outside_par(start1, end1, par):
-            sub = chunk[lo:hi]
-            sub_called = sum(sub.count(c) for c in _CALLED_CHARS)
-            if sub_called > 0:
-                acc.non_par_called += sub_called
-                acc.non_par_het += sum(
-                    sub.count(c) for c in (*_HET_SNV_UPPER, *_HET_SNV_LOWER)
-                )
+        # Later contigs may identify the build. Keep only PAR totals for each
+        # candidate, so the final build can be applied without rereading X.
+        for build, regions in PAR_REGIONS.items():
+            for lo, hi in regions.x_pars:
+                if hi < start1 or lo > end1:
+                    continue
+                sub = chunk[max(0, lo - start1) : hi - start1 + 1]
+                called, het = acc.par_counts.get(build, (0, 0))
+                called += sum(sub.count(c) for c in _CALLED_CHARS)
+                het += sum(sub.count(c) for c in (*_HET_SNV_UPPER, *_HET_SNV_LOWER))
+                acc.par_counts[build] = called, het
 
 
-def _infer_sex(accums: list[_ContigAccum]) -> str | None:
+def _infer_sex(accums: list[_ContigAccum], build: str | None) -> str | None:
     x_acc = next((a for a in accums if _norm_chrom_key(a.base_chrom) == "X"), None)
     y_acc = next((a for a in accums if _norm_chrom_key(a.base_chrom) == "Y"), None)
 
-    x_called = x_acc.non_par_called if x_acc is not None else 0
-    x_het_rate = (x_acc.non_par_het / x_called) if x_acc and x_called > 0 else None
+    x_called = x_het = 0
+    if x_acc is not None:
+        par_called, par_het = x_acc.par_counts.get(
+            normalize_par_build(build) or "", (0, 0)
+        )
+        x_called = x_acc.called - par_called
+        x_het = x_acc.het_snv - par_het
+    x_het_rate = x_het / x_called if x_called > 0 else None
     y_called = y_acc.called if y_acc is not None else 0
     y_call_frac = (y_called / y_acc.length) if y_acc and y_acc.length > 0 else 0.0
 
@@ -455,12 +440,6 @@ def analyze_cfasta_file(
         )
 
     # Detailed single-pass scan.
-    initial_lengths = (
-        {n: e.length for n, e in fai_main.items()} if idx_state == "present" else {}
-    )
-    provisional_build = infer_cfasta_build(meta, initial_lengths or None)
-    par_intervals = x_par_intervals(provisional_build)
-
     code_counts: dict[str, int] = dict.fromkeys(_DISPLAY_CODE_ORDER, 0)
     accums: list[_ContigAccum] = []
     ins_anchors: list[tuple[str, int, str]] = []
@@ -490,7 +469,6 @@ def analyze_cfasta_file(
             chunk,
             code_counts,
             is_x=active_main_is_x,
-            par=par_intervals,
         )
 
     def _finish_ins() -> None:
@@ -536,14 +514,6 @@ def analyze_cfasta_file(
                     acc = _ContigAccum(hdr, base_chrom, reg_start1, reg_end1)
                     accums.append(acc)
                     is_x = _norm_chrom_key(base_chrom) == "X"
-                    if is_x and par_intervals is None:
-                        so_far = {a.header.name: a.length for a in accums[:-1]}
-                        if (
-                            x_ln := _parse_optional_int(hdr.modifiers.get("LN"))
-                        ) is not None:
-                            so_far[hdr.name] = x_ln
-                        inferred_now = infer_cfasta_build(meta, so_far or None)
-                        par_intervals = x_par_intervals(inferred_now)
                     for off in range(0, len(seq_bytes), _CHUNK_BUFFER_BYTES):
                         chunk = decode_bfa_to_ascii(
                             seq_bytes[off : off + _CHUNK_BUFFER_BYTES]
@@ -553,7 +523,6 @@ def analyze_cfasta_file(
                             chunk,
                             code_counts,
                             is_x=is_x,
-                            par=par_intervals,
                         )
         else:
             with open_text_maybe_gz(target, sample=True) as handle:
@@ -582,14 +551,6 @@ def analyze_cfasta_file(
                             accums.append(acc)
                             active_main = acc
                             active_main_is_x = _norm_chrom_key(base_chrom) == "X"
-                            if active_main_is_x and par_intervals is None:
-                                so_far = {a.header.name: a.length for a in accums[:-1]}
-                                if (
-                                    x_ln := _parse_optional_int(hdr.modifiers.get("LN"))
-                                ) is not None:
-                                    so_far[hdr.name] = x_ln
-                                inferred_now = infer_cfasta_build(meta, so_far or None)
-                                par_intervals = x_par_intervals(inferred_now)
                     else:
                         stripped = raw_line.strip()
                         if not stripped:
@@ -630,7 +591,7 @@ def analyze_cfasta_file(
 
     actual_lengths = {acc.header.name: acc.length for acc in accums}
     build = infer_cfasta_build(meta, actual_lengths or None)
-    inferred_sex = None if is_haploid else _infer_sex(accums)
+    inferred_sex = None if is_haploid else _infer_sex(accums, build)
 
     # Match each insertion contig to its owning main contig accumulator by chrom + coordinate.
     ins_per_acc: dict[int, int] = {}

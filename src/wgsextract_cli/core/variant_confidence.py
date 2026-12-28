@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import clinical_evidence
+from wgsextract_cli.core._variant_table_fields import per_allele
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
 from wgsextract_cli.core.paths import PathInput
@@ -37,6 +38,7 @@ from wgsextract_cli.core.variant_confidence_header import (
     mapping_quality_kind as mapping_quality_kind,
 )
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.vcf_header import attributes as header_attributes
 
 from ._confidence_reporting import (
     DISCLAIMER as DISCLAIMER,
@@ -263,7 +265,7 @@ def label_records(
     ``contamination`` is the sample's FREEMIX when it is at or above
     ``qc_max_contamination``: every carried call is then at most moderate.
 
-    ``summary_columns`` are INFO keys copied into each finding; region_names
+    ``summary_columns`` are INFO keys projected onto each finding; region_names
     are (chrom, start0, end, name) intervals naming a finding's ``gene``.
     """
     from wgsextract_cli.core.reference_evidence import parse_provenance
@@ -271,12 +273,22 @@ def label_records(
 
     provenance = None
     header: list[str] = []
+    allele_numbers: dict[str, str] = {}
     summary: ConfidenceSummary | None = None
     mq_kind = "rms"
     column: int | None = None
     for line in lines:
         line = line.rstrip("\r\n")
         if line.startswith("##"):
+            if summary_columns and line.startswith("##INFO=<"):
+                attrs = header_attributes(
+                    line.removeprefix("##INFO=<").removesuffix(">")
+                )
+                if attrs.get("ID") in summary_columns and attrs.get("Number") in (
+                    "A",
+                    "R",
+                ):
+                    allele_numbers[attrs["ID"]] = attrs["Number"]
             provenance = parse_provenance(line) or provenance
             if not _OWN_HEADER.match(line):
                 header.append(line)
@@ -422,6 +434,8 @@ def label_records(
             summary.reasons.update(result.reasons)
             if keep_findings:
                 annotations = {key: info.get(key, "") for key in summary_columns}
+                for key, number in allele_numbers.items():
+                    annotations[key] = per_allele(info.get(key), number, index) or ""
                 if region_names:
                     pos = int(fields[1])
                     annotations["gene"] = ",".join(

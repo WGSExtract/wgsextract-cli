@@ -123,7 +123,8 @@ test("bestLineageSource prefers primary alignment, then alignments, and respects
   assert.equal(bestLineageSource([bcf], "y")?.id, "bcf");
   assert.equal(bestLineageSource([bcf], "mt"), undefined);
   assert.equal(bestLineageSource([bcf, vcf], "mt")?.id, "vcf");
-  assert.equal(bestLineageSource([kit], "y"), undefined);
+  assert.equal(bestLineageSource([kit], "y")?.id, "kit");
+  assert.equal(bestLineageSource([kit], "mt")?.id, "kit");
 });
 
 test("bestAdmixtureSource prefers preferred alignment, then genome files, then microarray files", () => {

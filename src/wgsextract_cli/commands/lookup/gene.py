@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
@@ -107,13 +108,15 @@ def run_gene(params: LookupGeneParams) -> None:
     human_output(f"{gene['symbol']} ({document['build']}) {gene['locus']}")
     human_output(f"  Transcripts: {len(transcripts['items'])}")
     if variants["status"] == "ok":
-        counts = {
-            name: sum(name in row["filters"] for row in variants["rows"])
-            for name in FILTERS
-        }
+        counts = Counter(tag for row in variants["rows"] for tag in row["filters"])
+        if variants["truncated"]:
+            assert summary.variants is not None
+            for values in summary.variants.rows[len(variants["rows"]) :]:
+                row = dict(zip(COLUMN_NAMES, values, strict=True))
+                counts.update(variant_filters(row, summary.variants.header.annotations))
         human_output(
             f"  Variants: {variants['total']:,} carried ("
-            + ", ".join(f"{n.replace('_', ' ')}: {c}" for n, c in counts.items())
+            + ", ".join(f"{n.replace('_', ' ')}: {counts[n]}" for n in FILTERS)
             + ")"
         )
     if coverage["status"] == "ok":

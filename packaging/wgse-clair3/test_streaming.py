@@ -21,9 +21,7 @@ def prepare(work: Path, launcher: Path) -> None:
     from shared.param_f import ont_input_shape as alignment_shape
     from shared.param_p import ont_input_shape as pileup_shape
 
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True, exist_ok=True)
+    work.mkdir(parents=True)
     model = work / "model"
     model.mkdir(exist_ok=True)
     torch.manual_seed(1106)
@@ -119,7 +117,9 @@ torch.load = load
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--prepare-only", type=Path)
+    parser.add_argument(
+        "--prepare-only", type=Path, help="Create fixtures in a new directory"
+    )
     args = parser.parse_args()
     launcher = Path(shutil.which("wgse-clair3") or "")
     work = (args.prepare_only or Path("out/streaming-regression")).resolve()

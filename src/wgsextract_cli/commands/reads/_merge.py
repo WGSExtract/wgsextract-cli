@@ -394,8 +394,9 @@ def _check_read_groups(samtools: str, path: str, ref: str | None) -> None:
     cmd = [samtools, "view", *(["--reference", ref] if ref else []), path]
     proc = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     assert proc.stdout is not None
+    stopped = False
     try:
-        for count, line in enumerate(proc.stdout):
+        for count, line in enumerate(proc.stdout, start=1):
             m = re.search(r"\tRG:Z:([^\t\n]*)", line)
             if not m or m.group(1) not in ids:
                 name = line.split("\t", 1)[0]
@@ -406,11 +407,17 @@ def _check_read_groups(samtools: str, path: str, ref: str | None) -> None:
                 )
                 raise WGSExtractError(f"Read {name} of the merged file has {found}.")
             if count >= PROBE_READS:
+                stopped = True
+                proc.kill()
                 break
-    finally:
+    except BaseException:
         proc.kill()
+        raise
+    finally:
         proc.stdout.close()
-        proc.wait()
+        code = proc.wait()
+    if code and not stopped:
+        raise WGSExtractError(f"Could not read the alignments of {path}.")
 
 
 def _merge_output_path(params: ReadsMergeParams, outdir: str) -> str:
