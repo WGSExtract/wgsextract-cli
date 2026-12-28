@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -61,8 +62,36 @@ def main(argv: list[str]) -> int:
             return 1
         changes[path] = text
     changes[TAG_FILE] = new_tag + "\n"
-    for path, text in changes.items():
-        path.write_text(text)
+    originals = {path: path.read_bytes() if path.exists() else None for path in changes}
+    staged: dict[Path, Path] = {}
+    published = []
+    try:
+        for path, text in changes.items():
+            if path.exists():
+                # Preserve the existing refusal to overwrite read-only pins.
+                with path.open("r+b"):
+                    pass
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent, mode="w", encoding="utf-8", delete=False
+            ) as handle:
+                staged[path] = Path(handle.name)
+                handle.write(text)
+            if path.exists():
+                staged[path].chmod(path.stat().st_mode)
+        for path, staging in staged.items():
+            staging.replace(path)
+            published.append(path)
+    except OSError:
+        for path in reversed(published):
+            original = originals[path]
+            if original is None:
+                path.unlink()
+            else:
+                path.write_bytes(original)
+        raise
+    finally:
+        for staging in staged.values():
+            staging.unlink(missing_ok=True)
     print(f"Bundle now uses wgsextract-cli {new_tag} (was {old_tag}).")
     return 0
 

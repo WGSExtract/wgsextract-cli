@@ -1251,3 +1251,23 @@ def test_1125_add_chr_refuses_missing_bgzip_before_annotation(
         )
     assert fake_vep() == []
     assert not (tmp_path / "WGSEv6").exists()
+
+
+def test_3161_vep_batch_ignores_directories(tmp_path):
+    from wgsextract_cli.commands.annotate.vep import _vep_input_files
+
+    sample = tmp_path / "sample.vcf"
+    sample.touch()
+    (tmp_path / "sample.bam").mkdir()
+    assert _vep_input_files(str(tmp_path)) == [str(sample)]
+
+
+@pytest.mark.parametrize(
+    "info", [None, [], {"variation_cols": None}, {"variation_cols": 7}]
+)
+def test_3161_vep_gap_metadata_is_optional(tmp_path, info):
+    from wgsextract_cli.commands.annotate.vep import _warn_about_cache_gaps
+
+    (tmp_path / "variations").mkdir()
+    (tmp_path / "info.json").write_text(json.dumps(info))
+    _warn_about_cache_gaps(tmp_path)

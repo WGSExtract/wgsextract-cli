@@ -412,3 +412,18 @@ def test_cfasta_detailed_n_count_adjusted_called_pct(tmp_path: Path) -> None:
     )
     # Unadjusted: 8/20 = 40.0% (NOT 8/10 = 80.0% from unrelated customref.fa)
     assert res_unmatched.details["contigs"][0]["called_pct"] == pytest.approx(40.0)
+
+
+def test_3161_unindexed_binary_fast_inspection(tmp_path):
+    import io
+
+    from wgsextract_cli.core.raw.bfa import BfaWriter
+
+    stream = io.BytesIO()
+    with BfaWriter(stream, write_footer=False) as writer:
+        writer.write_contig_ascii(">chr1", "A")
+    path = tmp_path / "sample.bfa.gz"
+    path.write_bytes(gzip.compress(stream.getvalue(), mtime=0))
+    result = analyze_cfasta_file(path)
+    assert result.contig_count == 1
+    assert result.total_bases == 1

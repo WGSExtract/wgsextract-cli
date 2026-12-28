@@ -626,3 +626,44 @@ def test_776_private_network_boundary(
     from review_access import allowed_client
 
     assert allowed_client(address) is allowed
+
+
+def test_3161_failed_feedback_publish_removes_staging(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import serve
+
+    monkeypatch.setattr(serve, "DB", None)
+    monkeypatch.setattr(serve, "FEEDBACK", tmp_path)
+    (tmp_path / "index.json").mkdir()
+    with pytest.raises(OSError):
+        serve.save("index", {"page": "index", "notes": {}})
+    assert list(tmp_path.iterdir()) == [tmp_path / "index.json"]
+
+
+def test_3161_preview_index_is_published_atomically(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from review_repo import ReviewRepo
+
+    repo = ReviewRepo.__new__(ReviewRepo)
+    repo.cache = tmp_path
+    repo.publish_lock = threading.Lock()
+    repo.roots = {}
+    repo.branches = {}
+    repo.previous = set()
+    index = tmp_path / "preview-index.html"
+    index.write_text("old complete index")
+    write = Path.write_text
+    observed = []
+
+    def observe(path, text, *args, **kwargs):
+        if path.name.startswith("preview-index"):
+            with path.open("w") as handle:
+                observed.append(index.read_text())
+                handle.write(text)
+            return len(text)
+        return write(path, text, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", observe)
+    repo.publish({}, {}, local=False)
+    assert observed == ["old complete index"]
+    assert index.read_text() != "old complete index"

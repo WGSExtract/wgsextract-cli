@@ -1399,3 +1399,29 @@ def test_cfasta_omits_missing_empty_and_female_y_contigs(tmp_path: Path) -> None
     with ConsensusFastaReader(out_cfa) as reader:
         contigs = [hdr.name for hdr, _seq, _ins in reader.iter_contigs()]
     assert contigs == ["chr1"]
+
+
+@needs_htslib
+def test_3161_legacy_offset_matches_explicit_slice(tmp_path):
+    import io
+
+    from wgsextract_cli.core.raw.fasta_to_gvcf import consensus_fasta_to_gvcf
+
+    ref = tmp_path / "reference.fa"
+    ref.write_text(">chr1\n" + "A" * 1000 + "\n")
+    run_command(["samtools", "faidx", str(ref)], capture_output=True)
+    outputs = []
+    for header in ("chr1:500", "chr1:500-502"):
+        fasta = tmp_path / "slice.cfa"
+        fasta.write_text(f">{header}\nAAA\n")
+        output = io.StringIO()
+        consensus_fasta_to_gvcf(str(fasta), str(ref), output, sample="sample")
+        outputs.append(
+            [
+                line
+                for line in output.getvalue().splitlines()
+                if not line.startswith("#")
+            ]
+        )
+    assert outputs[0] == outputs[1]
+    assert outputs[0][0].split("\t")[1] == "500"

@@ -105,21 +105,8 @@ class BootstrapNodeVersionTests(unittest.TestCase):
 
 
 class DesktopPrerequisiteTests(unittest.TestCase):
-    def test_issue_1154_closed_port_connect_timeout_confirms_smoke_shutdown(
-        self,
-    ) -> None:
-        connect = socket.socket.connect
-
-        def windows_connect(sock: socket.socket, address: tuple[str, int]) -> None:
-            try:
-                connect(sock, address)
-            except ConnectionRefusedError as error:
-                raise TimeoutError("closed port connection timed out") from error
-
-        with (
-            smoke_server(["html", "stop"]) as (url, received),
-            patch.object(socket.socket, "connect", windows_connect),
-        ):
+    def test_issue_1154_closed_port_confirms_smoke_shutdown(self) -> None:
+        with smoke_server(["html", "stop"]) as (url, received):
             source = f"print('Web UI: {url}', flush=True);import time; time.sleep(60)"
             setup.smoke([sys.executable, "-c", source])
             self.assertEqual(received, ["html", "stop"])
@@ -1099,3 +1086,84 @@ class NpmCiRetryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_3161_smoke_passes_selected_prebuilt_daemon(tmp_path, monkeypatch):
+    daemon = (
+        tmp_path / "out" / ("wgsextractd.exe" if os.name == "nt" else "wgsextractd")
+    )
+    daemon.parent.mkdir()
+    daemon.touch()
+    marker = tmp_path / "selected.txt"
+    monkeypatch.delenv("WGSEXTRACTD_BIN", raising=False)
+    monkeypatch.setattr(setup, "ROOT", tmp_path / "gui")
+    with smoke_server(["html", "stop"]) as (url, _):
+        source = (
+            "import os,time,pathlib;"
+            f"pathlib.Path({str(marker)!r}).write_text(os.environ.get('WGSEXTRACTD_BIN',''));"
+            f"print('Web UI: {url}',flush=True);time.sleep(60)"
+        )
+        setup.smoke([sys.executable, "-c", source])
+    assert marker.read_text() == str(daemon)
+
+
+@unittest.skipIf(os.name == "nt", "POSIX listen backlog qualification")
+def test_3161_smoke_retries_real_full_backlog_timeout(tmp_path, monkeypatch):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.settimeout(10)
+    address = listener.getsockname()
+    stop = threading.Event()
+    fillers = []
+    timeouts = []
+    connect = socket.socket.connect
+
+    def observed_connect(sock, target):
+        try:
+            return connect(sock, target)
+        except TimeoutError:
+            timeouts.append(target)
+            raise
+
+    def serve():
+        first, _ = listener.accept()
+        listener.settimeout(0.2)
+        first.recv(8192)
+        for _ in range(12):
+            filler = socket.socket()
+            filler.setblocking(False)
+            filler.connect_ex(address)
+            fillers.append(filler)
+        first.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>")
+        first.close()
+        stop.wait(2)
+        while not stop.is_set():
+            try:
+                client, _ = listener.accept()
+            except TimeoutError:
+                continue
+            with client:
+                client.settimeout(0.1)
+                try:
+                    data = client.recv(8192)
+                    if data:
+                        client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                except OSError:
+                    pass
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    monkeypatch.setattr(socket.socket, "connect", observed_connect)
+    monkeypatch.setattr(setup, "ROOT", tmp_path)
+    source = f"print('Web UI: http://127.0.0.1:{address[1]}/',flush=True);import time;time.sleep(60)"
+    try:
+        with unittest.TestCase().assertRaisesRegex(RuntimeError, "remained alive"):
+            setup.smoke([sys.executable, "-c", source])
+        assert timeouts
+    finally:
+        stop.set()
+        thread.join(timeout=5)
+        for filler in fillers:
+            filler.close()
+        listener.close()

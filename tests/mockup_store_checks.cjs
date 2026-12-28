@@ -237,3 +237,68 @@ test("file-backed server storage keeps the health response's non-shared identity
   assert.equal(b.store.mode, "server");
   assert.equal(b.store.shared, false);
 });
+
+for (const invalid of [false, true]) {
+  test('3161 all-notes validates every note before saving: ' + invalid, async () => {
+    const listeners = new Map(), saved = [];
+    const controls = new Map();
+    const W = {
+      h() {}, on() {},
+      qs(selector) {
+        if (!controls.has(selector)) controls.set(selector, {
+          value: '', replaceChildren() {},
+          addEventListener(event, callback) { listeners.set(selector + event, callback); },
+        });
+        return controls.get(selector);
+      },
+      notes: { ready: true, mode: 'local', allDocs: async () => [], saveLocalDoc(doc) { saved.push(doc); } },
+    };
+    vm.runInNewContext(allNotesSource, { window: { WGSM: W } });
+    const pages = [{ page: 'index', notes: { n1: { id: 'n1', author: 'A', text: 'note', status: 'open' } } }];
+    if (invalid) pages.push({ page: 'icons', notes: { broken: null } });
+    listeners.get('#import-noteschange')({ target: { files: [{ text: async () => JSON.stringify({ pages }) }] } });
+    await new Promise(setImmediate);
+    if (invalid) assert.equal(saved.length, 0);
+    else assert.equal(JSON.stringify(saved[0].notes.n1.replies), '[]');
+  });
+}
+
+test('3161 per-page export releases the blob URL', () => {
+  const urls = [], revoked = [];
+  const WGSM = { params: new URLSearchParams(), page: { id: 'index' }, h: () => ({ click() {}, remove() {} }) };
+  const context = {
+    window: { WGSM, WGSM_VERSION: {} },
+    document: { querySelector: () => null, body: { appendChild() {} } },
+    location: { protocol: 'file:', pathname: '/' }, Blob,
+    URL: { createObjectURL() { const url = 'blob:' + urls.length; urls.push(url); return url; }, revokeObjectURL(url) { revoked.push(url); } },
+  };
+  vm.runInNewContext(source, context);
+  WGSM.notes.exportFile();
+  WGSM.notes.exportFile();
+  assert.deepEqual(revoked, urls);
+});
+
+for (const cancel of ['escape', 'pointercancel']) {
+  test('3161 annotate gesture is cancelled by ' + cancel, () => {
+    const listeners = new Map(); let opened = 0;
+    const button = { setAttribute() {}, addEventListener() {} };
+    const WGSM = {
+      h: () => ({ hidden: true }),
+      chrome: { vp: { contains: () => true }, annotBtn: button, notesBtn: button, stage: { dataset: {} } },
+      composer: { open() { opened++; }, close() {}, isOpen: () => false },
+      pins: { init() {}, schedule() {} }, panel: { init() {} },
+      notes: { init: () => new Promise(() => {}) },
+      on() {}, isTyping: () => false, qs: () => null, theme: { current: () => 'light' },
+      anchor: { describe: () => ({}) },
+    };
+    const document = { body: { append() {}, classList: { toggle() {} } }, addEventListener(name, callback) { listeners.set(name, callback); } };
+    vm.runInNewContext(readFileSync(path.join(__dirname, '../gui/mockups/shared/annotate/annotate.js'), 'utf8'), { window: { WGSM }, document });
+    WGSM.annotate.init(); WGSM.annotate.setMode(true);
+    const pointer = { target: { closest: () => null }, button: 0, clientX: 10, clientY: 10, preventDefault() {}, stopPropagation() {} };
+    listeners.get('pointerdown')(pointer);
+    if (cancel === 'escape') listeners.get('keydown')({ key: 'Escape' });
+    else if (listeners.has('pointercancel')) listeners.get('pointercancel')(pointer);
+    listeners.get('pointerup')(pointer);
+    assert.equal(opened, 0);
+  });
+}

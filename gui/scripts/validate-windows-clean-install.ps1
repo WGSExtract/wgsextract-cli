@@ -16,6 +16,7 @@
 
 [CmdletBinding()]
 param(
+    [ValidateRange(1, [int]::MaxValue)]
     [int]$Cycles = 1,
     [string]$InstallerPath = "",
     [string]$LogDirectory = "tmp\windows-clean-install",
@@ -411,6 +412,8 @@ function Invoke-Lifecycle {
         '-AutomatedAdmin',
         '-LogDirectory', $cycleLogDir,
         '-InstallScope', $InstallScope,
+        '-AdminTaskName', $AdminTaskName,
+        '-AdminQueueDirectory', $AdminQueueDirectory,
         '-WorkspaceDirectory', $WorkspaceDirectory,
         '-SetupTimeoutSeconds', $LifecycleTimeoutSeconds
     )

@@ -496,6 +496,9 @@ def smoke(command: list[str] | None = None) -> None:
             **os.environ,
             "WGSEXTRACT_GUI_APP_DATA_NAME": f"wgsextract-gui-dev-{private_root.name}",
         }
+        daemon = prebuilt_daemon_path()
+        if daemon is not None:
+            child_env["WGSEXTRACTD_BIN"] = str(daemon.resolve())
         if sys.platform == "win32":
             child_env["LOCALAPPDATA"] = str(data_root)
         elif sys.platform == "darwin":
@@ -565,6 +568,7 @@ def smoke(command: list[str] | None = None) -> None:
             if smoke_url:
                 port = urllib.parse.urlsplit(smoke_url).port
                 deadline = time.monotonic() + 5
+                timed_out = False
                 while time.monotonic() < deadline:
                     connection = http.client.HTTPConnection(
                         "127.0.0.1", port, timeout=1
@@ -573,15 +577,12 @@ def smoke(command: list[str] | None = None) -> None:
                         try:
                             connection.connect()
                         except OSError as error:
-                            # Windows may retry a closed port past our timeout.
-                            # Only failure before the TCP handshake proves it down;
-                            # a reset, EOF or timeout after connecting does not.
-                            if (
-                                isinstance(error, TimeoutError)
-                                or error.errno == errno.ECONNREFUSED
-                            ):
+                            if error.errno == errno.ECONNREFUSED:
                                 break
+                            if isinstance(error, TimeoutError):
+                                timed_out = True
                             raise
+                        timed_out = False
                         connection.request("GET", "/")
                         connection.getresponse().close()
                     except (OSError, http.client.HTTPException):
@@ -590,9 +591,13 @@ def smoke(command: list[str] | None = None) -> None:
                         connection.close()
                     time.sleep(0.1)
                 else:
-                    raise RuntimeError(
-                        "Development server remained alive after cleanup."
-                    )
+                    # Windows can time out even on a closed port. Retry for the
+                    # whole grace period, never treating a timeout as shutdown
+                    # unless its last handshake attempt also timed out.
+                    if not (os.name == "nt" and timed_out):
+                        raise RuntimeError(
+                            "Development server remained alive after cleanup."
+                        )
 
 
 DAEMON_GO_MOD = REPO_ROOT / "daemon" / "go.mod"

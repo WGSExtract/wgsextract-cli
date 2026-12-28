@@ -304,17 +304,18 @@ function Resolve-UpdaterPublicKey {
 function Get-TargetProcesses {
     param([string]$AppName = "", [string]$AppIdentifier = "")
 
-    $needles = @($AppName, $AppIdentifier, "wgsextract-gui","\wgs-extract\", "/wgs-extract/") |
-        Where-Object { $_ } |
-        Select-Object -Unique
-    Get-CimInstance Win32_Process | Where-Object {
-        $processCommandLine = $_.CommandLine
-        $processName = $_.Name
-        $_.ProcessId -ne $PID `
-            -and $processCommandLine `
-            -and $processName -notmatch '(?i)(setup|installer|uninstall)' `
-            -and $processCommandLine -notmatch '(?i)(setup|installer|updater|uninstall)\.exe' `
-            -and ($needles | Where-Object { $processCommandLine -like "*$_*" })
+    $processes = @(Get-CimInstance Win32_Process)
+    $ancestors = [System.Collections.Generic.HashSet[int]]::new()
+    $ancestor = $PID
+    while ($ancestor -gt 0 -and $ancestors.Add($ancestor)) {
+        $parent = $processes | Where-Object { $_.ProcessId -eq $ancestor } | Select-Object -First 1
+        if (-not $parent) { break }
+        $ancestor = [int]$parent.ParentProcessId
+    }
+    $names = @("wgsextract-gui.exe", "wgsextractd.exe")
+    if ($AppName) { $names += "$AppName.exe" }
+    $processes | Where-Object {
+        -not $ancestors.Contains([int]$_.ProcessId) -and $_.Name -in $names
     } | Select-Object ProcessId, ParentProcessId, Name, CommandLine
 }
 

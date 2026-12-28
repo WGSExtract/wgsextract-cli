@@ -49,6 +49,7 @@
     WGSM.chrome.annotBtn.setAttribute("aria-pressed", String(on));
     hint.hidden = !on;
     if (!on) {
+      start = null;
       hover.hidden = true;
       drag.hidden = true;
       WGSM.composer.close();
@@ -164,6 +165,7 @@
       document.addEventListener("pointerdown", onPointerDown, true);
       document.addEventListener("pointermove", onPointerMove, true);
       document.addEventListener("pointerup", onPointerUp, true);
+      document.addEventListener("pointercancel", function () { start = null; drag.hidden = true; }, true);
       document.addEventListener("click", swallow, true);
       document.addEventListener("keydown", onKey, true);
       WGSM.on("notes", WGSM.annotate.updateCount);

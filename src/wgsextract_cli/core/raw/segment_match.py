@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import gzip
 import html
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -205,7 +206,7 @@ class GeneticMapConverter:
                         continue
                     positions.append(int(parts[0]))
                     cms.append(float(parts[2]))
-        except OSError:
+        except (OSError, EOFError, ValueError, zlib.error):
             self._gmap_cache[canon_chrom] = None
             return None
         if not positions:

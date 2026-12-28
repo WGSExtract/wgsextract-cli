@@ -51,13 +51,21 @@ def update(root: Path, domain: str) -> None:
         == 0
     )
     if branch != "main" and not merged:
-        query = urlencode({"head": "WGSExtract:" + branch, "state": "closed"})
+        revision = git("rev-parse", "HEAD")
+        query = urlencode(
+            {"head": "WGSExtract:" + branch, "state": "closed", "base": "main"}
+        )
         try:
             with urlopen(
                 "https://api.github.com/repos/WGSExtract/wgsextract-cli/pulls?" + query,
                 timeout=20,
             ) as response:
-                merged = any(pr.get("merged_at") for pr in json.load(response))
+                merged = any(
+                    pr.get("merged_at")
+                    and pr.get("head", {}).get("sha") == revision
+                    and pr.get("base", {}).get("ref") == "main"
+                    for pr in json.load(response)
+                )
         except OSError as err:
             print("merge-status check unavailable:", err, flush=True)
     if branch != "main" and merged:

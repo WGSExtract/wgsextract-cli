@@ -385,3 +385,23 @@ def test_bfa_binary_encoding_equals_anchor_and_segment_matching(tmp_path: Path) 
     assert "Shared DNA Segments (GEDMatch-style)" in html_text
     assert "p1_vs_p2_segments.csv" in html_text
     assert "Full Match (IBD2 / FIR)" in html_text
+
+
+@pytest.mark.parametrize("damage", ["nonnumeric", "truncated"])
+def test_3161_bad_optional_map_falls_back(tmp_path, damage):
+    import gzip
+
+    from wgsextract_cli.core.raw.segment_match import GeneticMapConverter
+
+    path = tmp_path / "imputation/1kGP-30x-GRCh38/chr1/map.gmap.gz"
+    path.parent.mkdir(parents=True)
+    body = b"1 0 0\n100 0 1\n"
+    if damage == "nonnumeric":
+        body += b"bad 0 2\n"
+    compressed = gzip.compress(body, mtime=0)
+    path.write_bytes(compressed[:-4] if damage == "truncated" else compressed)
+    converter = GeneticMapConverter(build="hg38", reflib=tmp_path)
+    fallback = GeneticMapConverter(build="hg38")
+    assert converter.bp_to_cm("chr1", 100, 1000) == fallback.bp_to_cm("chr1", 100, 1000)
+    assert not converter.used_genetic_map
+    assert converter._gmap_cache["1"] is None
