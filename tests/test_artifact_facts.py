@@ -42,3 +42,20 @@ def test_3157_file_facts_refreshes_after_same_size_index_replacement(tmp_path: P
     os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
     replacement.replace(index)
     assert file_facts(str(path), "bam").index.state == "mismatched"
+
+
+def test_3157_file_facts_uses_bam_binary_dictionary_without_text_sq(tmp_path: Path):
+    import gzip
+    import struct
+
+    path = tmp_path / "binary.bam"
+    header = b"@HD\tVN:1.6\n"
+    dictionary = struct.pack("<ii", 1, 5) + b"chr1\0" + struct.pack("<i", 20)
+    path.write_bytes(
+        gzip.compress(b"BAM\x01" + struct.pack("<i", len(header)) + header + dictionary)
+    )
+    index = tmp_path / "binary.bam.bai"
+    index.write_bytes(b"BAI\x01" + struct.pack("<iii", 1, 0, 0))
+    facts = file_facts(str(path), "bam")
+    assert facts.lengths == {"chr1": 20}
+    assert facts.index.state == "ready"

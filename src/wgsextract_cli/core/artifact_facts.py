@@ -306,7 +306,7 @@ def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str]
 
         header = read_cram_header(path)
     else:
-        header = read_header(path, kind)
+        header = read_header(path, kind, bam_sequences=kind == "bam")
     if header is None:
         return None
     groups = read_groups(header)
@@ -544,7 +544,7 @@ def _cached_facts(path: str, kind: str, *_version: object) -> FileFacts:
 
 
 def _read_facts(path: str, kind: str) -> FileFacts:
-    header = read_header(path, kind)
+    header = read_header(path, kind, bam_sequences=kind == "bam")
     lengths = header_lengths(header) if header else {}
     return FileFacts(
         lengths,

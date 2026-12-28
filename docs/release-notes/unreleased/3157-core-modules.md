@@ -15,3 +15,5 @@
 - Annotation index validation no longer blocks when tabix produces lengthy diagnostics.
 
 - File metadata is refreshed after same-size replacements that preserve modification time, including replaced indexes.
+
+- BAM metadata uses the binary sequence dictionary when textual sequence headers are absent, avoiding false index mismatches.
