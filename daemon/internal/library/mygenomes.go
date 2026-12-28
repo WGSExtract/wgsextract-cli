@@ -2164,18 +2164,19 @@ func WriteSampleWorkspaceOverrideConfined(
 				return errConflict(fmt.Sprintf("wgsextract.sample.toml is not valid TOML: %v", err))
 			}
 			if parsed != nil {
-				if schema, ok := parsed["schema"].(string); ok && schema != "" && schema != WorkspaceSchemaID {
+				schema, _ := parsed["schema"].(string)
+				if schema != "" && schema != WorkspaceSchemaID {
 					if strings.HasPrefix(schema, WorkspaceSchemaPref) {
 						ver, verr := strconv.Atoi(strings.TrimPrefix(schema, WorkspaceSchemaPref))
 						if verr != nil || ver > WorkspaceSchemaVer {
 							return errConflict(fmt.Sprintf("wgsextract.sample.toml was written by a newer release (%s).", schema))
 						}
-						delete(parsed, "detected")
-						parsed["schema"] = WorkspaceSchemaID
 					} else {
 						return errConflict(fmt.Sprintf("wgsextract.sample.toml has unknown schema %q.", schema))
 					}
-				} else {
+				}
+				if schema != WorkspaceSchemaID {
+					delete(parsed, "detected")
 					parsed["schema"] = WorkspaceSchemaID
 				}
 				raw = parsed

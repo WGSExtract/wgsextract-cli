@@ -12,6 +12,41 @@ import (
 	"time"
 )
 
+func TestOverrideDoesNotReactivateSchemalessDetections(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	folder := realTempDir(t)
+	bam := filepath.Join(folder, "sample.bam")
+	writeFile(t, bam, buildTestBAM(t, "@HD\tVN:1.6\n"))
+	dir, err := os.Open(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	fp, err := ComputeFingerprint(dir, filepath.Base(bam))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(folder, WorkspaceFileName), []byte(fmt.Sprintf(`
+[detected."sample.bam"]
+fingerprint = %q
+[detected."sample.bam".build]
+value = "hg19"
+version = 4
+`, fp)))
+	before, stamp := ReadSampleWorkspaceConfined(ctx, dir, folder, true, false, nil)
+	if before == nil || !before.Valid || len(before.Detected) != 0 {
+		t.Fatalf("unexpected original workspace: %+v", before)
+	}
+	if err := WriteSampleWorkspaceOverrideConfined(ctx, folder, bam, true, map[string]string{"sex": "Female"}, stamp, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := ReadSampleWorkspaceConfined(ctx, dir, folder, true, false, nil)
+	if after == nil || !after.Valid || len(after.Detected) != 0 {
+		t.Fatalf("override reactivated stale detections: %+v", after)
+	}
+}
+
 // TestP3S2CatalogProtectedLabIndexPreservedInPreviewAndDeletion verifies P0-2:
 // an index sidecar (.bai) explicitly catalogued as role="other", origin="lab" is excluded
 // from PreviewRemovableOutputs and preserved by both DeleteOutputs and RemovePerson.
