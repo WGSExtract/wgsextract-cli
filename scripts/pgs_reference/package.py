@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy import optimize
 
 from scripts.pgs_reference.build import (
     BUILD,
@@ -82,6 +81,8 @@ def _gamma_log_glm(x: np.ndarray, y: np.ndarray) -> np.ndarray:
 
 def fit(pcs: np.ndarray, region: np.ndarray, scores: np.ndarray) -> dict[str, Any]:
     """The adjustment models of one score on the training samples."""
+    from scipy import optimize
+
     regions: dict[str, dict[str, int | float]] = {}
     model: dict[str, Any] = {"regions": regions}
     for name in sorted(set(region)):
@@ -239,7 +240,10 @@ def package(work: Path, ancestry: Path, ids: list[str], base: Path | None) -> No
             )
         for pgs_id in checked:
             expected = kept[f"{pgs_id}_scores"]
-            diff = np.abs(arrays[f"{pgs_id}_scores"] - expected).max()
+            observed = arrays[f"{pgs_id}_scores"]
+            if not np.isfinite(expected).all() or not np.isfinite(observed).all():
+                raise SystemExit(f"{pgs_id} has non-finite training sums")
+            diff = np.abs(observed - expected).max()
             print(f"{pgs_id} rebuilt: max |score - {base.name}'s| {diff:.3g}")
             if diff > 1e-6 * max(1.0, float(np.abs(expected).max())):
                 raise SystemExit(f"{pgs_id}'s sums differ from {base.name}'s")
