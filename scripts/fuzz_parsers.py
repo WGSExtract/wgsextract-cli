@@ -243,30 +243,6 @@ def _seed_corpus() -> dict[str, list[bytes]]:
     bcf_bytes = b"BCF\x02\x02" + struct.pack("<i", len(bcf_text)) + bcf_text
     cram_bytes = _make_minimal_cram_header(bam_sam)
 
-    http_valid = (
-        b"Host: 127.0.0.1:8080\r\n"
-        b"Content-Type: application/json; charset=utf-8\r\n"
-        b"Content-Length: 14\r\n"
-        b"Authorization: Bearer secret\r\n"
-        b"\r\n"
-        b'{"key": "val"}'
-    )
-    http_dup = (
-        b"Host: 127.0.0.1:8080\r\nHost: 127.0.0.1:8080\r\nContent-Length: 2\r\n\r\n{}"
-    )
-    http_chunked = (
-        b"Host: localhost:8080\r\n"
-        b"Transfer-Encoding: chunked\r\n"
-        b"Content-Type: application/json\r\n"
-        b"\r\n"
-        b"0\r\n\r\n"
-    )
-    http_nested = (
-        b"Content-Type: application/json\r\n"
-        b"Content-Length: 400\r\n"
-        b"\r\n" + b"[" * 200 + b"]" * 200
-    )
-
     toml_valid = (
         b'alignment = "sample.cram"\n'
         b'vcf = "sample.vcf.gz"\n\n'
@@ -312,14 +288,6 @@ def _seed_corpus() -> dict[str, list[bytes]]:
             bcf_bytes,
             cram_bytes,
             bcf_text,
-        ],
-        "http": [
-            http_valid,
-            http_dup,
-            http_chunked,
-            http_nested,
-            b"127.0.0.1:8080\r\n\r\n",
-            b"[::1]:8080\r\n\r\n",
         ],
         "mygenomes": [
             toml_valid,
@@ -532,7 +500,7 @@ def _fuzz_bgzf(payload: bytes, workdir: Path) -> bool:
 
 
 def _fuzz_mygenomes(payload: bytes, workdir: Path) -> bool:
-    """Exercise mygenomes TOML catalog, library JSON preview, mtDNA FASTA, and helpers."""
+    """Exercise mygenomes TOML catalog, mtDNA FASTA, and helpers."""
     expected_hit = False
 
     toml_path = workdir / "genome-config.toml"
