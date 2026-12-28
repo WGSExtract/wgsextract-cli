@@ -21,6 +21,7 @@ from wgsextract_cli.core.results import Scalar, current_result, human_output
 from wgsextract_cli.core.steps import StepRun
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.vcf_headers import vcf_header_ids
 
 # The step running now: its subcommands' result documents add the files they
 # read (annotation data, the reference) to its inputs.
@@ -109,25 +110,23 @@ def run_discovery_filter(
     # Build Logic: Rare OR Pathogenic OR High Impact
     filters = []
 
-    def has_info(tag: str) -> bool:
-        # INFO only: a FORMAT tag of the same name (FORMAT/AF) isn't filterable.
-        return f"##INFO=<ID={tag}," in header
+    info_ids = vcf_header_ids(header, "INFO")
 
     # Rare, by gnomAD's population frequency. (A caller's own INFO/AF is the
     # frequency within its call set, 0.5 or 1 for one person, so it isn't used.)
-    if has_info("GNOMAD_AF"):
+    if "GNOMAD_AF" in info_ids:
         filters.append('INFO/GNOMAD_AF < 0.01 || INFO/GNOMAD_AF == "."')
 
     # Pathogenic
-    if has_info("CLNSIG"):
+    if "CLNSIG" in info_ids:
         filters.append(clinvar_expr)
 
     if v_type == "snp-indel":
-        if has_info("REVEL"):
+        if "REVEL" in info_ids:
             filters.append("INFO/REVEL > 0.7")
-        if has_info("SpliceAI"):
+        if "SpliceAI" in info_ids:
             filters.append(spliceai_expr)
-        if has_info("am_pathogenicity"):
+        if "am_pathogenicity" in info_ids:
             filters.append("INFO/am_pathogenicity > 0.7")
 
     # Combine with OR
@@ -154,7 +153,7 @@ def run_discovery_filter(
         )
         return count
 
-    columns = tuple(tag for tag in discovery_columns if has_info(tag))
+    columns = tuple(tag for tag in discovery_columns if tag in info_ids)
     try:
         summary = vc.label_vcf(
             ann_vcf,
@@ -175,7 +174,7 @@ def run_discovery_filter(
             ) as work:
                 sites = (
                     pathogenic_sites(clinvar, clinvar_expr, reference, work)
-                    if clinvar and reference and has_info("CLNSIG")
+                    if clinvar and reference and "CLNSIG" in info_ids
                     else None
                 )
                 vc.add_reference_evidence(
