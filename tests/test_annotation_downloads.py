@@ -588,3 +588,49 @@ def test_1901_bigwig_download_rejects_another_valid_bigwig_on_reuse(
     with network_options("off", allow_large=False), pytest.raises(api.CommandFailed):
         api.data.get(params)
     assert server.get_paths == requested
+
+
+def test_3157_index_check_drains_verbose_tabix_diagnostics(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    processes = []
+    timers = []
+
+    def launch(argv, **kwargs):
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('diagnostic\\n' * 65536); "
+                "sys.stderr.flush(); print('chr1\\t1\\t.\\tA\\tC')",
+            ],
+            **kwargs,
+        )
+        processes.append(proc)
+        timer = threading.Timer(5, proc.kill)
+        timer.start()
+        timers.append(timer)
+        return proc
+
+    monkeypatch.setattr(annotation_resources, "popen", launch)
+    source = tmp_path / "input.vcf.gz"
+    source.write_bytes(annotation_resources._BGZF_EOF)
+    monkeypatch.setattr(
+        annotation_resources,
+        "run_command",
+        lambda *a, **k: SimpleNamespace(stdout="chr1\n"),
+    )
+    try:
+        annotation_resources._check_indexed(str(source))
+    finally:
+        for timer in timers:
+            timer.cancel()
+            timer.join()
+        for proc in processes:
+            proc.kill()
+            proc.wait()
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()

@@ -11,3 +11,5 @@
 - Local indexed reads clean up the decompressor if their cancellation watcher cannot start.
 
 - ACMG site extraction no longer blocks when the compressor produces lengthy diagnostics.
+
+- Annotation index validation no longer blocks when tabix produces lengthy diagnostics.
