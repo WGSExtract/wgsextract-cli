@@ -602,8 +602,7 @@ test(
       controller.abort();
       assert.equal(await stopsAnswering(url), true);
       // Even after the preview has fully exited, diagnostics must remain available until t.after runs.
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      const diagnostics = await describePreviewForUrl(url, { waitMs: 0 });
+      const diagnostics = await describePreviewForUrl(url, { waitMs: 3_000 });
       assert.ok(diagnostics, "Expected diagnostics to remain available after abort until teardown");
       assert.match(diagnostics, /exited \(code=(?:\d+|null), signal=(?:null|\w+)\)/);
       assert.match(diagnostics, /stoppedByHarness=false/);
@@ -667,10 +666,18 @@ test(
     await t.test("second test resets and reuses the preview without hanging open requests", async (sub) => {
       const reusedUrl = await startPreview(sub, ["--mock-speed", "1", "--mock-tool-jobs"]);
       assert.equal(reusedUrl, previewUrl);
-      const settled = await Promise.race([
-        Promise.all([waitOutcome, sseOutcome]),
-        new Promise((resolve) => setTimeout(() => resolve("timed-out"), 3_000)),
-      ]);
+      let timer;
+      let settled;
+      try {
+        settled = await Promise.race([
+          Promise.all([waitOutcome, sseOutcome]),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve("timed-out"), 3_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
       assert.notEqual(settled, "timed-out", "Pending ?wait= and SSE streams must close promptly on reset");
       const afterResetJobs = await (await fetch(`${reusedUrl}/v1/jobs`)).json();
       assert.equal(afterResetJobs.jobs.length, initialJobCount);
@@ -803,10 +810,13 @@ test(
     mkdirSync(nodeModules, { recursive: true });
 
     const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const sleeperClosed = new Promise((resolve) => sleeper.once("close", resolve));
+    const sleeperSpawned = once(sleeper, "spawn");
     t.after(async () => {
       if (sleeper.exitCode === null && sleeper.signalCode === null) sleeper.kill("SIGKILL");
-      await once(sleeper, "exit").catch(() => undefined);
+      await sleeperClosed;
     });
+    await sleeperSpawned;
 
     const tag = rootCacheTag(fakeNext);
     const currentDir = path.join(nodeModules, `.vite-test-bundle-${tag}-current`);

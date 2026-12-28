@@ -519,8 +519,17 @@ test("real-server startup timeout and spawn errors terminate spawned child via s
         startupTimeoutMs: 80,
         killTimeoutMs: 500,
         spawnImpl: (...args: Parameters<typeof spawn>) => {
-          spawnedRealChild = spawn(...args);
-          return spawnedRealChild;
+          const child = spawn(...args);
+          spawnedRealChild = child;
+          const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+          child.on("error", () => undefined);
+          t.after(async () => {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+            await closed;
+          });
+          return child;
         },
       },
     }),

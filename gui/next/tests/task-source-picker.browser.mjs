@@ -397,7 +397,12 @@ test(
     // Submitting attributes the job ONLY to Ken McDonald (never Byron).
     await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
     const runBtn = page.getByRole("button", { name: "Calculate scores", exact: true }); // locator-guard: dynamic — PGS recipe action label
-    await runBtn.and(page.locator(":enabled")).click();
+    await Promise.all([
+      page.waitForResponse(
+        (response) => response.url() === `${url}/v1/ops/health/pgs` && response.request().method() === "POST"
+      ),
+      runBtn.and(page.locator(":enabled")).click(),
+    ]);
     assert.equal(submittedOrigins.length, 1);
     const originHeader = JSON.parse(decodeURIComponent(submittedOrigins[0].origin));
     assert.deepEqual(originHeader.people, ["Ken McDonald"]);

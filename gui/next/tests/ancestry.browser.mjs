@@ -246,7 +246,11 @@ async function submitAndAwaitGuidedJob(page, url, trigger, expectedIntervalMs = 
     // advancing GuidedRun's 2s poll timer so a single poll observes the finished result.
     const serverDeadline = Date.now() + 5_000;
     while (Date.now() < serverDeadline) {
-      const snap = await (await fetch(`${url}${pathname}`)).json();
+      const snap = await (
+        await fetch(`${url}${pathname}`, {
+          signal: globalThis.AbortSignal.timeout(Math.max(1, serverDeadline - Date.now())),
+        })
+      ).json();
       if (isTerminal(snap?.status)) break;
       await page.evaluate(() => new Promise((resolve) => globalThis.requestAnimationFrame(resolve)));
     }

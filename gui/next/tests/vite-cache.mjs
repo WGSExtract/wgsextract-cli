@@ -271,7 +271,7 @@ async function runWarmCache(root, stagingDir, signal) {
   }
 }
 
-function moveBrokenSeedAside(seedDir, { rename = renameSync, isReady = isSeedReady } = {}) {
+async function moveBrokenSeedAside(seedDir, { rename, isReady, wait, deadline, platform, signal }) {
   if (!existsSync(seedDir) || isReady(seedDir)) return false;
   const quarantineDir = `${seedDir}.tmp-${process.pid}-${randomBytes(6).toString("hex")}-broken`;
   try {
@@ -282,10 +282,25 @@ function moveBrokenSeedAside(seedDir, { rename = renameSync, isReady = isSeedRea
   }
   // If another process published a valid seed just before our rename, put it back.
   if (isReady(quarantineDir)) {
-    try {
-      rename(quarantineDir, seedDir);
-    } catch {
-      tryRemoveEntry(quarantineDir);
+    let delayMs = PUBLISH_INITIAL_DELAY_MS;
+    while (true) {
+      if (isReady(seedDir)) {
+        tryRemoveEntry(quarantineDir);
+        break;
+      }
+      try {
+        rename(quarantineDir, seedDir);
+        break;
+      } catch (error) {
+        // Preserve the valid quarantine unless another published seed is ready.
+        if (isReady(seedDir)) {
+          tryRemoveEntry(quarantineDir);
+          break;
+        }
+        if (signal?.aborted || !isWindowsBusy(error, platform) || Date.now() >= deadline) throw error;
+        await wait(Math.min(delayMs, Math.max(0, deadline - Date.now())));
+        delayMs = Math.min(delayMs * 2, PUBLISH_MAX_DELAY_MS);
+      }
     }
     return false;
   }
@@ -293,10 +308,10 @@ function moveBrokenSeedAside(seedDir, { rename = renameSync, isReady = isSeedRea
   return true;
 }
 
-function publishOrHealOnce(stagingDir, seedDir, { rename, isReady, platform, canHeal }) {
+async function publishOrHealOnce(stagingDir, seedDir, { rename, isReady, platform, canHeal, wait, deadline, signal }) {
   if (isReady(seedDir)) return "done";
   if (canHeal && existsSync(seedDir)) {
-    moveBrokenSeedAside(seedDir, { rename, isReady });
+    await moveBrokenSeedAside(seedDir, { rename, isReady, wait, deadline, platform, signal });
     return isReady(seedDir) ? "done" : "healed";
   }
   try {
@@ -331,7 +346,15 @@ export async function publishStagingSeed(
     if (signal?.aborted) throw new Error("Preview cache publish aborted");
     const canHeal = healAttempts < MAX_BROKEN_SEED_HEALS;
     try {
-      const status = publishOrHealOnce(stagingDir, seedDir, { rename, isReady, platform, canHeal });
+      const status = await publishOrHealOnce(stagingDir, seedDir, {
+        rename,
+        isReady,
+        platform,
+        canHeal,
+        wait,
+        deadline,
+        signal,
+      });
       if (status === "done") return;
       if (status === "healed") healAttempts++;
     } catch (error) {

@@ -152,13 +152,18 @@ async function waitForPreviewListening(child, exited, closed, getLogs, signal, t
 async function waitForPreviewReady(url, headers, child, closed, getLogs, signal, attempts) {
   const intervalMs = 25;
   const maxAttempts = attempts === 100 ? 400 : attempts;
+  const readinessSignal = globalThis.AbortSignal.any([
+    signal,
+    globalThis.AbortSignal.timeout(maxAttempts * intervalMs),
+  ]);
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (signal.aborted) break;
+    if (readinessSignal.aborted) break;
     if (child.exitCode !== null || child.signalCode !== null) {
       await waitForLogsFlush(closed);
       throw createStartupError(getLogs() || `Preview exited (${child.exitCode ?? child.signalCode})`);
     }
-    const ready = await fetch(`${url}/v1/library`, { headers, signal }).catch(() => null);
+    const ready = await fetch(`${url}/v1/library`, { headers, signal: readinessSignal }).catch(() => null);
+    await ready?.body?.cancel();
     if (ready?.ok) {
       if (signal.aborted) break;
       if (child.exitCode !== null || child.signalCode !== null) {
@@ -488,15 +493,16 @@ export async function startPreview(
       return entry.url;
     };
 
-    for (let i = pool.length - 1; i >= 0; i--) {
-      const candidate = pool[i];
+    for (const candidate of pool.slice().reverse()) {
+      if (!pool.includes(candidate)) continue;
       if (candidate.inUse) continue;
       candidate.inUse = true;
       try {
         await resetMockPreview(candidate.child, t.signal);
         return claim(candidate);
       } catch {
-        pool.splice(i, 1);
+        const index = pool.indexOf(candidate);
+        if (index >= 0) pool.splice(index, 1);
         await candidate.shutdown().catch(() => undefined);
       }
     }
