@@ -592,6 +592,8 @@ def main() -> None:
         help="Fetch missing public source tables and GenBank BACs (about 6 MB); no sample data is sent.",
     )
     args = parser.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
     cache = Path(args.cache)
     sources = load_sources(cache, download=args.download)
     refs = {
@@ -783,7 +785,6 @@ def main() -> None:
             }
         )
 
-    out = Path(args.out)
     marker_cols = list(markers[0])
     locus_cols = list(loci[0])
     with open(out / "markers.tsv", "w", encoding="utf-8", newline="\n") as f:
