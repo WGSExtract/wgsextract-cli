@@ -177,8 +177,9 @@ function Request-Once([hashtable]$Options) {
         if ($current.Scheme -notin @('https', 'http')) { throw 'Source downloads require HTTP or HTTPS.' }
         $webRequest = [Net.WebRequest]::CreateHttp($current)
         $webRequest.AllowAutoRedirect = $false
-        $webRequest.Timeout = 60000
-        $webRequest.ReadWriteTimeout = 60000
+        $timeoutMs = if ($Options.TimeoutSec) { [int]$Options.TimeoutSec * 1000 } else { 60000 }
+        $webRequest.Timeout = $timeoutMs
+        $webRequest.ReadWriteTimeout = $timeoutMs
         $webRequest.UserAgent = 'wgsextract-cli-installer'
         if ($Options.Method) { $webRequest.Method = $Options.Method }
         $response = $null
@@ -315,7 +316,7 @@ try {
                 if ([IO.File]::Exists($currentUrl)) {
                     Copy-Item -LiteralPath $currentUrl -Destination $archive
                 } else {
-                    Invoke-WebRequest -UseBasicParsing -Uri $currentUrl -OutFile $archive -TimeoutSec 120
+                    Request-Once @{ Uri = $currentUrl; OutFile = $archive; TimeoutSec = 120 }
                 }
                 $downloaded = $true
                 break

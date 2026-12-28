@@ -39,7 +39,7 @@ for ($index = 0; $index -lt $args.Count; $index += 1) {
         $refPath = $argument.Substring("--ref=".Length)
     }
 
-    if ($null -ne $inputPath) {
+    if (-not [string]::IsNullOrEmpty($inputPath)) {
         $message = Get-IndexInputMessage -Value $inputPath
         if ($message) {
             [Console]::Error.WriteLine($message)

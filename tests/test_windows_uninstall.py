@@ -721,3 +721,26 @@ def test_2787_windows_install_and_uninstall_manage_user_launcher(
         'set "PATH=%WGSE_PIXI_PATH%;%PATH%"',
         'pixi run --no-install --frozen --environment default --manifest-path "%WGSE_DIR%pixi.toml" wgsextract %*',
     ]
+
+
+def test_desktop_msys2_retry_removes_owned_start_menu_without_root(tmp_path):
+    scripts = ROOT / "gui/examples/WGSExtract/scripts/windows"
+    source = (scripts / "uninstall-wgsextract.ps1").read_text()
+    functions = source.split("# Without the manifest nothing says what to remove", 1)[0]
+    functions = functions.replace(
+        "$scriptDir = Split-Path -Parent $PSCommandPath", f"$scriptDir = '{scripts}'"
+    )
+    harness = tmp_path / "retry.ps1"
+    harness.write_text(
+        functions
+        + r"""
+$id = '0123456789abcdef0123456789abcdef'
+$menu = Get-WGSExtractMsys2StartMenu
+[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($menu)) | Out-Null
+New-SetupDirectory $menu $id | Out-Null
+Invoke-Msys2Uninstall -Root (Join-Path $env:LOCALAPPDATA 'missing-msys2') -InstallId $id
+if (Test-Path -LiteralPath $menu) { throw 'Owned Start Menu directory survived retry' }
+"""
+    )
+    result = powershell(harness, home=tmp_path / "home")
+    assert result.returncode == 0, result.stdout + result.stderr

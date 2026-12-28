@@ -359,3 +359,73 @@ def test_source_archive_digest_does_not_need_powershell_hash_module(
     else:
         assert result.returncode != 0
         assert "source archive SHA-256 verification failed" in result.stderr
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows desktop setup")
+def test_desktop_archive_retries_partial_http_response(tmp_path):
+    import http.server
+    import io
+    import threading
+
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for name in (
+            "install_windows.bat",
+            "pixi.toml",
+            "pixi.lock",
+            "pyproject.toml",
+            "scripts/bootstrap_windows_prereqs.ps1",
+            "src/wgsextract_cli/__init__.py",
+        ):
+            bundle.writestr("source/" + name, "")
+    payload = archive.getvalue()
+    requests = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            partial = len(requests) == 1
+            body = payload[:20] if partial else payload
+            self.send_response(206 if partial else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            runtime = tmp_path / "runtime"
+            pixi = tmp_path / "pixi.ps1"
+            pixi.write_text("exit 1\n")
+            result = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(GUI_INSTALLER),
+                ],
+                env={
+                    **os.environ,
+                    "WGSEXTRACT_ARCHIVE_URL": f"http://127.0.0.1:{server.server_port}/source.zip",
+                    "WGSEXTRACT_INSTALL_DIR": str(runtime),
+                    "WGSEXTRACT_GUI_BUNDLE_WORKSPACE": str(tmp_path / "bundle"),
+                    "WGSEXTRACT_MSYS2_ROOT": str(tmp_path / "no-msys2"),
+                    "WGSEXTRACT_PIXI_BASE_DIR": str(tmp_path / "pixi-data"),
+                    "LOCALAPPDATA": str(tmp_path / "local"),
+                    "PIXI_HOME": str(tmp_path / "pixi-home"),
+                    "PIXI": str(pixi),
+                },
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+    assert len(requests) == 2, result.stdout + result.stderr

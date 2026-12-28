@@ -313,20 +313,20 @@ function Invoke-Msys2Uninstall {
 
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
         Write-Output "MSYS2 root not present, nothing to remove: $Root"
-        return
-    }
-    if (-not (Test-MsysRootSafeToRemove -Root $Root)) {
-        Write-Incomplete "Kept ${Root}: could not identify an MSYS2 installation."
-        return
-    }
-
-    try {
-        $files = Get-MsysInstallFiles $Root
-        if (Remove-TreeWithRetry -LiteralPath $Root -Kind indexed -InstallId $InstallId -InstalledFiles $files) {
-            Write-Output "Removed MSYS2 directory: $Root"
+    } else {
+        if (-not (Test-MsysRootSafeToRemove -Root $Root)) {
+            Write-Incomplete "Kept ${Root}: could not identify an MSYS2 installation."
+            return
         }
-    } catch {
-        Write-RemovalError "Could not fully remove MSYS2 root $Root" $_
+
+        try {
+            $files = Get-MsysInstallFiles $Root
+            if (Remove-TreeWithRetry -LiteralPath $Root -Kind indexed -InstallId $InstallId -InstalledFiles $files) {
+                Write-Output "Removed MSYS2 directory: $Root"
+            }
+        } catch {
+            Write-RemovalError "Could not fully remove MSYS2 root $Root" $_
+        }
     }
     $startMenu = Resolve-InstallPath -Path (Get-WGSExtractMsys2StartMenu)
     if ($startMenu -and (Test-Path -LiteralPath $startMenu -PathType Container)) {
