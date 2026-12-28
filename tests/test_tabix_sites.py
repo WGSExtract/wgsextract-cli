@@ -434,3 +434,48 @@ def test_1741_byte_source_follows_head_and_range_redirects():
         assert entry.raw_requests[1][:2] == ("HEAD", entry.prefix + "ranges")
         assert target.gets() == ["bytes=2-5"]
         assert target.raw_requests[0][2]["If-Range"] == source.etag
+
+
+@pytest.mark.parametrize("failure", ["construction", "start"])
+def test_3157_local_sweep_reaps_decompressor_when_watcher_fails(
+    tmp_path, monkeypatch, failure
+):
+    import subprocess
+    import sys
+    import threading
+
+    from wgsextract_cli.core import _tabix_sweep
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.PIPE
+    )
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("no thread capacity")
+
+    monkeypatch.setattr(_tabix_sweep, "popen", lambda *args, **kwargs: proc)
+    if failure == "construction":
+        monkeypatch.setattr(_tabix_sweep, "context_thread", unavailable)
+    else:
+        watcher = threading.Thread()
+        monkeypatch.setattr(watcher, "start", unavailable)
+        monkeypatch.setattr(_tabix_sweep, "context_thread", lambda **kwargs: watcher)
+    try:
+        with (tmp_path / "input").open("w+b") as source:
+            with pytest.raises(RuntimeError, match="no thread capacity"):
+                _tabix_sweep.sweep_local(
+                    "bgzip",
+                    source,
+                    0,
+                    "chr1",
+                    [(1, 2)],
+                    tmp_path,
+                    lambda rows: None,
+                    threading.Event(),
+                )
+        assert proc.poll() is not None
+        assert proc.stdout.closed
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()

@@ -41,10 +41,13 @@ def sweep_local(
                     terminate_trees([proc])
                     return
 
-        watcher = context_thread(target=watch) if cancel else None
-        if watcher is not None:
-            watcher.start()
+        watcher = None
+        watcher_started = False
         try:
+            watcher = context_thread(target=watch) if cancel else None
+            if watcher is not None:
+                watcher.start()
+                watcher_started = True
             prefix = contig.encode() + b"\t"
             column = len(prefix)
             batch: list[bytes] = []
@@ -89,6 +92,7 @@ def sweep_local(
             finished.set()
             if proc.poll() is None:
                 terminate_trees([proc])
-            if watcher is not None:
+            proc.stdout.close()
+            if watcher is not None and watcher_started:
                 watcher.join()
     stderr.unlink()

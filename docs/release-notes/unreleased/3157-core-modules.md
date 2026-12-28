@@ -7,3 +7,5 @@
 - Saved command migration preserves the VCF input when a literal option name follows `--`.
 
 - Saved dense-SA list and remove commands no longer retain the build-only thread option.
+
+- Local indexed reads clean up the decompressor if their cancellation watcher cannot start.
