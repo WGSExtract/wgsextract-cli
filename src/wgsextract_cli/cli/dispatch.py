@@ -115,7 +115,6 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
     reserved = stdout_reserved() if as_json else contextlib.nullcontext(sys.stdout)
     tail = LogTail()
     root = logging.getLogger()
-    root.addHandler(tail)
     from wgsextract_cli.core.atomic_output import output_publication_scope
 
     context = execution_context.current()
@@ -143,6 +142,7 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
             lambda params: cli_online_only.check_reference_inputs(params)
         ),
     ):
+        root.addHandler(tail)
         try:
             with (
                 _progress_line(args, result.command) as line,
