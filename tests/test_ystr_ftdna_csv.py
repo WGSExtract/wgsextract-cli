@@ -210,6 +210,13 @@ def test_load_ignores_whole_cell_blanks_on_multicopy_markers(tmp_path: Path) -> 
     assert profile.markers == {"DYS393": "13"}
 
 
+def test_extra_copy_without_expected_family_members_is_reported(tmp_path: Path) -> None:
+    path = tmp_path / "extra.csv"
+    path.write_text("DYS393,DYS385c\n13,15\n", encoding="utf-8")
+    profile = load_ftdna_csv(path)
+    assert profile.multicopy_mismatches == {"DYS385a": "15", "DYS385b": "15"}
+
+
 def test_semicolon_csv_normalizes_european_decimal_commas(tmp_path: Path) -> None:
     horizontal = tmp_path / "eu_horizontal.csv"
     horizontal.write_text(
