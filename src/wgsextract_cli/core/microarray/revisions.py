@@ -806,10 +806,19 @@ def detect(
             match = "exact" if revision.sites_sha256 == fp.sites_sha256 else "markers"
             scored.append(Candidate(revision, 1.0, True, match))
         else:
-            # Different ID sets cannot reach the size ratio, nor 1.
-            small, large = sorted((len(fp.ids), revision.markers))
-            bound = min(small / large, (large - 1) / (large + 1))
-            estimate = min(estimate_jaccard(fp.sketch, revision.sketch), bound)
+            # A multiset hash mismatch does not establish unequal ID sets.
+            # Only a complete sketch gives the revision's distinct count.
+            estimate = estimate_jaccard(fp.sketch, revision.sketch)
+            # Row count is an upper bound on the revision's distinct IDs.
+            if fp.ids:
+                estimate = min(estimate, revision.markers / len(fp.ids))
+            if len(revision.sketch) < SKETCH_SIZE:
+                small, large = sorted((len(fp.ids), len(revision.sketch)))
+                if large:
+                    bound = small / large
+                    if small == large and fp.sketch != revision.sketch:
+                        bound = (large - 1) / (large + 1)
+                    estimate = min(estimate, bound)
             scored.append(Candidate(revision, estimate, False, "closest"))
     scored.sort(key=_rank)
     if scored and not scored[0].exact_score and template_roots:

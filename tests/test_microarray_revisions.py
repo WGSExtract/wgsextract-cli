@@ -1281,3 +1281,19 @@ def test_2977_packaged_id_cache_is_read_only_mapped_storage() -> None:
     assert ids & frozenset({marker, "not-a-packaged-marker"}) == {marker}
     with pytest.raises(TypeError):
         ids._buf[0] = 0
+
+
+def test_m28_nondecimal_digit_row_is_skipped():
+    _, _, skipped, rows = raw_parse.parse_rows(
+        ["rsGood,1,100,AA", "rsBad,1,²,AA"], "kit.csv"
+    )
+    assert skipped == 1
+    assert len(rows) == 1
+
+
+def test_m28_duplicate_marker_does_not_reduce_set_similarity(tmp_path):
+    catalogue = _catalogue(tmp_path, _entry("original", BASE))
+    export = revisions.parse_raw_export(
+        io.StringIO(_export(BASE + [BASE[0]])), "kit.txt"
+    )
+    assert revisions.detect(export, catalogue).best.score == 1.0

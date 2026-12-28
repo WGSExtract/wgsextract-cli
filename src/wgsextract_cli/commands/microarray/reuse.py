@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -163,6 +164,10 @@ def check(unit: Unit, inputs: Mapping[str, Any]) -> Unit:
     for output in outputs:
         if not isinstance(output, dict) or not isinstance(output.get("path"), str):
             return unit
+        if not isinstance(output.get("role"), str) or not output["role"]:
+            return unit
+        if not isinstance(output.get("metrics", {}), dict):
+            return unit
         if file_identity(output["path"]) != output.get("file"):
             logging.info(f"Regenerating {unit.key}: {output['path']} changed")
             return unit
@@ -209,12 +214,22 @@ def save(
         document["tally"] = _tally_json(tally)
     if autosomal is not None:
         document["autosomal"] = _tally_json(autosomal)
-    tmp = unit.sidecar.with_name(unit.sidecar.name + ".tmp")
+    tmp = None
     try:
-        tmp.write_text(
-            json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n"
-        )
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=unit.sidecar.parent,
+            prefix=unit.sidecar.name + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            tmp = Path(stream.name)
+            stream.write(json.dumps(document, indent=2) + "\n")
         tmp.replace(unit.sidecar)
     except OSError as e:
         logging.warning(f"Could not save {unit.sidecar}: {e}")
-        tmp.unlink(missing_ok=True)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)

@@ -989,3 +989,39 @@ def test_2969_legacy_unknown_is_not_a_version_mismatch(recorded):
         )
         == "- cnvpytor: 0.3.0"
     )
+
+
+@pytest.mark.parametrize("vcs", [None, [], "bad", 42])
+def test_m28_optional_vcs_metadata(tmp_path, monkeypatch, vcs):
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core.issue_report import environment
+
+    monkeypatch.setattr(
+        environment.importlib.metadata,
+        "distribution",
+        lambda _: SimpleNamespace(read_text=lambda _: json.dumps({"vcs_info": vcs})),
+    )
+    assert environment._git_short_sha(None) == ""
+
+
+@pytest.mark.parametrize("result", [None, [], "bad", 42])
+def test_m28_last_run_requires_mapping(tmp_path, result):
+    from wgsextract_cli.core.issue_report.runs import load_run
+
+    path = tmp_path / "last.json"
+    path.write_text(json.dumps({"schema": "wgsextract.last-run/1", "result": result}))
+    with pytest.raises(api.UsageError, match="result"):
+        load_run(path, commands=())
+
+
+def test_m28_batch_csv_error_is_controlled(tmp_path):
+    import csv
+
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    path = tmp_path / "batch.csv"
+    path.write_text("sample,input\nPrivateName," + "x" * (csv.field_size_limit() + 1))
+    with pytest.raises(api.UsageError, match="batch") as error:
+        batch_names(str(path))
+    assert "PrivateName" not in str(error.value)

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -546,7 +547,9 @@ func (h *Handler) touchSession(sessionID string) (string, bool) {
 		delete(h.sessions, sessionID)
 		return "", false
 	}
-	sess.lastSeen = now
+	if now.After(sess.lastSeen) {
+		sess.lastSeen = now
+	}
 	return sess.protocolVersion, true
 }
 
@@ -956,8 +959,36 @@ func acceptsEventStream(accept string) bool {
 	if trimmed == "" {
 		return true
 	}
-	lower := strings.ToLower(trimmed)
-	return strings.Contains(lower, "text/event-stream") || strings.Contains(lower, "*/*")
+	best, quality := -1, 0.0
+	for _, item := range strings.Split(trimmed, ",") {
+		media, params, err := mime.ParseMediaType(strings.TrimSpace(item))
+		if err != nil {
+			continue
+		}
+		specificity := -1
+		switch media {
+		case "*/*":
+			specificity = 0
+		case "text/*":
+			specificity = 1
+		case "text/event-stream":
+			specificity = 2
+		}
+		if specificity < 0 {
+			continue
+		}
+		q := 1.0
+		if raw, ok := params["q"]; ok {
+			q, err = strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(q) || q < 0 || q > 1 {
+				q = 0
+			}
+		}
+		if specificity > best || (specificity == best && q > quality) {
+			best, quality = specificity, q
+		}
+	}
+	return quality > 0
 }
 
 func (h *Handler) dispatchTool(
@@ -1234,7 +1265,7 @@ func selectReportFileInDir(dir string) (string, error) {
 	}
 	type candidate struct {
 		path  string
-		mtime int64
+		mtime float64
 	}
 	var found []candidate
 	for _, entry := range entries {
@@ -1242,11 +1273,11 @@ func selectReportFileInDir(dir string) (string, error) {
 			continue
 		}
 		p := filepath.Join(dir, entry.Name())
-		st, serr := os.Stat(p)
-		if serr != nil {
+		st, serr := os.Lstat(p)
+		if serr != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		found = append(found, candidate{path: p, mtime: st.ModTime().UnixNano()})
+		found = append(found, candidate{path: p, mtime: float64(st.ModTime().Unix()) + float64(st.ModTime().Nanosecond())*1e-9})
 	}
 	if len(found) == 0 {
 		return "", nil

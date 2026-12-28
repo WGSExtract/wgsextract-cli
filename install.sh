@@ -77,6 +77,7 @@ download_with_retry() {
         https://*) set -- --proto '=https' --proto-redir '=https' ;;
         *) set -- ;;
     esac
+    set -- "$@" --connect-timeout 15 --speed-time 60 --speed-limit 1
     if [ -t 2 ]; then
         curl "$@" -fL --progress-bar --retry 5 --retry-delay 2 -o "$download_output" -- "$download_url"
     else
@@ -864,8 +865,9 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT HUP TERM
-if [ -n "$PIXI" ] && [ ! -x "$PIXI" ]; then
-    fail "PIXI is set but is not executable: $PIXI"
+if [ -n "$PIXI" ]; then
+    [ -x "$PIXI" ] || fail "PIXI is set but is not executable: $PIXI"
+    PIXI="$(cd "$(dirname "$PIXI")" && pwd)/$(basename "$PIXI")"
 fi
 
 if [ ! -d "$INSTALL_DIR" ]; then

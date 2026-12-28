@@ -717,7 +717,14 @@ func TestInterleavingMCPSessionRegistryEvictionDeleteAndClose(t *testing.T) {
 	go func() {
 		callADone <- postMCP(t, h, sidA, `{"jsonrpc":"2.0","id":"req-a","method":"tools/call","params":{"name":"info_hold","arguments":{}}}`)
 	}()
-	jobA := <-workerStarted
+	var jobA string
+	select {
+	case jobA = <-workerStarted:
+	case response := <-callADone:
+		t.Fatalf("call A returned before worker start: %s", response.Body.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for worker A start")
+	}
 
 	// Duplicate in-flight request ID on sidA must be rejected with -32600.
 	dupRec := postMCP(t, h, sidA, `{"jsonrpc":"2.0","id":"req-a","method":"tools/call","params":{"name":"list_jobs","arguments":{}}}`)
@@ -744,7 +751,14 @@ func TestInterleavingMCPSessionRegistryEvictionDeleteAndClose(t *testing.T) {
 	go func() {
 		callCDone <- postMCP(t, h, sidC, `{"jsonrpc":"2.0","id":"req-c","method":"tools/call","params":{"name":"info_hold","arguments":{}}}`)
 	}()
-	jobC := <-workerStarted
+	var jobC string
+	select {
+	case jobC = <-workerStarted:
+	case response := <-callCDone:
+		t.Fatalf("call C returned before worker start: %s", response.Body.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for worker C start")
+	}
 
 	// Initializing sidD while both sessions have active calls must fail with -32000.
 	recD, sidD := initSession()
@@ -1131,5 +1145,49 @@ func TestMCPBranchesWaitOnPreparedSubmissionKind(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("MCP download call blocked waiting on sub.Kind=job because catalog Kind was query")
+	}
+}
+
+func TestM28SessionTouchMonotonic(t *testing.T) {
+	newer := time.Unix(100, 0)
+	h := &Handler{cfg: Config{SessionTTL: time.Hour}, now: func() time.Time { return newer.Add(-time.Second) }, sessions: map[string]*session{"s": {lastSeen: newer}}}
+	if _, ok := h.touchSession("s"); !ok {
+		t.Fatal("session lost")
+	}
+	if h.sessions["s"].lastSeen.Before(newer) {
+		t.Fatal("lastSeen moved backward")
+	}
+}
+
+func TestM28AcceptEventStream(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{
+		{"application/json, text/event-stream;q=0", false},
+		{"*/*;q=1, text/event-stream;q=0", false},
+		{"text/*;q=0.5", true},
+		{"text/event-stream;q=0.5, */*;q=0", true},
+		{"application/x-text/event-stream", false},
+		{"text/event-stream;q=oops", false},
+	} {
+		if got := acceptsEventStream(tc.header); got != tc.want {
+			t.Errorf("%q: got %v want %v", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestM28ReportSelectionIgnoresDirectories(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a"+reportFileSuffix)
+	if err := os.WriteFile(file, []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "z"+reportFileSuffix), 0700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := selectReportFileInDir(dir)
+	if err != nil || got != file {
+		t.Fatalf("selected %q, %v; want %q", got, err, file)
 	}
 }

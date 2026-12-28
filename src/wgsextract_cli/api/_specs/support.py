@@ -10,6 +10,7 @@ from wgsextract_cli.core.issue_report import (
     MAX_URL_LENGTH,
     MIN_URL_LENGTH,
 )
+from wgsextract_cli.core.utils import UsageError
 
 from .._params import Params, param
 
@@ -68,3 +69,8 @@ class ReportIssueParams(Params):
         path="directory",
         shared=True,
     )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.run is not None and self.last_failed:
+            raise UsageError("Choose either --run or --last-failed, not both.")

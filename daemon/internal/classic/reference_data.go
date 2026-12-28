@@ -13,6 +13,18 @@ import (
 )
 
 var refDataProvenance = map[string]Provenance{
+	"haplogrep-trees": {
+		Summary:      "Every pinned Haplogrep 3 mitochondrial tree — PhyloTree 17 Forensic Update, PhyloTree 17 and FamilyTreeDNA Mitotree — so mtDNA haplogroups can be called on any or all trees.",
+		Source:       "https://github.com/genepi/haplogrep3",
+		Organization: "Institute of Genetic Epidemiology (Innsbruck), PhyloTree, and FamilyTreeDNA",
+		License:      "Tree-dependent upstream terms: PhyloTree modules (MIT + bundled annotation terms); FamilyTreeDNA Mitotree (CC-BY-NC-ND-4.0, non-commercial use only).",
+	},
+	"yleaf-tables": {
+		Summary:      "Every built-in Yleaf Y-DNA tree — YFull YTree, FamilyTreeDNA and ISOGG — with Yleaf's prediction tables and marker positions for all builds, so Y haplogroups can be called on any or all trees.",
+		Source:       "https://github.com/WGSExtract/wgsextract-cli/releases/tag/yleaf-data-v4.1.9",
+		Organization: "Yleaf (Erasmus MC), YFull YTree, YBrowse / YSEQ, FamilyTreeDNA and ISOGG",
+		License:      "Mixed upstream terms: YFull YTree 14.06.0 (CC-BY-4.0), YBrowse positions (CC-BY-SA); FamilyTreeDNA and ISOGG trees have no published licence (non-commercial use only).",
+	},
 	"bootstrap": {
 		Summary:      "Required core reference support files: liftover chains, exome BEDs, N-count tables, cytobands, and gene maps.",
 		Source:       "https://github.com/WGSExtract/wgsextract-cli",
@@ -441,37 +453,40 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 	}
 	rows = append(rows,
 		buildRefDataRow(refDataRowSpec{
-			id:             "annotation-vcf",
-			name:           "Microarray Templates & Targets",
-			installed:      isTruthy(asMap(details["annotationVcf"])["installed"]) && (details["aadr"] == nil || isTruthy(asMap(details["aadr"])["installed"])),
-			version:        "Chip templates, targets & AADR v66.p1",
-			build:          "37 / 38 / T2T",
-			usedFor:        "Microarray RAW export, AADR (HO/1240K/2M), & VCF annotation (pre-installed; removable)",
-			downloadSize:   "~315 MB",
-			installedBytes: RecursiveDirectoryBytes(filepath.Join(refRoot, "microarray"), nil) + sumAadrBytes(asMap(details["aadr"])),
-			tooltip:        "Vendor microarray chip templates, genome-wide SNP targets, and AADR ancient DNA panels (HO, 1240K, 2M); pre-installed with bootstrap and removable to save ~570 MB.",
+			id:              "annotation-vcf",
+			name:            "Microarray Templates & Targets",
+			installed:       isTruthy(asMap(details["annotationVcf"])["installed"]) && (details["aadr"] == nil || isTruthy(asMap(details["aadr"])["installed"])),
+			updateAvailable: isTruthy(asMap(details["annotationVcf"])["updateAvailable"]) || isTruthy(asMap(details["aadr"])["updateAvailable"]),
+			version:         "Chip templates, targets & AADR v66.p1",
+			build:           "37 / 38 / T2T",
+			usedFor:         "Microarray RAW export, AADR (HO/1240K/2M), & VCF annotation (pre-installed; removable)",
+			downloadSize:    "~315 MB",
+			installedBytes:  RecursiveDirectoryBytes(filepath.Join(refRoot, "microarray"), nil) + sumAadrBytes(asMap(details["aadr"])),
+			tooltip:         "Vendor microarray chip templates, genome-wide SNP targets, and AADR ancient DNA panels (HO, 1240K, 2M); pre-installed with bootstrap and removable to save ~570 MB.",
 		}),
 		buildRefDataRow(refDataRowSpec{
-			id:             "ancestry-reference",
-			name:           "Ancestral Roots Reference (HGDP + 1KG)",
-			installed:      isTruthy(asMap(details["ancestry"])["installed"]),
-			version:        "v1 (K=7, K=12)",
-			build:          "37 / 38 / T2T",
-			usedFor:        "Ancestral Roots & polygenic score percentiles",
-			downloadSize:   "~16 MB",
-			installedBytes: sumFilePaths([]string{asString(asMap(details["ancestry"])["file"])}),
-			tooltip:        "Hash-pinned HGDP + 1000 Genomes reference that Ancestral Roots, an admixture calculator (ancestry admixture), needs.",
+			id:              "ancestry-reference",
+			name:            "Ancestral Roots Reference (HGDP + 1KG)",
+			installed:       isTruthy(asMap(details["ancestry"])["installed"]),
+			updateAvailable: isTruthy(asMap(details["ancestry"])["updateAvailable"]),
+			version:         packVersion(asMap(details["ancestry"]), "v1 (K=7, K=12)"),
+			build:           "37 / 38 / T2T",
+			usedFor:         "Ancestral Roots & polygenic score percentiles",
+			downloadSize:    "~16 MB",
+			installedBytes:  sumFilePaths([]string{asString(asMap(details["ancestry"])["file"])}),
+			tooltip:         "Hash-pinned HGDP + 1000 Genomes reference that Ancestral Roots, an admixture calculator (ancestry admixture), needs.",
 		}),
 		buildRefDataRow(refDataRowSpec{
-			id:             "ybrowse",
-			name:           "yBrowse Y-SNPs",
-			installed:      isTruthy(asMap(details["ybrowse"])["installed"]),
-			version:        "GRCh38 snapshot",
-			build:          "38",
-			usedFor:        "Y-chromosome SNP names & extraction",
-			downloadSize:   "~25 MB",
-			installedBytes: shallowDirectoryBytes(asString(asMap(details["ybrowse"])["file"])),
-			tooltip:        "Verified sites-only GRCh38 yBrowse Y-SNP reference snapshot.",
+			id:              "ybrowse",
+			name:            "yBrowse Y-SNPs",
+			installed:       isTruthy(asMap(details["ybrowse"])["installed"]),
+			updateAvailable: isTruthy(asMap(details["ybrowse"])["updateAvailable"]),
+			version:         packVersion(asMap(details["ybrowse"]), "GRCh38 snapshot"),
+			build:           "38",
+			usedFor:         "Y-chromosome SNP names & extraction",
+			downloadSize:    "~25 MB",
+			installedBytes:  shallowDirectoryBytes(asString(asMap(details["ybrowse"])["file"])),
+			tooltip:         "Verified sites-only GRCh38 yBrowse Y-SNP reference snapshot.",
 		}),
 		buildRefDataRow(refDataRowSpec{
 			id:           "vep",
@@ -484,37 +499,64 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 			tooltip:      "Local Ensembl VEP / vep-rs transcript cache for offline variant consequence annotation.",
 		}),
 		buildRefDataRow(refDataRowSpec{
-			id:             "spliceai",
-			name:           "SpliceAI Scores",
-			installed:      isTruthy(asMap(details["spliceai"])["installed"]),
-			version:        "v1.4 MANE",
-			build:          "38",
-			usedFor:        "Splicing impact annotation",
-			downloadSize:   "~1.4 GB",
-			installedBytes: sumWithIndex(asString(asMap(details["spliceai"])["file"])),
-			tooltip:        "Precomputed SpliceAI scores for GRCh38 MANE Select SNVs (academic/non-profit terms).",
+			id:              "spliceai",
+			name:            "SpliceAI Scores",
+			installed:       isTruthy(asMap(details["spliceai"])["installed"]),
+			updateAvailable: isTruthy(asMap(details["spliceai"])["updateAvailable"]),
+			version:         packVersion(asMap(details["spliceai"]), "v1.4 MANE"),
+			build:           "38",
+			usedFor:         "Splicing impact annotation",
+			downloadSize:    "~1.4 GB",
+			installedBytes:  sumWithIndex(asString(asMap(details["spliceai"])["file"])),
+			tooltip:         "Precomputed SpliceAI scores for GRCh38 MANE Select SNVs (academic/non-profit terms).",
 		}),
 		buildRefDataRow(refDataRowSpec{
-			id:             "alphamissense",
-			name:           "AlphaMissense Scores",
-			installed:      isTruthy(asMap(details["alphamissense"])["installed"]),
-			version:        "v1",
-			build:          "37 / 38",
-			usedFor:        "Missense pathogenicity scores",
-			downloadSize:   "~1.2 GB",
-			installedBytes: sumWithIndex(asString(asMap(details["alphamissense"])["file"])),
-			tooltip:        "AlphaMissense missense variant pathogenicity scores for GRCh37 and GRCh38.",
+			id:              "alphamissense",
+			name:            "AlphaMissense Scores",
+			installed:       isTruthy(asMap(details["alphamissense"])["installed"]),
+			updateAvailable: isTruthy(asMap(details["alphamissense"])["updateAvailable"]),
+			version:         packVersion(asMap(details["alphamissense"]), "v1"),
+			build:           "37 / 38",
+			usedFor:         "Missense pathogenicity scores",
+			downloadSize:    "~1.2 GB",
+			installedBytes:  sumWithIndex(asString(asMap(details["alphamissense"])["file"])),
+			tooltip:         "AlphaMissense missense variant pathogenicity scores for GRCh37 and GRCh38.",
 		}),
 		buildRefDataRow(refDataRowSpec{
-			id:             "pharmgkb",
-			name:           "PharmGKB Annotations",
-			installed:      isTruthy(asMap(details["pharmgkb"])["installed"]),
-			version:        "Latest",
-			build:          "38",
-			usedFor:        "Pharmacogenomic variant annotation",
-			downloadSize:   "~15 MB",
-			installedBytes: sumWithIndex(asString(asMap(details["pharmgkb"])["file"])),
-			tooltip:        "PharmGKB clinical pharmacogenomic annotations.",
+			id:              "pharmgkb",
+			name:            "PharmGKB Annotations",
+			installed:       isTruthy(asMap(details["pharmgkb"])["installed"]),
+			updateAvailable: isTruthy(asMap(details["pharmgkb"])["updateAvailable"]),
+			version:         packVersion(asMap(details["pharmgkb"]), "Latest"),
+			build:           "38",
+			usedFor:         "Pharmacogenomic variant annotation",
+			downloadSize:    "~15 MB",
+			installedBytes:  sumWithIndex(asString(asMap(details["pharmgkb"])["file"])),
+			tooltip:         "PharmGKB clinical pharmacogenomic annotations.",
+		}),
+		buildRefDataRow(refDataRowSpec{
+			id:              "yleaf-tables",
+			installed:       isTruthy(asMap(details["yleaf"])["installed"]),
+			updateAvailable: isTruthy(asMap(details["yleaf"])["updateAvailable"]),
+			installedBytes:  shallowDirectoryBytes(asString(asMap(details["yleaf"])["file"])),
+			name:            "Yleaf Y-DNA Trees",
+			build:           "37 / 38 / T2T",
+			usedFor:         "Y-DNA haplogroups (all trees)",
+			downloadSize:    "~170 MB",
+			tooltip:         "Every built-in Yleaf Y-DNA tree (YFull, FamilyTreeDNA, ISOGG) with its prediction and marker tables for all builds.",
+			version:         packVersion(asMap(details["yleaf"]), "YFull 14.06, FTDNA, ISOGG"),
+		}),
+		buildRefDataRow(refDataRowSpec{
+			id:              "haplogrep-trees",
+			installed:       isTruthy(asMap(details["haplogrep"])["installed"]),
+			updateAvailable: isTruthy(asMap(details["haplogrep"])["updateAvailable"]),
+			installedBytes:  shallowDirectoryBytes(asString(asMap(details["haplogrep"])["file"])),
+			name:            "Haplogrep Mito Trees",
+			build:           "mtDNA",
+			usedFor:         "mtDNA haplogroups (all trees)",
+			downloadSize:    "~25 MB",
+			tooltip:         "Every pinned Haplogrep 3 mitochondrial tree (PhyloTree 17 Forensic Update, PhyloTree 17, FamilyTreeDNA Mitotree).",
+			version:         packVersion(asMap(details["haplogrep"]), "PhyloTree 17 FU, PhyloTree 17, FTDNA Mitotree"),
 		}),
 		// Advanced annotation resources
 		buildAnnotationRow("clinvar", "ClinVar", asMap(annotations["clinvar"]), "Latest (NCBI)", "37 / 38", "Clinical significance & IGV track", "~200 MB"),
@@ -847,4 +889,18 @@ func asFiniteFloat64(v any) (float64, bool) {
 		return 0, false
 	}
 	return f, true
+}
+
+func packVersion(entry map[string]any, fallback string) string {
+	installed, available := asString(entry["installedVersion"]), asString(entry["availableVersion"])
+	if isTruthy(entry["updateAvailable"]) && installed != "" && available != "" {
+		return installed + " / " + available
+	}
+	if installed != "" {
+		return installed
+	}
+	if available != "" {
+		return available
+	}
+	return fallback
 }

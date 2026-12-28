@@ -751,3 +751,41 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
             for w in manifest["warnings"]
             if w["code"] == "liftover_ambiguous"
         ] == [{"ambiguous": 1, "collision": 0}]
+
+
+@pytest.mark.parametrize("damage", [{"role": None}, {"metrics": 5}])
+def test_m28_invalid_output_record_regenerates(tmp_path, damage):
+    from wgsextract_cli.commands.microarray import reuse
+    from wgsextract_cli.core.results import FileRecord
+
+    output = tmp_path / "kit.txt"
+    output.write_text("rs1\t1\t1\tAA\n")
+    unit = reuse.Unit("kit", tmp_path / "kit.inputs.json")
+    reuse.save(unit, {}, [FileRecord(path=str(output), kind="tsv", role="microarray")])
+    saved = json.loads(unit.sidecar.read_text())
+    saved["outputs"][0].update(damage)
+    unit.sidecar.write_text(json.dumps(saved))
+    assert not reuse.check(unit, {}).fresh
+
+
+def test_m28_sidecar_staging_is_unique(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.microarray import reuse
+    from wgsextract_cli.core.results import FileRecord
+
+    output = tmp_path / "kit.txt"
+    output.write_text("rs1\t1\t1\tAA\n")
+    unit = reuse.Unit("kit", tmp_path / "kit.inputs.json")
+    record = FileRecord(path=str(output), kind="tsv", role="microarray")
+    replace = Path.replace
+    staged = []
+
+    def interleave(path, target):
+        staged.append(path)
+        if len(staged) == 1:
+            reuse.save(unit, {"second": True}, [record])
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", interleave)
+    reuse.save(unit, {}, [record])
+    assert len(set(staged)) == 2
+    assert reuse.check(unit, {}).fresh

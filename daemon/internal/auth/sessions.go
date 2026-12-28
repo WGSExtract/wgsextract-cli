@@ -1309,12 +1309,15 @@ func (s *SessionStore) ReserveLoginAttempt(clientKey string) (finalize func(Logi
 	cutoff := now.Add(-s.window)
 
 	s.failedGlobal = filterRecent(s.failedGlobal, cutoff)
-	recentClient := filterRecent(s.failedByClient[clientKey], cutoff)
-	if len(recentClient) > 0 {
-		s.failedByClient[clientKey] = recentClient
-	} else {
-		delete(s.failedByClient, clientKey)
+	for key, history := range s.failedByClient {
+		recent := filterRecent(history, cutoff)
+		if len(recent) > 0 {
+			s.failedByClient[key] = recent
+		} else {
+			delete(s.failedByClient, key)
+		}
 	}
+	recentClient := s.failedByClient[clientKey]
 
 	if len(recentClient)+len(s.inFlightClient[clientKey]) >= s.maxAttempts {
 		retry := 1
