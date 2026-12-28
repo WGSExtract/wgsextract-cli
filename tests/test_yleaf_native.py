@@ -1021,6 +1021,8 @@ def test_saved_marker_table_prediction_parity(request, tmp_path):
 
     with (Path(folder) / "hg_prediction.hg").open(encoding="utf-8") as stream:
         expected = list(csv.DictReader(stream, delimiter="\t"))
+    if not expected:
+        pytest.fail("The upstream hg_prediction.hg report contains no samples.")
     for row in expected:
         sample = row["Sample_name"]
         linked = read_yleaf_out_file(Path(folder) / sample / f"{sample}.out")
