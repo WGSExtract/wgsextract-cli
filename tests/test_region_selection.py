@@ -674,10 +674,10 @@ def test_1895_exact_and_sampled_coverage_agree_on_one_base(tiny_bam, tmp_path):
         str(tmp_path / "exact.tsv"),
         region=region,
         contig_lengths=lengths,
-    ) == {"1": "100 %"}
+    ) == {"1": "100.00 %"}
     assert render.run_sampled_coverage(
         str(tiny_bam), None, idx_stats, str(tmp_path / "sampled.json"), region
-    ) == {"1": "~100 %"}
+    ) == {"1": "~100.00 %"}
 
 
 @needs_htslib

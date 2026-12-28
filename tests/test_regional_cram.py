@@ -76,7 +76,9 @@ def test_854_regional_cram_coverage_never_scans_other_contigs(
             "--format",
             table_format,
         )
-    assert result.details["breadth"] == {"Y": "~100 %" if mode == "quick" else "100 %"}
+    assert result.details["breadth"] == {
+        "Y": "~100.00 %" if mode == "quick" else "100.00 %"
+    }
     assert "gender" not in result.details
     # contract: regional CRAM work may not invoke idxstats, even if a decoder
     # happens to find another chromosome's reference in a machine-wide cache.
@@ -120,7 +122,7 @@ def test_854_regional_coverage_csv_has_no_prose(regional_cram, tmp_path, capsys,
     rows = list(csv.reader(capsys.readouterr().out.splitlines()))
     assert rows == [
         ["Seq Name", "Breadth Coverage"],
-        ["Y", "~100 %" if mode == "quick" else "100 %"],
+        ["Y", "~100.00 %" if mode == "quick" else "100.00 %"],
     ]
 
 
