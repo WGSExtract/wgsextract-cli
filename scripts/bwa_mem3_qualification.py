@@ -274,7 +274,7 @@ def compare_streams(left: Iterator[bytes], right: Iterator[bytes]) -> Difference
 def compare(plan: dict[str, Any], steps: Path, out: Path) -> None:
     results = {mode: load(steps / f"map-{mode}/result.json") for mode in plan["modes"]}
     # Equal digests need no second comparison of the same two record sets.
-    done: dict[tuple[str, str], dict[str, Any]] = {}
+    done: dict[tuple[str, str, tuple[str, ...]], dict[str, Any]] = {}
     rows = []
     for left, right in PAIRS:
         if left not in results or right not in results:
@@ -285,7 +285,7 @@ def compare(plan: dict[str, Any], steps: Path, out: Path) -> None:
             if (left in modes) != (right in modes)
         ]
         digests = tuple(results[mode]["records_sha256"] for mode in (left, right))
-        key = digests[0], digests[1]
+        key = digests[0], digests[1], tuple(ignored)
         if key[0] != key[1] and key not in done:
             views = [
                 subprocess.Popen(
