@@ -173,7 +173,7 @@
         try {
           rerun(job.plan.thenRerun, t);
         } catch (err) {
-          if (err.code !== "insufficient_space") throw err;
+          if (err.code !== "insufficient_space" && err.code !== "insufficient_memory") throw err;
           find(job.plan.thenRerun).error = { kind: "failure", message: "The fix finished, but the job could not restart. " + err.message };
           job.plan.thenRerun = null;
         }

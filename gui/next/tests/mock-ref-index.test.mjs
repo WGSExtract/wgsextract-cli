@@ -23,3 +23,15 @@ test("#3036: the dev mock enforces the minimap2 preset and dense suffix-array ru
     assert.equal(mock.handle("POST", "/v1/estimate", { op, params }).status, 200);
   }
 });
+
+test("#3159: submission blocks a job that needs more RAM than the mock has", () => {
+  const { mock } = createMockServer();
+  const op = "qc/vcf";
+  const params = (memGB) => ({ input: "/data/sample.vcf.gz", _mock: { memGB } });
+  const { ram_gb: ram } = mock.handle("POST", "/v1/estimate", { op, params: params(1) }).body;
+  assert.equal(mock.handle("POST", "/v1/estimate", { op, params: params(ram + 1) }).body.fits_memory, false);
+  const blocked = mock.handle("POST", `/v1/ops/${op}`, params(ram + 1));
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.error.code, "insufficient_memory");
+  assert.equal(mock.handle("POST", `/v1/ops/${op}`, params(ram)).status, 202);
+});

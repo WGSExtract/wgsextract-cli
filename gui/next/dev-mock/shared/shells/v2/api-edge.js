@@ -68,6 +68,9 @@
      * downloads must not each spend the same free space. */
     mock.preflight = function (job) {
       if (job.kind === "query") return;
+      var ram = mock.ctx().machine.ramGB;
+      if (job.plan.memGB > ram) M.fail(409, "insufficient_memory",
+        "Not enough memory: needs about " + Math.round(job.plan.memGB) + " GB of RAM, and this computer has " + ram + " GB.");
       var t = mock.clock.now();
       var need = {};
       function add(plan, temp, fraction) {
