@@ -25,7 +25,7 @@ from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.core import ybrowse
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.ydna.yleaf_native import trees
 
 pytestmark = needs_htslib
@@ -426,6 +426,32 @@ def test_y_private_filters_split_alleles_per_source_record(tmp_path, library):
         capture_output=True,
     ).stdout.splitlines()
     assert records == ["multi\tC\t6,20", "single\tG\t5,20"]
+
+
+def test_y_private_failed_compression_preserves_indexed_vcf(
+    tmp_path, library, monkeypatch
+):
+    from wgsextract_cli.commands._lineage import yprivate
+
+    row = f"chrY\t{NOVEL}\t.\tA\tG\t60\tPASS\t.\tGT:AD\t1:0,25"
+    vcf = Path(_vcf(tmp_path / "kit.vcf", T2T_Y, [row]))
+    _private(input=vcf, outdir=tmp_path)
+    output = tmp_path / "y_private/kit.y_private.vcf.gz"
+    index = Path(f"{output}.tbi")
+    previous = output.read_bytes(), index.read_bytes()
+    original = yprivate.run_command
+
+    def fail_bgzip(cmd, **kwargs):
+        if cmd[0] == "bgzip":
+            kwargs["stdout"].write(b"partial")
+            raise WGSExtractError("compression failed")
+        return original(cmd, **kwargs)
+
+    monkeypatch.setattr(yprivate, "run_command", fail_bgzip)
+    with pytest.raises(CommandFailed, match="compression failed"):
+        _private(input=vcf, outdir=tmp_path, force=True)
+    assert output.read_bytes() == previous[0]
+    assert index.read_bytes() == previous[1]
 
 
 def test_1709_only_known_markers_still_produce_an_indexed_empty_vcf(

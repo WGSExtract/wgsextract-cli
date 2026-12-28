@@ -43,7 +43,7 @@ from wgsextract_cli.core.utils import (
     run_command,
     run_pipeline,
 )
-from wgsextract_cli.core.variant_files import verify_paths_exist
+from wgsextract_cli.core.variant_files import publish_indexed_vcf, verify_paths_exist
 from wgsextract_cli.core.vcf_samples import (
     header_samples,
     sample_file_args,
@@ -459,11 +459,11 @@ def _write_vcf(
                 cols[2] = ids[record]
                 cols[3], cols[4] = cols[3].upper(), cols[4].upper()
                 stream.write("\t".join(cols))
-    for index in (Path(f"{path}.tbi"), Path(f"{path}.csi")):
-        index.unlink(missing_ok=True)
-    with path.open("wb") as out:
-        run_command(["bgzip", "-c", str(kept)], stdout=out)
-    run_command(["tabix", "-f", "-p", "vcf", str(path)])
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".y-private-") as stage:
+        staged = Path(stage, path.name)
+        with staged.open("wb") as out:
+            run_command(["bgzip", "-c", str(kept)], stdout=out)
+        publish_indexed_vcf(staged, path)
 
 
 def run_y_private(params: YPrivateParams) -> None:
