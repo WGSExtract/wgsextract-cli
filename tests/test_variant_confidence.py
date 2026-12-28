@@ -28,7 +28,12 @@ from wgsextract_cli.cli.parser import parse_args
 from wgsextract_cli.commands.workflow._results import run_discovery_filter
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import UsageError, run_command
-from wgsextract_cli.core.variant_confidence import Thresholds, label_records, label_vcf
+from wgsextract_cli.core.variant_confidence import (
+    Thresholds,
+    clinical_count,
+    label_records,
+    label_vcf,
+)
 
 try:
     import pysam as _pysam
@@ -620,6 +625,34 @@ def _label(
         info = dict(i.partition("=")[::2] for i in line.split("\t")[7].split(";"))
         labelled.append(f"{info.get('WGSE_CONF')}:{info.get('WGSE_CONF_REASONS')}")
     return labelled
+
+
+@pytest.mark.parametrize(
+    ("genotype", "significance", "condition", "count"),
+    [("0/1", "Benign", "first", 0), ("0/2", "Pathogenic", "second", 1)],
+)
+def test_clinvar_findings_use_only_the_carried_alts_annotations(
+    genotype, significance, condition, count
+):
+    text = _text(
+        [
+            "100 . A C,G 50 PASS CLNSIG=Benign,Pathogenic;CLNDN=.,first,second "
+            f"GT:AD:DP:GQ {genotype}:15,10,5:30:99"
+        ]
+    )
+    text = text.replace("ID=CLNSIG,Number=.", "ID=CLNSIG,Number=A")
+    text = text.replace("ID=CLNDN,Number=.", "ID=CLNDN,Number=R")
+    summary = list(
+        label_records(
+            text.splitlines(),
+            Thresholds(10, 20, 20, 30),
+            summary_columns=("CLNSIG", "CLNDN"),
+        )
+    )[-1]
+    assert not isinstance(summary, str)
+    assert clinical_count(summary) == count
+    (finding,) = summary.findings
+    assert finding.annotations == {"CLNSIG": significance, "CLNDN": condition}
 
 
 def test_bcftools_calls_are_judged_by_likelihoods_and_strand_counts():
