@@ -150,13 +150,18 @@ def _detached_worktree(
     try:
         yield wt_dir
     finally:
-        subprocess.run(
+        remove = subprocess.run(
             ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt_dir)],
             capture_output=True,
             text=True,
             encoding="utf-8",
             check=False,
         )
+
+        if remove.returncode != 0:
+            raise RuntimeError(
+                f"Failed to remove detached worktree {wt_dir}: {remove.stderr.strip()}"
+            )
 
 
 def _parse_env(entries: list[str]) -> dict[str, str]:

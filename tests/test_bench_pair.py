@@ -588,3 +588,50 @@ def test_bench_pair_shared_kill_deadline_warns_on_stuck_survivor(
     stderr = capsys.readouterr().err
     assert str(fake_proc.pid) in stderr
     assert str(stuck_child.pid) in stderr
+
+
+def test_detached_worktree_reports_locked_cleanup(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "base",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    wt = tmp_path / "wt-locked"
+    try:
+        with pytest.raises(RuntimeError, match="locked") as error:
+            with bench_pair._detached_worktree(
+                repo, "HEAD", tmp_path, "locked"
+            ) as work:
+                subprocess.run(
+                    ["git", "-C", str(repo), "worktree", "lock", str(work)], check=True
+                )
+        assert str(wt) in str(error.value)
+    finally:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "worktree",
+                "remove",
+                "--force",
+                "--force",
+                str(wt),
+            ],
+            check=True,
+        )
