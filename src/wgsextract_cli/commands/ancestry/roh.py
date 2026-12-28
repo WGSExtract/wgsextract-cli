@@ -332,8 +332,7 @@ def _parse_roh(
 
     with (
         open(output, encoding="utf-8") as f,
-        atomic_output(markers_out) as staged,
-        gzip.open(staged, "wt", encoding="utf-8", newline="\n") as sites,
+        gzip.open(markers_out, "wt", encoding="utf-8", newline="\n") as sites,
     ):
         sites.write("chrom\tpos\tstate\tquality\n")
         for line in f:
@@ -542,14 +541,15 @@ def run_roh(params: AncestryRohParams) -> None:
                 markers, counts = _select_markers(vcf, sample, scope_text, min_gq, work)
             logging.info("Finding runs of homozygosity with bcftools roh...")
             output = _run_roh(markers, table.path, work)
-        segments, spans, covered, used = _parse_roh(output, markers_out, scope)
-    if used == 0:
-        raise CodedError(
-            "roh_no_markers",
-            f"None of {sample}'s calls in {scope_text} are at sites of "
-            f"{source.path.name}. Check that both are on {build}, the scope, and "
-            "--af-tag.",
-        )
+        with atomic_output(markers_out) as staged:
+            segments, spans, covered, used = _parse_roh(output, Path(staged), scope)
+            if used == 0:
+                raise CodedError(
+                    "roh_no_markers",
+                    f"None of {sample}'s calls in {scope_text} are at sites of "
+                    f"{source.path.name}. Check that both are on {build}, the scope, and "
+                    "--af-tag.",
+                )
     whole = {r.contig for r in scope if r.whole}
     document = _document(
         params, vcf, sample, build, scope, chr_prefix, spans, covered, source,
