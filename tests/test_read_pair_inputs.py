@@ -309,10 +309,24 @@ def test_unavailable_file_id_is_not_identity(tmp_path, monkeypatch, inode, same_
             validate_read_pair_inputs("qc fastp", first, second)
 
 
-def test_nul_path_keeps_existing_missing_file_error(tmp_path):
+def test_nul_path_keeps_existing_missing_file_error(tmp_path, monkeypatch):
     second = tmp_path / "second.fq"
     second.touch()
-    result = api.qc.fastp(api.FastpParams(r1=Path("bad\0.fq"), r2=second), check=False)
+    checkout = tmp_path / "read-only-checkout"
+    checkout.mkdir()
+    monkeypatch.chdir(checkout)
+    original_mkdir = Path.mkdir
+
+    def refuse_checkout_output(path, *args, **kwargs):
+        if path.absolute().is_relative_to(checkout):
+            raise PermissionError("test checkout is read-only")
+        return original_mkdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", refuse_checkout_output)
+        result = api.qc.fastp(
+            api.FastpParams(r1=tmp_path / "bad\0.fq", r2=second), check=False
+        )
     assert result.error is not None
     assert "not found" in result.error.message.lower()
     assert "unexpected" not in result.error.message.lower()
@@ -349,3 +363,24 @@ def test_two_process_substitutions_keep_both_inputs(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "left|right"
+
+
+@pytest.mark.parametrize("inode", [0, None], ids=["zero-inode", "missing-inode"])
+def test_resolved_alias_without_file_id_is_rejected(tmp_path, monkeypatch, inode):
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
+
+    first = tmp_path / "first.fq"
+    first.touch()
+    (tmp_path / "sub").mkdir()
+    alias = tmp_path / "sub" / ".." / "first.fq"
+    assert str(first) != str(alias)
+    assert first.resolve() == alias.resolve()
+    fields = {"st_dev": 7}
+    if inode is not None:
+        fields["st_ino"] = inode
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", lambda *args, **kwargs: SimpleNamespace(**fields))
+        with pytest.raises(UsageError, match="distinct"):
+            validate_read_pair_inputs("qc fastp", first, alias)
