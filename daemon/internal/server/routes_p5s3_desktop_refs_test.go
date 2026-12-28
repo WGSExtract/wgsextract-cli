@@ -21,6 +21,44 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 )
 
+func TestReferenceFolderCreationUsesValidatedWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	workspace := filepath.Join(dir, "workspace")
+	if err := os.Mkdir(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{WorkspaceDir: workspace, APIToken: testDesktopToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	path := filepath.Join(workspace, "references")
+	targets := srv.localRefFolderTargets([]refFolderInfo{{path: path, allowed: true}})
+	if targets == nil {
+		t.Fatal("expected a valid reference folder")
+	}
+	defer targets.root.Close()
+	original := filepath.Join(dir, "original")
+	if err := os.Rename(workspace, original); err != nil {
+		if runtime.GOOS == "windows" && os.IsPermission(err) {
+			t.Skip("Windows prevents renaming an open directory")
+		}
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := targets.create(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("created a folder in the replacement workspace")
+	}
+	if _, err := os.Stat(filepath.Join(original, "references")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()

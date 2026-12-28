@@ -413,7 +413,21 @@ func resolvePathAllowingMissing(target string) (string, error) {
 	}
 }
 
-func (s *Server) localRefFolderTargets(missing []refFolderInfo) []string {
+type refFolderTargets struct {
+	root  *os.Root
+	paths []string
+}
+
+func (targets *refFolderTargets) create() error {
+	for _, target := range targets.paths {
+		if err := targets.root.MkdirAll(target, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) localRefFolderTargets(missing []refFolderInfo) *refFolderTargets {
 	workspace := s.activeWorkspaceDir()
 	if workspace == "" {
 		workspace = s.activeBundleRoot()
@@ -430,16 +444,27 @@ func (s *Server) localRefFolderTargets(missing []refFolderInfo) []string {
 			return nil
 		}
 	}
-	targets := make([]string, 0, len(missing))
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil
+	}
+	targets := &refFolderTargets{root: dir}
 	for _, item := range missing {
 		target, err := resolvePathAllowingMissing(item.path)
 		if err != nil || target == "" || !refPathStrictlyWithin(target, root) {
+			dir.Close()
 			return nil
 		}
-		if _, serr := os.Stat(target); !os.IsNotExist(serr) {
+		rel, err := filepath.Rel(root, target)
+		if err != nil {
+			dir.Close()
 			return nil
 		}
-		targets = append(targets, target)
+		if _, serr := dir.Stat(rel); !os.IsNotExist(serr) {
+			dir.Close()
+			return nil
+		}
+		targets.paths = append(targets.paths, rel)
 	}
 	return targets
 }
@@ -546,17 +571,19 @@ func referenceDiskName(folderPath string) string {
 func (s *Server) buildReferenceFoldersPayload(status map[string]any) referenceFoldersPayload {
 	genomes := parseRefFolder(status["referenceGenomeLibrary"])
 	missing := missingRefFolders(status)
-	var targets []string
+	canCreate := false
 	if len(missing) > 0 {
-		targets = s.localRefFolderTargets(missing)
+		if targets := s.localRefFolderTargets(missing); targets != nil {
+			targets.root.Close()
+			canCreate = true
+		}
 	}
 	state := "unavailable"
 	if len(missing) == 0 {
 		state = "ready"
-	} else if len(targets) > 0 {
+	} else if canCreate {
 		state = "setup"
 	}
-	canCreate := len(targets) > 0
 	for _, item := range missing {
 		if !item.allowed {
 			canCreate = false
@@ -699,15 +726,16 @@ func (s *Server) handleNextReferencesFoldersCreate(w http.ResponseWriter, r *htt
 			}
 		}
 		targets := s.localRefFolderTargets(missing)
-		if !allAllowed || len(targets) != len(missing) {
+		if targets != nil {
+			defer targets.root.Close()
+		}
+		if !allAllowed || targets == nil {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Reference folders cannot be created in this workspace.", Code: "conflict"}, false)
 			return
 		}
-		for _, target := range targets {
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				writeHTTPError(w, err, false)
-				return
-			}
+		if err := targets.create(); err != nil {
+			writeHTTPError(w, err, false)
+			return
 		}
 	}
 	s.invalidateReferencesCache()

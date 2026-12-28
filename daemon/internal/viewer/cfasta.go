@@ -291,10 +291,25 @@ func readFaiBases(r uncompressedReader, rec faiRecord, start, end int64) (string
 			out = append(out, b)
 		}
 	}
-	if int64(len(out)) > end-start {
-		out = out[:end-start]
+	if int64(len(out)) != end-start {
+		return "", fmt.Errorf("cFASTA sequence length mismatch: got %d, expected %d", len(out), end-start)
 	}
 	return string(out), nil
+}
+
+func readBfaBases(r uncompressedReader, offset, length int64) (string, error) {
+	raw, err := r.readAt(offset, length)
+	if err != nil {
+		return "", err
+	}
+	if int64(len(raw)) != length {
+		return "", fmt.Errorf("BFA sequence length mismatch: got %d, expected %d", len(raw), length)
+	}
+	buf := make([]byte, len(raw))
+	for i, b := range raw {
+		buf[i] = decodeBfaByteToASCII(b)
+	}
+	return string(buf), nil
 }
 
 func decodeBfaByteToASCII(b byte) byte {
@@ -608,15 +623,7 @@ func ReadCfastaSlice(
 			return &CfastaSliceResponse{Chr: resolvedChr, Start: start, End: start, ContigLen: entry.length, Mode: "bases"}, nil
 		}
 		fetchASCII := func(s, e int64) (string, error) {
-			raw, rerr := reader.readAt(entry.seqOffset+s, e-s)
-			if rerr != nil {
-				return "", rerr
-			}
-			buf := make([]byte, len(raw))
-			for i, b := range raw {
-				buf[i] = decodeBfaByteToASCII(b)
-			}
-			return string(buf), nil
+			return readBfaBases(reader, entry.seqOffset+s, e-s)
 		}
 		if end-start > cfastaBaseModeMaxSpan {
 			bins, berr := buildCfastaBins(start, end, fetchASCII)
@@ -644,15 +651,12 @@ func ReadCfastaSlice(
 			pos1 := start + int64(i) + 1
 			insKey := fmt.Sprintf("%s_%d", resolvedChr, pos1)
 			if insEntry, found := index[insKey]; found && insEntry.length > 0 && insEntry.length <= 1_000_000 {
-				if raw, rerr := reader.readAt(insEntry.seqOffset, insEntry.length); rerr == nil {
-					buf := make([]byte, len(raw))
-					for j, b := range raw {
-						buf[j] = decodeBfaByteToASCII(b)
-					}
-					insSeq := string(buf)
-					a1, a2 := decodeInsertionSeqASCII(insSeq)
-					insertions = append(insertions, CfastaInsertion{Pos: pos1, Seq: insSeq, A1: a1, A2: a2})
+				insSeq, err := readBfaBases(reader, insEntry.seqOffset, insEntry.length)
+				if err != nil {
+					return nil, fmt.Errorf("read BFA insertion %s: %w", insKey, err)
 				}
+				a1, a2 := decodeInsertionSeqASCII(insSeq)
+				insertions = append(insertions, CfastaInsertion{Pos: pos1, Seq: insSeq, A1: a1, A2: a2})
 			}
 		}
 		return &CfastaSliceResponse{
@@ -717,10 +721,12 @@ func ReadCfastaSlice(
 		pos1 := start + int64(i) + 1
 		insKey := fmt.Sprintf("%s_%d", resolvedChr, pos1)
 		if insRec, found := faiMap[insKey]; found && insRec.length > 0 && insRec.length <= 1_000_000 {
-			if insSeq, rerr := readFaiBases(reader, insRec, 0, insRec.length); rerr == nil {
-				a1, a2 := decodeInsertionSeqASCII(insSeq)
-				insertions = append(insertions, CfastaInsertion{Pos: pos1, Seq: insSeq, A1: a1, A2: a2})
+			insSeq, err := readFaiBases(reader, insRec, 0, insRec.length)
+			if err != nil {
+				return nil, fmt.Errorf("read cFASTA insertion %s: %w", insKey, err)
 			}
+			a1, a2 := decodeInsertionSeqASCII(insSeq)
+			insertions = append(insertions, CfastaInsertion{Pos: pos1, Seq: insSeq, A1: a1, A2: a2})
 		}
 	}
 	return &CfastaSliceResponse{

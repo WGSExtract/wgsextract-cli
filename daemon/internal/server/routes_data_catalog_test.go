@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,36 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 )
+
+func TestDataCatalogRefreshChecksPreferenceAfterRuntimeProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub")
+	}
+	dir := t.TempDir()
+	py := filepath.Join(dir, "python3")
+	if err := os.WriteFile(py, []byte("#!/bin/sh\necho '{\"status\":\"updated\"}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{AppSupportDir: dir, PythonExecutable: py, APIToken: testDesktopToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	if err := srv.updateAppSettingsMap(func(m map[string]any) {
+		m["networkConsent"], m["networkMode"] = "accepted", "full"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.cfg.IsOnlineOnlyPath = func(context.Context, string) (bool, error) {
+		return false, srv.updateAppSettingsMap(func(m map[string]any) { m["checkForUpdatesAtLaunch"] = false })
+	}
+	rec := httptest.NewRecorder()
+	srv.handleDataCatalogRefresh(rec, httptest.NewRequest(http.MethodPost, "/", nil), requestAuthInfo{})
+	var reply dataCatalogRefreshResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || reply.Status != "disabled" {
+		t.Fatalf("wanted disabled after runtime probe, got %s", rec.Body)
+	}
+}
 
 func TestDataCatalogRefreshRespectsStartupUpdatePolicyAndInvalidatesCache(t *testing.T) {
 	if runtime.GOOS == "windows" {

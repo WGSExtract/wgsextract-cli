@@ -988,18 +988,23 @@ func (s *Server) ensureManagedJobServerForGen(ctx context.Context, expectedBundl
 	if err != nil {
 		return nil, err
 	}
+	return s.publishManagedJobServer(jm, addr, expectedBundleGen)
+}
+
+func (s *Server) publishManagedJobServer(jm *jobserver.Manager, addr *jobserver.Address, expectedBundleGen int64) (*jobserver.Address, error) {
 	if addr == nil || addr.BaseURL == nil || addr.Token == "" {
 		return nil, jobserver.ErrJobServerUnavailable
 	}
-	// Verify bundle generation and manager identity before installing into workspace snapshot.
+	// A bundle switch must mark setupContextChanging before stopping the
+	// manager, so keep the generation pinned through the workspace swap.
 	s.bundleMu.RLock()
-	stale := s.setupContextChanging || s.bundleGeneration != expectedBundleGen
-	s.bundleMu.RUnlock()
-	if stale || s.currentJobManager() != jm {
+	if s.setupContextChanging || s.bundleGeneration != expectedBundleGen || s.currentJobManager() != jm {
+		s.bundleMu.RUnlock()
 		_ = jm.Stop(context.Background(), addr)
 		return nil, jobserver.ErrJobServerStopping
 	}
 	gen, err := s.updateWorkspaceManaged(addr.BaseURL, addr.Token, true, false)
+	s.bundleMu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
@@ -1182,14 +1187,16 @@ func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) e
 // publishNativeAllowedRootsIfGen publishes authoritative allowed roots to nativeLibrary
 // and nativeJobs only if the workspace generation still matches expectedGen.
 func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []string) bool {
+	// Config resolution can take bundleMu. Finish it before pinning the
+	// workspace, then keep the generation stable through all publications.
+	merged := s.mergeConfiguredDataRoots(roots)
 	s.workspaceMu.RLock()
-	current := s.workspace.generation == expectedGen
-	lib := s.workspace.nativeLibrary
-	mgr := s.workspace.nativeJobs
-	s.workspaceMu.RUnlock()
-	if !current {
+	defer s.workspaceMu.RUnlock()
+	if s.workspace.generation != expectedGen {
 		return false
 	}
+	lib := s.workspace.nativeLibrary
+	mgr := s.workspace.nativeJobs
 	baseCopy := cloneAllowedRoots(roots)
 	s.restartStateMu.Lock()
 	s.dynamicBaseAllowed = baseCopy
@@ -1198,7 +1205,6 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 	if lib != nil {
 		lib.SetAllowedRoots(roots)
 	}
-	merged := s.mergeConfiguredDataRoots(roots)
 	if mgr != nil {
 		mgr.SetAllowed(merged)
 	}
@@ -1212,12 +1218,26 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 // manager's effective allowed roots from each manager's own base permissions
 // plus current effective config data roots (preserving nil vs non-nil empty).
 func (s *Server) refreshNativeJobAllowedRoots() {
+	s.jobRestartMu.Lock()
+	defer s.jobRestartMu.Unlock()
 	ws := s.snapshotWorkspace()
+	var nativeRoots, mcpRoots []string
 	if ws.nativeJobs != nil {
-		ws.nativeJobs.SetAllowed(s.effectiveNativeAllowedRoots(ws))
+		nativeRoots = s.effectiveNativeAllowedRoots(ws)
 	}
 	if s.mcpManager != nil && s.mcpManager != ws.nativeJobs {
-		s.mcpManager.SetAllowed(s.effectiveMCPAllowedRoots(ws))
+		mcpRoots = s.effectiveMCPAllowedRoots(ws)
+	}
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+	if s.workspace.generation != ws.generation {
+		return
+	}
+	if ws.nativeJobs != nil {
+		ws.nativeJobs.SetAllowed(nativeRoots)
+	}
+	if s.mcpManager != nil && s.mcpManager != ws.nativeJobs {
+		s.mcpManager.SetAllowed(mcpRoots)
 	}
 }
 
@@ -1225,9 +1245,9 @@ func (s *Server) refreshNativeJobAllowedRoots() {
 // only if the workspace generation still matches expectedGen.
 func (s *Server) publishNativeDestructiveIfGen(expectedGen uint64, allowed bool) bool {
 	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
 	current := s.workspace.generation == expectedGen
 	lib := s.workspace.nativeLibrary
-	s.workspaceMu.RUnlock()
 	if !current || lib == nil {
 		return false
 	}
