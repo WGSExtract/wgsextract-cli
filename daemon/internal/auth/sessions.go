@@ -376,6 +376,7 @@ func (s *SessionStore) forgetSessionStoreFileLocked(id, target string) {
 	delete(files, target)
 	if len(files) == 0 {
 		delete(s.sessionStoreFiles, id)
+		delete(s.lastPersistedSeen, id)
 	}
 }
 

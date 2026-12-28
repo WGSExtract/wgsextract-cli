@@ -673,3 +673,19 @@ func TestMultiHeaderCookieParsingAndGuardNonLoopbackTokenRejection(t *testing.T)
 		t.Fatalf("expected 401 unauthorized for non-loopback desktop token, got %+v", err)
 	}
 }
+
+func TestSessionReloadPrunesUntrackedTimestamps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	store := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }})
+	sess, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "browser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store.ListSessions(PasswordFingerprint("hash-v1"))
+	if _, exists := store.lastPersistedSeen[sess.ID]; exists {
+		t.Fatal("removed session timestamp retained")
+	}
+}
