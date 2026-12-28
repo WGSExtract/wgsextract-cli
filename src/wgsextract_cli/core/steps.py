@@ -544,6 +544,11 @@ class StepJournal:
         self, record: Mapping[str, Any], inputs: Mapping[str, Mapping[str, Any]]
     ) -> bool:
         recorded = {item.get("role"): item for item in record.get("inputs") or []}
+        if any(
+            recorded[role].get("declared", True)
+            for role in recorded.keys() - inputs.keys()
+        ):
+            return False
         return all(
             role in recorded and input_drift(recorded[role], item) is None
             for role, item in inputs.items()

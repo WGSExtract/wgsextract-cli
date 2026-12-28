@@ -670,3 +670,20 @@ def test_dry_run_leaves_retired_journal_and_missing_parent_untouched(tmp_path):
     with StepJournal(missing, "preview", ResumePolicy(dry_run=True)):
         pass
     assert not missing.parent.exists()
+
+
+def test_interrupted_step_discards_partial_when_input_role_removed(tmp_path):
+    source = tmp_path / "primary"
+    optional = tmp_path / "optional"
+    source.write_text("primary", encoding="utf-8")
+    optional.write_text("optional", encoding="utf-8")
+    path = tmp_path / "resume.steps.json"
+    with StepJournal(path, "annotation", ResumePolicy()) as journal:
+        step = Step("annotate", inputs={"primary": source, "optional": optional})
+        with pytest.raises(RuntimeError), journal.running(journal.decide(step)):
+            raise RuntimeError("interrupted")
+    optional.unlink()
+    with StepJournal(path, "annotation", ResumePolicy()) as journal:
+        decision = journal.decide(Step("annotate", inputs={"primary": source}))
+        assert decision.run
+        assert not decision.partial
