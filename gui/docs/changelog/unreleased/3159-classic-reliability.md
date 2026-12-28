@@ -9,3 +9,9 @@
   clear shutdown timers when the daemon exits.
 - Icon maps read standard TOML string escapes correctly. Truncated JSON comments
   are reported as parse errors rather than silently ignored.
+- Desktop shutdown bounds requests to an unresponsive local server, and Windows
+  retains UNC share roots when launching the server.
+- Scoped genome viewers show missing resources as notices rather than inactive
+  install buttons. Classic viewers recover when an install request is not accepted.
+- Classic restores terminal output only for the same bundle and workspace.
+  Older session logs without a workspace identity are discarded.

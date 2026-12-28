@@ -7313,6 +7313,7 @@
 "viewer.ideogram" = "Ideogramm"  # i18n-source-hash:9d7bf32b
 "viewer.ideogramTooltip" = "Die Chromosomen-Ideogramm-Übersicht ein- oder ausblenden."  # i18n-source-hash:684d403f
 "viewer.indexMissing" = "Index für %{file} fehlt. Wählen Sie auch die passende BAI/CSI-, CRAI- oder TBI/CSI-Datei. Erstellen Sie bei Bedarf zuerst einen Index."  # i18n-source-hash:f6375924
+"viewer.installNotStarted" = "Die Installation wurde nicht gestartet. Versuchen Sie es erneut unter Referenzdaten."  # i18n-source-hash:33537b0b
 "viewer.invalidLocus" = "Geben Sie eine Position als Chromosom:Start-Ende mit 1-basierten einschließlich geltenden Koordinaten ein (z. B. chr1:1000-2000). Gen- und rsID-Suche sind nicht verfügbar."  # i18n-source-hash:391ccefc
 "viewer.libraryHelp" = "Geben Sie den vollständigen Pfad einer indizierten BAM-, CRAM- oder bgzip-VCF/gVCF-Datei auf diesem Computer ein. Die installierte Referenz wird anhand des Headers gewählt. Ohne Position wird eine kartierte 100-bp-Region auf dem ersten Chromosom geöffnet."  # i18n-source-hash:fc72741c
 "viewer.libraryPath" = "Lokaler Dateipfad"  # i18n-source-hash:ee9c8b77
@@ -7365,6 +7366,7 @@
 "viewer.remoteReferenceSelected" = "Gewählte entfernte Referenz: %{file}."  # i18n-source-hash:e81a22f0
 "viewer.remoteTitle" = "Dateien auf einem entfernten Server ansehen"  # i18n-source-hash:9766f53f
 "viewer.remoteUnavailable" = "Die Fernansicht ist fehlgeschlagen. Prüfen Sie Server-URL, Token, erlaubte Ordner und die Einstellung für die Fernansicht und wählen Sie die Konfiguration dann erneut."  # i18n-source-hash:7f756055
+"viewer.resourceMissing" = "Nicht installiert"  # i18n-source-hash:1aab9f18
 "viewer.rowIndexMissing" = "Neben %{file} fehlt ein Index. Indizieren Sie die Datei (samtools index für BAM/CRAM, tabix für VCF) und führen Sie diesen Schritt erneut aus."  # i18n-source-hash:8a7045d3
 "viewer.rowNoLocus" = "Diese Zeile hat keine einzelne Genomposition."  # i18n-source-hash:ceacc8d8
 "viewer.rowNoTrack" = "Dieser Lauf nennt keine BAM-, CRAM- oder VCF-Datei für den Betrachter."  # i18n-source-hash:12e91f03

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+globalThis.sessionStorage = undefined;
 const storage = new Map();
 globalThis.localStorage = {
   getItem(key) {
@@ -254,4 +255,31 @@ test("#2791 Jobs list renders saved history with ISO string timestamps without t
   const html = renderJobsList({ id: "main", kind: "main", title: "Jobs", body: "", command: "main" });
   assert.match(html, /Basic info/);
   assert.match(html, /2026-12-17T06:39:28\.402Z/);
+});
+
+test("#3159 terminal sessions are isolated by bundle and workspace paths", async (t) => {
+  const { saveSessionTerminalState, restoreSessionTerminalState } = await import("../dist/web/src/client/terminal.js");
+  const entries = new Map();
+  t.mock.property(globalThis, "sessionStorage", { getItem: key => entries.get(key), setItem: (key, value) => entries.set(key, value), removeItem: key => entries.delete(key) });
+  const reset = (bundleRootPath, usersWorkspacePath) => Object.assign(state, createInitialState(), {
+    manifest: { id: "same-bundle", pages: [] }, bundleRootPath, usersWorkspacePath,
+  });
+  reset("/bundle/a", "/workspace/a");
+  state.jobHistory = [{ id: "job-a", kind: "success", title: "Workspace A", body: "private output" }];
+  saveSessionTerminalState();
+  for (const paths of [["/bundle/b", "/workspace/a"], ["/bundle/a", "/workspace/b"]]) {
+    reset(...paths);
+    restoreSessionTerminalState();
+    assert.deepEqual(state.jobHistory, []);
+  }
+  reset("/bundle/a", "/workspace/a");
+  restoreSessionTerminalState();
+  assert.equal(state.jobHistory[0].body, "private output");
+  reset("/bundle/a", "/workspace/a");
+  entries.clear();
+  const legacyKey = "wgsextractGui.sessionTerminal:same-bundle::";
+  entries.set(legacyKey, JSON.stringify({ jobHistory: [{ id: "legacy", kind: "success", body: "unknown workspace" }] }));
+  restoreSessionTerminalState();
+  assert.deepEqual(state.jobHistory, []);
+  assert.equal(entries.has(legacyKey), false);
 });
