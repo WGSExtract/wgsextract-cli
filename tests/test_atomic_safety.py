@@ -365,7 +365,10 @@ def test_atomic_output_publishes_the_index_its_writer_wrote(tmp_path):
     assert set(tmp_path.iterdir()) == {output, index}
 
 
-def test_failed_index_publication_restores_the_previous_pair(tmp_path, monkeypatch):
+@pytest.mark.parametrize("staged_without_links", [False, True])
+def test_failed_index_publication_restores_the_previous_pair(
+    tmp_path, monkeypatch, staged_without_links
+):
     """#545 review: the data and its index are published or restored together."""
     output = tmp_path / "alignment.bam"
     index = Path(str(output) + ".bai")
@@ -378,8 +381,18 @@ def test_failed_index_publication_restores_the_previous_pair(tmp_path, monkeypat
             raise OSError("disk went away")
         real_replace(src, dst)
 
+    def refused_link(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
+
+    if staged_without_links:
+        monkeypatch.setattr(os, "link", refused_link)
     monkeypatch.setattr(os, "replace", failing_index_rename)
-    with pytest.raises(OSError), atomic_output(output) as staged:
+    with (
+        pytest.raises(OSError, match="disk went away"),
+        atomic_output(
+            output, staging_directory=tmp_path if staged_without_links else None
+        ) as staged,
+    ):
         Path(staged).write_bytes(b"new BAM")
         Path(staged + ".bai").write_bytes(b"new index")
     assert output.read_bytes() == b"previous BAM"
