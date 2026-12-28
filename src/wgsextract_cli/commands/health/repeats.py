@@ -27,6 +27,7 @@ from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     refuse_mixed_platforms,
 )
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result, warn
@@ -680,7 +681,7 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
         if (
             caller == "strkit"
             and sex not in ("male", "female")
-            and any(row.split("\t", 1)[0] in ("Y", "chrY") for row in rows)
+            and any(strip_chr_prefix(row.split("\t", 1)[0]) == "Y" for row in rows)
         ):
             raise UsageError("For Y loci with --x-copies, STRkit also needs --sex.")
         calls = _run_long_reads(

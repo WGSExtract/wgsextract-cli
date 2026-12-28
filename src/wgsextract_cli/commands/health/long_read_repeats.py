@@ -270,17 +270,15 @@ def run_strkit(
         ploidy = "XY" if sex == "male" else "XX"
         if x_copies is not None:
             config = Path(work, "ploidy.json")
+            overrides = {}
+            for chrom, copies in (("X", x_copies), ("Y", int(sex == "male")), ("M", 1)):
+                name = aln.contig(chrom)
+                pattern = f"(chr)?{chrom}"
+                overrides[
+                    pattern if re.fullmatch(pattern, name) else re.escape(name)
+                ] = copies
             config.write_text(
-                json.dumps(
-                    {
-                        "default": 2,
-                        "overrides": {
-                            "(chr)?X": x_copies,
-                            "(chr)?Y": int(sex == "male"),
-                            "(chr)?M": 1,
-                        },
-                    }
-                ),
+                json.dumps({"default": 2, "overrides": overrides}),
                 encoding="utf-8",
                 newline="\n",
             )
