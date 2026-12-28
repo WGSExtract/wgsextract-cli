@@ -304,7 +304,12 @@ PsStep "setup" {
             if (Test-Path -LiteralPath $events) {
                 # Only newline-terminated records are complete; the writer may
                 # still be appending the final fragment during this poll.
-                $records = [IO.File]::ReadAllText($events, [Text.Encoding]::UTF8) -split "`n"
+                $stream = [IO.File]::Open($events, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                try {
+                    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+                    try { $records = $reader.ReadToEnd() -split "`n" }
+                    finally { $reader.Dispose() }
+                } finally { $stream.Dispose() }
                 $complete = $records | Select-Object -SkipLast 1 | Where-Object { $_.Trim() } |
                     ForEach-Object { $_ | ConvertFrom-Json } |
                     Where-Object { $_.type -eq "complete" } | Select-Object -Last 1

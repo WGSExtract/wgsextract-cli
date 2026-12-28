@@ -61,3 +61,28 @@ xvfb-run() { echo 'page loaded: True'; [ "$FAILED" != window ]; }
     assert (tmp_path / "control-window.log").exists(), result.stderr
     (tmp_path / "lab-run.json").write_text('{"product":"gui"}')
     assert not lab.report_control(tmp_path, "linux")
+
+
+def test_3155_inventory_reports_diagnostics_redirect_failure(tmp_path):
+    import shutil
+
+    shell = shutil.which("dash")
+    if shell is None:
+        pytest.skip("redirection of a special builtin needs dash")
+    text = (GUEST / "inventory.sh").read_text()
+    functions = text[text.index("walk() {") : text.index("\n{\n    list_tree")]
+    # A directory cannot be opened for diagnostic output, even as root.
+    result = subprocess.run(
+        [
+            shell,
+            "-c",
+            'set -u\nexclude=""\nmktemp() { printf "%s\\n" "$HOME"; }\n'
+            + functions
+            + '\nlist_tree "$HOME" 1',
+        ],
+        env={**os.environ, "HOME": str(tmp_path)},
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert "error\tinventory" in result.stdout

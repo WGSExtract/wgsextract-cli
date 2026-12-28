@@ -93,7 +93,11 @@ Add-RegistrySubkeys "HKCU:\Software"
 Add-RegistrySubkeys "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 Add-RegistrySubkeys "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 Add-RegistrySubkeys "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
-Get-ScheduledTask | ForEach-Object { Add-Line "task" ($_.TaskPath + $_.TaskName) }
+try {
+    Get-ScheduledTask -ErrorAction Stop | ForEach-Object { Add-Line "task" ($_.TaskPath + $_.TaskName) }
+} catch {
+    $lines.Add("error`tinventory scheduled tasks failed: $($_.Exception.Message)")
+}
 # Programs left running (an installer's background agent locks its files and
 # outlives the uninstall). Windows' own are skipped; others' paths aren't
 # visible to this user anyway.

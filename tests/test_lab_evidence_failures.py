@@ -15,7 +15,15 @@ def test_3155_gui_result_requires_object(tmp_path):
         judge.result_file("setup-result.json")
 
 
-@pytest.mark.parametrize("snapshot", ["", "\n", "error\tinventory walk failed\n"])
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        "",
+        "\n",
+        "error\tinventory walk failed\n",
+        "error\tinventory scheduled tasks failed: Access denied\n",
+    ],
+)
 def test_3155_control_rejects_incomplete_snapshots(tmp_path, snapshot):
     (tmp_path / "lab-run.json").write_text('{"product":"cli"}')
     for name in ("baseline", "after_uninstall"):
@@ -85,7 +93,8 @@ def test_3155_dataset_failure_does_not_publish_partial(tmp_path, monkeypatch):
     assert not (tmp_path / "dataset.tar.gz").exists()
 
 
-def test_3155_scenario_execution_failure_propagates(tmp_path, monkeypatch):
+@pytest.fixture
+def failed_guest(tmp_path, monkeypatch):
     import subprocess
     from contextlib import nullcontext
 
@@ -118,5 +127,50 @@ def test_3155_scenario_execution_failure_propagates(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(lab, "stage_cli_release", lambda *args, **kwargs: None)
     monkeypatch.setattr(lab, "http_server", lambda *args: nullcontext(12345))
+    monkeypatch.setattr(lab, "dataset_dir", lambda: tmp_path)
+    return tmp_path
+
+
+def test_3155_scenario_execution_failure_propagates(failed_guest):
     with pytest.raises(SystemExit, match="scenario.*failed"):
-        lab.run_scenario("linux", "install", "", tmp_path / "run")
+        lab.run_scenario("linux", "install", "", failed_guest / "run")
+
+
+@pytest.mark.parametrize("no_judge", [False, True])
+def test_3155_failed_guest_still_gets_verdict_unless_no_judge(failed_guest, no_judge):
+    args = lab.argparse.Namespace(
+        target="linux",
+        mode="install",
+        sabotage=None,
+        out=failed_guest / "run",
+        gui_repo=None,
+        gui_installer=None,
+        test_sign=False,
+        install_dir=None,
+        update_from=None,
+        no_apt_cache=True,
+        no_judge=no_judge,
+    )
+    with pytest.raises(SystemExit) as exc:
+        lab.cmd_run(args)
+    verdict = failed_guest / "run/results/verdict.json"
+    if no_judge:
+        assert exc.value.code != 0
+        assert not verdict.exists()
+    else:
+        assert verdict.exists()
+        assert exc.value.code == 1
+        assert not json.loads(verdict.read_text())["passed"]
+
+
+def test_3155_selftest_judges_each_failed_guest(failed_guest, monkeypatch, capsys):
+    monkeypatch.setattr(lab.housekeeping, "LAB", failed_guest)
+    monkeypatch.setattr(
+        lab, "SABOTAGES", {"first": ["step.install"], "second": ["step.install"]}
+    )
+    with pytest.raises(SystemExit) as exc:
+        lab.cmd_selftest(lab.argparse.Namespace(target="linux", no_apt_cache=True))
+    verdicts = list((failed_guest / "runs").glob("*/results/verdict.json"))
+    assert len(verdicts) == 2
+    assert exc.value.code == 1
+    assert "SELFTEST:" in capsys.readouterr().out

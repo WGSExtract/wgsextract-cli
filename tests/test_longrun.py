@@ -655,3 +655,21 @@ def test_3155_signal_during_final_record_is_not_pass(tmp_path, coord, monkeypatc
     assert result.returncode == 128 + signal.SIGTERM
     assert " PASS " not in coord.read_text()
     assert "FAIL" in (tmp_path / "run/handoff.md").read_text()
+
+
+def test_3155_signal_during_final_alert_corrects_status(tmp_path, coord, monkeypatch):
+    from scripts.longrun import LongRun
+
+    original = LongRun._alert
+
+    def alert(run, state, status):
+        original(run, state, status)
+        if state == "PASS":
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    monkeypatch.setattr(LongRun, "_alert", alert)
+    result = _run_in_process(tmp_path / "run", lambda run: None)
+    assert result.returncode == 128 + signal.SIGTERM
+    alerts = [line for line in coord.read_text().splitlines() if "send --to" in line]
+    assert " FAIL " in alerts[-1]
+    assert "FAIL exit=143" in (tmp_path / "run/handoff.md").read_text()

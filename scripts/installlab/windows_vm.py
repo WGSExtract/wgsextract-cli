@@ -393,27 +393,35 @@ def qmp_command(qmp: Path, execute: str, **arguments: object) -> None:
         s.settimeout(10)
         s.connect(str(qmp))
         with s.makefile("rb") as replies:
-            greeting = json.loads(replies.readline())
+
+            def read_reply() -> dict[str, object]:
+                line = replies.readline()
+                if not line:
+                    raise OSError("QMP disconnected before replying")
+                try:
+                    reply = json.loads(line)
+                except (ValueError, UnicodeError) as exc:
+                    raise OSError("Invalid QMP JSON reply") from exc
+                if not isinstance(reply, dict):
+                    raise OSError(f"Unexpected QMP reply: {reply}")
+                return reply
+
+            greeting = read_reply()
             if "QMP" not in greeting:
-                raise RuntimeError("Missing QMP greeting")
+                raise OSError("Missing QMP greeting")
             for message in (
                 {"execute": "qmp_capabilities"},
                 {"execute": execute, "arguments": arguments},
             ):
                 s.sendall(json.dumps(message).encode() + b"\n")
                 while True:
-                    line = replies.readline()
-                    if not line:
-                        raise RuntimeError("QMP disconnected before replying")
-                    reply = json.loads(line)
+                    reply = read_reply()
                     if "event" in reply:
                         continue
                     if "error" in reply:
-                        raise RuntimeError(
-                            f"QMP {message['execute']}: {reply['error']}"
-                        )
+                        raise OSError(f"QMP {message['execute']}: {reply['error']}")
                     if "return" not in reply:
-                        raise RuntimeError(f"Unexpected QMP reply: {reply}")
+                        raise OSError(f"Unexpected QMP reply: {reply}")
                     break
 
 

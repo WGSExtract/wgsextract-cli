@@ -238,6 +238,13 @@ class LongRun:
                 except OSError as exc:
                     print(f"Cannot write handoff: {exc}", file=sys.stderr)
             self._alert(state, status)
+            if self._pending_signal and status != 128 + self._pending_signal:
+                status = 128 + self._pending_signal
+                try:
+                    self._record(f"FAIL exit={status}")
+                except OSError as exc:
+                    print(f"Cannot write handoff: {exc}", file=sys.stderr)
+                self._alert("FAIL", status)
         finally:
             self._close()
         if self._pending_signal:

@@ -625,6 +625,16 @@ def report_control(results: Path, target: str) -> bool:
 RELEASES_NEEDING_GIT = {f"v0.3.{n}" for n in range(14)} | {"v0.4.0"}
 
 
+class ScenarioExecutionError(SystemExit):
+    """A guest aborted, but its collected evidence can still be judged."""
+
+    def __init__(self, results: Path) -> None:
+        super().__init__(
+            "Guest scenario execution failed; evidence collection is incomplete."
+        )
+        self.results = results
+
+
 def run_scenario(
     target: str,
     mode: str,
@@ -792,9 +802,7 @@ def run_scenario(
                 log(f"Running the app {mode} scenario on {target} machine {name}...")
                 scenario = shlex.quote(f"{machine.guest_scripts_in_guest}/gui-linux.sh")
                 if machine.exec(env, f"sh {scenario}") != 0:
-                    raise SystemExit(
-                        "Guest scenario execution failed; evidence collection is incomplete."
-                    )
+                    raise ScenarioExecutionError(results)
                 return results
             if gui and target.startswith("windows"):
                 env.pop("LAB_INSTALLER_URL")
@@ -806,9 +814,7 @@ def run_scenario(
                     env["LAB_CLI_ARCHIVE_URL"] = f"{base}/wgsextract-cli.zip"
                 log(f"Running the app {mode} scenario on {target} machine {name}...")
                 if machine.exec(env, "gui-scenario.ps1") != 0:
-                    raise SystemExit(
-                        "Guest scenario execution failed; evidence collection is incomplete."
-                    )
+                    raise ScenarioExecutionError(results)
                 return results
             if windows_target:
                 env["LAB_INSTALLER_URL"] = f"{base}/install_windows.bat"
@@ -816,17 +822,13 @@ def run_scenario(
                     env["LAB_INTERRUPT_SOURCE_PUBLICATION"] = "1"
                 log(f"Running the {mode} scenario on {target} machine {name}...")
                 if machine.exec(env, "scenario.ps1") != 0:
-                    raise SystemExit(
-                        "Guest scenario execution failed; evidence collection is incomplete."
-                    )
+                    raise ScenarioExecutionError(results)
                 return results
             script = "gui-macos.sh" if gui else "scenario.sh"
             log(f"Running the {product} {mode} scenario on {target} machine {name}...")
             scenario = shlex.quote(f"{machine.guest_scripts_in_guest}/{script}")
             if machine.exec(env, f"sh {scenario}") != 0:
-                raise SystemExit(
-                    "Guest scenario execution failed; evidence collection is incomplete."
-                )
+                raise ScenarioExecutionError(results)
     return results
 
 
@@ -941,21 +943,30 @@ def cmd_run(args: argparse.Namespace) -> None:
     ):
         # Only a disposable VM may be made to trust a test certificate.
         raise SystemExit("--test-sign is for app install runs on the windows target.")
-    results = run_scenario(
-        args.target,
-        args.mode,
-        args.sabotage or "",
-        args.out,
-        args if gui else None,
-        install_dir=args.install_dir,
-        update_from=args.update_from,
-        verify_update_source=verify_update_source,
-        use_apt_cache=not args.no_apt_cache,
-    )
+    execution_failed = False
+    try:
+        results = run_scenario(
+            args.target,
+            args.mode,
+            args.sabotage or "",
+            args.out,
+            args if gui else None,
+            install_dir=args.install_dir,
+            update_from=args.update_from,
+            verify_update_source=verify_update_source,
+            use_apt_cache=not args.no_apt_cache,
+        )
+    except ScenarioExecutionError as exc:
+        if args.no_judge:
+            raise
+        results = exc.results
+        execution_failed = True
+        log(str(exc))
     if args.no_judge:
         log(f"Evidence collected (judge it elsewhere): {results}")
         return
-    sys.exit(0 if judged_as_expected(results, args.target) else 1)
+    expected = judged_as_expected(results, args.target)
+    sys.exit(0 if expected and not execution_failed else 1)
 
 
 def judged_as_expected(results: Path, target: str) -> bool:
@@ -981,13 +992,27 @@ def judged_as_expected(results: Path, target: str) -> bool:
 def cmd_selftest(args: argparse.Namespace) -> None:
     missed = []
     for sabotage, expected in SABOTAGES.items():
-        results = run_scenario(
-            args.target, "install", sabotage, None, use_apt_cache=not args.no_apt_cache
-        )
+        execution_failed = False
+        try:
+            results = run_scenario(
+                args.target,
+                "install",
+                sabotage,
+                None,
+                use_apt_cache=not args.no_apt_cache,
+            )
+        except ScenarioExecutionError as exc:
+            results = exc.results
+            execution_failed = True
+            log(str(exc))
         judge(results, args.target)
         verdict = json.loads((results / "verdict.json").read_text(encoding="utf-8"))
         failed = {c["name"] for c in verdict["checks"] if not c["ok"]}
-        if verdict["passed"] or not all(name in failed for name in expected):
+        if (
+            execution_failed
+            or verdict["passed"]
+            or not all(name in failed for name in expected)
+        ):
             missed.append(sabotage)
     print(
         "\nSELFTEST:",

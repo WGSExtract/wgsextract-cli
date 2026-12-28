@@ -31,7 +31,7 @@ def test_3155_qmp_error_after_event_is_failure(tmp_path):
     thread = threading.Thread(target=serve)
     thread.start()
     try:
-        with pytest.raises(RuntimeError, match="cannot open screenshot"):
+        with pytest.raises(OSError, match="cannot open screenshot"):
             windows_vm.screenshot(path, tmp_path / "missing/screen.png")
     finally:
         thread.join(timeout=15)
@@ -96,3 +96,132 @@ def test_3155_prepare_failure_reaps_vm_and_removes_staging(tmp_path, monkeypatch
         import shutil
 
         shutil.rmtree(path.parent, ignore_errors=True)
+
+
+@pytest.fixture
+def qmp_peer():
+    from contextlib import contextmanager
+
+    @contextmanager
+    def peer(actions, greeting=b'{"QMP": {}}\r\n'):
+        path = windows_vm.qmp_socket()
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(str(path))
+        server.listen()
+        server.settimeout(10)
+        errors = []
+
+        def serve():
+            try:
+                with server:
+                    for action in actions:
+                        with (
+                            server.accept()[0] as client,
+                            client.makefile("rb") as stream,
+                        ):
+                            client.settimeout(10)
+                            client.sendall(greeting)
+                            if not greeting.startswith(b'{"QMP"'):
+                                continue
+                            assert (
+                                json.loads(stream.readline())["execute"]
+                                == "qmp_capabilities"
+                            )
+                            client.sendall(b'{"return": {}}\r\n')
+                            request = json.loads(stream.readline())
+                            reply = action(request)
+                            if reply is not None:
+                                client.sendall(json.dumps(reply).encode() + b"\r\n")
+            except BaseException as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        failed = False
+        try:
+            yield path
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            thread.join(timeout=15)
+            path.unlink(missing_ok=True)
+            if path.parent.exists():
+                path.parent.rmdir()
+            assert not thread.is_alive()
+            if not failed:
+                assert not errors, errors
+
+    return peer
+
+
+@pytest.mark.skipif(os.name == "nt", reason="QEMU control uses Unix sockets")
+def test_3155_destroy_cleans_up_after_quit_eof(tmp_path, qmp_peer):
+    import subprocess
+    import sys
+
+    vm = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+    def quit_vm(request):
+        assert request["execute"] == "quit"
+        vm.terminate()
+        # QEMU may close without replying to quit.
+        return None
+
+    try:
+        with qmp_peer([quit_vm]) as path:
+            machine = object.__new__(windows_vm.QemuWindowsMachine)
+            machine.vm = vm
+            machine.qmp = path
+            machine.workdir = tmp_path / "overlay"
+            machine.workdir.mkdir()
+            (machine.workdir / "disk.qcow2").touch()
+            machine.destroy()
+            assert vm.returncode is not None
+            assert not machine.workdir.exists()
+            assert not path.parent.exists()
+    finally:
+        if vm.poll() is None:
+            vm.kill()
+        vm.wait(timeout=10)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="QEMU control uses Unix sockets")
+def test_3155_recorder_retries_after_qmp_error(tmp_path, qmp_peer):
+    from scripts.installlab import windows_gui_vm
+
+    requests = []
+
+    def screenshot(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return {"error": {"desc": "display not ready"}}
+        from pathlib import Path
+
+        Path(request["arguments"]["filename"]).write_bytes(b"screen")
+        return {"return": {}}
+
+    class Recording:
+        polls = 0
+
+        def wait(self, seconds):
+            assert seconds == 60
+            self.polls += 1
+            return self.polls > 2
+
+    with qmp_peer([screenshot, screenshot]) as path:
+        machine = object.__new__(windows_gui_vm.QemuWindowsGuiMachine)
+        machine.qmp = path
+        machine.screens = tmp_path
+        machine.recording = Recording()
+        machine.record_screen()
+    assert len(requests) == 2
+    assert next(tmp_path.glob("*.png")).read_bytes() == b"screen"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="QEMU control uses Unix sockets")
+@pytest.mark.parametrize("greeting", [b"", b"not json\r\n"])
+def test_3155_qmp_bad_greeting_is_oserror(qmp_peer, greeting):
+    with qmp_peer([None], greeting) as path:
+        with pytest.raises(OSError):
+            windows_vm.qmp_command(path, "quit")

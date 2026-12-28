@@ -16,7 +16,7 @@ exclude="${2:-}"
 walk() {
     root="$1"
     depth="$2"
-    if ! errors="$(mktemp)" || ! : > "$errors"; then
+    if ! errors="$(mktemp)" || ! true > "$errors"; then
         printf 'error\tinventory diagnostics allocation for %s failed\n' "$root"
         return
     fi

@@ -91,3 +91,58 @@ if (@($lines | Where-Object { $_.StartsWith("error`t") }).Count -ne 2) { throw '
 """,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_3155_registry_unreadable_key_is_recorded(tmp_path):
+    result = run_functions(
+        tmp_path,
+        "inventory.ps1",
+        ["Add-Line", "Add-RegistryValues", "Add-RegistrySubkeys"],
+        r"""
+$lines = New-Object System.Collections.Generic.List[string]
+$excludeSlash = ''
+$registryPath = 'Software\wgse-inventory-' + [guid]::NewGuid().ToString('N')
+$registryHandle = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($registryPath)
+$originalAcl = $registryHandle.GetAccessControl()
+try {
+    $registryHandle.SetValue('fixture', 'visible only before denying reads')
+    $child = $registryHandle.CreateSubKey('child'); $child.Dispose()
+    $acl = $registryHandle.GetAccessControl()
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $deny = [Security.AccessControl.RegistryAccessRule]::new($sid, [Security.AccessControl.RegistryRights]::ReadKey, [Security.AccessControl.AccessControlType]::Deny)
+    $acl.AddAccessRule($deny)
+    $registryHandle.SetAccessControl($acl)
+    # Keep the original handle to restore the ACL, including on assertion failure.
+    Add-RegistryValues ("HKCU:\" + $registryPath)
+    Add-RegistrySubkeys ("HKCU:\" + $registryPath)
+    if (@($lines | Where-Object { $_.StartsWith("error`t") }).Count -ne 2) { throw 'unreadable registry key silently omitted' }
+} finally {
+    # Mark the saved descriptor as modified so SetAccessControl writes it back.
+    $restore = [Security.AccessControl.RegistrySecurity]::new()
+    $restore.SetSecurityDescriptorBinaryForm($originalAcl.GetSecurityDescriptorBinaryForm())
+    $registryHandle.SetAccessControl($restore)
+    $registryHandle.Dispose()
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($registryPath)
+}
+""",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_3155_scheduled_task_provider_failure_is_recorded(tmp_path):
+    result = run_functions(
+        tmp_path,
+        "inventory.ps1",
+        ["Add-Line"],
+        r"""
+$lines = New-Object System.Collections.Generic.List[string]
+$excludeSlash = ''
+# Invoke a real failing CIM provider operation instead of raising a test exception.
+function Get-ScheduledTask { Get-CimInstance -Namespace 'root\wgse_missing_inventory_fixture' -ClassName 'Missing' -ErrorAction Stop }
+$statement = $ast.Find({param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-ScheduledTask'}, $false)
+while ($statement.Parent -isnot [System.Management.Automation.Language.NamedBlockAst]) { $statement = $statement.Parent }
+. ([scriptblock]::Create($statement.Extent.Text))
+if (@($lines | Where-Object { $_.StartsWith("error`tinventory scheduled tasks failed:") }).Count -ne 1) { throw 'missing scheduled-task inventory error' }
+""",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

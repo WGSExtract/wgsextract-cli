@@ -27,6 +27,7 @@ $script:Poll = 0
 $script:Marks = @()
 $script:Closes = @()
 $script:EventsSeen = 0
+$script:Writer = $null
 $script:Now = [datetime]'2026-01-01T00:00:00Z'
 New-Item -ItemType Directory -Path $Evidence -Force | Out-Null
 
@@ -57,10 +58,19 @@ function Start-Sleep {
     if (Get-Backend) {
         if ($script:Poll -eq ($StartsAt + 1)) {
             Set-Content -LiteralPath $events -Value '{"type":"step-start","step":{"id":"pixi"}}'
-            if ($Backend -eq 'partial') { [IO.File]::AppendAllText($events, '{"type":"comp') }
+            if ($Backend -eq 'partial') {
+                $stream = [IO.File]::Open($events, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                $script:Writer = [IO.StreamWriter]::new($stream, [Text.UTF8Encoding]::new($false))
+                $script:Writer.Write('{"type":"comp')
+                $script:Writer.Flush()
+            }
         }
         if ($script:Poll -eq ($StartsAt + 2)) {
-            if ($Backend -eq 'partial') { [IO.File]::AppendAllText($events, 'lete","result":{"status":"ok","results":[{"id":"pixi","exitCode":0}]}}' + "`n"); return }
+            if ($Backend -eq 'partial') {
+                $script:Writer.WriteLine('lete","result":{"status":"ok","results":[{"id":"pixi","exitCode":0}]}}')
+                $script:Writer.Flush()
+                return
+            }
             Add-Content -LiteralPath $events -Value '{"type":"complete","result":{"status":"ok","results":[{"id":"pixi","exitCode":0}]}}'
         }
     }
@@ -83,7 +93,8 @@ $setup = @($ast.FindAll({
     $node.GetCommandName() -eq 'PsStep' -and $node.CommandElements[1].Value -eq 'setup'
 }, $false))
 if ($setup.Count -ne 1) { throw 'expected one setup step' }
-. ([scriptblock]::Create($setup[0].Extent.Text))
+try { . ([scriptblock]::Create($setup[0].Extent.Text)) }
+finally { if ($script:Writer) { $script:Writer.Dispose() } }
 @{ closes = @($script:Closes); marks = @($script:Marks); polls = $script:Poll } |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $R 'observed.json')
 """
