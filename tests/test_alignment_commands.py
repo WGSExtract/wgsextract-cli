@@ -1410,6 +1410,8 @@ def test_2787_reads_align_dry_run_and_step_resume(tmp_path):
     assert aligned.stat().st_mtime_ns == first_mtime
 
     # --force-step align re-runs the align step.
+    old_mtime = 1_000_000_000
+    os.utime(aligned, ns=(old_mtime, old_mtime))
     forced = api.reads.align(
         api.ReadsAlignParams(
             r1=r1,
@@ -1423,5 +1425,5 @@ def test_2787_reads_align_dry_run_and_step_resume(tmp_path):
         )
     )
     assert forced.exit_code == 0
-    assert aligned.stat().st_mtime_ns >= first_mtime
+    assert aligned.stat().st_mtime_ns > old_mtime
     assert journal.is_file()
