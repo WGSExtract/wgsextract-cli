@@ -4,6 +4,7 @@ import gzip
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -494,13 +495,17 @@ def test_in_process_dv_child_failure_matches_subprocess_fakes(
         assert inp["docker_returncode"] == sub["docker_returncode"] == 1
         for run in (sub, inp):
             assert expected_diag in run["native_stderr"]
-            assert "CalledProcessError" in run["native_message"]
             assert run["native_message"].startswith("wgse-deepvariant failed (exit 1):")
             assert expected_diag in run["docker_stderr"]
-            assert "CalledProcessError" in run["docker_message"]
             assert run["docker_message"].startswith("docker failed (exit 1):")
-        assert expected_diag in inp["native_message"]
-        assert expected_diag in inp["docker_message"]
+        for kind in ("native", "docker"):
+            assert "CalledProcessError" in sub[f"{kind}_message"]
+            assert expected_diag in inp[f"{kind}_message"]
+            # The in-process pipeline reports both stages, including a producer
+            # failure caused by the consumer exiting. The injected stage exits 2.
+            assert f"{subcmd} exit 2: [" in inp[f"{kind}_message"]
+            for stage in ("mpileup", "call"):
+                assert re.search(rf"(?m)^{stage} exit -?\d+: \[", inp[f"{kind}_stderr"])
 
 
 def test_real_dv_subprocess_opts_single_test_out_of_interception() -> None:
