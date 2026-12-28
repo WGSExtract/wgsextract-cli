@@ -268,26 +268,26 @@ def read_genome_config_confined(
         except OSError as e:
             raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
         try:
-            opened = os.fstat(fd)
-            if (
-                not stat.S_ISREG(opened.st_mode)
-                or not same_stat_file(info, opened)
-                or is_cloud_offline(opened)
-            ):
+            try:
+                stream = os.fdopen(fd, "rb")
+            except BaseException:
                 os.close(fd)
-                if is_cloud_offline(opened):
-                    return {}, stamp, True
-                raise StagedPathError(f"{config_path} changed while reading")
-            with os.fdopen(fd, "rb") as stream:
+                raise
+            with stream:
+                opened = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(opened.st_mode)
+                    or not same_stat_file(info, opened)
+                    or is_cloud_offline(opened)
+                ):
+                    if is_cloud_offline(opened):
+                        return {}, stamp, True
+                    raise StagedPathError(f"{config_path} changed while reading")
                 raw_bytes = stream.read()
         except StagedPathError:
             raise
         except (OSError, tomllib.TOMLDecodeError) as e:
             raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-            raise
         try:
             parsed = tomllib.loads(raw_bytes.decode("utf-8"))
         except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:

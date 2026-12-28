@@ -829,6 +829,9 @@ def test_1363_reordered_pharmcat_alternatives_are_unchanged(runs, tmp_path):
     one, two = ("*1/*2", "Intermediate"), ("*1/*17", "Rapid")
     before = _edited(runs["november"], tmp_path / "a.json", pgx([one, two]))
     reordered = _edited(runs["november"], tmp_path / "b.json", pgx([two, one]))
+    repeated = _edited(
+        runs["november"], tmp_path / "repeated.json", pgx([one, two, one])
+    )
     changed = _edited(runs["november"], tmp_path / "c.json",
                       pgx([one, ("*1/*17", "Normal")]))  # fmt: skip
 
@@ -838,6 +841,7 @@ def test_1363_reordered_pharmcat_alternatives_are_unchanged(runs, tmp_path):
         return section
 
     assert pharmacogenomics(reordered)["findings"] == []
+    assert pharmacogenomics(repeated)["findings"] == []
     assert [f["changes"] for f in pharmacogenomics(changed)["findings"]] == [
         ["result_changed"]
     ]

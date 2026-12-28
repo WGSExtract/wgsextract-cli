@@ -570,7 +570,7 @@ func (s *Service) resolvePersonPhotoTarget(
 	defer s.scanMu.Unlock()
 
 	for {
-		full, _, _, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+		full, _, _, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -777,6 +777,12 @@ func (s *Service) OpenPersonPhoto(ctx context.Context, personID string, snapOpts
 // person's folder without following any symlinks or reparse points, removes superseded
 // person_photo.* files, invalidates the library cache, and returns the saved avatar metadata.
 func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data []byte) (*LibraryAvatar, error) {
+	return s.uploadPersonPhoto(ctx, personID, data, confined.StatChildNoFollow)
+}
+
+// The saved-file stat is injected to exercise unavailable identities on any filesystem.
+func (s *Service) uploadPersonPhoto(ctx context.Context, personID string, data []byte,
+	statSaved func(*os.File, string) (confined.FileMeta, error)) (*LibraryAvatar, error) {
 	if len(data) == 0 {
 		return nil, &APIError{Status: http.StatusBadRequest, Code: "usage", Message: "Photo upload cannot be empty."}
 	}
@@ -821,7 +827,7 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 	if werr := confined.WriteFileAtomicInDirPreserveMode(dirFD, targetName, data); werr != nil {
 		return nil, mapPhotoWriteError(werr, "Could not save person photo.")
 	}
-	savedMeta, serr := confined.StatChildNoFollow(dirFD, targetName)
+	savedMeta, serr := statSaved(dirFD, targetName)
 	savedID, hasSavedID := savedMeta.CompleteID()
 	if serr != nil || savedMeta.IsSymlink || !savedMeta.IsRegular {
 		return nil, &APIError{Status: http.StatusInternalServerError, Code: "io_error", Message: "Could not verify saved person photo."}
@@ -917,6 +923,7 @@ func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool,
 		return false, nil, mapPhotoWriteError(errPhotoDirTruncated, "Could not remove person photo.")
 	}
 	removed := false
+	var deleteErr error
 	for _, name := range names {
 		if !isUploadPhotoName(name) {
 			continue
@@ -926,25 +933,31 @@ func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool,
 			if errors.Is(merr, os.ErrNotExist) {
 				continue
 			}
-			return removed, nil, mapPhotoWriteError(merr, "Could not remove person photo.")
+			deleteErr = mapPhotoWriteError(merr, "Could not remove person photo.")
+			break
 		}
 		if em.IsSymlink || !em.IsRegular {
 			continue
 		}
-		if uerr := confined.UnlinkChildNoFollow(dirFD, name); uerr != nil {
+		if uerr := s.unlinkPhoto(dirFD, name); uerr != nil {
 			if errors.Is(uerr, os.ErrNotExist) {
 				continue
 			}
-			return removed, nil, mapPhotoWriteError(uerr, "Could not remove person photo.")
+			deleteErr = mapPhotoWriteError(uerr, "Could not remove person photo.")
+			break
 		}
 		removed = true
 	}
 
-	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return removed, nil, ierr
+	if deleteErr != nil && !removed {
+		return false, nil, deleteErr
 	}
+	invalidateErr := s.invalidateCacheDurable()
 	if regPath := strings.TrimSpace(s.RegistryPath()); regPath != "" {
 		InvalidatePersonPhotoThumbnails(filepath.Dir(regPath), personID)
+	}
+	if err := errors.Join(deleteErr, invalidateErr); err != nil {
+		return removed, nil, err
 	}
 
 	var nextAvatar *LibraryAvatar
@@ -959,8 +972,6 @@ var (
 	errPhotoChanged      = errors.New("person photo changed")
 	errPhotoDirTruncated = errors.New("person photo directory exceeded entry budget")
 )
-
-const photoCleanupShadowMessage = "An older photo file could not be removed, so the uploaded photo is not active."
 
 func isSameDetectedPhoto(detected *DetectedPhoto, saved DetectedPhoto) bool {
 	return detected != nil &&
@@ -1023,13 +1034,28 @@ func shouldRemoveSupersededPhoto(entry, saved confined.FileMeta) (bool, error) {
 }
 
 func mapPhotoCleanupError(err error) error {
-	if errors.Is(err, confined.ErrUnknownIdentity) {
-		return &APIError{Status: http.StatusConflict, Code: "photo_saved_not_selected", Message: "The uploaded photo was saved, but could not be selected. The drive did not provide a file ID to verify an older photo; remove the older person_photo file and try again."}
+	log.Printf("wgsextractd: uploaded person photo saved but not selected; cleanup failed: %v", err)
+	// Cleanup errors can contain absolute paths; keep their details in the daemon log.
+	var cause string
+	switch {
+	case errors.Is(err, confined.ErrUnknownIdentity):
+		cause = "The drive did not provide a file ID to verify an older photo; remove the older person_photo file and try again."
+	case errors.Is(err, os.ErrPermission):
+		cause = "Permission was denied while cleaning up older photos."
+	case errors.Is(err, errPhotoDirTruncated):
+		cause = "The person's folder has too many entries to confirm the selected photo."
+	case errors.Is(err, confined.ErrSymlink):
+		cause = "A symbolic link or reparse point prevented photo cleanup."
+	case errors.Is(err, confined.ErrOutsideRoot):
+		cause = "Photo cleanup was refused outside the allowed folder."
+	default:
+		cause = "An I/O error prevented photo cleanup."
 	}
-	if errors.Is(err, confined.ErrSymlink) || errors.Is(err, confined.ErrOutsideRoot) || errors.Is(err, os.ErrPermission) {
-		return &APIError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: photoCleanupShadowMessage}
+	return &APIError{
+		Status:  http.StatusConflict,
+		Code:    "photo_saved_not_selected",
+		Message: "The uploaded photo was saved, but could not be selected. " + cause,
 	}
-	return &APIError{Status: http.StatusInternalServerError, Code: "io_error", Message: photoCleanupShadowMessage}
 }
 
 func mapPhotoOpenError(err error) error {

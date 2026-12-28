@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
@@ -239,7 +240,12 @@ func isClassicToolsListSource(spec *runner.DataSourceSpec) bool {
 
 // classicToolsListCommandHash hashes what the data source run passes to the CLI.
 func (s *Server) classicToolsListCommandHash(bundleRoot string, spec *runner.DataSourceSpec, cmdCtx runner.CommandContext, extraEnv map[string]string) [32]byte {
+	timeout := runner.DefaultDataSourceTimeout()
+	if spec.TimeoutSeconds > 0 {
+		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
+	}
 	encoded, _ := json.Marshal(struct {
+		Timeout          time.Duration
 		BundleRoot       string
 		Path             string
 		Arguments        []string
@@ -252,6 +258,7 @@ func (s *Server) classicToolsListCommandHash(bundleRoot string, spec *runner.Dat
 		ConfigPathEnv    string
 		AppDirEnv        string
 	}{
+		Timeout:          timeout,
 		BundleRoot:       bundleRoot,
 		Path:             spec.Path,
 		Arguments:        spec.Arguments,

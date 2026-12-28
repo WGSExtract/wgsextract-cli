@@ -281,10 +281,10 @@ def _result(finding: Mapping[str, Any]) -> object:
     pgx = _mapping(finding.get("pgx"))
     alternatives = pgx.get("alternatives")
     if alternatives:
-        return sorted(
+        return {
             (str(a.get("diplotype")), str(a.get("phenotype")))
             for a in map(_mapping, alternatives)
-        ), pgx.get("phenotype_consistent")
+        }, pgx.get("phenotype_consistent")
     return finding.get("value"), finding.get("detail")
 
 
@@ -334,14 +334,43 @@ def _kinds(
     return kinds
 
 
-def _keyed(findings: Sequence[Any]) -> dict[str, Mapping[str, Any]]:
+def _matching_content(finding: Mapping[str, Any]) -> tuple[dict[str, object], object]:
+    state = _state(finding, [])
+    return {**state, "genotype": _alleles(state["genotype"])}, _result(finding)
+
+
+def _keyed(
+    findings: Sequence[Any],
+    previous: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Mapping[str, Any]]:
+    # Reserve the old keys of unchanged findings before assigning duplicate
+    # suffixes to changes. Otherwise a reorder or removal shifts every match.
+    available: dict[str, list[str]] = {}
+    matches: dict[int, str] = {}
+    if previous:
+        for key, old in previous.items():
+            available.setdefault(_finding_key(old), []).append(key)
+        for i, finding in enumerate(findings):
+            if not isinstance(finding, Mapping):
+                continue
+            keys = available.get(_finding_key(finding), [])
+            content = _matching_content(finding)
+            for key in keys:
+                if _matching_content(previous[key]) == content:
+                    matches[i] = key
+                    keys.remove(key)
+                    break
+    reserved = set(matches.values())
     keyed: dict[str, Mapping[str, Any]] = {}
-    for finding in findings:
+    for i, finding in enumerate(findings):
         if not isinstance(finding, Mapping):
+            continue
+        if i in matches:
+            keyed[matches[i]] = finding
             continue
         base = key = _finding_key(finding)
         n = 1
-        while key in keyed:
+        while key in keyed or key in reserved:
             n += 1
             key = f"{base}#{n}"
         keyed[key] = finding
@@ -538,10 +567,8 @@ def _sections(
                 "in one of the reports; its findings are not reported as added "
                 "or removed."
             )
-        before_findings, after_findings = (
-            _keyed(a.get("findings") or []),
-            _keyed(b.get("findings") or []),
-        )
+        before_findings = _keyed(a.get("findings") or [])
+        after_findings = _keyed(b.get("findings") or [], before_findings)
         calls_a, calls_b = _phased_calls(before_findings), _phased_calls(after_findings)
         phase_a, phase_b = _phase_links(calls_a), _phase_links(calls_b)
         # A partner that disappeared or changed alleles is not evidence that

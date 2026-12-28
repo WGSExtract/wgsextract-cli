@@ -775,6 +775,13 @@ round (18-core Linux ARM64, 8-core and 5 GB lease):
 The policy results came within about 3 minutes. The `tests` stage took about
 8 minutes and found none of these failures.
 
+GitHub's PR commit connection stops at 250 nodes even when `totalCount` is
+larger. For that capped response, the metadata check requires a full-history
+checkout, walks every commit in the event's base-to-head range, and requires its
+count to equal GitHub's reported count. API-visible commit messages must match
+Git, and every Git commit receives the same attribution checks. Shallow history,
+a count mismatch or inconsistent API data still fails closed (#3176).
+
 #### Certifying a PR
 
 Keep owner PRs in draft while reviewing. Run the scoped local preflight, batch

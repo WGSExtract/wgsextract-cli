@@ -817,16 +817,25 @@ def _scan_test_inputs(
                     if isinstance(value, Path):
                         record(value, reader, anchored=anchored)
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
-                modules = (
-                    [alias.name for alias in node.names]
-                    if isinstance(node, ast.Import)
-                    else [
-                        node.module or "",
-                        *(f"{node.module}.{alias.name}" for alias in node.names),
+                bases: tuple[Path, ...] = (root, root / "src", test.parent)
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                else:
+                    prefix_module = node.module or ""
+                    modules = [
+                        prefix_module,
+                        *(
+                            f"{prefix_module}.{alias.name}".lstrip(".")
+                            for alias in node.names
+                        ),
                     ]
-                )
+                    if node.level:
+                        package = test.parent
+                        for _ in range(node.level - 1):
+                            package = package.parent
+                        bases = (package,)
                 for module in modules:
-                    for base in (root, root / "src", test.parent):
+                    for base in bases:
                         candidate = base / module.replace(".", "/")
                         for path in (
                             candidate.with_suffix(".py"),

@@ -1009,7 +1009,7 @@ scan:
 	close(stopStdinCh)
 	interruptAndCloseStdin()
 	<-stdinWriterDone
-	_ = proc.Wait()
+	waitErr := proc.Wait()
 	close(stopCancelWatch)
 	<-cancelWatchDone
 
@@ -1033,6 +1033,17 @@ scan:
 			}
 			return nil, finalProgress, false, &ErrorDetail{Code: "internal", Message: "The scan failed."}
 		}
+	}
+	if waitErr != nil && !wasCancelled && errPayload == nil {
+		if parentCtx.Err() != nil {
+			return nil, finalProgress, true, nil
+		}
+		select {
+		case <-cancelCh:
+			return nil, finalProgress, true, nil
+		default:
+		}
+		return nil, finalProgress, false, &ErrorDetail{Code: "internal", Message: "The scan failed."}
 	}
 	return finalPlan, finalProgress, wasCancelled, errPayload
 }

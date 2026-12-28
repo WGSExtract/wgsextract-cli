@@ -113,7 +113,13 @@ try {
   });
   console.log(`Saved the ${tag} screenshot to ${output}`);
 } finally {
-  await browser?.close();
-  await daemon?.close();
-  await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  try {
+    await browser?.close();
+  } finally {
+    try {
+      await daemon?.close();
+    } finally {
+      await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }
 }

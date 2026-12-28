@@ -278,8 +278,10 @@ export async function waitForChildStartup(
   child.stdout?.on("data", appendLogs);
   child.stderr?.on("data", appendLogs);
 
+  let termination;
+  const terminate = () => (termination ??= terminateChildGracefully(child, { stopChild, killTimeoutMs }));
   const onAbort = () => {
-    void terminateChildGracefully(child, { stopChild, killTimeoutMs });
+    void terminate();
   };
   signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -344,14 +346,14 @@ export async function waitForChildStartup(
         signal?.removeEventListener("abort", onAbort);
         child.stdout?.off("data", appendLogs);
         child.stderr?.off("data", appendLogs);
-        await terminateChildGracefully(child, { stopChild, killTimeoutMs });
+        await terminate();
       },
     };
   } catch (error) {
     signal?.removeEventListener("abort", onAbort);
     child.stdout?.off("data", appendLogs);
     child.stderr?.off("data", appendLogs);
-    await terminateChildGracefully(child, { stopChild, killTimeoutMs });
+    await terminate();
     throw error;
   }
 }
@@ -414,7 +416,8 @@ export async function startRealServer({ url, serverJson, workspaceDir, signal, _
       ...(signal ? [signal] : []),
     ]);
     const probe = await fetchImpl(`${origin}/next/`, { redirect: "manual", signal: probeSignal }).catch(() => null);
-    if (!probe) {
+    await probe?.body?.cancel();
+    if (!probe?.ok) {
       if (signal?.aborted) throw createAbortError();
       const deadline = probeSignal.aborted ? ` within ${startupTimeoutMs}ms` : "";
       throw new Error(`Could not reach real desktop server at ${origin}${deadline}`);

@@ -89,6 +89,8 @@ type cachedPhotoCandidate struct {
 }
 
 type cachedDirEntry struct {
+	// A failed listing can still carry separately probed catalog metadata, but is never cached.
+	listingErr         error
 	Path               string
 	Root               string
 	Stamp              FileStamp

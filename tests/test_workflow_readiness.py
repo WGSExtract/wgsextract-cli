@@ -827,27 +827,22 @@ def test_910_pr_workflows_allocate_no_draft_runners_and_wake_on_readiness(
         assert "    permissions:\n      pull-requests: write\n    steps:" in text
         assert len(re.findall(r"^\s*(?:-\s*)?run:", text, re.MULTILINE)) == 1
         return
-    events = list(
-        re.finditer(
-            r"^  (pull_request(?:_target)?):\s*\n((?:    .*\n|\n)*)",
-            text,
-            re.MULTILINE,
-        )
-    )
+    _check_draft_jobs(workflow)
+
+
+def _check_draft_jobs(workflow: Path) -> None:
+    events = [
+        filters
+        for event in ("pull_request", "pull_request_target")
+        if (filters := _event_path_filters(workflow, event)) is not None
+    ]
     if not events:
         return
     for event in events:
-        types = re.search(r"^    types: \[([^]]+)\]", event[2], re.MULTILINE)
-        assert types and "ready_for_review" in types[1], workflow.name
+        assert "ready_for_review" in event.get("types", []), workflow.name
 
-    # The indentation is the Actions mapping structure, not step-level `if`s.
-    jobs = re.split(r"^  ([\w-]+):\s*\n", text.split("\njobs:\n", 1)[1], flags=re.M)
-    for name, body in zip(jobs[1::2], jobs[2::2], strict=True):
-        match = re.search(r"^    if: (.*(?:\n      .*)*)", body, re.MULTILINE)
-        expression = match[1] if match else ""
-        if expression.startswith((">-", "|")):
-            expression = " ".join(expression.splitlines()[1:])
-        atoms = top_level_conjuncts(expression)
+    for name, job in _load_yaml(workflow, base=True)["jobs"].items():
+        atoms = top_level_conjuncts(job.get("if", ""))
         draft_blocked = any(
             atom
             in {
@@ -867,6 +862,17 @@ def test_910_pr_workflows_allocate_no_draft_runners_and_wake_on_readiness(
         assert draft_blocked or non_pr_only, (
             f"{workflow.name}: {name} can run on drafts"
         )
+
+
+def test_910_draft_guard_checks_flow_style_jobs(tmp_path: Path) -> None:
+    workflow = tmp_path / "workflow.yml"
+    workflow.write_text(
+        "on: {pull_request: {types: [synchronize, ready_for_review]}}\n"
+        "jobs: {run: {runs-on: ubuntu-latest, steps: [{run: echo}]}}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="run can run on drafts"):
+        _check_draft_jobs(workflow)
 
 
 @pytest.mark.parametrize("job_name", ["workflow-smoke", "test", "selection-receipt"])

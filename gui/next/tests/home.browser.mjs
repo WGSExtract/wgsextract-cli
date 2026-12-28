@@ -72,6 +72,7 @@ test(
     const server = createHttpServer((request, response) => {
       if (request.url !== "/poll") return response.end("<html><body></body></html>");
       reads += 1;
+      server.emit("poll-received");
       setTimeout(() => response.end("polled"), 500);
     });
     server.listen(0, "127.0.0.1");
@@ -83,6 +84,11 @@ test(
     await page.clock.install();
     await page.goto(url);
     const sent = page.waitForRequest(`${url}/poll`);
+    void sent.catch(() => undefined);
+    const received = once(server, "poll-received", {
+      signal: globalThis.AbortSignal.any([t.signal, globalThis.AbortSignal.timeout(5_000)]),
+    });
+    void received.catch(() => undefined);
     await page.evaluate(() => {
       // Like the jobs store: the next poll is scheduled only once this one has been answered.
       const poll = async () => {
@@ -92,7 +98,8 @@ test(
       void poll();
     });
     await sent;
-    while (reads === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await received;
+    assert.equal(reads, 1);
     await advancePoll(page, () => reads, `${url}/poll`);
     assert.equal(reads, 2);
   }

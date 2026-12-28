@@ -173,6 +173,7 @@ def test_diff_preserves_deleted_and_renamed_inputs_across_diverged_branches(
     git("init", "-q", "-b", "main")
     git("config", "user.email", "test@example.com")
     git("config", "user.name", "CI test")
+    git("config", "commit.gpgSign", "false")
     moved = "old path.py"
     removed = "removed.py"
     original = b"def moved():\n    return 123\n"

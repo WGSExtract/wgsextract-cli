@@ -125,6 +125,12 @@
         },
         "message": {
           "type": "string"
+        },
+        "deleted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

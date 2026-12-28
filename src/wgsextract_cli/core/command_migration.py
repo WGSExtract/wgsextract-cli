@@ -608,7 +608,7 @@ def _read_isolated_config_values(config_path: Path) -> dict[str, Any]:
     if raw is None:
         return {}
     try:
-        doc = tomllib.loads(raw.decode("utf-8"))
+        doc = tomllib.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         return {}
     if not isinstance(doc, dict):
@@ -1154,7 +1154,7 @@ def _read_digest_journal(path: Path) -> dict[str, str]:
     """Recover pre-rewrite digest transitions written before an interrupted pass."""
     digests: dict[str, str] = {}
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
     except OSError:
         return digests
     for line in raw.splitlines():
@@ -1703,11 +1703,16 @@ def _run_migration_locked(
         planned_roots.extend(sorted(pending_in_scope))
     if interrupted_roots:
         planned_roots.extend(sorted(interrupted_roots))
-    _write_in_progress(
+    if not _write_in_progress(
         in_progress,
         roots=planned_roots,
         incremental=incremental,
-    )
+    ):
+        if incremental:
+            return None
+        raise WGSExtractError(
+            f"Could not write command migration in-progress marker {in_progress}."
+        )
 
     # Pass 1: migrate state/server/jobs in its own short pass holding owner.guard
     # only for that walk so a concurrently starting server isn't blocked by library walks.

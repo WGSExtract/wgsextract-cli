@@ -360,6 +360,8 @@ class RangeServer:
         self.requests.clear()
         self.get_paths.clear()
         self.paths.clear()
+        self.raw_requests.clear()
+        self.client_ports.clear()
 
     def drain(self, timeout: float = 5.0) -> None:
         """Wait until connections queued or running before this call finish."""

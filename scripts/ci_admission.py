@@ -156,26 +156,31 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--link-request needs a positive --run-id, without a window")
     elif not args.since or not args.until or args.run_id is not None:
         parser.error("supply --since and --until, or --link-request and --run-id")
+    from wgsextract_cli.core.file_lock import LockTimeoutError
+
     try:
         path = log_path(args.admission_log, args.config)
         if args.link_request:
-            request = records(path).get(args.link_request)
-            if request is None or request.get("outcome") != "admitted":
-                raise ValueError("run links require a known, admitted request")
-            if "run_id" in request and request["run_id"] != args.run_id:
-                raise ValueError("request is already linked to a different run")
-            append(
-                path,
-                {
-                    "request_id": args.link_request,
-                    "run_id": args.run_id,
-                    "linked_at": timestamp(),
-                },
-            )
+            from wgsextract_cli.core.file_lock import exclusive_lock
+
+            with exclusive_lock(path):
+                request = records(path).get(args.link_request)
+                if request is None or request.get("outcome") != "admitted":
+                    raise ValueError("run links require a known, admitted request")
+                if "run_id" in request and request["run_id"] != args.run_id:
+                    raise ValueError("request is already linked to a different run")
+                append(
+                    path,
+                    {
+                        "request_id": args.link_request,
+                        "run_id": args.run_id,
+                        "linked_at": timestamp(),
+                    },
+                )
             print(f"Linked admission {args.link_request} to run {args.run_id}")
         else:
             print(json.dumps(report(path, utc(args.since), utc(args.until)), indent=2))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, LockTimeoutError) as exc:
         print(f"Cannot read/write admission evidence: {exc}", file=sys.stderr)
         return 1
     return 0

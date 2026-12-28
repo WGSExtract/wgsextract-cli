@@ -42,6 +42,7 @@ async function triggerJobsPoll(
 ) {
   const before = getPollCount();
   const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
+  void response.catch(() => undefined);
   try {
     let advanced = 0;
     while (getPollCount() === before && advanced < maxBudgetMs) {
@@ -360,7 +361,7 @@ test(
     await page.route("**/api/next/references", (route) => route.fulfill({ json: installedAadrReferences() }));
     await page.reload();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/matrix.vcf.gz");
-    await aadr1240k.waitFor();
+    await aadr1240k.and(page.locator(":enabled")).waitFor();
     assert.equal(await aadrHo.isDisabled(), false);
     assert.equal(await aadr1240k.isDisabled(), false);
     assert.equal(await aadr2m.isDisabled(), false);

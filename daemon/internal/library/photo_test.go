@@ -204,6 +204,108 @@ func TestPhotoCleanupUnknownIdentityReportsSavedUpload(t *testing.T) {
 	}
 }
 
+func TestUploadPersonPhotoMissingSavedIDInvalidatesCaches(t *testing.T) {
+	root := realTempDir(t)
+	stateDir := realTempDir(t)
+	personDir := filepath.Join(root, "Alice")
+	if err := os.MkdirAll(personDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(personDir, GenomeConfigFileName), []byte("name = \"Alice\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(Options{AllowedRoots: []string{root}, RegistryPath: filepath.Join(stateDir, "library.json")})
+	snap, err := svc.Snapshot(t.Context(), SnapshotOptions{})
+	if err != nil || len(snap.People) != 1 {
+		t.Fatalf("seed snapshot: %v, %v", snap, err)
+	}
+	personID := snap.People[0].ID
+	svc.cache.mu.Lock()
+	hadSnapshot := svc.cache.lastSnapshot != nil
+	svc.cache.mu.Unlock()
+	if !hadSnapshot {
+		t.Fatal("expected a cached snapshot before upload")
+	}
+	etag := strings.Repeat("a", 32)
+	WriteCachedPhotoThumbnail(stateDir, personID, etag, 64, GeneratePhotoThumbnail(makeTestJPEG(t, 64, 64, 1), 64))
+	if ReadCachedPhotoThumbnail(stateDir, personID, etag, 64) == nil {
+		t.Fatal("expected a cached thumbnail before upload")
+	}
+	statCalls := 0
+	avatar, err := svc.uploadPersonPhoto(t.Context(), personID, testPNGBytes, func(dir *os.File, name string) (confined.FileMeta, error) {
+		statCalls++
+		meta, err := confined.StatChildNoFollow(dir, name)
+		meta.Ino128Unavailable = true
+		return meta, err
+	})
+	if apiErr, ok := AsAPIError(err); !ok || apiErr.Code != "photo_saved_not_selected" || apiErr.Status != http.StatusConflict {
+		t.Fatalf("missing saved ID must report 409 photo_saved_not_selected, got %v", err)
+	}
+	if avatar != nil || statCalls != 1 {
+		t.Fatalf("expected no avatar and one saved stat, got %v, %d", avatar, statCalls)
+	}
+	if data, err := os.ReadFile(filepath.Join(personDir, "person_photo.png")); err != nil || !bytes.Equal(data, testPNGBytes) {
+		t.Fatalf("upload was not saved: %v", err)
+	}
+	svc.cache.mu.Lock()
+	hasSnapshot := svc.cache.lastSnapshot != nil
+	svc.cache.mu.Unlock()
+	if hasSnapshot {
+		t.Error("saved upload left the old Library snapshot cached")
+	}
+	if ReadCachedPhotoThumbnail(stateDir, personID, etag, 64) != nil {
+		t.Error("saved upload left the old thumbnail cached")
+	}
+}
+
+func TestPhotoCleanupErrorsReportSavedUpload(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		cause   error
+		message string
+	}{
+		{os.ErrPermission, "Permission was denied while cleaning up older photos."},
+		{confined.ErrSymlink, "A symbolic link or reparse point prevented photo cleanup."},
+		{confined.ErrOutsideRoot, "Photo cleanup was refused outside the allowed folder."},
+		{errPhotoDirTruncated, "The person's folder has too many entries to confirm the selected photo."},
+		{errors.New("older photo stat failed"), "An I/O error prevented photo cleanup."},
+	} {
+		t.Run(tc.cause.Error(), func(t *testing.T) {
+			err := mapPhotoCleanupError(tc.cause)
+			apiErr, ok := AsAPIError(err)
+			if !ok || apiErr.Status != http.StatusConflict || apiErr.Code != "photo_saved_not_selected" {
+				t.Fatalf("cleanup after save must report 409 photo_saved_not_selected, got %#v", err)
+			}
+			if want := "The uploaded photo was saved, but could not be selected. " + tc.message; apiErr.Message != want {
+				t.Fatalf("cleanup message = %q, want %q", apiErr.Message, want)
+			}
+		})
+	}
+}
+
+func TestPhotoCleanupPathErrorDoesNotExposePath(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "private-person", "person_photo.jpg")
+	if !filepath.IsAbs(path) {
+		t.Fatalf("expected an absolute test path, got %q", path)
+	}
+	for _, cause := range []error{os.ErrPermission, confined.ErrSymlink, confined.ErrOutsideRoot, errPhotoDirTruncated, confined.ErrUnknownIdentity, errors.New("device unavailable")} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			pathErr := &os.PathError{Op: "remove", Path: path, Err: cause}
+			apiErr, ok := AsAPIError(mapPhotoCleanupError(pathErr))
+			if !ok || apiErr.Status != http.StatusConflict || apiErr.Code != "photo_saved_not_selected" {
+				t.Fatalf("expected saved upload error, got %#v", apiErr)
+			}
+			if strings.Contains(apiErr.Message, "private-person") || apiErr.Path != "" {
+				t.Fatalf("cleanup API error exposes the absolute photo path: %#v", apiErr)
+			}
+			if want := mapPhotoCleanupError(cause).Error(); apiErr.Message != want {
+				t.Fatalf("wrapped cleanup message = %q, want cause-only message %q", apiErr.Message, want)
+			}
+		})
+	}
+}
+
 func TestPersonPhotoReportsMissingFileIdentity(t *testing.T) {
 	t.Parallel()
 	for _, err := range []error{

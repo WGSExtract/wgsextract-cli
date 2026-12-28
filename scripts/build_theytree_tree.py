@@ -89,7 +89,11 @@ def _read_delimited(handle: Iterable[str], delimiter: str) -> list[dict[str, Any
 def _read_records(path: Path) -> list[dict[str, Any]]:
     """Read records from JSON (list or dict), JSONL, or CSV/TSV (plain or .gz)."""
     suffixes = [s.lower() for s in path.suffixes]
-    fmt = suffixes[-2] if len(suffixes) >= 2 and suffixes[-1] == ".gz" else suffixes[-1]
+    fmt = (
+        suffixes[-2]
+        if len(suffixes) >= 2 and suffixes[-1] == ".gz"
+        else (suffixes[-1] if suffixes else "")
+    )
     with _open_text(path) as handle:
         if fmt in {".tsv", ".txt", ".csv"}:
             delimiter = "," if fmt == ".csv" else "\t"

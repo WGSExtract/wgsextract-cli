@@ -1933,3 +1933,110 @@ def test_bodyless_annotation_404_preserves_keep_alive(tmp_path: Path) -> None:
             assert state.request_count == 0
         finally:
             conn.close()
+
+
+def test_command_sink_rejects_malformed_quotes_at_construction(tmp_path):
+    with pytest.raises(ValueError, match="quotation"):
+        proxy.CommandSink(
+            tmp_path, tmp_path / "queue.json", sink_command='echo "unterminated'
+        )
+
+
+def test_head_error_sender_does_not_write_body():
+    import io
+
+    handler = object.__new__(proxy.DevAnnotateHandler)
+    handler.command = "HEAD"
+    handler._body_consumed = True
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda *a: None
+    handler.send_header = lambda *a: None
+    handler.end_headers = lambda: None
+    handler._send_json(405, {"error": "method not allowed"})
+    assert handler.wfile.getvalue() == b""
+
+
+def test_done_concurrent_deletion_returns_not_found():
+    from types import SimpleNamespace
+
+    handler = object.__new__(proxy.DevAnnotateHandler)
+    handler.server = SimpleNamespace(
+        store=SimpleNamespace(
+            get_item=lambda _: {"status": "queued"}, update_item=lambda *a: None
+        )
+    )
+    handler._validate_mutation_csrf = lambda: True
+    handler._read_json_body = lambda _: {"action": "done"}
+    responses = []
+    handler._send_json = lambda status, body: responses.append((status, body))
+    handler._handle_annotation_item("PATCH", "ann-1")
+    assert responses == [(404, {"error": "annotation not found"})]
+
+
+@pytest.mark.parametrize("known_length", [True, False])
+def test_large_html_relay_reads_bounded_chunks(monkeypatch, known_length):
+    import io
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(proxy, "MAX_HTML_INJECT_BYTES", 32)
+    body = b"<html>" + b"x" * 100
+
+    class Response(io.BytesIO):
+        status = 200
+        reason = "OK"
+
+        def getheaders(self):
+            return [
+                ("Content-Type", "text/html"),
+                *([("Content-Length", str(len(body)))] if known_length else []),
+            ]
+
+        def getheader(self, name):
+            return dict(self.getheaders()).get(name)
+
+        def read(self, size=-1):
+            assert 0 <= size <= 33, "unbounded HTML read"
+            return super().read(size)
+
+    handler = object.__new__(proxy.DevAnnotateHandler)
+    handler.server = SimpleNamespace(upstream=None)
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda *a: None
+    handler.send_header = lambda *a: None
+    handler.end_headers = lambda: None
+    handler._relay_upstream_response("GET", None, Response(body))
+    wire = handler.wfile.getvalue()
+    if known_length:
+        assert wire == body
+    else:
+        decoded = b""
+        stream = io.BytesIO(wire)
+        while size := int(stream.readline().strip(), 16):
+            decoded += stream.read(size)
+            assert stream.read(2) == b"\r\n"
+        assert decoded == body
+
+
+def test_truncated_html_is_not_relayed_as_complete():
+    import io
+    from types import SimpleNamespace
+
+    class Response(io.BytesIO):
+        status = 200
+        reason = "OK"
+
+        def getheaders(self):
+            return [("Content-Type", "text/html"), ("Content-Length", "100")]
+
+        def getheader(self, name):
+            return dict(self.getheaders()).get(name)
+
+    handler = object.__new__(proxy.DevAnnotateHandler)
+    handler.server = SimpleNamespace(upstream=None)
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda *a: None
+    handler.send_header = lambda *a: None
+    handler.end_headers = lambda: None
+    with pytest.raises(http.client.IncompleteRead):
+        handler._relay_upstream_response("GET", None, Response(b"<html>truncated"))
+    assert handler.wfile.getvalue() == b""

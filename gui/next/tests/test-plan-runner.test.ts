@@ -519,8 +519,17 @@ test("real-server startup timeout and spawn errors terminate spawned child via s
         startupTimeoutMs: 80,
         killTimeoutMs: 500,
         spawnImpl: (...args: Parameters<typeof spawn>) => {
-          spawnedRealChild = spawn(...args);
-          return spawnedRealChild;
+          const child = spawn(...args);
+          spawnedRealChild = child;
+          const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+          child.on("error", () => undefined);
+          t.after(async () => {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+            await closed;
+          });
+          return child;
         },
       },
     }),
@@ -1672,6 +1681,7 @@ type StepHarness = {
 };
 type StepHarnessHooks = {
   onGoto?: (harness: StepHarness) => void;
+  onPoll?: (url: string, options?: { timeout?: number }) => Promise<{ ok(): boolean; json(): Promise<unknown> }>;
   onClick?: (path: string, harness: StepHarness) => void;
   onWait?: (path: string, harness: StepHarness) => void | Promise<void>;
   onCount?: (path: string) => number;
@@ -1768,7 +1778,9 @@ function createStepHarness(hooks: StepHarnessHooks = {}): StepHarness {
     locator,
     waitForTimeout: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.min(ms, 5))),
     request: {
-      get: () => Promise.reject(new Error("Status polling is not expected in these regressions")),
+      get: (url: string, options?: { timeout?: number }) =>
+        hooks.onPoll?.(url, options) ??
+        Promise.reject(new Error("Status polling is not expected in these regressions")),
     },
   };
   const observer = attachRealApiObserver(page, { baseUrl });
@@ -2645,4 +2657,240 @@ test("submit-task preserves generic params already applied by Check inputs", asy
     ["/synthetic/RIGHT"],
     "do not invalidate preflight by refilling checked controls"
   );
+});
+
+test("#3159: startup abort shares a single termination sequence", async () => {
+  const controller = new AbortController();
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null as number | null,
+    signalCode: null as string | null,
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+  });
+  const signals: string[] = [];
+  const pending = waitForChildStartup(child, {
+    signal: controller.signal,
+    waitForReady: () => {
+      queueMicrotask(() => controller.abort());
+    },
+    stopChild: (_child: unknown, signal = "SIGTERM") => {
+      signals.push(signal);
+      setImmediate(() => {
+        child.signalCode = signal;
+        child.emit("exit", null, signal);
+      });
+    },
+  });
+  await assert.rejects(pending, /Aborted/);
+  assert.deepEqual(signals, ["SIGTERM"]);
+});
+
+test("#3159: existing server readiness rejects HTTP errors and redirects", async () => {
+  for (const status of [301, 404, 503]) {
+    let cancelled = false;
+    await assert.rejects(
+      startRealServer({
+        url: "http://127.0.0.1:8787",
+        workspaceDir: "/unused",
+        _deps: {
+          fetchImpl: () =>
+            Promise.resolve(
+              new Response(
+                new ReadableStream({
+                  cancel() {
+                    cancelled = true;
+                  },
+                }),
+                { status }
+              )
+            ),
+        },
+      }),
+      /Could not reach real desktop server/
+    );
+    assert.equal(cancelled, true);
+  }
+});
+
+test("#3159: numeric payload assertions reject coercible non-numeric values", () => {
+  for (const actual of [null, false, [], "", " ", true, [1]]) {
+    assert.throws(
+      () => assertSubmittedPayloadMatches("inspect", { threads: Number(actual) }, { threads: actual }),
+      /parameter "threads"/
+    );
+  }
+  assert.doesNotThrow(() => assertSubmittedPayloadMatches("inspect", { threads: 2 }, { threads: "2" }));
+});
+
+test("#3159: guided microarray preserves preset parameters", async () => {
+  const step = syntheticSubmitStep();
+  step.op = "microarray/make";
+  step.route = "/next/task/microarray";
+  step.params = { input: "/preset.bam" };
+  step.presetParams = ["input"];
+  step.assertions = [];
+  const harness = createStepHarness({
+    onClick: (_clicked, h) => {
+      h.post("/v1/ops/microarray/make", step.params, { id: "preset-job", status: "succeeded" });
+    },
+  });
+  await harness.run(step);
+  assert.deepEqual(harness.writes, []);
+});
+
+test("#3159: consent action propagates dialog dismissal failure", async () => {
+  let dialogWaits = 0;
+  const harness = createStepHarness({
+    onWait: (target) => {
+      if (target === "role=dialog name=" && ++dialogWaits === 2) throw new Error("dialog still visible");
+    },
+  });
+  const step = syntheticSubmitStep([{ type: "review-consent", triggerName: "Review", confirmName: "Confirm" }]);
+  step.params = {};
+  step.assertions = [];
+  await assert.rejects(harness.run(step), /dialog still visible/);
+});
+
+test("#3159: check-inputs uses the declared buttonName", async () => {
+  const harness = createStepHarness({
+    onClick: (target, h) => {
+      assert.ok(target.includes("Validate sample"), target);
+      h.post("/v1/estimate", { op: "qc/coverage", params: { input: "/synthetic/RIGHT" } }, { ready: true });
+    },
+  });
+  const step = syntheticSubmitStep([{ type: "check-inputs", buttonName: "Validate sample" }]);
+  step.assertions = [];
+  await harness.run(step);
+});
+
+test("#3159: required overrides must be accepted by the runtime allowlist", () => {
+  assert.throws(
+    () =>
+      validatePlan(
+        minimalValidPlan({
+          inputs: { values: { sample: "/fixture.bam" } },
+          overrides: { allowed: ["other"], required: ["sample"] },
+        })
+      ),
+    /Required override "sample"/
+  );
+  const plan = validatePlan(
+    minimalValidPlan({
+      inputs: { values: { sample: "/fixture.bam" } },
+      overrides: { required: ["sample"] },
+    })
+  );
+  assert.doesNotThrow(() => resolvePlanInputs(plan, { sample: "/real.bam" }));
+});
+
+test("#3159: real job polling spends only the assertion's remaining deadline", async (t) => {
+  const events = new EventEmitter();
+  let now = 1_000;
+  const timeouts: Array<number | undefined> = [];
+  const observer = attachRealApiObserver(
+    {
+      on: (name, handler) => {
+        events.on(name, handler);
+      },
+      request: {
+        get(_url: string, options?: { timeout?: number }) {
+          timeouts.push(options?.timeout);
+          now += options?.timeout ?? 30_000;
+          return Promise.reject(new Error("request timed out"));
+        },
+      },
+    },
+    { baseUrl: "http://127.0.0.1:8787" }
+  );
+  observer.clearStepOps();
+  events.emit("response", {
+    url: () => "http://127.0.0.1:8787/v1/ops/inspect",
+    ok: () => true,
+    request: () => ({ method: () => "POST", postDataJSON: () => ({}), headers: () => ({}) }),
+    json: () => Promise.resolve({ id: "slow-job", status: "running" }),
+  });
+  await nextTurn();
+  t.mock.method(Date, "now", () => now);
+  await assert.rejects(
+    assertApiOpStatus({
+      op: "inspect",
+      expected: "succeeded",
+      observer,
+      timeoutMs: 40,
+      wait: (ms: number) => {
+        now += ms;
+        return Promise.resolve();
+      },
+    }),
+    /Expected operation/
+  );
+  assert.deepEqual(timeouts, [40]);
+  assert.equal(now, 1_040);
+});
+
+test("#3159: job-result checks the exact submitted job across navigation", async () => {
+  for (const status of ["failed", "cancelled", "interrupted", "succeeded"]) {
+    const harness = createStepHarness({
+      onGoto(h) {
+        h.get("/v1/jobs", {
+          jobs: [
+            { id: "older", status: "succeeded" },
+            { id: "latest", status },
+          ],
+        });
+      },
+    });
+    harness.post("/v1/ops/inspect", {}, { id: "older", status: "succeeded" });
+    harness.post("/v1/ops/inspect", {}, { id: "latest", status: "running" });
+    await nextTurn();
+    const step = validatePlan(
+      minimalValidPlan({
+        steps: [
+          {
+            id: "jobs",
+            kind: "navigate",
+            route: "/next/jobs",
+            timeoutMs: 1000,
+            assertions: [{ type: "job-result", op: "inspect", status: "succeeded" }],
+          },
+        ],
+      })
+    ).steps[0];
+    assert.ok(step);
+    if (status === "succeeded") await harness.run(step);
+    else await assert.rejects(harness.run(step), new RegExp(`latest.*${status}`));
+  }
+});
+
+test("#3159: job-result polls only the recorded job after step state is cleared", async () => {
+  for (const status of ["failed", "succeeded"]) {
+    const polled: string[] = [];
+    const harness = createStepHarness({
+      onPoll(url, options) {
+        polled.push(url);
+        assert.ok(options?.timeout && options.timeout <= 1000);
+        return Promise.resolve({ ok: () => true, json: () => Promise.resolve({ id: "latest", status }) });
+      },
+    });
+    harness.post("/v1/ops/inspect", {}, { id: "older", status: "succeeded" });
+    harness.post("/v1/ops/inspect", {}, { id: "latest", status: "running" });
+    await nextTurn();
+    const step = validatePlan(
+      minimalValidPlan({
+        steps: [
+          {
+            id: "jobs",
+            kind: "navigate",
+            route: "/next/jobs",
+            timeoutMs: 1000,
+            assertions: [{ type: "job-result", op: "inspect", status: "succeeded" }],
+          },
+        ],
+      })
+    ).steps[0];
+    assert.ok(step);
+    if (status === "succeeded") await harness.run(step);
+    else await assert.rejects(harness.run(step), /latest.*failed/);
+    assert.deepEqual(polled, ["http://127.0.0.1:8787/v1/jobs/latest"]);
+  }
 });

@@ -103,6 +103,7 @@ def _snapshot(pid: int, folder: Path) -> str:
                 while proc.poll() is None:
                     if time.monotonic() >= deadline:
                         proc.kill()
+                        proc.wait()
                         return
                     time.sleep(0.01)
                 if proc.returncode:

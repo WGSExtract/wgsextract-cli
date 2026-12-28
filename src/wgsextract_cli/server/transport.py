@@ -29,9 +29,13 @@ LIBRARY_VERSION_PATTERN = "^[a-f0-9]{64}$"
 LibraryVersion = Annotated[str, Constraints(pattern=LIBRARY_VERSION_PATTERN)]
 
 
-class ErrorDetail(TypedDict):
+class ErrorDetailRequired(TypedDict):
     code: str
     message: str
+
+
+class ErrorDetail(ErrorDetailRequired, total=False):
+    deleted: list[str]
 
 
 class ErrorRequired(TypedDict):

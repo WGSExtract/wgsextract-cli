@@ -453,6 +453,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
 /** Facts a list's data source reports about where it ran (the Tools page: the computer), as a label/value list. */
 export function renderLibraryFacts(facts: unknown): string {
     const rows = (Array.isArray(facts) ? facts : [])
+        .filter((fact) => fact !== null && typeof fact === "object")
         .map((fact) => fact as { label?: unknown; value?: unknown })
         .filter((fact) => typeof fact.label === "string" && typeof fact.value === "string" && fact.value);
     if (!rows.length) {

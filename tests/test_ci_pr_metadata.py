@@ -446,3 +446,119 @@ def test_pr_body_command_checks_branch_commits_since_base(
     assert main(["pr-body", str(draft), "--base", "HEAD"]) == 0
     assert main(["pr-body", str(draft), "--base", "HEAD~1"]) == 1
     assert "line 3: remove AI-tool co-author" in capsys.readouterr().err
+
+
+@pytest.fixture(scope="module")
+def capped_history(tmp_path_factory):
+    root = tmp_path_factory.mktemp("metadata-capped")
+    histories = {}
+    for kind in ("clean", "bad"):
+        repo = root / kind
+        subprocess.run(
+            ["git", "init", "-q", "--template=", "--initial-branch=main", str(repo)],
+            check=True,
+        )
+        entries = [("refs/heads/main", "Base", None)]
+        for number in range(1, 261):
+            message = f"Change {number}"
+            if kind == "bad" and number == 255:
+                message += "\n\nCo-authored-by: Copilot <copilot@github.com>"
+            entries.append(("refs/heads/topic", message, f":{number}"))
+        _fast_import_empty_commits(repo, entries)
+        base = subprocess.check_output(
+            ["git", "rev-parse", "main"], cwd=repo, text=True
+        ).strip()
+        shas = subprocess.check_output(
+            ["git", "rev-list", "--reverse", "main..topic"], cwd=repo, text=True
+        ).splitlines()
+        messages = [entry[1] for entry in entries[1:]]
+        histories[kind] = (repo, base, shas, messages)
+    return histories
+
+
+def _capped_pages(history, *, count=260):
+    _repo, base, shas, messages = history
+    metadata = pr(body="(AI): Fix metadata\n\nRefs #3176")
+    metadata["head"]["sha"] = shas[-1]
+    # Reproduce the API's 250-node cap while retaining the actual PR head.
+    nodes = [
+        {"commit": {"oid": sha, "message": message}}
+        for sha, message in zip(shas, messages, strict=True)
+    ]
+    visible = nodes[:249] + nodes[-1:]
+    pages = []
+    for index, chunk in enumerate((visible[:100], visible[100:200], visible[200:])):
+        page = pr_page(metadata, count=count, more=index < 2)
+        page["data"]["repository"]["pullRequest"]["commits"]["nodes"] = chunk
+        pages.append(page)
+    event = {
+        "pull_request": {"number": 27, "head": {"sha": shas[-1]}, "base": {"sha": base}}
+    }
+    return pages, event
+
+
+def test_capped_pr_commits_are_verified_from_complete_git_history(
+    tmp_path, monkeypatch, capped_history
+):
+    history = capped_history["clean"]
+    monkeypatch.chdir(history[0])
+    pages, event = _capped_pages(history)
+    assert run_pr(tmp_path, pages, event=event) == 0
+
+
+def test_capped_pr_rejects_bad_commit_beyond_api_limit(
+    tmp_path, monkeypatch, capsys, capped_history
+):
+    history = capped_history["bad"]
+    monkeypatch.chdir(history[0])
+    pages, event = _capped_pages(history)
+    assert run_pr(tmp_path, pages, event=event) == 1
+    error = capsys.readouterr().err
+    assert history[2][254][:12] in error
+    assert "AI-tool co-author" in error
+
+
+def test_capped_pr_rejects_shallow_history(
+    tmp_path, monkeypatch, capsys, capped_history
+):
+    history = capped_history["clean"]
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "--quiet",
+            "--depth=1",
+            "--branch=topic",
+            history[0].as_uri(),
+            str(shallow),
+        ],
+        check=True,
+    )
+    monkeypatch.chdir(shallow)
+    pages, event = _capped_pages(history)
+    assert run_pr(tmp_path, pages, event=event) == 1
+    assert "shallow" in capsys.readouterr().err
+
+
+def test_capped_pr_requires_git_count_to_match_reported_count(
+    tmp_path, monkeypatch, capsys, capped_history
+):
+    history = capped_history["clean"]
+    monkeypatch.chdir(history[0])
+    pages, event = _capped_pages(history, count=261)
+    assert run_pr(tmp_path, pages, event=event) == 1
+    assert "Git commit count" in capsys.readouterr().err
+
+
+def test_capped_pr_requires_api_messages_to_match_git(
+    tmp_path, monkeypatch, capsys, capped_history
+):
+    history = capped_history["clean"]
+    monkeypatch.chdir(history[0])
+    pages, event = _capped_pages(history)
+    pages[0]["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"][
+        "message"
+    ] = "Different message"
+    assert run_pr(tmp_path, pages, event=event) == 1
+    assert "API commit does not match Git" in capsys.readouterr().err

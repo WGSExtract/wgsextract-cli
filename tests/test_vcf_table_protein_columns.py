@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 from collections.abc import Mapping, Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -296,7 +297,7 @@ def test_1622_protein_fields_follow_the_picked_alt_and_transcript(
         tuple(row[name] for name in _COLUMNS)
         for row in _tsv(out / "split_variants.tsv").values()
     ] == expected
-    with sqlite3.connect(out / "split_variants.sqlite") as db:
+    with closing(sqlite3.connect(out / "split_variants.sqlite")) as db:
         rows = db.execute(
             "SELECT protein_position, protein_position_end, domains "
             "FROM variants ORDER BY rowid"

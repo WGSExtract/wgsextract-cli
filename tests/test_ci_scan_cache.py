@@ -1,6 +1,7 @@
 """Repository scan cache regressions across synthetic checkouts."""
 
 import ast
+import errno
 import json
 import os
 import random
@@ -299,6 +300,7 @@ def test_3112_scanner_versions_do_not_share_scans(tmp_path: Path) -> None:
     # Test-input scans depend on the marker rules, which no entry key covers.
     scripts = tmp_path / "scripts"
     scripts.mkdir()
+    (scripts / "__init__.py").write_text("", encoding="utf-8")
     source = Path(ci_scan_cache.__file__).parent
     for name in ("ci_scan_cache.py", "ci_test_dependencies.py", "ci_test_markers.py"):
         shutil.copyfile(source / name, scripts / name)
@@ -312,6 +314,9 @@ def test_3112_scanner_versions_do_not_share_scans(tmp_path: Path) -> None:
                 "print(c.shared_directory(Path('shared'), Path('fallback')))",
             ],
             cwd=tmp_path,
+            env={
+                key: value for key, value in os.environ.items() if key != "PYTHONPATH"
+            },
             text=True,
         )
 
@@ -329,3 +334,67 @@ def test_3112_unwritable_user_cache_falls_back_to_the_checkout(tmp_path: Path) -
         ci_scan_cache.shared_directory(tmp_path / "blocked" / "cache", fallback)
         == fallback
     )
+
+
+def test_failed_replacement_removes_staging(tmp_path, monkeypatch):
+    from scripts import ci_scan_cache as cache
+
+    def denied(*args):
+        raise PermissionError("busy")
+
+    monkeypatch.setattr(cache.os, "replace", denied)
+    with pytest.raises(PermissionError):
+        cache._write(tmp_path / "entry.json", [1])
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("error", [errno.ENOTSUP, errno.EACCES])
+def test_windows_lock_errors_are_bounded(tmp_path, monkeypatch, error):
+    from types import SimpleNamespace
+
+    from scripts import ci_scan_cache as cache
+
+    attempts = []
+
+    def lock(*args):
+        attempts.append(1)
+        if len(attempts) > 4:
+            pytest.fail("lock retry was unbounded")
+        raise OSError(error, "unavailable")
+
+    clock = iter([0, 61, 122, 183])
+    monkeypatch.setattr(cache.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(cache.sys, "platform", "win32")
+    monkeypatch.setitem(
+        cache.sys.modules,
+        "msvcrt",
+        SimpleNamespace(locking=lock, LK_LOCK=1, LK_UNLCK=0),
+    )
+    with pytest.raises(OSError):
+        with cache._exclusive(tmp_path / "entry.lock"):
+            pytest.fail("unacquired lock")
+
+
+def test_windows_lock_retries_contention_then_unlocks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import ci_scan_cache as cache
+
+    calls = []
+
+    def lock(fd, operation, size):
+        calls.append(operation)
+        if len(calls) == 1:
+            raise OSError(errno.EACCES, "busy")
+
+    monkeypatch.setattr(cache.time, "monotonic", lambda: 0)
+    monkeypatch.setattr(cache.time, "sleep", lambda _: None)
+    monkeypatch.setattr(cache.sys, "platform", "win32")
+    monkeypatch.setitem(
+        cache.sys.modules,
+        "msvcrt",
+        SimpleNamespace(locking=lock, LK_LOCK=1, LK_UNLCK=0),
+    )
+    with cache._exclusive(tmp_path / "entry.lock"):
+        assert calls == [1, 1]
+    assert calls == [1, 1, 0]

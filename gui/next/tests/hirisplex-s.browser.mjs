@@ -154,9 +154,13 @@ test(
       estimates.push(body.params);
       return route.fulfill({ json: { ready: true, diagnostics: [] } });
     });
+    // Keep the fixture asynchronous even if the request arrives before click() returns.
+    const submissionGate = Promise.withResolvers();
+    t.after(() => submissionGate.resolve());
     const submissions = [];
-    await page.route(`${url}/v1/ops/${op}`, (route) => {
+    await page.route(`${url}/v1/ops/${op}`, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
+      await submissionGate.promise;
       submissions.push(route.request().postDataJSON());
       saved = true;
       return route.fulfill({ status: 202, json: { id, op, status: "running", created } });
@@ -193,7 +197,13 @@ test(
     await assertMainFits(page);
     await options.click();
     await minReads.waitFor({ state: "hidden" });
+    const submitted = page.waitForResponse(
+      (response) => response.url() === `${url}/v1/ops/${op}` && response.request().method() === "POST"
+    );
+    void submitted.catch(() => undefined);
     await create.click();
+    submissionGate.resolve();
+    await submitted;
 
     const payload = { input: source, network: "off", outdir: "/data/exports", build: "CHM13v2.0", min_dp: 12 };
     assert.deepEqual(submissions, [payload]);

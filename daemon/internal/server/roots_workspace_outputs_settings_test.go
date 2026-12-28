@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -879,6 +880,8 @@ func TestRerunNetworkModeSerializedWithSettingsWrite(t *testing.T) {
 	// Step 2: Hold the shared settings file lock, switch networkMode to "off" while the rerun POST waits for the lock.
 	lockHeld := make(chan struct{})
 	releaseLock := make(chan struct{})
+	releaseSettingsLock := sync.OnceFunc(func() { close(releaseLock) })
+	defer releaseSettingsLock()
 	writeDone := make(chan error, 1)
 	go func() {
 		writeDone <- auth.WithSettingsFileLock(appSettings, func(target string) error {
@@ -887,15 +890,26 @@ func TestRerunNetworkModeSerializedWithSettingsWrite(t *testing.T) {
 			return writeFileAtomic(target, []byte(`{"networkConsent":"accepted","networkMode":"off"}`+"\n"), 0o600)
 		})
 	}()
-	<-lockHeld
+	select {
+	case <-lockHeld:
+	case err := <-writeDone:
+		t.Fatalf("settings lock failed before entry: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("settings lock did not enter")
+	}
 
 	postRespCh := make(chan int, 1)
+	postErrors := make(chan error, 1)
 	go func() {
-		r, _ := doRawJSON(t, client, http.MethodPost, ts.URL+"/v1/jobs/job-net/rerun", map[string]any{
+		status, _, err := parityRequest(http.MethodPost, ts.URL+"/v1/jobs/job-net/rerun", map[string]any{
 			"resume":   true,
 			"approval": consentResp.Consent.Approval,
 		}, map[string]string{auth.APITokenHeader: testDesktopToken})
-		postRespCh <- r.StatusCode
+		if err != nil {
+			postErrors <- err
+			return
+		}
+		postRespCh <- status
 	}()
 
 	// Give the rerun goroutine time to block on the settings lock; it must NOT dispatch while lock is held.
@@ -903,11 +917,23 @@ func TestRerunNetworkModeSerializedWithSettingsWrite(t *testing.T) {
 	if postCount.Load() != 0 {
 		t.Fatal("rerun POST bypassed the shared settings lock!")
 	}
-	close(releaseLock)
-	if err := <-writeDone; err != nil {
-		t.Fatalf("settings lock write failed: %v", err)
+	releaseSettingsLock()
+	select {
+	case err := <-writeDone:
+		if err != nil {
+			t.Fatalf("settings lock write failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("settings lock writer did not finish")
 	}
-	status := <-postRespCh
+	var status int
+	select {
+	case status = <-postRespCh:
+	case err := <-postErrors:
+		t.Fatalf("rerun request: %v", err)
+	case <-time.After(6 * time.Second):
+		t.Fatal("rerun request did not finish")
+	}
 	if status != http.StatusForbidden {
 		t.Fatalf("expected 403 job_network_blocked after mode switched to off under lock, got %d", status)
 	}

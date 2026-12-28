@@ -324,11 +324,16 @@ class Session:
             except subprocess.TimeoutExpired:
                 continue
         if vm.poll() is not None:
-            say(f"{self.guest.host.alias} has stopped")
-            return True
+            say(f"{self.guest.host.alias} has stopped (exit {vm.returncode})")
+            return vm.returncode == 0
         say("WARNING: stopping the guest by force; its latest writes may be lost")
         if self.guest.driver == "tart":
-            subprocess.run(["tart", "stop", self.guest.vm], check=False)
+            try:
+                subprocess.run(
+                    ["tart", "stop", self.guest.vm], check=False, timeout=FORCE_TIMEOUT
+                )
+            except (OSError, subprocess.TimeoutExpired) as error:
+                say(f"Emergency Tart stop failed: {error}")
         self.end_group(vm, FORCE_TIMEOUT)
         return False
 

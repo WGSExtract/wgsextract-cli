@@ -210,7 +210,7 @@ def write_site(output: Path, rendered: Iterable[tuple[str, str]]) -> None:
     pages: dict[str, str] = {}
 
     def record(name: str, content: str) -> None:
-        if name in pages or name in REDIRECTS:
+        if name in pages or name in REDIRECTS or name == "all-pages.html":
             raise ValueError(f"Duplicate site output: {name}")
         title = content.split("<title>", 1)[1].split("</title>", 1)[0]
         pages[name] = html.unescape(title.removesuffix(" | WGS Extract"))

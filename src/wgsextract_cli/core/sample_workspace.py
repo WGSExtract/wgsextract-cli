@@ -360,7 +360,7 @@ class SampleWorkspace:
         """Apply ``mutate`` to the document under the workspace lock; write it
         if it reports a change. Best effort unless ``strict``."""
         from wgsextract_cli.core.atomic_output import atomic_write
-        from wgsextract_cli.core.file_lock import exclusive_lock
+        from wgsextract_cli.core.file_lock import LockTimeoutError, exclusive_lock
         from wgsextract_cli.core.utils import WGSExtractError
 
         if not strict and self.folder in _unwritable:
@@ -387,11 +387,13 @@ class SampleWorkspace:
                     return False
                 doc.raw["schema"] = SCHEMA_ID
                 atomic_write(self.path, render(doc.raw).encode("utf-8"))
+                _unwritable.discard(self.folder)
                 return True
         except (OSError, WGSExtractError) as e:
             if strict:
                 raise WGSExtractError(f"Couldn't update {self.path}: {e}") from e
-            _unwritable.add(self.folder)
+            if not isinstance(e, LockTimeoutError):
+                _unwritable.add(self.folder)
             logging.debug(f"Not recording sample facts in {self.path}: {e}")
             return False
 

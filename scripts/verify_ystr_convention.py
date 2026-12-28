@@ -270,6 +270,8 @@ def judge(
 def read_manifest(path: Path) -> list[dict[str, str]]:
     with path.open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
+    if not rows:
+        raise SystemExit(f"{path}: no samples listed")
     seen: set[str] = set()
     for i, row in enumerate(rows, 2):
         for col in ("sample", "man", "ftdna"):

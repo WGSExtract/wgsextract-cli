@@ -24,6 +24,7 @@ a time, so a whole genome streams through in constant memory.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
@@ -491,6 +492,7 @@ def variant_rows(
     sample_index: int | None = 0,
     carried_only: bool = True,
     pharmcat: Mapping[str, tuple[str, str]] | None = None,
+    on_nonfinite_gq: Callable[[], None] | None = None,
 ) -> Iterator[Row]:
     """One row (in ``COLUMNS`` order) per ALT allele of each VCF data line.
 
@@ -505,6 +507,7 @@ def variant_rows(
         sample_index=sample_index,
         carried_only=carried_only,
         pharmcat=pharmcat,
+        on_nonfinite_gq=on_nonfinite_gq,
     ):
         yield row
 
@@ -516,6 +519,7 @@ def indexed_variant_rows(
     sample_index: int | None = 0,
     carried_only: bool = True,
     pharmcat: Mapping[str, tuple[str, str]] | None = None,
+    on_nonfinite_gq: Callable[[], None] | None = None,
 ) -> Iterator[tuple[Row, int, int, str | None, str | None, bool]]:
     """Rows with record/ALT indexes, split provenance and annotation evidence."""
     numbers = header.info_number
@@ -542,6 +546,7 @@ def indexed_variant_rows(
         variant_alts = sum(a not in _NON_VARIANT_ALTS for a in alts) if scored else 0
         info = _info(info_text)
         gt = sample_depth = gq = gp = phase_set = ad_total = None
+        nonfinite_depth = False
         sample: dict[str, str] = {}
         ad: list[int] = []
         sample_column = None if sample_index is None else 9 + sample_index
@@ -557,14 +562,26 @@ def indexed_variant_rows(
             gt = _value(sample.get("GT"))
             if gt and "|" in gt and "/" not in gt:
                 phase_set = _value(sample.get("PS"))
+            raw_depth = _to_float(sample.get("DP"))
+            nonfinite_depth = raw_depth is not None and not math.isfinite(raw_depth)
             sample_depth = _to_int(sample.get("DP"))
             ad = allele_depths(sample.get("AD"))
             ad_total = sum(ad) if ad else None
-            if sample_depth is None:
+            if sample_depth is None and not nonfinite_depth:
                 sample_depth = ad_total
-            gq = _to_int(sample.get("GQ"))
+            raw_gq = sample.get("GQ")
+            gq = _to_int(raw_gq)
+            if gq is None and on_nonfinite_gq is not None:
+                numeric_gq = _to_float(raw_gq)
+                if numeric_gq is not None and not math.isfinite(numeric_gq):
+                    on_nonfinite_gq()
+                    on_nonfinite_gq = None
             gp = _max_probability(sample.get("GP"))
-        depth = sample_depth if sample_depth is not None else _to_int(info.get("DP"))
+        depth = (
+            sample_depth
+            if sample_depth is not None or nonfinite_depth
+            else _to_int(info.get("DP"))
+        )
         pos = int(pos_text)
         qual = _to_float(qual_text)
         filter_value = _value(filt)

@@ -306,7 +306,7 @@ def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str]
 
         header = read_cram_header(path)
     else:
-        header = read_header(path, kind)
+        header = read_header(path, kind, bam_sequences=kind == "bam")
     if header is None:
         return None
     groups = read_groups(header)
@@ -526,11 +526,16 @@ def file_facts(path: str, kind: str) -> FileFacts:
     """A file's facts, read once per version of it and its index (a
     consumer's check and the manifest both need them)."""
     try:
-        info = os.stat(path)
-        indexes = tuple((i, os.stat(i).st_mtime_ns) for i in index_paths(path, kind))
+        version = _file_version(path)
+        indexes = tuple((i, _file_version(i)) for i in index_paths(path, kind))
     except OSError:
         return _read_facts(path, kind)
-    return _cached_facts(path, kind, info.st_mtime_ns, info.st_size, indexes)
+    return _cached_facts(path, kind, version, indexes)
+
+
+def _file_version(path: str) -> tuple[int, int, int, int, int]:
+    info = os.stat(path)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 @functools.lru_cache(maxsize=64)
@@ -539,7 +544,7 @@ def _cached_facts(path: str, kind: str, *_version: object) -> FileFacts:
 
 
 def _read_facts(path: str, kind: str) -> FileFacts:
-    header = read_header(path, kind)
+    header = read_header(path, kind, bam_sequences=kind == "bam")
     lengths = header_lengths(header) if header else {}
     return FileFacts(
         lengths,

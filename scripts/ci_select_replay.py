@@ -84,20 +84,28 @@ def replay(
         failed_tests: set[str] = set()
         unavailable = []
         for run in failures:
-            result = subprocess.run(
-                [
-                    "gh",
-                    "run",
-                    "view",
-                    str(run["id"]),
-                    "--repo",
-                    repository,
-                    "--log-failed",
-                ],
-                text=True,
-                encoding="utf-8",
-                capture_output=True,
-            )
+            try:
+                result = subprocess.run(
+                    [
+                        "gh",
+                        "run",
+                        "view",
+                        str(run["id"]),
+                        "--repo",
+                        repository,
+                        "--log-failed",
+                    ],
+                    text=True,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=120,
+                )
+            except subprocess.TimeoutExpired:
+                unavailable.append(run["id"])
+                (output / f"pr-{number}-run-{run['id']}.log").write_text(
+                    "Log download timed out\n", encoding="utf-8"
+                )
+                continue
             (output / f"pr-{number}-run-{run['id']}.log").write_text(
                 result.stdout + result.stderr,
                 encoding="utf-8",
@@ -137,7 +145,9 @@ def summarize(
     summary = {
         "prs": len(records),
         "test_files": count,
-        "mean_selected_percent": mean(record["selected_percent"] for record in records),
+        "mean_selected_percent": mean(record["selected_percent"] for record in records)
+        if records
+        else None,
         "estimated_runner_minutes_saved": sum(
             record["estimated_minutes_saved"] for record in records
         ),

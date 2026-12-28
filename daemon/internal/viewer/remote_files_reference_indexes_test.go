@@ -23,6 +23,53 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
+func TestLocalViewerClosesParentOnPolicyRestoreError(t *testing.T) {
+	dir := realViewerTempDir(t)
+	parent, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Darwin /dev/fd stat reports the descriptor filesystem's device number.
+	// Stat a duplicated directory handle to compare the underlying identity.
+	directoryInfo := func(path string) (os.FileInfo, error) {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return f.Stat()
+	}
+	restoreErr := errors.New("policy restore failed")
+	var path string
+	defer dataless.SetThreadPolicyHookForTest(func(_ int32, fn func() error) error {
+		if err := fn(); err != nil {
+			return err
+		}
+		fds, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Skip("descriptor inspection unavailable")
+		}
+		for _, fd := range fds {
+			candidate := filepath.Join("/dev/fd", fd.Name())
+			if info, err := os.Stat(candidate); err != nil || !info.IsDir() {
+				continue
+			}
+			if info, err := directoryInfo(candidate); err == nil && os.SameFile(parent, info) {
+				path = candidate
+				break
+			}
+		}
+		return restoreErr
+	})()
+	_, err = openLocalViewerFile(context.Background(), filepath.Join(dir, "sample"), func(p string) (string, error) { return p, nil }, false, false, nil)
+	if !errors.Is(err, restoreErr) || path == "" {
+		t.Fatalf("expected restore error after opening parent, got %v, fd=%q", err, path)
+	}
+	if info, err := directoryInfo(path); err == nil && os.SameFile(parent, info) {
+		t.Fatal("parent descriptor left open after restore failure")
+	}
+}
+
 func TestRemoteForgetPreservesCommittedReplacement(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "remote.toml")
 	rc := NewRemoteConnection(cfg)

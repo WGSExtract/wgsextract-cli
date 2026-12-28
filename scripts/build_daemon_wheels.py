@@ -356,9 +356,8 @@ def package_wheel(
             zf.writestr(_make_zip_info(record_arcname, 0o644), record_bytes)
         os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, wheel_path)
-    except Exception:
+    finally:
         tmp_path.unlink(missing_ok=True)
-        raise
     return wheel_path
 
 

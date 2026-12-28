@@ -20,7 +20,7 @@ import pytest
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_tools, write_fasta
 from wgsextract_cli import api
-from wgsextract_cli.core import install_record
+from wgsextract_cli.core import install_record, process_registry
 from wgsextract_cli.core.cache_records import record_cache_use
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.file_lock import exclusive_lock
@@ -82,7 +82,12 @@ class Uninstall:
 
     def __call__(self, install: Path, *, status: int = 0) -> str:
         process = self.start(install)
-        output, _ = process.communicate(timeout=120)
+        try:
+            output, _ = process.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            process_registry.terminate_trees([process])
+            process.communicate()
+            raise
         assert process.returncode == status, output
         return output
 

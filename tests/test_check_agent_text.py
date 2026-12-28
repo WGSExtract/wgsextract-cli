@@ -266,3 +266,22 @@ def test_agent_text_check_rejects_text_alias_outside_git(
     root = instructions_tree(tmp_path, "# Rules\n", git_symlinks=False)
     assert main(["--root", str(root)]) == 1
     assert "CLAUDE.md: must be a symlink to AGENTS.md" in capsys.readouterr().err
+
+
+def test_nested_fences_do_not_create_anchors(tmp_path):
+    from scripts.check_agent_text import anchors, link_findings
+
+    text = "````markdown\n```\n# Example only\n```\n````\n# Real\n[bad](#example-only)\n[good](#real)\n"
+    (tmp_path / "AGENTS.md").write_text(text)
+    assert anchors(text) == {"real"}
+    found = link_findings(tmp_path, "AGENTS.md")
+    assert len(found) == 1 and "example-only" in found[0].message
+
+
+def test_inline_backticks_do_not_hide_instruction_links(tmp_path):
+    from scripts.check_agent_text import link_findings
+
+    (tmp_path / "AGENTS.md").write_text(
+        "```a``` text\n```b``` text\n[bad](missing.md)\n"
+    )
+    assert len(link_findings(tmp_path, "AGENTS.md")) == 1

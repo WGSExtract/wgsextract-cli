@@ -386,6 +386,7 @@ ${TS_END}`;
 function main() {
   const args = process.argv.slice(2);
   const panel = args.includes("--panel") ? args[args.indexOf("--panel") + 1] : PANEL;
+  if (!panel || panel.startsWith("--")) throw new Error("--panel requires a path");
   const regions = readPanel(panel);
   const pals = { light: palette(regions, "light"), dark: palette(regions, "dark") };
   report([checks(pals.light, "light"), checks(pals.dark, "dark")]);
@@ -404,12 +405,13 @@ function main() {
 
   let css = readFileSync(TOKENS, "utf8");
   for (const theme of ["light", "dark"]) css = spliceTokens(css, theme, pals[theme]);
-  writeFileSync(TOKENS, css);
 
   const ts = readFileSync(COLOURS, "utf8");
   const block = new RegExp(`${escape(TS_BEGIN)}[\\s\\S]*?${escape(TS_END)}`);
   if (!block.test(ts)) throw new Error("no generated block in ancestry-colours.ts");
-  writeFileSync(COLOURS, ts.replace(block, tsBlock(pals.light)));
+  const colours = ts.replace(block, tsBlock(pals.light));
+  writeFileSync(TOKENS, css);
+  writeFileSync(COLOURS, colours);
   console.log(`\nwrote ${pals.light.length} regions to v2-tokens.css and ancestry-colours.ts`);
 }
 

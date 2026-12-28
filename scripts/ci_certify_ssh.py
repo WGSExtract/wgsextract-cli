@@ -182,7 +182,11 @@ def active_posix_groups():
         descendants.update(discovered)
     observed.clear()
     observed.update({pid: processes[pid][3] for pid in descendants})
-    return {processes[pid][1] for pid in descendants if 1 < processes[pid][1] <= 0x7FFFFFFF}
+    groups = {processes[pid][1] for pid in descendants if 1 < processes[pid][1] <= 0x7FFFFFFF}
+    # The bootstrap session survives reparenting between process snapshots.
+    if any(group == child.pid and not state.startswith("Z") for _, group, state, _ in processes.values()):
+        groups.add(child.pid)
+    return groups
 
 admission = None
 try:
@@ -445,19 +449,27 @@ def stream_remote(host: RemoteHost, script: str, log: Path) -> tuple[int, str]:
                 return process.wait(), result
             finally:
                 stop.set()
-                watcher.join()
+                watcher.join(timeout=1)
     finally:
         stop.set()
-        if process is not None:
-            if process.stdin is not None:
-                try:
-                    process.stdin.close()
-                except OSError:
-                    pass
         # A fresh connection writes a cancellation tombstone, then waits for
         # the supervisor's process-group cleanup acknowledgement. Never unlock
         # merely because the original SSH connection disappeared.
         try:
+            if process is not None:
+                # Unblock a heartbeat writer before taking its buffered stream lock.
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=10)
+                if process.stdin is not None:
+                    try:
+                        process.stdin.close()
+                    except OSError:
+                        pass
             if request_attempted:
                 acknowledgement = subprocess.check_output(
                     ssh_command(host),
@@ -475,13 +487,13 @@ def stream_remote(host: RemoteHost, script: str, log: Path) -> tuple[int, str]:
                 f"Control ID {run_id}; see docs/ci_routing.md"
             ) from error
         finally:
+            # Cleanup must not mask RemoteStillRunning, including a second interrupt.
             if process is not None:
-                if process.poll() is None:
-                    process.terminate()
                 try:
+                    if process.poll() is None:
+                        process.kill()
                     process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-                if process.stdout is not None:
-                    process.stdout.close()
+                    if process.stdout is not None:
+                        process.stdout.close()
+                except BaseException:
+                    pass

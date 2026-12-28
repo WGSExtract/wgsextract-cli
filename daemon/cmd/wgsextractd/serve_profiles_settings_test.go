@@ -61,7 +61,6 @@ func TestDesktopAppSettingsAndWorkspacePersistAcrossRestart(t *testing.T) {
 	}
 	ts1 := httptest.NewServer(srv1.Handler())
 	var port1 int
-	_, _ = http.Get(ts1.URL + "/healthz")
 	if idx := strings.LastIndex(ts1.URL, ":"); idx >= 0 {
 		for _, ch := range ts1.URL[idx+1:] {
 			port1 = port1*10 + int(ch-'0')

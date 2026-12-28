@@ -30,7 +30,7 @@ Tauri wraps the Web UI in a native window, bundles the Node runtime, and adds na
 ## From bundle to desktop
 
 - `app/shared` holds shared rendering, localization, and types; `app/web/src/client` is the browser UI and `app/web/src/server` owns loading, setup, actions, and config.
-- Every bundle load validates its manifest and pages. **Load Bundle...** opens a `manifest.json` or a `.zip`, `.tar`, `.tar.gz`/`.tgz`, or gzipped manifest archive on all three platforms.
+- Every bundle load validates its manifest and pages. **Load Bundle...** opens an extracted bundle's `manifest.json` on all three platforms; extract an archive first.
 - Bundle scripts resolve by host platform, with distro-specific Linux folders and a POSIX fallback. The WGSExtract CLI runs natively on Windows without WSL or MSYS2.
 - Configuration and workspaces stay in platform-standard app data directories. WGSExtract settings preserve TOML boolean and numeric types; invalid saved types warn and use defaults without rewriting the file.
 - `app/web/packagers/tauri` supplies the Rust desktop shell. Installers take their app name and version from the embedded bundle; the WGSExtract app's version is the release tag of the CLI it bundles.

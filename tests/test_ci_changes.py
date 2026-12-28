@@ -23,6 +23,7 @@ from scripts import (
     ci_changes,
     ci_codeql_scope,
     ci_moves,
+    ci_scan_cache,
     ci_select_tests,
     ci_test_dependencies,
 )
@@ -148,6 +149,7 @@ def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
     def _fresh_cache(fn: Any) -> Any:
         return functools.lru_cache(maxsize=None)(fn.__wrapped__)
 
+    mp.setattr(ci_scan_cache, "DIRECTORY", ci_scan_cache.DIRECTORY)
     fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
     fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
     fresh_graph = _fresh_cache(ci_select_tests.import_graph)

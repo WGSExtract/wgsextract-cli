@@ -27,7 +27,7 @@ SKILLS = ".agents/skills"
 LINK = re.compile(
     r"""(?<!!)\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*\)"""
 )
-FENCE = re.compile(r"^\s*(```|~~~)")
+FENCE = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})(.*)$")
 
 
 class Finding(NamedTuple):
@@ -56,10 +56,18 @@ def agent_text(root: Path) -> list[str]:
 def anchors(markdown: str) -> set[str]:
     counts: dict[str, int] = {}
     found = set()
-    fenced = False
+    fenced = ""
     for line in markdown.splitlines():
-        if FENCE.match(line):
-            fenced = not fenced
+        if match := FENCE.match(line):
+            delimiter, suffix = match.groups()
+            if not fenced:
+                fenced = delimiter
+            elif (
+                delimiter[0] == fenced[0]
+                and len(delimiter) >= len(fenced)
+                and not suffix.strip()
+            ):
+                fenced = ""
         elif not fenced and (heading := re.match(r"#{1,6}\s+(.+?)\s*#*\s*$", line)):
             found.add(github_slug(heading[1], counts))
     return found
@@ -69,10 +77,18 @@ def link_findings(root: Path, path: str) -> list[Finding]:
     findings = []
     source = root / path
     markdown = source.read_text(encoding="utf-8")
-    fenced = False
+    fenced = ""
     for number, line in enumerate(markdown.splitlines(), 1):
-        if FENCE.match(line):
-            fenced = not fenced
+        if match := FENCE.match(line):
+            delimiter, suffix = match.groups()
+            if not fenced:
+                fenced = delimiter
+            elif (
+                delimiter[0] == fenced[0]
+                and len(delimiter) >= len(fenced)
+                and not suffix.strip()
+            ):
+                fenced = ""
             continue
         if fenced:
             continue

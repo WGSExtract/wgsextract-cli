@@ -271,9 +271,9 @@ class StepJournal:
     def __enter__(self) -> StepJournal:
         from wgsextract_cli.core.command_migration import migrate_step_journal
 
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        migrate_step_journal(self.path)
         if not self.dry_run:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            migrate_step_journal(self.path)
             from wgsextract_cli.core.file_lock import build_lock
 
             lock = str(journal_lock_path(self.path))
@@ -358,6 +358,19 @@ class StepJournal:
         except (OSError, ValueError) as error:
             logging.warning(f"Ignoring unreadable step journal {self.path}: {error}")
             return {}
+        if (
+            self.dry_run
+            and isinstance(document, dict)
+            and document.get("schema") == SCHEMA
+        ):
+            from wgsextract_cli.core._command_migration_rewrite import (
+                _rewrite_step_journal,
+                _step_journal_needs_migration,
+            )
+            from wgsextract_cli.core.command_migration import RENAMED_COMMANDS
+
+            if _step_journal_needs_migration(self.path, RENAMED_COMMANDS):
+                _rewrite_step_journal(document, RENAMED_COMMANDS)
         if (
             not isinstance(document, dict)
             or document.get("schema") != SCHEMA
@@ -544,6 +557,11 @@ class StepJournal:
         self, record: Mapping[str, Any], inputs: Mapping[str, Mapping[str, Any]]
     ) -> bool:
         recorded = {item.get("role"): item for item in record.get("inputs") or []}
+        if any(
+            recorded[role].get("declared", True)
+            for role in recorded.keys() - inputs.keys()
+        ):
+            return False
         return all(
             role in recorded and input_drift(recorded[role], item) is None
             for role, item in inputs.items()

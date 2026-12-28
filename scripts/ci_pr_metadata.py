@@ -147,6 +147,39 @@ def agent_author(user: object) -> bool:
     return user is not None and string(user, "login").casefold() == AGENT_ACCOUNT
 
 
+def complete_capped_commits(
+    event: object, head: str, count: int, api_commits: dict[str, str]
+) -> dict[str, str]:
+    """GitHub caps PR commit nodes at 250 even when totalCount is larger."""
+    shallow = subprocess.check_output(
+        ["git", "rev-parse", "--is-shallow-repository"], encoding="utf-8"
+    ).strip()
+    if shallow != "false":
+        raise ValueError(
+            "Full Git history is required for capped PR commits (shallow checkout)"
+        )
+    base = oid(event, "pull_request", "base", "sha")
+    log = subprocess.check_output(
+        ["git", "log", "--format=%H%x00%B%x00", f"{base}..{head}", "--"],
+        encoding="utf-8",
+    )
+    fields = log.split("\0")
+    commits: dict[str, str] = {}
+    for sha, message in zip(fields[::2], fields[1::2], strict=False):
+        sha = sha.strip()
+        if not OID.fullmatch(sha) or sha in commits:
+            raise ValueError("Invalid Git commit history for capped PR")
+        commits[sha] = message
+    if len(commits) != count or head not in commits:
+        raise ValueError(
+            "Git commit count does not match GitHub's reported PR count/head"
+        )
+    for sha, message in api_commits.items():
+        if sha not in commits or commits[sha].rstrip("\n") != message.rstrip("\n"):
+            raise ValueError(f"API commit does not match Git: {sha}")
+    return commits
+
+
 def ready_pr(event: object, pages: object, number: int) -> list[str]:
     expected_head = oid(event, "pull_request", "head", "sha")
     if not isinstance(pages, list) or not pages:
@@ -189,6 +222,13 @@ def ready_pr(event: object, pages: object, number: int) -> list[str]:
             if sha in commits:
                 raise ValueError("duplicate PR commit in paginated response")
             commits[sha] = string(commit, "message")
+    if (
+        metadata is not None
+        and type(metadata[3]) is int
+        and metadata[3] > 250
+        and len(commits) == 250
+    ):
+        commits = complete_capped_commits(event, expected_head, metadata[3], commits)
     if metadata is None or metadata[3] != len(commits) or expected_head not in commits:
         raise ValueError("PR commits do not cover the expected head")
     title, body, human, _ = metadata

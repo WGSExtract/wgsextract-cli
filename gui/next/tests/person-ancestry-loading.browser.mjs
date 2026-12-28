@@ -338,17 +338,29 @@ describe("Person page loading stability", () => {
     const onAbort = () => suiteAbort.abort();
     t.signal.addEventListener("abort", onAbort, { once: true });
     try {
-      [sharedUrl, sharedBrowser] = await Promise.all([startPreview(scope), launchBrowser(scope)]);
+      const starts = [startPreview(scope), launchBrowser(scope)];
+      try {
+        [sharedUrl, sharedBrowser] = await Promise.all(starts);
+      } catch (error) {
+        suiteAbort.abort();
+        await Promise.allSettled(starts);
+        throw error;
+      }
     } finally {
       t.signal.removeEventListener("abort", onAbort);
     }
   });
 
   after(async () => {
-    for (const fn of cleanups.splice(0).reverse()) {
-      await fn();
-    }
     suiteAbort.abort();
+    const results = await Promise.allSettled(
+      cleanups
+        .splice(0)
+        .reverse()
+        .map((fn) => fn())
+    );
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
   });
 
   for (const wideFont of [false, true]) {

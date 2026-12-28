@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,8 +24,9 @@ type geneSymbolCatalog struct {
 }
 
 var (
-	geneCatalogMu     sync.Mutex
-	cachedGeneCatalog *geneSymbolCatalog
+	geneCatalogMu        sync.Mutex
+	cachedGeneCatalog    *geneSymbolCatalog
+	cachedGeneCandidates []string
 )
 
 func (s *Server) handleGeneSuggest(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
@@ -411,13 +413,14 @@ func (s *Server) handleViewerInstall(w http.ResponseWriter, r *http.Request, inf
 func (s *Server) loadGeneSymbolCatalog(snap bundleSnapshot) *geneSymbolCatalog {
 	geneCatalogMu.Lock()
 	defer geneCatalogMu.Unlock()
-	if cachedGeneCatalog != nil {
+	candidates := geneCatalogCandidates(snap.bundleRoot, s.activeWorkspaceDir())
+	if cachedGeneCatalog != nil && slices.Equal(candidates, cachedGeneCandidates) {
 		return cachedGeneCatalog
 	}
-	candidates := geneCatalogCandidates(snap.bundleRoot, s.activeWorkspaceDir())
 	for _, path := range candidates {
 		if cat, ok := parseGeneCatalogFile(path); ok {
 			cachedGeneCatalog = cat
+			cachedGeneCandidates = candidates
 			return cat
 		}
 	}

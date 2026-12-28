@@ -169,7 +169,9 @@ def eligible(
     kept: dict[str, list[str]] = defaultdict(list)
     dropped: Counter[str] = Counter()
     for row in rows[1:]:
-        if len(row) <= max(c_type, c_family, c_group):
+        if len(row) <= max(
+            c_id, c_individual, c_study, c_group, c_date, c_family, c_type
+        ):
             continue
         if row[c_date].strip() not in PRESENT_DAY:
             continue

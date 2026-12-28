@@ -1069,3 +1069,67 @@ def test_2848_request_is_persisted_before_first_api_call(
     assert events[-1]["outcome"] == "error"
     assert "error_at" in events[-1]
     assert "API unavailable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--timeout", "--interval", "--max-interval"])
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_nonfinite_wait_arguments(flag, value):
+    from scripts import ci_capacity
+
+    with pytest.raises(SystemExit) as error:
+        ci_capacity.main(["--repo", "owner/repo", f"{flag}={value}"], api=lambda _: {})
+    assert error.value.code == 2
+
+
+def test_repository_lookup_is_bounded(monkeypatch, tmp_path):
+    import subprocess
+
+    from scripts import ci_capacity
+
+    seen = []
+
+    def stalled(*args, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(args[0], 1)
+
+    monkeypatch.setattr(ci_capacity.subprocess, "check_output", stalled)
+    assert (
+        ci_capacity.main(
+            ["--wait", "--timeout", "60", "--admission-log", str(tmp_path / "log")]
+        )
+        == ci_capacity.ERROR
+    )
+    assert seen and 0 < seen[0] <= 60
+
+
+def test_zero_wait_allows_one_repository_lookup(monkeypatch, tmp_path):
+    import subprocess
+
+    from scripts import ci_capacity
+
+    def lookup(*args, **kwargs):
+        if kwargs.get("timeout", 0) <= 0:
+            raise subprocess.TimeoutExpired(args[0], 0)
+        return '{"nameWithOwner": "owner/repo"}'
+
+    monkeypatch.setattr(ci_capacity.subprocess, "check_output", lookup)
+    measured = []
+
+    class Capacity:
+        ok = True
+
+        def summary(self):
+            return "OK"
+
+    monkeypatch.setattr(
+        ci_capacity,
+        "measure",
+        lambda *args, **kwargs: measured.append(True) or Capacity(),
+    )
+    assert (
+        ci_capacity.main(
+            ["--wait", "--timeout", "0", "--admission-log", str(tmp_path / "log")]
+        )
+        == 0
+    )
+    assert measured == [True]

@@ -86,6 +86,43 @@ per-thread budget, still subject to the sort caps. See
 [threads and memory](../hardware.md#threads-and-memory) rather than treating it
 as a whole-pipeline RAM cap.
 
+## HTTPS for desktop remote access
+
+Remote access is off by default. Before enabling it in the desktop app, you
+can set both file paths under `[server]` in `config.toml`:
+
+```toml
+[server]
+remote_tls_cert = "~/certs/fullchain.pem"
+remote_tls_key = "~/certs/private.pem"
+```
+
+These settings select HTTPS for the separate remote listener only. They do
+not enable sign-in or change the desktop loopback address or the CLI job
+server. Omit both to use HTTP. The daemon expands `~` and resolves relative
+paths from the folder of the active `config.toml`. Specify the file paths,
+not the contents. Use a PEM certificate chain (server certificate first) and
+its matching unencrypted PEM private key. Keep the key outside shared folders,
+readable only by its owner. On macOS and Linux the daemon logs a warning for
+group or other permissions.
+
+Restart the app after changing either setting or replacing either file.
+The daemon also reloads both files when you enable remote access or change
+its password. It does not monitor the files or renew certificates. If either
+file is missing or invalid, remote access cannot start. A failed change leaves
+the previous listener running with its previous settings.
+
+When moving from HTTP to HTTPS, change the remote access password to end
+all previous sessions. Devices must sign in again over HTTPS. The app checks
+certificate dates when it loads the files. If a certificate expires while the
+app is running, it keeps serving that certificate until you reload it. Remote
+access will not start with an expired certificate.
+
+If you start `wgsextractd` manually, keep the default `--host 127.0.0.1`.
+With `--host 0.0.0.0` or `--host ::`, the separate desktop port can also
+accept remote sign-in over unencrypted HTTP, even when the remote port uses
+HTTPS.
+
 ## HTTP job history
 
 The HTTP job server keeps the latest 100 finished jobs with their logs.

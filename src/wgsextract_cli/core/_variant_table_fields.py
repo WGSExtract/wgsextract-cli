@@ -18,7 +18,7 @@ def to_int(raw: str | None) -> int | None:
         return None
     try:
         return round(float(raw))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 

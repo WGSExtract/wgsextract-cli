@@ -219,9 +219,10 @@ def _run_mpileup_call(
 
     raw_output = output + ".haploid.vcf.gz" if fixploidy else output
     call_cmd = [dv.bcftools, "call", *ploidy, "-mv", "-Oz", "-o", raw_output]
+    mpileup_cmd = [dv.bcftools, "mpileup", "-f", ref, *regions, "-Ou", reads]
     with tempfile.TemporaryFile(mode="w+b") as mpileup_err:
         mpileup = subprocess.Popen(
-            [dv.bcftools, "mpileup", "-f", ref, *regions, "-Ou", reads],
+            mpileup_cmd,
             stdout=subprocess.PIPE,
             stderr=mpileup_err,
             env=env,
@@ -245,10 +246,12 @@ def _run_mpileup_call(
             mpileup.wait()
         mpileup_err.seek(0)
         mpileup_stderr = mpileup_err.read().decode("utf-8", errors="replace")
-    if call.returncode != 0:
-        combined = mpileup_stderr + (call.stderr or "")
+    if mpileup.returncode != 0 or call.returncode != 0:
         raise _ChildCommandError(
-            _format_child_error(call_cmd, call.returncode, combined)
+            f"mpileup exit {mpileup.returncode}: {mpileup_cmd!r}\n"
+            f"{mpileup_stderr}\n"
+            f"call exit {call.returncode}: {call_cmd!r}\n"
+            f"{call.stderr or ''}"
         )
     if fixploidy:
         _run_child(

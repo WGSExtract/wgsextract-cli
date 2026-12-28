@@ -1381,12 +1381,14 @@ def test_2650_lock_free_fast_path_waits_for_active_rewrite_pass_and_recovers(
                 mp.setattr(file_lock, "exclusive_lock", _tracking_lock)
                 thread = threading.Thread(target=_waiter)
                 thread.start()
-                assert waiter_entered_lock.wait(timeout=10), (
-                    "waiter bypassed migration lock"
-                )
-                _release_writer()
-                thread.join(timeout=15)
-                assert not thread.is_alive()
+                try:
+                    assert waiter_entered_lock.wait(timeout=10), (
+                        "waiter bypassed migration lock"
+                    )
+                finally:
+                    _release_writer()
+                    thread.join(timeout=15)
+                    assert not thread.is_alive()
         finally:
             _release_writer()
             writer_outcome = writer.recv(timeout=15)

@@ -759,7 +759,8 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
         sessions,
         remoteListening,
         ...(remoteListening ? { remotePort: 8788 } : {}),
-        remoteUrls: remoteListening ? [{ url: "http://192.168.1.42:8788/", kind: "lan" }] : [],
+        remoteTLS: remoteListening,
+        remoteUrls: remoteListening ? [{ url: "https://192.168.1.42:8788/", kind: "lan" }] : [],
       });
       await page.route("**/api/remote-access/status", (route) =>
         route.fulfill({ json: { ...statusJson(), remote: false, hostName: "studio-mac" } })
@@ -767,6 +768,9 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/api/remote-access/config", (route) => {
         const body = route.request().postDataJSON();
         configCalls.push(body);
+        if (body.password === "invalid-tls-pair") {
+          return route.fulfill({ status: 400, json: { error: "Invalid TLS pair", code: "remote_tls_invalid" } });
+        }
         if (body.password === "server-rejects-length") {
           return route.fulfill({
             status: 400,
@@ -831,11 +835,22 @@ describe("remote-signin", { concurrency: SUITE_CONCURRENCY }, () => {
       await section.getByRole("alert").getByText("Enter a password of at most 256 characters.").waitFor();
       assert.equal(configCalls.length, 1);
 
+      await passwordInput.fill("invalid-tls-pair");
+      await confirmInput.fill("invalid-tls-pair");
+      await section.getByRole("button", { name: "Enable remote access" }).click();
+      await section
+        .getByRole("alert")
+        .getByText(/Could not load the TLS certificate and key/)
+        .waitFor();
+
       // Enabling shows no devices; a phone that signs in afterwards appears without reopening Settings.
       await passwordInput.fill("first-password-1");
       await confirmInput.fill("first-password-1");
       await section.getByRole("button", { name: "Enable remote access" }).click();
       await section.getByText("No other devices are signed in.").waitFor();
+      await section.getByText("https://192.168.1.42:8788/").waitFor(); // locator-guard: dynamic — runtime URL
+      await section.getByText("Remote connections use HTTPS (TLS).").waitFor();
+      assert.equal(await section.getByText(/unencrypted HTTP/i).count(), 0);
       sessions = [
         {
           id: "e".repeat(32),

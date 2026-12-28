@@ -8,6 +8,7 @@ import hashlib
 import json
 import platform
 import subprocess
+import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -126,6 +127,7 @@ def observation_map(
             raise ValueError
         return data, None
     except (
+        zlib.error,
         EOFError,
         OSError,
         ValueError,

@@ -46,7 +46,9 @@ async function triggerDebouncedEstimate(
   let paused = false;
   try {
     let startTime;
-    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+    const pauseDeadline = Date.now() + 5_000;
+    for (let leadMs = 10; ;) {
+      const attemptStarted = Date.now();
       const now = await page.evaluate(() => Date.now());
       try {
         startTime = now + leadMs;
@@ -54,7 +56,8 @@ async function triggerDebouncedEstimate(
         paused = true;
         break;
       } catch (error) {
-        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+        if (!/Cannot fast-forward to the past/i.test(String(error)) || Date.now() >= pauseDeadline) throw error;
+        leadMs = Math.max(leadMs * 2, (Date.now() - attemptStarted) * 2);
       }
     }
     await trigger();

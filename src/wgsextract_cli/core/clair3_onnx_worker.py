@@ -124,6 +124,8 @@ def main() -> int:
     parser.add_argument("--tensors", type=Path)
     parser.add_argument("--threads", type=int, default=1)
     args = parser.parse_args()
+    if args.action == "infer" and args.tensors is None:
+        parser.error("infer requires --tensors")
     try:
         if args.action == "export":
             export(args.stage, args.model, args.digest, args.output)

@@ -30,11 +30,18 @@ var credentialFileMode = parsePolicyFileMode(policy.Default().Limits.Auth.Creden
 // simulate directory fsync failures during durable revocation and marker writes.
 var syncDirectoryFn = syncDirectory
 
+// RemoteTLSPaths distinguishes omitted settings (HTTP) from malformed TLS opt-ins.
+type RemoteTLSPaths struct {
+	Cert, Key string
+	Invalid   bool
+}
+
 // RemoteAccessConfig stores persisted [remote_access] settings from config.toml.
 type RemoteAccessConfig struct {
 	Enabled      bool
 	PasswordHash string
 	RemotePort   int
+	RemoteTLS    RemoteTLSPaths
 	AllowedHosts []string
 }
 
@@ -76,6 +83,15 @@ func RemoteAccessConfigFromDoc(doc map[string]any) RemoteAccessConfig {
 	if serverTable, ok := doc["server"].(map[string]any); ok {
 		if port, ok := extractPort(serverTable["remote_port"]); ok {
 			cfg.RemotePort = port
+		}
+		for name, dest := range map[string]*string{"remote_tls_cert": &cfg.RemoteTLS.Cert, "remote_tls_key": &cfg.RemoteTLS.Key} {
+			if raw, present := serverTable[name]; present {
+				path, ok := raw.(string)
+				if !ok || strings.TrimSpace(path) == "" {
+					cfg.RemoteTLS.Invalid = true
+				}
+				*dest = path
+			}
 		}
 		cfg.AllowedHosts = sanitizeAllowedHosts(extractStringList(serverTable["allowed_hosts"]))
 	}

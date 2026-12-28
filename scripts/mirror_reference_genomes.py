@@ -237,9 +237,13 @@ def _uploaded(tag: str) -> set[str]:
     listed = subprocess.run(
         ["gh", "release", "view", tag, "--repo", REPO, "--json", "assets",
          "--jq", ".assets[].name"],
-        stdout=subprocess.PIPE, text=True, encoding="utf-8", check=True,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )  # fmt: skip
-    return set(listed.stdout.split())
+    if listed.returncode == 0:
+        return set(listed.stdout.split())
+    if listed.stderr.strip() == "release not found":
+        return set()
+    raise RuntimeError(f"Could not list release {tag}: {listed.stderr.strip()}")
 
 
 def main(argv: list[str] | None = None) -> int:

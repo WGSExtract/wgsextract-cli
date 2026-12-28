@@ -128,10 +128,12 @@ def main() -> None:
     for path in (args.input, args.ref, args.config, args.ref_vcf_tab):
         if not path.is_file():
             parser.error(f"Required input is missing: {path}")
+    if args.outdir.exists() and (
+        not args.outdir.is_dir() or any(args.outdir.iterdir())
+    ):
+        parser.error("Use a fresh output directory to avoid stale comparisons")
     args.outdir.mkdir(parents=True, exist_ok=True)
     report_path = args.outdir / "parallel-comparison.json"
-    if report_path.exists():
-        parser.error("Use a fresh output directory to avoid stale comparisons")
     formats = ",".join(
         name.lower().replace("23andme_snps_api", "23andme_api")
         for name in CONSUMER_FORMATS

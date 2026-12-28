@@ -45,4 +45,10 @@ test("mock ref/check success waits for every same-step job ID", async (t) => {
   assert.equal(observer.getObservedOps().get("ref/check"), "succeeded");
   observer.clearStepOps();
   assert.equal(observer.getLastSubmittedJobId("ref/check"), ids.at(-1));
+  assert.equal(observer.getJobStatus(ids.at(-1)), "succeeded");
+  await submit("verify-after-navigation");
+  observer.clearStepOps();
+  assert.equal(observer.getJobStatus(ids.at(-1)), "running");
+  t.mock.timers.tick(25);
+  assert.equal(observer.getJobStatus(ids.at(-1)), "succeeded");
 });

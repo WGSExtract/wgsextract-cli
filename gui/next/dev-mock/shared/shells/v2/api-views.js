@@ -14,7 +14,7 @@
     return Math.round(n).toLocaleString("en");
   }
 
-  function command(job) {
+  function commandArgs(job) {
     var parts = ["wgsextract"].concat(job.op.split("/"));
     Object.keys(job.params).forEach(function (k) {
       var v = job.params[k];
@@ -30,7 +30,11 @@
       parts.push("--" + k.replace(/_/g, "-"));
       if (v !== true) parts.push(Array.isArray(v) ? v.join(",") : String(v));
     });
-    return parts.map(function (p) {
+    return parts;
+  }
+
+  function command(job) {
+    return commandArgs(job).map(function (p) {
       return /[\s'"]/.test(p) ? JSON.stringify(p) : p;
     }).join(" ");
   }
@@ -238,7 +242,7 @@
     if (full) {
       var params = Object.assign({}, job.params);
       delete params._mock;
-      doc.provenance = { version: "mock", argv: command(job).split(" ").slice(1), params: params, tools: {}, started: U.iso(job.started), finished: U.iso(job.finished), elapsed_s: job.started === null ? 0 : Math.round((job.finished - job.started) / 1000) };
+      doc.provenance = { version: "mock", argv: commandArgs(job).slice(1), params: params, tools: {}, started: U.iso(job.started), finished: U.iso(job.finished), elapsed_s: job.started === null ? 0 : Math.round((job.finished - job.started) / 1000) };
     }
     return doc;
   }
