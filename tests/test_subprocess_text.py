@@ -342,3 +342,31 @@ def test_1746_timed_wait_preserves_complete_output(monkeypatch, tmp_path, exit_c
             if child.poll() is None:
                 child.kill()
                 child.wait(timeout=5)
+
+
+def test_interrupted_launch_closes_raw_stderr_pipe(monkeypatch):
+    from wgsextract_cli.core.process_registry import proc_registry
+
+    descriptors = []
+    original_pipe = os.pipe
+
+    def pipe():
+        pair = original_pipe()
+        descriptors.extend(pair)
+        return pair
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "pipe", pipe)
+    monkeypatch.setattr(proc_registry, "spawn", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run_command([sys.executable, "-c", "pass"])
+    try:
+        for descriptor in descriptors:
+            with pytest.raises(OSError):
+                os.fstat(descriptor)
+    finally:
+        for descriptor in descriptors:
+            with suppress(OSError):
+                os.close(descriptor)

@@ -383,13 +383,12 @@ def run_command(
     stderr_tail = bytearray()
     stderr_thread = None
     relays: list[_Relay] = []
-    proc_stdout = _relay_if_terminal(proc_stdout, 1, "stdout", relays)
-    proc_stderr = _relay_if_terminal(
-        subprocess.PIPE if capture_output else stderr_write, 2, "stderr", relays
-    )
-
     text_mode = capture_output or stdout is None
     try:
+        proc_stdout = _relay_if_terminal(proc_stdout, 1, "stdout", relays)
+        proc_stderr = _relay_if_terminal(
+            subprocess.PIPE if capture_output else stderr_write, 2, "stderr", relays
+        )
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
@@ -404,7 +403,7 @@ def run_command(
             env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
         )
-    except (OSError, WGSExtractError) as error:
+    except BaseException as error:
         for fd in (stderr_read, stderr_write):
             if fd is not None:
                 os.close(fd)
