@@ -77,13 +77,11 @@ func (s *Server) requireReferenceBackend(r *http.Request) (workspaceSnapshot, re
 	ws := s.snapshotWorkspace()
 	if ws.nativeJobs != nil && s.preflight != nil && ws.upstream == nil {
 		destructive := s.cfg.AllowDestructive
+		s.restartStateMu.RLock()
 		if s.activeDestructiveAllowed != nil {
-			s.restartStateMu.RLock()
-			if s.activeDestructiveAllowed != nil {
-				destructive = *s.activeDestructiveAllowed
-			}
-			s.restartStateMu.RUnlock()
+			destructive = *s.activeDestructiveAllowed
 		}
+		s.restartStateMu.RUnlock()
 		dlSupported := jobs.SupportsPublicDownload(s.preflight)
 		return ws, refServerCaps{
 			native:                true,
@@ -1164,9 +1162,12 @@ func (s *Server) callUpstreamDownload(ctx context.Context, ws workspaceSnapshot,
 		return nil, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "CLI runtime is unavailable", Code: "upstream_unavailable"}
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
 	var parsed map[string]any
-	_ = json.Unmarshal(raw, &parsed)
+	if readErr != nil || len(raw) > 2<<20 {
+		return nil, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the public download plan."}
+	}
+	decodeErr := json.Unmarshal(raw, &parsed)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		code := ""
 		if eMap, ok := parsed["error"].(map[string]any); ok {
@@ -1174,7 +1175,7 @@ func (s *Server) callUpstreamDownload(ctx context.Context, ws workspaceSnapshot,
 		}
 		return nil, &auth.HTTPError{Status: resp.StatusCode, Message: extractUpstreamErrorMessage(raw, resp.StatusCode), Code: code}
 	}
-	if parsed == nil {
+	if decodeErr != nil || parsed == nil {
 		return nil, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the public download plan."}
 	}
 	return parsed, nil
