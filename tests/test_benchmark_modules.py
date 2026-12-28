@@ -241,7 +241,7 @@ def _parse_benchmark_fake_data_args(
     i = 0
     prefix_flags: list[str] = []
     seen_prefix: set[str] = set()
-    while i < len(tokens) and tokens[i] != "qc":
+    while i < len(tokens) and tokens[i] != "dev":
         tok = tokens[i]
         if tok == "--parent-pid":
             if "--parent-pid" in seen_prefix or i + 1 >= len(tokens):
