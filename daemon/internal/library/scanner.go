@@ -732,7 +732,7 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 				proj = flight.desktopSnap.Clone()
 			} else {
 				proj = projectSnapshot(flight.full, snapOpts)
-				s.attachDesktopSelections(
+				if err := s.attachDesktopSelections(
 					ctx,
 					proj,
 					flight.normRoots,
@@ -740,7 +740,9 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 					flight.stamps,
 					flight.opts.IsOnlineOnlyPath != nil,
 					flight.isOnlineOnly,
-				)
+				); err != nil {
+					return nil, err
+				}
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
@@ -822,7 +824,7 @@ func (s *Service) executeInflightScan(ctx context.Context, flight *inflightScan,
 			flight.desktopSnap = cachedDesktop
 		} else {
 			desktopProj := full.Clone()
-			s.attachDesktopSelections(
+			if err := s.attachDesktopSelections(
 				ctx,
 				desktopProj,
 				normRoots,
@@ -830,7 +832,10 @@ func (s *Service) executeInflightScan(ctx context.Context, flight *inflightScan,
 				stamps,
 				opts.IsOnlineOnlyPath != nil,
 				isOnlineOnly,
-			)
+			); err != nil {
+				flight.err = err
+				return
+			}
 			if err := ctx.Err(); err != nil {
 				flight.err = err
 				return
@@ -931,7 +936,10 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
 	normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
 	regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
-	verdictsStamp := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
+	verdictsStamp, err := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
+	if err != nil {
+		return nil, false, err
+	}
 	curScope := buildSnapshotScopeFingerprint(opts, normRoots, normBrowseRoots, normRefRoots, normMG, regRes, verdictsStamp)
 	wantDesktop := snapOpts.IncludeUnlisted
 	wantEnrichment := snapOpts.enrichmentMask()
@@ -1169,7 +1177,7 @@ func (s *Service) tryResolveCachedFileLocation(
 	}
 
 	ok := false
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -1241,7 +1249,7 @@ func (s *Service) tryResolveCachedFileLocation(
 		ok = true
 		return nil
 	})
-	if !ok {
+	if scopeErr != nil || !ok {
 		return nil, false
 	}
 
@@ -1299,7 +1307,7 @@ func validateRegistryStampUnchanged(
 	baseName := filepath.Base(abs)
 
 	matched := false
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		dirFD, derr := confined.OpenDirNoFollow(parentDir)
 		if derr != nil {
 			if errors.Is(derr, os.ErrNotExist) {
@@ -1330,7 +1338,7 @@ func validateRegistryStampUnchanged(
 		matched = stampFromMeta(meta) == *cachedStamp
 		return nil
 	})
-	return matched
+	return scopeErr == nil && matched
 }
 
 func resolveVisibleFileFromFullWithFolder(full *Library, locs map[string]string, fileID string, redactRemote bool) (*ResolvedFile, string) {
@@ -1410,7 +1418,10 @@ func (s *Service) loadFullSnapshotLocked(
 		if snapOpts.RedactRemote && (regRes.Status == RegistryOnlineOnly || regRes.Status == RegistryUnreadable) {
 			return nil, nil, nil, nil, Options{}, 0, nil, ErrVisibilityPolicyUnavailable
 		}
-		verdictsStamp := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
+		verdictsStamp, err := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
+		if err != nil {
+			return nil, nil, nil, nil, Options{}, 0, nil, err
+		}
 		curScope := buildSnapshotScopeFingerprint(opts, normRoots, normBrowseRoots, normRefRoots, normMG, regRes, verdictsStamp)
 
 		wantEnrichment := snapOpts.enrichmentMask()
@@ -2191,34 +2202,26 @@ func (s *Service) validateCachedTree(
 				})
 			}
 
-			var wg sync.WaitGroup
-			for i := 0; i < w; i++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					_ = dataless.WithoutMaterialization(func() error {
-						for sub := range subCh {
-							if isFailed() || ctx.Err() != nil {
-								return nil
-							}
-							childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
-							if err != nil {
-								markFail()
-								return nil
-							}
-							ok := validateDir(childFD, filepath.Join(dirPath, sub), false)
-							_ = childFD.Close()
-							if !ok {
-								markFail()
-								return nil
-							}
-						}
+			err := runScanWorkers(w, func() error {
+				for sub := range subCh {
+					if isFailed() || ctx.Err() != nil {
 						return nil
-					})
-				}()
-			}
-			wg.Wait()
-			return !isFailed()
+					}
+					childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
+					if err != nil {
+						markFail()
+						return nil
+					}
+					ok := validateDir(childFD, filepath.Join(dirPath, sub), false)
+					_ = childFD.Close()
+					if !ok {
+						markFail()
+						return nil
+					}
+				}
+				return nil
+			})
+			return err == nil && !isFailed()
 		}
 
 		for _, sub := range entry.Subdirs {
@@ -2236,7 +2239,7 @@ func (s *Service) validateCachedTree(
 	}
 
 	valid := true
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		for _, root := range normRoots {
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
@@ -2353,7 +2356,7 @@ func (s *Service) validateCachedTree(
 		}
 		return nil
 	})
-	return valid && ctx.Err() == nil
+	return scopeErr == nil && valid && ctx.Err() == nil
 }
 
 type scannedDirResult struct {
@@ -2364,6 +2367,21 @@ type scannedDirResult struct {
 
 func isResourceExhaustionErr(err error) bool {
 	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENOMEM)
+}
+
+func runScanWorkers(workers int, work func() error) error {
+	var wg sync.WaitGroup
+	var once sync.Once
+	var scopeErr error
+	for range workers {
+		wg.Go(func() {
+			if err := dataless.WithoutMaterialization(work); err != nil {
+				once.Do(func() { scopeErr = err })
+			}
+		})
+	}
+	wg.Wait()
+	return scopeErr
 }
 
 func (s *Service) scanAndBuild(
@@ -2711,20 +2729,15 @@ func (s *Service) scanAndBuild(
 				}
 			}
 
-			var wg sync.WaitGroup
-			for worker := 0; worker < w; worker++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					_ = dataless.WithoutMaterialization(func() error {
-						for i := range idxCh {
-							processSibling(i)
-						}
-						return nil
-					})
-				}()
+			walkErr = runScanWorkers(w, func() error {
+				for i := range idxCh {
+					processSibling(i)
+				}
+				return nil
+			})
+			if walkErr != nil {
+				return
 			}
-			wg.Wait()
 
 			for i := range results {
 				res := &results[i]
@@ -2926,7 +2939,7 @@ func (s *Service) scanAndBuild(
 		}
 	}
 
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		for _, root := range scanRoots {
 			if ctx.Err() != nil {
 				walkErr = ctx.Err()
@@ -2956,12 +2969,18 @@ func (s *Service) scanAndBuild(
 	if walkErr != nil {
 		return nil, nil, nil, nil, nil, walkErr
 	}
+	if scopeErr != nil {
+		return nil, nil, nil, nil, nil, scopeErr
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
 
 	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
-	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, totalEntries, totalFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	lib, locs, stamps, meta, err := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, totalEntries, totalFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
 	lib.RootDiagnostics = rootDiagnostics
 	pubDirs := make(map[string]publishedDirStamp, len(scannedDirs)+len(refDirs))
 	for refPath, refStamp := range refDirs {
@@ -3124,7 +3143,10 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 		}
 	}
 	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
-	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, mutEntries, mutFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	lib, locs, stamps, meta, err := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, mutEntries, mutFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	if err != nil {
+		return nil, err
+	}
 	return &mutationInventory{
 		opts:                 opts,
 		normRoots:            normRoots,
@@ -3298,7 +3320,7 @@ func (s *Service) walkAllowedRoots(
 		}
 	}
 
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		// Explicitly verify MyGenomesRoot accessibility even when nested inside AllowedRoots
 		// (e.g. a symlinked or unreadable MyGenomesRoot would otherwise be skipped during walk).
 		if normMG != "" {
@@ -3338,7 +3360,7 @@ func (s *Service) walkAllowedRoots(
 	if walkErr != nil {
 		return nil, false, false, walkErr
 	}
-	return scannedDirs, truncated, provenanceIncomplete, nil
+	return scannedDirs, truncated, provenanceIncomplete, scopeErr
 }
 
 func (s *Service) validatePublishedDir(
@@ -3775,30 +3797,25 @@ func (s *Service) scanSingleDir(
 				}
 				close(jobsCh)
 
-				var wg sync.WaitGroup
-				for w := 0; w < workers; w++ {
-					wg.Add(1)
-					go func() {
-						defer wg.Done()
-						_ = dataless.WithoutMaterialization(func() error {
-							for idx := range jobsCh {
-								if ctx.Err() != nil {
-									return nil
-								}
-								wi := wave[idx]
-								info, ierr := inspectChildFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
-								if ierr != nil {
-									continue
-								}
-								s.cache.putHeader(wi.path, wi.stamp, info, observedAtNs)
-								results[idx] = info
-								validMask[idx] = info.Kind != "" && !info.HeaderOnlySkipped
-							}
+				err := runScanWorkers(workers, func() error {
+					for idx := range jobsCh {
+						if ctx.Err() != nil {
 							return nil
-						})
-					}()
+						}
+						wi := wave[idx]
+						info, ierr := inspectChildFile(dirFD, parentName, wi.name, wi.meta, wi.suffixKind, wi.needsContent)
+						if ierr != nil {
+							continue
+						}
+						s.cache.putHeader(wi.path, wi.stamp, info, observedAtNs)
+						results[idx] = info
+						validMask[idx] = info.Kind != "" && !info.HeaderOnlySkipped
+					}
+					return nil
+				})
+				if err != nil {
+					return nil, false, false, err
 				}
-				wg.Wait()
 				if err := ctx.Err(); err != nil {
 					return nil, false, false, err
 				}
@@ -3852,9 +3869,9 @@ func (s *Service) resolveRegistryExtras(
 	scannedByID map[string]cachedFileEntry,
 	customOnlineHook bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (map[string]resolvedAssignment, map[string]cachedFileEntry, []externalDepCheck) {
+) (map[string]resolvedAssignment, map[string]cachedFileEntry, []externalDepCheck, error) {
 	if reg == nil || (len(reg.Assignments) == 0 && len(reg.Visibility) == 0) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	assignments := make(map[string]resolvedAssignment)
 	visExtras := make(map[string]cachedFileEntry)
@@ -3868,7 +3885,7 @@ func (s *Service) resolveRegistryExtras(
 	}
 	sort.Strings(assignKeys)
 
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		for _, storedID := range assignKeys {
 			if ctx.Err() != nil {
 				return nil
@@ -3975,7 +3992,7 @@ func (s *Service) resolveRegistryExtras(
 		return nil
 	})
 
-	return assignments, visExtras, extDeps
+	return assignments, visExtras, extDeps, scopeErr
 }
 
 func matchAssignmentTarget(normRoots []string, assign RegistryAssignment) (rootPath, relSlash, fullPath string, ok bool) {
@@ -4310,9 +4327,9 @@ func (s *Service) attachDesktopSelections(
 	stamps map[string]FileStamp,
 	customOnlineHook bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) {
+) error {
 	if lib == nil || len(normRoots) == 0 {
-		return
+		return nil
 	}
 	fingerprintBuffer := make([]byte, browseSampleBytes)
 	attachOne := func(f *LibraryFile) {
@@ -4378,7 +4395,7 @@ func (s *Service) attachDesktopSelections(
 		}
 	}
 
-	_ = dataless.WithoutMaterialization(func() error {
+	return dataless.WithoutMaterialization(func() error {
 		for i := range lib.Unassigned {
 			if ctx.Err() != nil {
 				return nil
@@ -4419,7 +4436,7 @@ func (s *Service) assembleLibrary(
 	truncated bool,
 	customOnlineHook bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (*Library, map[string]string, map[string]FileStamp, assembledMeta) {
+) (*Library, map[string]string, map[string]FileStamp, assembledMeta, error) {
 	// Collect all MyGenomesEntry overlays from scanned directories.
 	var allOverlays []*MyGenomesEntry
 	catalogByFolder := make(map[string]*MyGenomesEntry) // PathKey(folder) -> catalog
@@ -4481,7 +4498,10 @@ func (s *Service) assembleLibrary(
 	prot := buildCatalogProtectionIndex(allOverlays, scanRoots)
 
 	// Resolve persisted library.json assignments and visibility-only entries.
-	regAssignments, visExtras, extDeps := s.resolveRegistryExtras(ctx, scanRoots, normBrowseRoots, opts, &totalEntries, &totalFiles, &truncated, reg, scannedByID, customOnlineHook, isOnlineOnly)
+	regAssignments, visExtras, extDeps, err := s.resolveRegistryExtras(ctx, scanRoots, normBrowseRoots, opts, &totalEntries, &totalFiles, &truncated, reg, scannedByID, customOnlineHook, isOnlineOnly)
+	if err != nil {
+		return nil, nil, nil, assembledMeta{}, err
+	}
 
 	peopleMap := make(map[string]*LibraryPerson)
 	personOverlay := make(map[string]*MyGenomesEntry)
@@ -5206,7 +5226,7 @@ func (s *Service) assembleLibrary(
 		provenanceIncomplete: provenanceIncomplete,
 		provenanceOnlineOnly: provenanceOnlineOnly,
 		externalDeps:         extDeps,
-	}
+	}, nil
 }
 
 func preEnrichFileMap(f LibraryFile) map[string]any {
@@ -5317,12 +5337,12 @@ func computePythonLibraryVersion(registryPath, registryRevision string, lib *Lib
 	return hex.EncodeToString(sum[:])
 }
 
-func statOptionalRegularFile(path string) *FileStamp {
+func statOptionalRegularFile(path string) (*FileStamp, error) {
 	if path == "" {
-		return nil
+		return nil, nil
 	}
 	var out *FileStamp
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		dirFD, err := confined.OpenDirNoFollow(filepath.Dir(path))
 		if err != nil {
 			return nil
@@ -5336,7 +5356,7 @@ func statOptionalRegularFile(path string) *FileStamp {
 		out = &st
 		return nil
 	})
-	return out
+	return out, scopeErr
 }
 
 func (s *Service) applyHeaderFactsAndReadiness(
