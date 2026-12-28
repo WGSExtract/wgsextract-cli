@@ -162,34 +162,45 @@ def archive_stream(preview: Preview, repo: Path | None) -> Iterator[IO[bytes]]:
         tempfile.TemporaryFile() as errors,
         subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as process,
     ):
-        timer = threading.Timer(120, process.kill)
+        timed_out = threading.Event()
+
+        def expire() -> None:
+            timed_out.set()
+            process.kill()
+
+        timer = threading.Timer(120, expire)
         timer.start()
+        archive_error = None
         try:
             assert process.stdout is not None
             yield process.stdout
-            if process.wait():
-                errors.seek(0)
-                raise subprocess.CalledProcessError(
-                    process.returncode, command, stderr=errors.read()
-                )
+            process.wait()
         except tarfile.TarError as error:
-            raise ValueError(
-                f"{preview.branch}: invalid git archive: {error}"
-            ) from error
+            archive_error = error
         finally:
             timer.cancel()
             timer.join()
             if process.poll() is None:
                 process.kill()
             process.wait()
+        if timed_out.is_set():
+            raise subprocess.TimeoutExpired(command, 120)
+        if process.returncode:
+            errors.seek(0)
+            raise subprocess.CalledProcessError(
+                process.returncode, command, stderr=errors.read()
+            )
+        if archive_error is not None:
+            raise ValueError(
+                f"{preview.branch}: invalid git archive: {archive_error}"
+            ) from archive_error
 
 
 def copy_tree(preview: Preview, dest: Path, repo: Path | None = None) -> None:
     total = 0
     with (
         archive_stream(preview, repo) as archive,
-        # Python 3.13's uncached streaming option is missing from typeshed.
-        tarfile.open(fileobj=archive, mode="r|", stream=True) as tar,  # type: ignore[call-overload]
+        tarfile.open(fileobj=archive, mode="r|") as tar,
     ):
         for member in tar:
             rel = static_member(member)
