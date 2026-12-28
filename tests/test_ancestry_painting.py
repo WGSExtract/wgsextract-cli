@@ -211,7 +211,7 @@ def _prebuilt_groups(sample):
     }
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def groups(sample, _prebuilt_groups, monkeypatch):
     """Painting's file, installed beside the test reference: the continental
     groups of a 10-region view (``CODES``), kept outside the library, which
@@ -313,7 +313,7 @@ def cfasta(
 
 
 @pytest.fixture
-def run_admixture(packaged_templates: Context):
+def run_admixture(groups, packaged_templates: Context):
     def invoke(sample: dict, input: Path, outdir: Path, **kwargs):
         params = api.AncestryAdmixtureParams(
             input=input,
@@ -337,7 +337,7 @@ def _segments(path: Path) -> list[dict[str, str]]:
 
 
 @needs_htslib
-def test_cfasta_input_is_read_like_the_vcf_calls(tmp_path, sample):
+def test_cfasta_input_is_read_like_the_vcf_calls(tmp_path, sample, groups):
     unread = frozenset(range(0, 3300, 10))
     path = cfasta(sample, tmp_path / "person.cfa.gz", unread=unread)
     reference = ancestry_reference.load(str(sample["reflib"]))
@@ -351,7 +351,9 @@ def test_cfasta_input_is_read_like_the_vcf_calls(tmp_path, sample):
 
 
 @needs_htslib
-def test_cfasta_deletions_are_unread_and_insertion_flags_are_read(tmp_path, sample):
+def test_cfasta_deletions_are_unread_and_insertion_flags_are_read(
+    tmp_path, sample, groups
+):
     """A deletion (``-``) or het deletion (B, D, H, V) is no call; a lowercase
     base only flags an insertion after the site, whose own call stands."""
     reference = ancestry_reference.load(str(sample["reflib"]))
