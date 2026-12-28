@@ -125,6 +125,16 @@ def apply_genome_selection(
         command == "reads" and getattr(args, "reads_cmd", None) == "align"
     ) or getattr(args, "qc_cmd", None) == "fastp":
         _set_fastq_inputs(args, genome_dir, config, explicit_dests)
+        selected_r1 = getattr(args, "r1", None)
+        if (
+            selected_r1
+            and not getattr(args, "r2", None)
+            and fastq_mate(Path(selected_r1)) == 2
+        ):
+            logging.info(
+                "Using R2 file %s as a single FASTQ input, without an R1 mate.",
+                selected_r1,
+            )
     else:
         _set_alignment_input(args, genome_dir, config, explicit_dests)
 
@@ -796,18 +806,16 @@ def fastq_pairs(fastqs: list[Path]) -> list[tuple[Path, Path | None]]:
     r2s = [p for p in fastqs if _fastq_rank(p) == 1]
     singles = [p for p in fastqs if _fastq_rank(p) == 2]
 
-    if r1s:
-        sets: list[tuple[Path, Path | None]] = []
-        used_r2: set[Path] = set()
-        for r1 in r1s:
-            r2 = _matching_r2(r1, r2s)
-            if r2:
-                used_r2.add(r2)
-            sets.append((r1, r2))
-        sets.extend((r2, None) for r2 in r2s if r2 not in used_r2)
-        sets.extend((single, None) for single in singles)
-        return sets
-    return [(single, None) for single in singles]
+    sets: list[tuple[Path, Path | None]] = []
+    used_r2: set[Path] = set()
+    for r1 in r1s:
+        r2 = _matching_r2(r1, r2s)
+        if r2:
+            used_r2.add(r2)
+        sets.append((r1, r2))
+    sets.extend((r2, None) for r2 in r2s if r2 not in used_r2)
+    sets.extend((single, None) for single in singles)
+    return sets
 
 
 def _is_pacbio_reads_bam(path: Path) -> bool:
@@ -817,7 +825,7 @@ def _is_pacbio_reads_bam(path: Path) -> bool:
 def _matching_r2(r1: Path, r2s: list[Path]) -> Path | None:
     stem = _fastq_pair_key(r1)
     for r2 in r2s:
-        if _fastq_rank(r2) == 1 and _fastq_pair_key(r2) == stem:
+        if r2 != r1 and _fastq_rank(r2) == 1 and _fastq_pair_key(r2) == stem:
             return r2
     return None
 

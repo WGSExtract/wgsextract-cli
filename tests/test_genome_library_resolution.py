@@ -409,6 +409,54 @@ def test_fastp_resolves_the_read_pair(library):
     assert args.input is None
 
 
+def test_orphan_r2_is_discovered_as_its_own_read_set(library, caplog):
+    genome = _genome(library, "ken", "ken_R2.fastq.gz")
+
+    with caplog.at_level("INFO"):
+        args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
+
+    assert (args.r1, args.r2) == (str(genome / "ken_R2.fastq.gz"), None)
+    assert "ken_R2.fastq.gz" in caplog.text
+    assert "single FASTQ input" in caplog.text
+    assert "without an R1 mate" in caplog.text
+
+
+def test_orphan_r2_and_unlabelled_reads_require_a_choice(library):
+    _genome(library, "ken", "ken_R2.fastq.gz", "unlabelled.fastq.gz")
+
+    with pytest.raises(WGSExtractError, match="Ambiguous FASTQ set") as error:
+        _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
+
+    assert "ken_R2.fastq.gz" in str(error.value)
+    assert "unlabelled.fastq.gz" in str(error.value)
+    assert "set fastq_r1 and fastq_r2 to the intended relative path" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "files,expected",
+    [
+        (
+            ("ken_R1.fastq.gz", "ken_R2.fastq.gz"),
+            ("ken_R1.fastq.gz", "ken_R2.fastq.gz"),
+        ),
+        (("ken.fastq.gz",), ("ken.fastq.gz", None)),
+        (("ken_R1.fastq.gz",), ("ken_R1.fastq.gz", None)),
+    ],
+)
+def test_read_pair_and_single_file_discovery_unchanged(
+    library, files, expected, caplog
+):
+    genome = _genome(library, "ken", *files)
+
+    with caplog.at_level("INFO"):
+        args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
+
+    assert (args.r1, args.r2) == tuple(
+        str(genome / name) if name else None for name in expected
+    )
+    assert "without an R1 mate" not in caplog.text
+
+
 def test_explicit_r2_finds_its_r1(library):
     genome = _genome(library, "ken", "ken_1.fastq", "ken_2.fastq")
 
