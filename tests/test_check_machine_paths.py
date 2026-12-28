@@ -267,6 +267,7 @@ def test_remote_arguments_end_at_unquoted_shell_separator():
     from scripts.check_machine_paths import _host_references
 
     assert list(_host_references("rsync a out/; echo note:done")) == []
+    assert list(_host_references("rsync $(ls | head -1) out/; echo note:done")) == []
     assert list(
         _host_references('rsync "privatebox:dir;name" out/; echo note:done')
     ) == ["privatebox"]
@@ -279,6 +280,11 @@ def test_remote_arguments_end_at_unquoted_shell_separator():
         "rsync a out/ && scp out/x {host}:dir",
         "scp <bundle> {host}:dir",
         "rsync -a 2>/dev/null src {host}:dir",
+        "rsync a out/; sudo rsync b {host}:dir",
+        "rsync a out/ && (scp b {host}:dir)",
+        "rsync -a $(ls | head -1) {host}:dir",
+        "rsync -a $(printf '%s' \"$(ls | head -1)\") {host}:dir",
+        "rsync -a $(printf ')'; ls | head -1) {host}:dir",
     ],
 )
 def test_remote_paths_after_separators_and_redirections(command):

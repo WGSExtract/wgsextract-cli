@@ -126,3 +126,17 @@ def test_merged_pr_empty_run_associations_use_identity_and_window(
     replay_fixture(monkeypatch, tmp_path, runs, base)
     summary = replay.replay("owner/repo", 2, tmp_path / "out", {})
     assert summary["ready_repushes_after_green"] == 1
+
+
+def test_deleted_fork_runs_are_skipped(monkeypatch):
+    pr = {
+        "number": 2,
+        "createdAt": "1",
+        "mergedAt": "3",
+        "headRepository": None,
+        "headRefName": "reused",
+    }
+    run = workflow_run(2, "head", "2")
+    run.update(pull_requests=[], head_branch="reused", head_repository=None)
+    monkeypatch.setattr(replay, "gh_json", lambda *args: [{"workflow_runs": [run]}])
+    assert replay.ready_runs("owner/repo", pr) == []

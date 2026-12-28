@@ -54,6 +54,7 @@ _HOST = re.compile(
 _REMOTE_COMMAND = re.compile(
     r"(?:^\s*|[;|&`$][ \t]*|\brun:[ \t]*)(ssh|scp|rsync)[ \t]+"
 )
+_TRANSFER_COMMAND = re.compile(r"\b(?:scp|rsync)[ \t]+")
 _SSH_DESTINATION = re.compile(
     rf"(?:[\w.-]+@)?(?P<host>{_SHELL_HOST})(?=[\s\"'`]|$)", _HOST_FLAGS
 )
@@ -85,6 +86,38 @@ def _ssh_destination_offset(line: str, start: int) -> int:
     return start
 
 
+def _shell_command_end(line: str, start: int) -> int:
+    """Keep quoted arguments and command substitutions across shell separators."""
+    closers: list[str] = []
+    offset = start
+    while offset < len(line):
+        char = line[offset]
+        closer = closers[-1] if closers else ""
+        if char == "\\" and closer != "'":
+            offset += 2
+            continue
+        if closer in {"'", '"', "`"}:
+            if char == closer:
+                closers.pop()
+            elif closer == '"' and line.startswith("$(", offset):
+                closers.append(")")
+                offset += 1
+        elif char in {"'", '"', "`"}:
+            closers.append(char)
+        elif line.startswith("$(", offset):
+            closers.append(")")
+            offset += 1
+        elif closer == ")":
+            if char == "(":
+                closers.append(")")
+            elif char == ")":
+                closers.pop()
+        elif char in ";|&":
+            return offset
+        offset += 1
+    return len(line)
+
+
 def _host_references(line: str) -> Iterator[str]:
     hosts = {
         match.span(group): match[group]
@@ -92,17 +125,19 @@ def _host_references(line: str) -> Iterator[str]:
         for group in ("local", "private", "single", "scp", "unc")
         if match[group] is not None
     }
-    for command in _REMOTE_COMMAND.finditer(line):
+    commands = list(_REMOTE_COMMAND.finditer(line))
+    for command in commands:
         if command[1] == "ssh":
             start = _ssh_destination_offset(line, command.end())
             if match := _SSH_DESTINATION.match(line, start):
                 hosts[match.span("host")] = match["host"]
-        else:
-            end = command.end()
-            while argument := _SHELL_ARGUMENT.match(line, end):
-                end = argument.end()
-            for match in _REMOTE_PATH.finditer(line, command.end(), end):
-                hosts[match.span("host")] = match["host"]
+    transfer = next((command for command in commands if command[1] != "ssh"), None)
+    while transfer is not None:
+        end = _shell_command_end(line, transfer.end())
+        for match in _REMOTE_PATH.finditer(line, transfer.end(), end):
+            hosts[match.span("host")] = match["host"]
+        # A later transfer may be wrapped in sudo, time or a subshell.
+        transfer = _TRANSFER_COMMAND.search(line, end)
     for _, host in sorted(hosts.items()):
         if host.lower() not in _PLACEHOLDER_HOSTS:
             yield host.lower()

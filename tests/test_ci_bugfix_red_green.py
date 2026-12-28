@@ -5345,7 +5345,7 @@ def test_main_termination_signals_unwind_cleanup(monkeypatch, name):
     import signal
 
     sig = getattr(signal, name)
-    previous = signal.getsignal(sig)
+    previous = signal.signal(sig, signal.SIG_DFL)
     cleaned = []
 
     def operation(argv):
@@ -5355,10 +5355,13 @@ def test_main_termination_signals_unwind_cleanup(monkeypatch, name):
             cleaned.append(True)
 
     monkeypatch.setattr(bugfix_red_green_mod, "_main", operation, raising=False)
-    with pytest.raises(KeyboardInterrupt):
-        bugfix_red_green_mod.main([])
-    assert cleaned == [True]
-    assert signal.getsignal(sig) == previous
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            bugfix_red_green_mod.main([])
+        assert cleaned == [True]
+        assert signal.getsignal(sig) == signal.SIG_DFL
+    finally:
+        signal.signal(sig, previous)
 
 
 def test_worktree_cleanup_preserves_replay_error(tmp_path):
@@ -5398,3 +5401,24 @@ def test_worktree_cleanup_preserves_replay_error(tmp_path):
             cwd=repo,
             check=False,
         )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_main_preserves_inherited_ignored_signals(monkeypatch, name):
+    import signal
+
+    sig = getattr(signal, name)
+    previous = signal.signal(sig, signal.SIG_IGN)
+
+    def operation(argv):
+        assert signal.getsignal(sig) == signal.SIG_IGN
+        os.kill(os.getpid(), sig)
+        return 0
+
+    monkeypatch.setattr(bugfix_red_green_mod, "_main", operation)
+    try:
+        assert bugfix_red_green_mod.main([]) == 0
+        assert signal.getsignal(sig) == signal.SIG_IGN
+    finally:
+        signal.signal(sig, previous)

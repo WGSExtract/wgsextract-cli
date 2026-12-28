@@ -2129,7 +2129,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for name in ("SIGTERM", "SIGHUP"):
             sig = getattr(signal, name, None)
-            if sig is not None:
+            if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:
                 previous[sig] = signal.signal(sig, interrupted)
         return _main(argv)
     finally:

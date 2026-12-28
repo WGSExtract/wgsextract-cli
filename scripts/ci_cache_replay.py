@@ -72,6 +72,9 @@ class Trees:
 
 
 def ready_runs(repository: str, pr: dict[str, Any]) -> list[tuple[str, str]]:
+    head_repository = (pr["headRepository"] or {}).get("nameWithOwner")
+    if not head_repository:
+        return []
     pages = gh_json(
         "api",
         "--paginate",
@@ -92,7 +95,7 @@ def ready_runs(repository: str, pr: dict[str, Any]) -> list[tuple[str, str]]:
                 else (
                     run["head_branch"] == pr["headRefName"]
                     and (run.get("head_repository") or {}).get("full_name")
-                    == pr["headRepository"]["nameWithOwner"]
+                    == head_repository
                     and pr["createdAt"] <= run["created_at"] <= pr["mergedAt"]
                 )
             )
