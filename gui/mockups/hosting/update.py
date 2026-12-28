@@ -51,13 +51,49 @@ def update(root: Path, domain: str) -> None:
         == 0
     )
     if branch != "main" and not merged:
-        query = urlencode({"head": "WGSExtract:" + branch, "state": "closed"})
+        revision = git("rev-parse", "HEAD")
+        query = urlencode(
+            {"head": "WGSExtract:" + branch, "state": "closed", "base": "main"}
+        )
         try:
             with urlopen(
                 "https://api.github.com/repos/WGSExtract/wgsextract-cli/pulls?" + query,
                 timeout=20,
             ) as response:
-                merged = any(pr.get("merged_at") for pr in json.load(response))
+                for pr in json.load(response):
+                    if (
+                        not pr.get("merged_at")
+                        or pr.get("base", {}).get("ref") != "main"
+                    ):
+                        continue
+                    if pr.get("head", {}).get("sha") == revision:
+                        merged = True
+                        break
+                    number = pr.get("number")
+                    if not isinstance(number, int) or number <= 0:
+                        continue
+                    # A host may miss the final push before a squash merge and
+                    # branch deletion. PR refs retain that merged tip.
+                    git("fetch", "--quiet", "origin", f"refs/pull/{number}/head")
+                    if git("rev-parse", "FETCH_HEAD") != pr.get("head", {}).get("sha"):
+                        continue
+                    if (
+                        subprocess.run(
+                            [
+                                "git",
+                                "-C",
+                                str(app),
+                                "merge-base",
+                                "--is-ancestor",
+                                revision,
+                                "FETCH_HEAD",
+                            ],
+                            check=False,
+                        ).returncode
+                        == 0
+                    ):
+                        merged = True
+                        break
         except OSError as err:
             print("merge-status check unavailable:", err, flush=True)
     if branch != "main" and merged:

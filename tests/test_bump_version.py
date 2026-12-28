@@ -1,6 +1,7 @@
 """scripts/bump_version.py changes every version, the app's CLI pin too, or none."""
 
 import importlib.util
+import os
 import shutil
 from pathlib import Path
 
@@ -140,3 +141,43 @@ def test_failed_gui_write_restores_the_entire_release_write_set(
     }
     assert after == before
     assert not list(tmp_path.rglob("*.bump"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX read-only file permissions")
+def test_3161_gui_bump_write_failure_preserves_pins(bump, tmp_path):
+    spec = importlib.util.spec_from_file_location("gui_bump", tmp_path / GUI_FILES[0])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    minimum = module.TAG_FILE.parent / "pixi-minimum-version.txt"
+    minimum.write_text("0.82.0\n")
+    paths = [module.ROOT / name for name in module.PINNED] + [module.TAG_FILE, minimum]
+    before = {path: path.read_bytes() for path in paths}
+    readonly = module.ROOT / "examples/WGSExtract/manifest.json"
+    readonly.chmod(0o444)
+    try:
+        with pytest.raises(OSError):
+            module.main(["bump", "v9.8.7"])
+        assert {path: path.read_bytes() for path in paths} == before
+    finally:
+        readonly.chmod(0o644)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows legacy locale encoding")
+def test_3161_gui_bump_preserves_utf8_with_utf8_mode_disabled(bump, tmp_path):
+    import subprocess
+    import sys
+
+    tag = (tmp_path / GUI_TAG).read_text(encoding="utf-8").strip()
+    pinned = [tmp_path / name for name in GUI_FILES[2:]]
+    before = {path: path.read_bytes() for path in pinned}
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8=0", str(tmp_path / GUI_FILES[0]), "v9.8.7"],
+        env={**os.environ, "PYTHONUTF8": "0"},
+        capture_output=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert {path: path.read_bytes() for path in pinned} == {
+        path: content.replace(tag[1:].encode(), b"9.8.7")
+        for path, content in before.items()
+    }

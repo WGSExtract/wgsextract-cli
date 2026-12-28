@@ -83,8 +83,8 @@ save_state() {
     mv -f "$state_tmp" "$state_file"
 }
 healthy() {
-    curl --fail --silent --show-error --connect-timeout 10 --max-time 20 -- "$url" |
-        grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'
+    body=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 20 -- "$url") || return 1
+    printf '%s\n' "$body" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'
 }
 alert() {
     "$coordinator" send --to all "mockup server $1 on $host$2"

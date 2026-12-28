@@ -347,10 +347,12 @@
     exportFile: function () {
       var doc = Object.assign({}, store.doc, { about: store.about() });
       var blob = new Blob([JSON.stringify(sortKeys(doc), null, 2) + "\n"], { type: "application/json" });
-      var a = WGSM.h("a", { href: URL.createObjectURL(blob), download: WGSM.page.id + ".json" });
+      var url = URL.createObjectURL(blob);
+      var a = WGSM.h("a", { href: url, download: WGSM.page.id + ".json" });
       document.body.appendChild(a);
       a.click();
       a.remove();
+      URL.revokeObjectURL(url);
     },
 
     importFile: function (file) {

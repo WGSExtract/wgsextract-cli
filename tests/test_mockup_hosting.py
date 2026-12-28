@@ -179,3 +179,106 @@ def test_776_recovery_registers_server_backup_and_updater_without_running_backup
     }
     assert "org.wgsextract.mockups" in executions
     assert "org.wgsextract.mockups.backup" not in executions
+
+
+@pytest.mark.parametrize("matching_head,base", [(False, "main"), (True, "other")])
+def test_3161_updater_does_not_reuse_old_merge(
+    tmp_path, monkeypatch, matching_head, base
+):
+    import io
+    import json
+
+    monkeypatch.syspath_prepend(str(SCRIPT.parent / "hosting"))
+    import update
+
+    source = source_repo(tmp_path)
+    git(source, "checkout", "-b", "feature")
+    (source / "README.md").write_text("new tip")
+    git(source, "commit", "-am", "new tip")
+    app = tmp_path / "app"
+    git(tmp_path, "clone", "--branch", "feature", str(source), str(app))
+    head = git_text(app, "rev-parse", "HEAD")
+    old_head = git_text(source, "rev-parse", "main")
+    git(source, "update-ref", "refs/pull/123/head", old_head)
+    response = [
+        {
+            "number": 123,
+            "merged_at": "2026-01-01",
+            "head": {"sha": head if matching_head else old_head},
+            "base": {"ref": base},
+        }
+    ]
+    monkeypatch.setattr(
+        update, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(response).encode())
+    )
+    monkeypatch.setattr(update, "restart", lambda domain: None)
+    update.update(tmp_path, TEST_DOMAIN)
+    assert git_text(app, "branch", "--show-current") == "feature"
+
+
+def test_3161_overlapping_backups_have_private_staging(tmp_path, monkeypatch):
+    import sqlite3
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.syspath_prepend(str(SCRIPT.parent / "hosting"))
+    import backup
+
+    with sqlite3.connect(tmp_path / "notes.db") as db:
+        db.execute("CREATE TABLE notes (text TEXT)")
+        db.execute("INSERT INTO notes VALUES ('keep')")
+    barrier = threading.Barrier(2)
+    replace = Path.replace
+
+    def publish(path, target):
+        barrier.wait(timeout=10)
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", publish)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        paths = list(pool.map(backup.backup, [tmp_path, tmp_path]))
+    with sqlite3.connect(paths[0]) as db:
+        assert db.execute("SELECT text FROM notes").fetchall() == [("keep",)]
+    assert list((tmp_path / "backups").iterdir()) == [paths[0]]
+
+
+@pytest.mark.parametrize("deployed_tip", [True, False])
+def test_3161_updater_follows_squash_merge_after_branch_deleted(
+    tmp_path, monkeypatch, deployed_tip
+):
+    import io
+    import json
+
+    monkeypatch.syspath_prepend(str(SCRIPT.parent / "hosting"))
+    import update
+
+    source = source_repo(tmp_path)
+    git(source, "checkout", "-b", "feature")
+    (source / "README.md").write_text("first tip", encoding="utf-8")
+    git(source, "commit", "-am", "first tip")
+    app = tmp_path / "app"
+    git(tmp_path, "clone", "--branch", "feature", str(source), str(app))
+    if not deployed_tip:
+        (source / "README.md").write_text("final tip", encoding="utf-8")
+        git(source, "commit", "-am", "final tip")
+    head = git_text(source, "rev-parse", "HEAD")
+    git(source, "update-ref", "refs/pull/123/head", head)
+    git(source, "checkout", "main")
+    git(source, "merge", "--squash", "feature")
+    git(source, "commit", "-m", "squash feature")
+    git(source, "branch", "-D", "feature")
+    response = [
+        {
+            "number": 123,
+            "merged_at": "2026-01-01",
+            "head": {"sha": head},
+            "base": {"ref": "main"},
+        }
+    ]
+    monkeypatch.setattr(
+        update, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(response).encode())
+    )
+    monkeypatch.setattr(update, "restart", lambda domain: None)
+    update.update(tmp_path, TEST_DOMAIN)
+    assert git_text(app, "branch", "--show-current") == "main"
+    assert git_text(app, "rev-parse", "HEAD") == git_text(source, "rev-parse", "main")

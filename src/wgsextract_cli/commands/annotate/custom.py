@@ -31,6 +31,7 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     ensure_vcf_prepared,
+    is_vcf_path,
     verify_paths_exist,
 )
 
@@ -49,7 +50,7 @@ def _annotation_columns(ann_vcf: str) -> str:
             "RSID": "ID",
         }
         try:
-            open_func = gzip.open if ann_vcf.endswith(".gz") else open
+            open_func = gzip.open if ann_vcf.lower().endswith(".gz") else open
             with open_func(ann_vcf, "rt", encoding="utf-8") as f:
                 header = f.readline().strip().lstrip("#")
             found_cols = [
@@ -62,7 +63,7 @@ def _annotation_columns(ann_vcf: str) -> str:
         except (OSError, UnicodeError, ValueError):
             logging.debug("Failed to parse tab header.", exc_info=True)
 
-    if ann_vcf.lower().endswith((".vcf", ".vcf.gz")):
+    if is_vcf_path(ann_vcf):
         try:
             res = run_command(["bcftools", "view", "-h", ann_vcf], capture_output=True)
             cols = "ID,INFO/HG" if "ID=HG," in res.stdout else "ID"
