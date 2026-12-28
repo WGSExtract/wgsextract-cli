@@ -183,3 +183,134 @@ def test_sync_release_rolling_output_for_preserved_entries(tmp_path, monkeypatch
     assert builder.main(args) == 0
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert outputs["update_rolling"] == ("false" if mode == "reuse" else "true")
+
+
+@pytest.mark.parametrize("change", ["added-genome", "pack-version"])
+def test_real_catalog_forward_release_preserves_unchanged_compatibility(
+    tmp_path, monkeypatch, change
+):
+    existing = builder.build_catalog(
+        catalog_version="v0.19.0", min_app_version="0.19.0"
+    )
+    if change == "added-genome":
+        read_genomes = builder.load_genomes_from_csv
+        extra = next(
+            copy.deepcopy(row)
+            for row in read_genomes(str(builder._ASSETS / "reference/seed_genomes.csv"))
+            if builder._valid_sha256(row.get("sha256")) and row.get("url")
+        )
+        extra.update(code="ADDEDGENOME", final="added-genome.fa.gz")
+        monkeypatch.setattr(
+            builder, "load_genomes_from_csv", lambda path: [*read_genomes(path), extra]
+        )
+    else:
+        version = builder.BOOTSTRAP_VERSION.split(".")
+        version[-1] = str(int(version[-1]) + 1)
+        monkeypatch.setattr(builder, "BOOTSTRAP_VERSION", ".".join(version))
+    previous = tmp_path / "previous.json"
+    previous.write_text(json.dumps(existing))
+    generated = tmp_path / "data-catalog.json"
+    output = tmp_path / "github-output"
+    assert (
+        builder.main(
+            [
+                "sync-release",
+                "--tag",
+                "v0.19.1",
+                "--existing",
+                str(previous),
+                "--output",
+                str(generated),
+                "--github-output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert outputs["action"] == "create"
+    assert outputs["update_rolling"] == (
+        "true" if change == "added-genome" else "false"
+    )
+    created = json.loads(generated.read_text())
+    for name, entry in existing["data_packs"].items():
+        if change == "pack-version" and name == "bootstrap":
+            continue
+        assert created["data_packs"][name] == entry
+    created_genomes = {(g["code"], g["source"]): g for g in created["genomes"]}
+    for entry in existing["genomes"]:
+        assert created_genomes[(entry["code"], entry["source"])] == entry
+    blockers = builder.rolling_update_blockers(existing, created)
+    if change == "added-genome":
+        assert blockers == []
+        assert (
+            created_genomes[(extra["code"], extra["source"])]["min_app_version"]
+            == "0.19.1"
+        )
+    else:
+        assert blockers == ["pack bootstrap: min_app_version increased"]
+
+
+def test_published_tag_manual_catalog_recovery(tmp_path):
+    import hashlib
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    existing = builder.build_catalog(
+        catalog_version="v0.20.0", min_app_version="0.20.0"
+    )
+    existing["data_packs"]["bootstrap"]["version"] = "1.0.999"
+    previous = tmp_path / "existing.json"
+    previous.write_text(json.dumps(existing))
+    original = previous.read_bytes()
+    # Published release artifacts are not replaced by this catalog-only recovery.
+    published = tmp_path / "published/data-catalog.json"
+    published.parent.mkdir()
+    published.write_bytes(b"published release asset")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    helper = scratch / "data_catalog.py"
+    shutil.copyfile(builder.__file__, helper)
+    output = tmp_path / "out/data-catalog.json"
+    github_output = tmp_path / "github-output"
+    summary = tmp_path / "summary.md"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(helper),
+            "sync-release",
+            "--tag",
+            "v0.19.1",
+            "--existing",
+            str(previous),
+            "--output",
+            str(output),
+            "--github-output",
+            str(github_output),
+            "--github-summary",
+            str(summary),
+            "--allow-rolling-removals",
+        ],
+        env={**os.environ, "PYTHONPATH": str(builder.SRC)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    outputs = dict(
+        line.split("=", 1) for line in github_output.read_text().splitlines()
+    )
+    assert outputs["action"] == "create"
+    assert outputs["update_rolling"] == "true"
+    assert "explicitly allowed" in summary.read_text()
+    assert "pack bootstrap" in summary.read_text()
+    assert outputs["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+    assert (
+        output.with_name("data-catalog.json.sha256").read_text()
+        == f"{outputs['sha256']}  data-catalog.json\n"
+    )
+    assert builder.validate_file(output)["catalog_version"] == "v0.19.1"
+    assert previous.read_bytes() == original
+    assert published.read_bytes() == b"published release asset"

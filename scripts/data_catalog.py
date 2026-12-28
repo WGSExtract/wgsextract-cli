@@ -321,9 +321,7 @@ def merge_for_new_release(
                 continue
             if pack_id not in packs:
                 packs[pack_id] = dict(ext_pack)
-            elif data_catalog.is_newer_version(
-                str(packs[pack_id]["version"]), str(ext_pack["version"])
-            ):
+            elif _pack_covered_by(ext_pack, packs[pack_id]):
                 packs[pack_id] = dict(ext_pack)
 
     existing_genomes_by_pair: dict[tuple[str, str], Mapping[str, Any]] = {}
@@ -342,8 +340,8 @@ def merge_for_new_release(
         ext_genome = existing_genomes_by_pair.get(pair)
         if (
             ext_genome is not None
-            and ext_genome.get("final") == cur_genome.get("final")
-            and _genome_revision(ext_genome) > _genome_revision(cur_genome)
+            and _genome_revision(ext_genome) >= _genome_revision(cur_genome)
+            and _genome_covered_by(ext_genome, cur_genome)
         ):
             genomes.append(dict(ext_genome))
         else:
