@@ -1,4 +1,4 @@
-"""Tests for #2779: guaranteed-haploid ``.hfna`` / ``.hfna.gz`` consensus format for chrM and chrY."""
+"""Tests for #2779: guaranteed-haploid ``.cfa`` / ``.cfa.gz`` consensus format for chrM and chrY."""
 
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ def test_consensus_hfasta_chrm_from_gvcf_with_indels_and_inspect(
         ConsensusHfastaParams(input=gvcf, target="mt", ref=ref, outdir=out_dir)
     )
     assert res.exit_code == 0
-    hfna = out_dir / "ada_chrM.hfna.gz"
+    hfna = out_dir / "ada_chrM.cfa.gz"
     assert hfna.is_file()
     assert Path(f"{hfna}.fai").is_file()
     assert Path(f"{hfna}.gzi").is_file()
@@ -184,14 +184,14 @@ def test_consensus_hfasta_chrm_from_gvcf_with_indels_and_inspect(
             input=gvcf, target="mt", ref=ref, outdir=out_alt, het_policy="alt"
         )
     )
-    with ConsensusFastaReader(out_alt / "ada_chrM.hfna.gz") as reader_alt:
+    with ConsensusFastaReader(out_alt / "ada_chrM.cfa.gz") as reader_alt:
         alt_seq = reader_alt.fetch_region("chrM", 1, len(chrm_ref)).sequence
         assert alt_seq[17] == "T"
 
-    # Fast inspect on .hfna.gz
+    # Fast inspect on haploid .cfa.gz
     fast = api.inspect.inspect(InspectParams(input=hfna, outdir=tmp_path / "fast"))
     assert fast.exit_code == 0
-    assert fast.metrics["inspect_kind"] == "hfasta"
+    assert fast.metrics["inspect_kind"] == "cfasta"
     assert fast.details is not None
     assert fast.details["haploid"] is True
     assert fast.details["assembly_type"] == "haploid"
@@ -216,13 +216,13 @@ def test_consensus_hfasta_chrm_from_gvcf_with_indels_and_inspect(
         str(det_dir),
     )
     cli_out = capsys.readouterr().out
-    assert "HAPLOID CONSENSUS FASTA (.hfna) SUMMARY" in cli_out
+    assert "HAPLOID CONSENSUS FASTA (.cfa) SUMMARY" in cli_out
     assert "Target:      chrM" in cli_out
     assert "Integrity:   OK (M5 verified)" in cli_out
     assert "Unread(N)" in cli_out
     html_report = det_dir / "ada_chrM_hfasta_info.html"
     assert html_report.is_file()
-    assert "Haploid Consensus FASTA (.hfna) Summary" in html_report.read_text(
+    assert "Haploid Consensus FASTA (.cfa) Summary" in html_report.read_text(
         encoding="utf-8"
     )
 
@@ -279,7 +279,7 @@ def test_consensus_hfasta_chry_from_bam_with_indels(tmp_path: Path) -> None:
         ConsensusHfastaParams(input=bam, target="y", ref=ref, outdir=out_dir)
     )
     assert res.exit_code == 0
-    hfna = out_dir / "male_chrY.hfna.gz"
+    hfna = out_dir / "male_chrY.cfa.gz"
     assert hfna.is_file()
     assert Path(f"{hfna}.fai").is_file()
     assert Path(f"{hfna}.gzi").is_file()
@@ -327,7 +327,7 @@ def test_consensus_hfasta_female_chry_safeguard_and_warning(tmp_path: Path) -> N
     assert res.metrics["unread_bases"] == len(y_seq)
     warn_codes = {w.code for w in res.warnings}
     assert "chry_no_called_bases" in warn_codes
-    with ConsensusFastaReader(out_dir / "female_chrY.hfna.gz") as reader:
+    with ConsensusFastaReader(out_dir / "female_chrY.cfa.gz") as reader:
         assert reader.fetch_region("chrY", 1, len(y_seq)).sequence == "N" * len(y_seq)
 
 
@@ -354,7 +354,7 @@ def test_consensus_hfasta_from_cfasta_plain_no_compress(tmp_path: Path) -> None:
         )
     )
     assert res.exit_code == 0
-    plain = hfna_dir / "s_chrM.hfna"
+    plain = hfna_dir / "s_chrM.cfa"
     assert plain.is_file()
     assert Path(f"{plain}.fai").is_file()
     assert not Path(f"{plain}.gzi").exists()
@@ -470,8 +470,8 @@ def test_consensus_hfasta_conflicting_insertions_deterministic_both_orders(
     assert any(w.code == "conflicting_insertion_dropped" for w in res_ba.warnings)
 
     with (
-        ConsensusFastaReader(tmp_path / "ab" / "ab_chrM.hfna.gz") as r_ab,
-        ConsensusFastaReader(tmp_path / "ba" / "ba_chrM.hfna.gz") as r_ba,
+        ConsensusFastaReader(tmp_path / "ab" / "ab_chrM.cfa.gz") as r_ab,
+        ConsensusFastaReader(tmp_path / "ba" / "ba_chrM.cfa.gz") as r_ba,
     ):
         s_ab = r_ab.fetch_region("chrM", 1, len(chrm_ref), include_insertions=True)
         s_ba = r_ba.fetch_region("chrM", 1, len(chrm_ref), include_insertions=True)
@@ -653,7 +653,7 @@ def test_consensus_hfasta_multisample_alignment_subsets_selected_sample(
     )
     assert res_a.exit_code == 0
     assert res_a.metrics["sample"] == "SampleA"
-    with ConsensusFastaReader(out_a / "cohort_chrY.hfna.gz") as reader_a:
+    with ConsensusFastaReader(out_a / "cohort_chrY.cfa.gz") as reader_a:
         got_a = reader_a.fetch_region("chrY", 1, len(chry_ref)).sequence
         assert got_a[10] == "A"
         assert got_a[20] == chry_ref[20]
@@ -667,7 +667,7 @@ def test_consensus_hfasta_multisample_alignment_subsets_selected_sample(
     )
     assert res_b.exit_code == 0
     assert res_b.metrics["sample"] == "SampleB"
-    with ConsensusFastaReader(out_b / "cohort_chrY.hfna.gz") as reader_b:
+    with ConsensusFastaReader(out_b / "cohort_chrY.cfa.gz") as reader_b:
         got_b = reader_b.fetch_region("chrY", 1, len(chry_ref)).sequence
         assert got_b[10] == chry_ref[10]
         assert got_b[20] == "G"
@@ -801,7 +801,7 @@ def test_hfasta_publication_outputs_orders_sidecars_before_primary(
         ConsensusHfastaParams(input=gvcf, target="mt", ref=ref, outdir=out_dir)
     )
     assert res.exit_code == 0
-    expected_out = out_dir / "s_chrM.hfna.gz"
+    expected_out = out_dir / "s_chrM.cfa.gz"
     assert published_orders == [
         [Path(f"{expected_out}.fai"), Path(f"{expected_out}.gzi"), expected_out]
     ]
@@ -980,8 +980,8 @@ def test_consensus_hfasta_multisample_alignment_isolates_mpileup_from_high_depth
     assert mpileup_sample_filters == [["SampleA"]]
 
     with (
-        ConsensusFastaReader(solo_dir / "solo_chrY.hfna.gz") as r_solo,
-        ConsensusFastaReader(cohort_dir / "high_depth_cohort_chrY.hfna.gz") as r_cohort,
+        ConsensusFastaReader(solo_dir / "solo_chrY.cfa.gz") as r_solo,
+        ConsensusFastaReader(cohort_dir / "high_depth_cohort_chrY.cfa.gz") as r_cohort,
     ):
         s_solo = r_solo.fetch_region("chrY", 1, len(chry_ref), include_insertions=True)
         s_cohort = r_cohort.fetch_region(
@@ -1107,3 +1107,196 @@ def test_query_abort_kills_sigterm_ignoring_child(tmp_path, monkeypatch):
             proc.wait()
             if proc.stdin:
                 proc.stdin.close()
+
+
+def test_y_par_mask_intervals_and_unknown_ref_refusal() -> None:
+    from wgsextract_cli.core.par_regions import (
+        PAR_REGIONS,
+        non_par_x_intervals_0based,
+        y_par_mask_intervals_0based,
+    )
+    from wgsextract_cli.core.raw.gvcf_to_hfasta import _resolve_chry_par_masks
+
+    # GRCh38 exact chrY length resolves both PAR1 and PAR2.
+    hg38 = PAR_REGIONS["GRCh38"]
+    assert y_par_mask_intervals_0based(hg38.y_length) == [
+        (hg38.y_par1[0] - 1, hg38.y_par1[1]),
+        (hg38.y_par2[0] - 1, hg38.y_par2[1]),
+    ]
+
+    # T2T-CHM13v2.0 unmasked chrY still gets PAR1 and PAR2 masked.
+    t2t = PAR_REGIONS["T2T-CHM13v2.0"]
+    assert y_par_mask_intervals_0based(t2t.y_length) == [
+        (t2t.y_par1[0] - 1, t2t.y_par1[1]),
+        (t2t.y_par2[0] - 1, t2t.y_par2[1]),
+    ]
+
+    # Human-scale chrY with unknown build is refused so PARs are never left unmasked.
+    with pytest.raises(WGSExtractError, match="Cannot mask chrY PAR1/PAR2"):
+        _resolve_chry_par_masks(55_000_000)
+
+    # chrX non-PAR intervals exclude PAR1 and PAR2 for GRCh38 and T2T.
+    assert non_par_x_intervals_0based(hg38.x_length) == [
+        (0, hg38.x_par1[0] - 1),
+        (hg38.x_par1[1], hg38.x_par2[0] - 1),
+        (hg38.x_par2[1], hg38.x_length),
+    ]
+    assert non_par_x_intervals_0based(t2t.x_length) == [
+        (t2t.x_par1[1], t2t.x_par2[0] - 1),
+    ]
+
+
+@needs_htslib
+def test_chry_par_regions_masked_in_gvcf_and_cfasta_hfasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """chrY PAR1/PAR2 are always masked to N and insertions inside them dropped,
+    even when the reference FASTA is unmasked (e.g. T2T-CHM13v2.0)."""
+    from wgsextract_cli.core.raw import gvcf_to_hfasta as hf_mod
+
+    # Patch PAR resolution on a compact 30 bp synthetic chrY: PAR1=[1..6], PAR2=[25..30].
+    monkeypatch.setattr(
+        hf_mod,
+        "y_par_mask_intervals_0based",
+        lambda y_length, **_kw: [(0, 6), (24, 30)],
+    )
+    chry_ref = "ACGTACGTACGTACGTACGTACGTACGTAC"  # 30 bp, completely unmasked
+    ref = _write_ref(tmp_path / "t2t_unmasked_y.fa", {"chrY": chry_ref})
+    body = (
+        "chrY\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=30\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrY\t3\t.\tG\tGGG\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+        "chrY\t15\t.\tG\tT\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+        "chrY\t16\t.\tT\tTAA\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+        "chrY\t27\t.\tG\tA\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+    )
+    gvcf = _write_gvcf(tmp_path / "t2t_male.g.vcf.gz", body, {"chrY": len(chry_ref)})
+
+    out = io.StringIO()
+    stats = gvcf_to_haploid_fasta(
+        str(gvcf), str(ref), out, target="y", reference_code="T2Tv20"
+    )
+    cfa = tmp_path / "t2t_y.cfa"
+    cfa.write_text(out.getvalue(), encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", str(cfa)], capture_output=True)
+    with ConsensusFastaReader(cfa) as reader:
+        sliced = reader.fetch_region("chrY", 1, 30, include_insertions=True)
+        # PAR1 (1..6) and PAR2 (25..30) must be all N; non-PAR (7..24) preserved!
+        assert sliced.sequence[:6] == "NNNNNN"
+        assert sliced.sequence[24:] == "NNNNNN"
+        assert sliced.sequence[14] == "T"  # pos 15 SNV
+        assert sliced.sequence[15] == "t"  # pos 16 insertion anchor
+        assert 3 not in sliced.insertions  # insertion inside PAR1 dropped
+        assert 16 in sliced.insertions and sliced.insertions[16].seq == "AA"
+    assert stats.insertion_contigs == 1
+
+    # Also verify cfasta_to_haploid_fasta masks PAR1/PAR2 even if source cFASTA had calls there.
+    src_cfa = tmp_path / "unmasked_src.cfa"
+    src_cfa.write_text(
+        ">chrY [LN=30] [format=wgse-consensus-fasta/1] [reference=T2Tv20]\n"
+        "ACgTACGTACGTACTtACGTACGTACGTAC\n"
+        ">chrY_3 [LN=2] [anchor=chrY:3]\nGG\n"
+        ">chrY_16 [LN=2] [anchor=chrY:16]\nAA\n",
+        encoding="ascii",
+        newline="\n",
+    )
+    run_command(["samtools", "faidx", str(src_cfa)], capture_output=True)
+    out2 = io.StringIO()
+    cfasta_to_haploid_fasta(src_cfa, out2, target="y", reference_code="T2Tv20")
+    cfa2 = tmp_path / "t2t_y_from_cfa.cfa"
+    cfa2.write_text(out2.getvalue(), encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", str(cfa2)], capture_output=True)
+    with ConsensusFastaReader(cfa2) as reader2:
+        sliced2 = reader2.fetch_region("chrY", 1, 30, include_insertions=True)
+        assert sliced2.sequence[:6] == "NNNNNN"
+        assert sliced2.sequence[24:] == "NNNNNN"
+        assert 3 not in sliced2.insertions
+        assert 16 in sliced2.insertions and sliced2.insertions[16].seq == "AA"
+
+
+@needs_htslib
+def test_cfasta_ploidy_rules_y_mt_haploid_y_par_masked_x_par_diploid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In gvcf_to_consensus_fasta:
+    - chrM and chrY are always haploid (het calls masked to N).
+    - chrY PAR1/PAR2 are always masked to N.
+    - chrX PAR1/PAR2 are always diploid (for both male and female).
+    - chrX non-PAR is haploid for male samples, diploid for female samples.
+    """
+    from wgsextract_cli.core.raw import gvcf_to_fasta as cfa_mod
+    from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_consensus_fasta
+
+    # Synthetic PAR intervals on 20 bp chrX/chrY: PAR1=[1..4], non-PAR=[5..16], PAR2=[17..20].
+    monkeypatch.setattr(
+        cfa_mod,
+        "y_par_mask_intervals_0based",
+        lambda y_length, **_kw: [(0, 4), (16, 20)],
+    )
+    monkeypatch.setattr(
+        cfa_mod,
+        "non_par_x_intervals_0based",
+        lambda x_length, **_kw: [(4, 16)],
+    )
+
+    seq20 = "ACGTACGTACGTACGTACGT"
+    ref = _write_ref(
+        tmp_path / "ref.fa",
+        {"chrX": seq20, "chrY": seq20, "chrM": seq20},
+    )
+    body = (
+        # chrX: het in PAR1 (pos 2 C->T), het in non-PAR (pos 10 C->T), het in PAR2 (pos 18 C->T)
+        "chrX\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=20\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrX\t2\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        "chrX\t10\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        "chrX\t18\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        # chrY: hom call in PAR1 (pos 2), het in non-PAR (pos 10), hom alt in non-PAR (pos 11)
+        "chrY\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=20\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrY\t2\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+        "chrY\t10\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        "chrY\t11\t.\tG\tA\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+        # chrM: het call at pos 6 C->T, hom alt at pos 7 G->A
+        "chrM\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=20\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrM\t6\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        "chrM\t7\t.\tG\tA\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+    )
+    gvcf = _write_gvcf(
+        tmp_path / "sample.g.vcf.gz", body, {"chrX": 20, "chrY": 20, "chrM": 20}
+    )
+
+    # Male sample: chrX PAR1 & PAR2 stay diploid ('Y'), non-PAR chrX het masked to 'N';
+    # chrY PAR1 & PAR2 masked to 'N', chrY & chrM het masked to 'N'.
+    male_buf = io.StringIO()
+    gvcf_to_consensus_fasta(str(gvcf), str(ref), male_buf, sample_sex="Male")
+    male_cfa = tmp_path / "male.cfa"
+    male_cfa.write_text(male_buf.getvalue(), encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", str(male_cfa)], capture_output=True)
+    with ConsensusFastaReader(male_cfa) as reader:
+        x_seq = reader.fetch_region("chrX", 1, 20).sequence
+        assert x_seq[1] == "Y"  # PAR1 diploid
+        assert x_seq[9] == "N"  # Male non-PAR het masked (haploid)
+        assert x_seq[17] == "Y"  # PAR2 diploid
+
+        y_seq = reader.fetch_region("chrY", 1, 20).sequence
+        assert y_seq[:4] == "NNNN"  # Y PAR1 masked
+        assert y_seq[16:] == "NNNN"  # Y PAR2 masked
+        assert y_seq[9] == "N"  # Y het masked (haploid)
+        assert y_seq[10] == "A"  # Y hom/haploid alt preserved
+
+        m_seq = reader.fetch_region("chrM", 1, 20).sequence
+        assert m_seq[5] == "N"  # chrM het masked (haploid)
+        assert m_seq[6] == "A"  # chrM hom/haploid alt preserved
+
+    # Female sample: chrX is diploid everywhere (PAR1, non-PAR, PAR2); chrM still haploid.
+    fem_buf = io.StringIO()
+    gvcf_to_consensus_fasta(str(gvcf), str(ref), fem_buf, sample_sex="Female")
+    fem_cfa = tmp_path / "female.cfa"
+    fem_cfa.write_text(fem_buf.getvalue(), encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", str(fem_cfa)], capture_output=True)
+    with ConsensusFastaReader(fem_cfa) as reader:
+        x_seq = reader.fetch_region("chrX", 1, 20).sequence
+        assert x_seq[1] == "Y"  # PAR1 diploid
+        assert x_seq[9] == "Y"  # Female non-PAR diploid
+        assert x_seq[17] == "Y"  # PAR2 diploid
+
+        m_seq = reader.fetch_region("chrM", 1, 20).sequence
+        assert m_seq[5] == "N"  # chrM always haploid

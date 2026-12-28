@@ -44,7 +44,7 @@ def run_raw_phase(params: ConsensusPhaseParams) -> None:
     folder.mkdir(parents=True, exist_ok=True)
 
     stem = input_stem(proband_path)
-    ext = ".hfna.gz" if params.compress else ".hfna"
+    ext = ".cfa.gz" if params.compress else ".cfa"
     mat_out = folder / f"{stem}_maternal{ext}"
     pat_out = folder / f"{stem}_paternal{ext}"
     tsv_out = folder / f"{stem}_phase.tsv"

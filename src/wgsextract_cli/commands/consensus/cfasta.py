@@ -729,30 +729,32 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
             if params.include_filtered:
                 provenance_meta["include_filtered"] = "true"
 
-            omit_contigs: set[str] = set()
-            if not region:
-                is_female = False
-                if called_from_alignment:
-                    from wgsextract_cli.core.alignment.metrics import (
-                        sample_sex_evidence,
+            effective_sex: str | None = None
+            if called_from_alignment:
+                from wgsextract_cli.core.alignment.metrics import (
+                    sample_sex_evidence,
+                )
+
+                try:
+                    effective_sex, _, _ = sample_sex_evidence(
+                        str(params.input), outdir, reference=ref
                     )
+                except (OSError, subprocess.SubprocessError, WGSExtractError):
+                    effective_sex = None
+            else:
+                prov = _header_provenance(vcf_header)
+                if prov and prov.sex == "F":
+                    effective_sex = "Female"
+                elif prov and prov.sex == "M":
+                    effective_sex = "Male"
 
-                    try:
-                        effective_sex, _, _ = sample_sex_evidence(
-                            str(params.input), outdir, reference=ref
-                        )
-                        is_female = effective_sex == "Female"
-                    except (OSError, subprocess.SubprocessError, WGSExtractError):
-                        is_female = False
-                else:
-                    prov = _header_provenance(vcf_header)
-                    is_female = bool(prov and prov.sex == "F")
-                if is_female:
-                    from wgsextract_cli.core.y_contigs import primary_y
+            omit_contigs: set[str] = set()
+            if not region and effective_sex == "Female":
+                from wgsextract_cli.core.y_contigs import primary_y
 
-                    y_chrom = primary_y(list(lengths))
-                    if y_chrom:
-                        omit_contigs.add(y_chrom)
+                y_chrom = primary_y(list(lengths))
+                if y_chrom:
+                    omit_contigs.add(y_chrom)
 
             logging.info(
                 CONSENSUS_LOG["consensus_cfasta_writing"].format(output=out_path)
@@ -777,6 +779,7 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
                         mask_bed=mask,
                         metadata=provenance_meta,
                         omit_contigs=omit_contigs,
+                        sample_sex=effective_sex,
                     )
                 outputs = {staged_fasta: out_path}
             elif compress:
@@ -795,6 +798,7 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
                         mask_bed=mask,
                         metadata=provenance_meta,
                         omit_contigs=omit_contigs,
+                        sample_sex=effective_sex,
                     )
                 run_command(
                     ["samtools", "faidx", str(staged_fasta)], capture_output=True
@@ -820,6 +824,7 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
                         mask_bed=mask,
                         metadata=provenance_meta,
                         omit_contigs=omit_contigs,
+                        sample_sex=effective_sex,
                     )
                 run_command(
                     ["samtools", "faidx", str(staged_fasta)], capture_output=True

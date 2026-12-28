@@ -16,7 +16,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract consensus cfasta --input sample.g.vcf.gz --ref hs38.fa.gz",
     ),
     "consensus hfasta": _h(
-        "<stem>_chrM.hfna.gz or _chrY.hfna.gz (+ .fai/.gzi) guaranteed-haploid FASTA.",
+        "<stem>_chrM.cfa.gz or _chrY.cfa.gz (+ .fai/.gzi) guaranteed-haploid consensus FASTA.",
         "wgsextract consensus hfasta --input sample.cram --target mt",
     ),
     "consensus mt": _h(
@@ -28,7 +28,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract consensus compare --input a.cfa.gz --input2 b.cfa.gz",
     ),
     "consensus phase": _h(
-        "Maternal & paternal haploid FASTAs (.hfna.gz) from child + parent .cfa.",
+        "Maternal & paternal haploid consensus FASTAs (.cfa.gz) from child + parent .cfa.",
         "wgsextract consensus phase --input child.cfa.gz --mother mom.cfa.gz --father dad.cfa.gz",
     ),
 }

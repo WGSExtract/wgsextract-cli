@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
+from wgsextract_cli.core.par_regions import (
+    non_par_x_intervals_0based,
+    y_par_mask_intervals_0based,
+)
 from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.sample_ploidy import normalize_sex_label, ploidy_contig_kind
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
@@ -211,6 +216,74 @@ def _validate_ref_bases(
             )
 
 
+def _pos_in_merged_intervals(pos0: int, intervals: list[tuple[int, int]]) -> bool:
+    """Return True if 0-based ``pos0`` lies inside sorted non-overlapping ``intervals``."""
+    for start0, end0 in intervals:
+        if pos0 < start0:
+            return False
+        if pos0 < end0:
+            return True
+    return False
+
+
+def _span_in_merged_intervals(
+    start0: int, end0: int, intervals: list[tuple[int, int]]
+) -> bool:
+    """Return True if ``[start0, end0)`` is completely contained in one interval."""
+    for iv_start, iv_end in intervals:
+        if start0 < iv_start:
+            return False
+        if end0 <= iv_end:
+            return True
+    return False
+
+
+def _contig_ploidy_and_masks(
+    chrom: str,
+    contig_length: int,
+    *,
+    ref_lengths: Mapping[str, int] | None,
+    reference_code: str | None,
+    sample_sex: str | None,
+    base_mask_intervals: list[tuple[int, int]] | None,
+) -> tuple[list[tuple[int, int]] | None, list[tuple[int, int]] | None]:
+    """Return ``(haploid_intervals, mask_intervals)`` in 0-based half-open coords.
+
+    Ploidy rules:
+    - chrM (MT) and chrY are always haploid.
+    - chrY PAR1/PAR2 are always masked to ``N`` regardless of reference masking.
+    - chrX PAR1/PAR2 are always diploid (for both male and female samples).
+    - chrX non-PAR is haploid for male samples (when build PARs are known),
+      and diploid for female or unknown-sex samples.
+    - Autosomes and other contigs are diploid.
+    """
+    kind = ploidy_contig_kind(chrom)
+    masks: list[tuple[int, int]] = list(base_mask_intervals or ())
+    haploid_intervals: list[tuple[int, int]] | None = None
+
+    if kind == "M":
+        haploid_intervals = [(0, contig_length)]
+    elif kind == "Y":
+        haploid_intervals = [(0, contig_length)]
+        y_par = y_par_mask_intervals_0based(
+            contig_length,
+            contig_lengths=ref_lengths,
+            reference_code=reference_code,
+        )
+        if y_par:
+            masks.extend(y_par)
+    elif kind == "X" and normalize_sex_label(sample_sex) == "Male":
+        nonpar_x = non_par_x_intervals_0based(
+            contig_length,
+            contig_lengths=ref_lengths,
+            reference_code=reference_code,
+        )
+        if nonpar_x:
+            haploid_intervals = nonpar_x
+
+    return haploid_intervals, (masks or None)
+
+
 def _apply_records_to_contig(
     chrom: str,
     ref_bytes: bytes,
@@ -225,6 +298,7 @@ def _apply_records_to_contig(
     min_gq: int,
     mask_intervals: list[tuple[int, int]] | None,
     stats: GvcfToFastaStats,
+    haploid_intervals: list[tuple[int, int]] | None = None,
 ) -> tuple[
     bytearray, dict[int, tuple[str, tuple[str, str] | None, tuple[str, str] | None]]
 ]:
@@ -235,6 +309,7 @@ def _apply_records_to_contig(
     buf = _init_contig_buffer(ref_bytes, uncalled)
     raw_insertions: dict[int, tuple[str, str]] = {}
     anchor_pairings: dict[int, tuple[str, str]] = {}
+    merged_haploid = merge_intervals(haploid_intervals) if haploid_intervals else None
     variant_end0 = (
         region_start0  # Guard against overlapping records clobbering deletions
     )
@@ -309,6 +384,24 @@ def _apply_records_to_contig(
             idx1, idx2 = int(tokens[0]), int(tokens[1])
         else:
             # Polyploid calls are outside the diploid consensus model: treat unread.
+            _mask_span_unread(
+                buf,
+                max(rec_start0, variant_end0),
+                rec_end0,
+                region_start0,
+                region_end0,
+            )
+            stats.records_applied += 1
+            continue
+
+        is_het_record = idx1 != idx2
+        if (
+            is_het_record
+            and merged_haploid
+            and _span_in_merged_intervals(rec_start0, rec_end0, merged_haploid)
+        ):
+            # Diploid heterozygous call inside a strictly haploid interval
+            # (chrY, chrM, or male non-PAR chrX): mask to unread 'N'.
             _mask_span_unread(
                 buf,
                 max(rec_start0, variant_end0),
@@ -443,6 +536,13 @@ def _apply_records_to_contig(
             if not (region_start0 <= abs_i < region_end0):
                 continue
             local_i = abs_i - region_start0
+            if (
+                is_het_record
+                and merged_haploid
+                and _pos_in_merged_intervals(abs_i, merged_haploid)
+            ):
+                buf[local_i] = _N_ORD
+                continue
             ref_ch = chr(safe_ref[local_i])
             code = encode_consensus_pair(
                 slots1[offset], slots2[offset], ref_base=ref_ch
@@ -480,6 +580,12 @@ def _apply_records_to_contig(
             for off, s1_ins, s2_ins in ins_entries:
                 anchor_pos1 = pos1 + off
                 if not (region_start0 <= anchor_pos1 - 1 < region_end0):
+                    continue
+                if (
+                    is_het_record
+                    and merged_haploid
+                    and _pos_in_merged_intervals(anchor_pos1 - 1, merged_haploid)
+                ):
                     continue
                 had = anchor_pos1 in raw_insertions
                 _merge_insertions(raw_insertions, anchor_pos1, s1_ins, s2_ins)
@@ -696,6 +802,7 @@ def gvcf_to_consensus_fasta(
     mask_bed: str | None = None,
     metadata: Mapping[str, str] | None = None,
     omit_contigs: Collection[str] | None = None,
+    sample_sex: str | None = None,
 ) -> GvcfToFastaStats:
     """Transform a gVCF/VCF + reference FASTA into a consensus multi-FASTA (``.cfa`` or ``.bfa``).
 
@@ -743,6 +850,15 @@ def gvcf_to_consensus_fasta(
             if mask_bed
             else {}
         )
+        contig_len = ref_lengths.get(contig, region_start0 + len(ref_bytes))
+        haploid_intervals, effective_masks = _contig_ploidy_and_masks(
+            contig,
+            contig_len,
+            ref_lengths=ref_lengths,
+            reference_code=reference_code,
+            sample_sex=sample_sex,
+            base_mask_intervals=mask_map.get(contig),
+        )
         buf, ins_map = _apply_records_to_contig(
             contig,
             ref_bytes,
@@ -752,8 +868,9 @@ def gvcf_to_consensus_fasta(
             include_filtered=include_filtered,
             min_dp=min_dp,
             min_gq=min_gq,
-            mask_intervals=mask_map.get(contig),
+            mask_intervals=effective_masks,
             stats=stats,
+            haploid_intervals=haploid_intervals,
         )
         md5 = hashlib.md5(ref_bytes).hexdigest()
         reg_meta = dict(first_meta)
@@ -821,6 +938,14 @@ def gvcf_to_consensus_fasta(
             if first_rec is None:
                 continue
             contig_stats = GvcfToFastaStats()
+            haploid_intervals, effective_masks = _contig_ploidy_and_masks(
+                ref_chrom,
+                len(ref_bytes),
+                ref_lengths=ref_contigs,
+                reference_code=reference_code,
+                sample_sex=sample_sex,
+                base_mask_intervals=mask_map.get(ref_chrom),
+            )
             buf, ins_map = _apply_records_to_contig(
                 ref_chrom,
                 ref_bytes,
@@ -830,8 +955,9 @@ def gvcf_to_consensus_fasta(
                 include_filtered=include_filtered,
                 min_dp=min_dp,
                 min_gq=min_gq,
-                mask_intervals=mask_map.get(ref_chrom),
+                mask_intervals=effective_masks,
                 stats=contig_stats,
+                haploid_intervals=haploid_intervals,
             )
             if contig_stats.records_applied == 0:
                 stats.records_filtered += contig_stats.records_filtered
