@@ -298,7 +298,8 @@ def prepare(
         for site in sites:
             row = calls.get(site)
             if row is None:
-                if is_sex_contig(site.contig):
+                # An incompatible record is not an absent variant.
+                if (site.contig, site.pos) in records or is_sex_contig(site.contig):
                     continue
                 row = [
                     (typical[i], 0) if c.filled else None

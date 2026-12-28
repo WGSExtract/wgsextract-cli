@@ -652,6 +652,20 @@ def test_issue_1174_prepared_frequencies_reused_until_the_release_changes(
     assert changed["digest"] != first["digest"]
 
 
+def test_roh_preserves_previous_markers_when_no_sites_match(tmp_path):
+    vcf = _sample(tmp_path, [], last=200_000)
+    table = tmp_path / "unmatched.tab"
+    table.write_text("20\t100001\tA,G\t0.4\n", encoding="utf-8")
+    previous = tmp_path / "out" / "sample.roh.markers.tsv.gz"
+    previous.parent.mkdir()
+    previous.write_bytes(gzip.compress(b"previous markers\n"))
+
+    result = _roh(tmp_path, vcf, str(table), af_build="hg38")
+
+    assert result.error is not None and result.error.code == "roh_no_markers"
+    assert gzip.decompress(previous.read_bytes()) == b"previous markers\n"
+
+
 def test_issue_1174_cli_writes_segments_markers_and_manifest(tmp_path):
     vcf = _sample(tmp_path, [INSIDE_GNAS])
     out = tmp_path / "cli"

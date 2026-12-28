@@ -421,6 +421,18 @@ def test_haploid_calling_finds_the_planted_snp(genome, tmp_path, cmd, contig, ou
     assert not list(tmp_path.rglob("*.bam"))
 
 
+def test_mito_call_preserves_existing_bam_and_index(genome, tmp_path):
+    bam = tmp_path / "male_MT_temp.bam"
+    index = tmp_path / "male_MT_temp.bam.bai"
+    bam.write_bytes(b"unrelated alignment")
+    index.write_bytes(b"unrelated index")
+
+    _extract("call mt", genome["male"], tmp_path, "--ref", genome["ref"])
+
+    assert bam.read_bytes() == b"unrelated alignment"
+    assert index.read_bytes() == b"unrelated index"
+
+
 def test_mito_fasta_is_the_reference_with_the_planted_snp(genome, tmp_path):
     _extract("consensus mt", genome["male"], tmp_path, "--ref", genome["ref"])
     lines = (tmp_path / "male_MT.fasta").read_text(encoding="utf-8").split()

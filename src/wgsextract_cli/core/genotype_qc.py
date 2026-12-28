@@ -414,7 +414,7 @@ COVERED_WINDOWS = 200
 
 
 def contigs_with_reads(alignment: str, ref: str | None) -> dict[str, int]:
-    """Length of each contig the index places mapped reads on."""
+    """Length of each contig that may have mapped reads according to the index."""
     from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.alignment.metrics import parse_idxstats
     from wgsextract_cli.core.ref_library.models import sequence_lengths
@@ -434,7 +434,10 @@ def contigs_with_reads(alignment: str, ref: str | None) -> dict[str, int]:
     except (EOFError, zlib.error) as error:
         raise ValueError(f"Unreadable index {index}: {error}") from error
     ids = {int(line.split(b"\t", 1)[0]) for line in text.splitlines() if line.strip()}
-    return dict(names[i] for i in sorted(ids) if 0 <= i < len(names))
+    # A multi-reference slice (-2) or invalid ID cannot rule out any contig.
+    if any(i < -1 or i >= len(names) for i in ids):
+        return dict(names)
+    return dict(names[i] for i in sorted(ids) if i >= 0)
 
 
 def _bedcov(

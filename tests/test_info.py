@@ -734,6 +734,30 @@ def test_full_coverage_reuses_only_fresh_results(tmp_path, monkeypatch):
     assert len(commands) == 1
 
 
+def test_overlapping_full_coverage_runs_publish_independent_tables(
+    tmp_path, monkeypatch
+):
+    sample = tmp_path / "s.bam"
+    sample.touch()
+    out = tmp_path / "s.bam_coverage.tsv"
+    counts = iter((50, 75))
+
+    def run_coverage(cmd):
+        covered = next(counts)
+        stage = Path(cmd[cmd.index("-o") + 1])
+        _write_coverage(stage, [("chr1", 100, covered)])
+        if covered == 50:
+            # The other writer finishes before this one publishes its table.
+            other = render.run_full_coverage(str(sample), None, str(out))
+            assert other["1"] == "75 %"
+            assert stage.exists()
+
+    monkeypatch.setattr(render, "run_command", run_coverage)
+    result = render.run_full_coverage(str(sample), None, str(out))
+    assert result["1"] == "50 %"
+    assert render.parse_samtools_coverage(str(out)) == {"chr1": (50, 100)}
+
+
 def test_full_coverage_accepts_fresh_legacy_bincvg(tmp_path, monkeypatch):
     sample = tmp_path / "s.bam"
     sample.write_bytes(b"x")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -149,6 +150,10 @@ def run_benchmark(
 
     outdir = _benchmark_root(params)
     run_dir = outdir / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    try:
+        run_dir.mkdir(parents=True)
+    except FileExistsError:
+        run_dir = Path(tempfile.mkdtemp(dir=run_dir.parent, prefix=f"{run_dir.name}-"))
     try:
         _run(
             params,
