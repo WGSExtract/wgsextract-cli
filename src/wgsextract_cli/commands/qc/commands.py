@@ -231,7 +231,7 @@ def _fastp_summary(report: str) -> dict[str, int | float]:
                 + text[command.end(1) :]
             )
             document = json.loads(text)
-            Path(report).write_text(text, encoding="utf-8")
+            Path(report).write_text(text, encoding="utf-8", newline="\n")
         before = document["summary"]["before_filtering"]
         after = document["summary"]["after_filtering"]
         count = before["total_reads"]

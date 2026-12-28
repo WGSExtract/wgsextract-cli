@@ -840,6 +840,25 @@ def test_fastp_paths_with_json_metacharacters(tmp_path, paired, character):
         assert _names(outdir / f"{stem}_fp_2.fastq.gz") == NAMES
 
 
+def test_fastp_command_repair_writes_lf_json(tmp_path):
+    path = tmp_path / "fastp.json"
+    path.write_bytes(
+        b'{\r\n\t"summary": {"before_filtering": {"total_reads": 1}, '
+        b'"after_filtering": {"total_reads": 1, "q30_rate": 0.9}},\r\n'
+        b'\t"command": "fastp -i sample"quote.fq"\r\n}\r\n'
+    )
+
+    assert commands._fastp_summary(str(path)) == {
+        "reads_before_filtering": 1,
+        "reads_after_filtering": 1,
+        "q30_rate_after_filtering": 0.9,
+    }
+    repaired = path.read_bytes()
+    assert b"\r" not in repaired
+    assert repaired.endswith(b"\n")
+    assert json.loads(repaired)["command"] == 'fastp -i sample"quote.fq'
+
+
 @pytest.mark.parametrize(
     "report",
     [
