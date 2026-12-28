@@ -20,6 +20,7 @@ import urllib.error
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -60,6 +61,7 @@ from wgsextract_cli.commands.dev.benchmark import (
     execution,
     fixtures,
     machine,
+    runner,
 )
 from wgsextract_cli.core import dependencies, dev_download_cache, process_registry
 from wgsextract_cli.core import utils as core_utils
@@ -1256,6 +1258,20 @@ def _report(tmp_path: Path) -> dict:
 
 
 needs_benchmark_tools = needs_tools("samtools", "bcftools", "bgzip", "tabix", "bwa")
+
+
+def test_benchmarks_started_in_the_same_second_keep_both_reports(tmp_path, monkeypatch):
+    now = datetime(2026, 1, 1)
+    monkeypatch.setattr(runner, "datetime", SimpleNamespace(now=lambda: now))
+    _steps(monkeypatch, tmp_path, noop=True)
+
+    _run(tmp_path, seed=11)
+    _run(tmp_path, seed=12)
+
+    reports = tmp_path.glob("runs/*/benchmark_results.json")
+    assert {
+        json.loads(p.read_text(encoding="utf-8"))["metadata"]["seed"] for p in reports
+    } == {11, 12}
 
 
 @needs_benchmark_tools
