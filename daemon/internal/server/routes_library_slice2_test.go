@@ -555,6 +555,13 @@ func TestNativeLibraryPartialDeletionHTTP(t *testing.T) {
 				t.Fatalf("remote received a deletion receipt: %d %s", resp.StatusCode, raw)
 			}
 			resp, raw = doJSONString(t, client, http.MethodPost, desktop+path, body, headers)
+			if route != "remove" {
+				var receipt library.DeleteOutputsResult
+				if err := json.Unmarshal([]byte(raw), &receipt); err != nil || resp.StatusCode != http.StatusOK || !receipt.RefreshRequired || !slices.Equal(receipt.Deleted, []string{file}) {
+					t.Fatalf("missing committed deletion receipt: %d %s", resp.StatusCode, raw)
+				}
+				return
+			}
 			var detail struct {
 				Code    string
 				Deleted []string
