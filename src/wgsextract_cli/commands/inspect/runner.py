@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import logging
+import re
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -188,6 +189,18 @@ def _guess_ref_model(
         return f"Unknown, {num_sns} SNs", ""
     logging.debug(f"Reference identified as {model.name} by {model.evidence}")
     return model.describe(), model.fasta
+
+
+_LEGACY_INT_BREADTH_RE = re.compile(r"^~?\d+\s*%$")
+
+
+def _has_legacy_breadth_precision(chrom_table_csv: str) -> bool:
+    """True when cached breadth strings lack two decimal digits (e.g. '100 %')."""
+    for row in csv.DictReader(io.StringIO(chrom_table_csv)):
+        breadth = (row.get("Breadth Coverage") or "").strip()
+        if breadth and _LEGACY_INT_BREADTH_RE.match(breadth):
+            return True
+    return False
 
 
 def _fast_metrics(
@@ -760,6 +773,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
                 )
             )
             and not data.get("mapping_failed")
+            and not _has_legacy_breadth_precision(data["chrom_table_csv"])
             and data.get("n_lengths_digest") == n_lengths_digest(n_lengths)
             and data.get("sex_inference_version") == SEX_INFERENCE_VERSION
             and (not sex_unavailable or alignment_index(input_file) is None)

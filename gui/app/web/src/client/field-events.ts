@@ -108,6 +108,15 @@ export function bindFieldEvents(root: HTMLElement) {
         },
     });
     delegateControls(root, "click", {
+        "[data-radio-tab]": async (button, event) => {
+            consumeClick(event);
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
+            const id = requiredDataset(button, "radioTab");
+            const optionID = requiredDataset(button, "optionId");
+            const control = findControl(id);
+            await applyFieldValue(root, optionID, control, bundle);
+        },
         "[data-check-bulk]": async (button, event) => {
             consumeClick(event);
             const bundle = captureBundleToken();

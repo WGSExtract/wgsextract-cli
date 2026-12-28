@@ -360,6 +360,9 @@ def analyze_cfasta_file(
     haplotype_tag = meta.get("haplotype") or None
     assembly_date = meta.get("assembly_date") or None
     caller = meta.get("caller") or None
+    source_file = meta.get("source") or None
+    source_ard = meta.get("ard") or None
+    source_gbases = meta.get("gbases") or None
     uncalled = meta.get("uncalled") or None
     min_dp = _parse_optional_int(meta.get("min_dp"))
     min_gq = _parse_optional_int(meta.get("min_gq"))
@@ -452,6 +455,9 @@ def analyze_cfasta_file(
             target=target_tag,
             haplotype=haplotype_tag,
             contig_names=tuple(contig_lengths),
+            source_file=source_file,
+            source_ard=source_ard,
+            source_gbases=source_gbases,
         )
 
     # Detailed single-pass scan.
@@ -672,6 +678,26 @@ def analyze_cfasta_file(
             )
         ref_md5s = _compute_reference_md5s(ref_path, accums)
 
+    # Compute reference N counts for whole-contig entries so called % adjusts
+    # for uncallable reference N gaps (may exceed 100% near N boundaries).
+    whole_contig_lens = {
+        acc.base_chrom: acc.length
+        for acc in accums
+        if acc.start1 == 1 and acc.end1 is None and acc.length > 0
+    }
+    from wgsextract_cli.core.alignment.metrics import contig_key
+
+    ref_n_lengths: dict[str, int] = {}
+    if whole_contig_lens:
+        from wgsextract_cli.core.alignment.ncounts import reference_n_lengths
+
+        ref_n_info = reference_n_lengths(
+            whole_contig_lens,
+            None,
+            str(ref) if ref is not None else None,
+        )
+        ref_n_lengths = dict(ref_n_info.n_lengths)
+
     contig_stats: list[ContigStats] = []
     any_md5_declared = False
     for idx_a, acc in enumerate(accums):
@@ -718,6 +744,11 @@ def analyze_cfasta_file(
                     )
 
         called = acc.called
+        ref_n_bases = (
+            ref_n_lengths.get(contig_key(acc.base_chrom), 0)
+            if acc.start1 == 1 and acc.end1 is None
+            else 0
+        )
         contig_stats.append(
             ContigStats(
                 name=acc.header.name,
@@ -740,6 +771,7 @@ def analyze_cfasta_file(
                     if is_haploid
                     else _contig_ploidy(acc.base_chrom, called, inferred_sex)
                 ),
+                ref_n_bases=ref_n_bases,
             )
         )
 
@@ -779,6 +811,7 @@ def analyze_cfasta_file(
         md5_declared=None,
         md5_ok=totals_md5_ok,
         ploidy=None,
+        ref_n_bases=sum(c.ref_n_bases for c in contig_stats),
     )
 
     return CfastaInfoSummary(
@@ -814,4 +847,7 @@ def analyze_cfasta_file(
         target=target_tag,
         haplotype=haplotype_tag,
         contig_names=tuple(c.name for c in contig_stats),
+        source_file=source_file,
+        source_ard=source_ard,
+        source_gbases=source_gbases,
     )

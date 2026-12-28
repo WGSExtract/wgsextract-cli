@@ -24,13 +24,6 @@
           "tooltip": "controls.info-bam.inputs.bam_path.tooltip"
         },
         {
-          "id": "out_dir",
-          "label": "controls.info-bam.inputs.out_dir.label",
-          "kind": "path",
-          "tooltip": "controls.info-bam.inputs.out_dir.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "cram_version",
           "label": "controls.info-bam.inputs.cram_version.label",
           "kind": "dropdown",
@@ -623,6 +616,7 @@
             {
               "id": "theytree",
               "title": "options.ancestry.ancestry-inputs.yleaf_tree.theytree.title",
+              "selected": true,
               "disabledWhen": [
                 {
                   "placeholder": "yleaf_tree_file",
@@ -755,6 +749,13 @@
           "layout": "inline",
           "options": [
             {
+              "id": "yfull-mtree-rcrs",
+              "title": "options.cli.value.yfull-mtree-rcrs.title",
+              "tooltip": "options.cli.value.yfull-mtree-rcrs.tooltip",
+              "selected": true,
+              "locked": true
+            },
+            {
               "id": "phylotree-fu-rcrs",
               "title": "options.cli.value.phylotree-fu-rcrs.title",
               "tooltip": "options.cli.value.phylotree-fu-rcrs.tooltip",
@@ -776,13 +777,6 @@
               "title": "options.cli.value.mitoleaf-rcrs.title",
               "tooltip": "options.cli.value.mitoleaf-rcrs.tooltip",
               "selected": true
-            },
-            {
-              "id": "yfull-mtree-rcrs",
-              "title": "options.cli.value.yfull-mtree-rcrs.title",
-              "tooltip": "options.cli.value.yfull-mtree-rcrs.tooltip",
-              "selected": true,
-              "locked": true
             }
           ],
           "tooltip": "controls.cli.haplogrep_tree.tooltip"

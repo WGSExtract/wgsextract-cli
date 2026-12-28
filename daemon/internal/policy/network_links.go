@@ -334,6 +334,8 @@ func (p *ResolvedPolicy) renderLineageLinks(ids []string, templates []LineageLin
 		target := encoded
 		if tpl.ID == "phylotree" {
 			target = EncodeHaplogroup(phylotreeSubtreePage(cleaned))
+		} else if tpl.ID == "isogg" {
+			target = EncodeHaplogroup(isoggTopLevelPage(cleaned))
 		}
 		out = append(out, LineageExternalLink{
 			ID:    tpl.ID,
@@ -355,6 +357,16 @@ func matchesSubtreePrefix(hg, prefix string) bool {
 		}
 	}
 	return true
+}
+
+// isoggTopLevelPage maps a Y-DNA haplogroup to its top-level ISOGG tree page stem (A-T),
+// matching Python core/lineage_links.py:isogg_top_level_page.
+func isoggTopLevelPage(haplogroup string) string {
+	hg := strings.ToUpper(strings.TrimSpace(haplogroup))
+	if len(hg) > 0 && hg[0] >= 'A' && hg[0] <= 'T' {
+		return "ISOGG_Hapgrp" + hg[:1]
+	}
+	return "index"
 }
 
 // phylotreeSubtreePage maps an mtDNA haplogroup to its PhyloTree Build 17 subtree page

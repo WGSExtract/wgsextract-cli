@@ -96,7 +96,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	for _, lineageURL := range []string{
 		"https://www.yfull.com/tree/R-M269/",
 		"https://hras.yseq.net/?dna_type=y&hg=R-M269",
-		"https://discover.familytreedna.com/y-dna/R-M269/tree",
+		"https://discover.familytreedna.com/y-dna/R-M269/classic",
 	} {
 		for _, route := range []string{"/api/next/docs/link", "/api/docs/open"} {
 			resp, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+route, docsURLReq{URL: lineageURL}, desktopHdr)
@@ -133,7 +133,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 		"https://www.yfull.com/tree/R-M269/",
 		"https://www.yfull.com/mtree/H1a1/",
 		"https://hras.yseq.net/?dna_type=y&hg=R-M269",
-		"https://discover.familytreedna.com/y-dna/R-M269/tree",
+		"https://discover.familytreedna.com/y-dna/R-M269/classic",
 	}
 	for _, u := range validURLs {
 		r, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/docs/link", map[string]any{"url": u}, desktopHdr)

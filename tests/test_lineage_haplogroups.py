@@ -1022,7 +1022,7 @@ def _calls(tmp_path: Path) -> list[dict]:
 def _haplogrep_call(tmp_path: Path) -> dict:
     """What one ``lineage mt`` run gave Haplogrep for the default tree."""
     (call,) = _calls(tmp_path)
-    assert _called_tree(call) == "phylotree-fu-rcrs"
+    assert _called_tree(call) == "yfull-mtree-rcrs"
     return call
 
 
@@ -1343,10 +1343,10 @@ def test_y_haplogroup_from_vcf_uses_native_markers_only_on_chry(
         f"tree YFull YTree {yfull['version']} ({yfull['date']}, {yfull['license']})"
         in output
     )
-    assert ("https://www.yfull.com/tree/M-leaf/" in output) is tree_links
-    assert ("https://hras.yseq.net/?dna_type=y&hg=M-leaf" in output) is tree_links
+    assert ("https://www.yfull.com/tree/R1b1/" in output) is tree_links
+    assert ("https://hras.yseq.net/?dna_type=y&hg=R1b1" in output) is tree_links
     assert (
-        "https://discover.familytreedna.com/y-dna/M-leaf/tree" in output
+        "https://discover.familytreedna.com/y-dna/R1b1/classic" in output
     ) is tree_links
 
 
@@ -2157,7 +2157,7 @@ def test_haplogrep3_classifies_with_the_chosen_tree(tmp_path, mini_tree):
     for tree in (None, "mitotree-rcrs"):
         result = _classify(vcf, tmp_path / str(tree), tree=tree)
         assert result.metrics["haplogroup"] == "A1"
-        assert result.details["tree"]["id"] == (tree or "phylotree-fu-rcrs")
+        assert result.details["tree"]["id"] == (tree or "yfull-mtree-rcrs")
         assert result.details["haplogrep_version"] == "3.2.2"
     _classify(vcf, tmp_path / "again")
     assert len(mini_tree.downloads) == 2  # each tree once, then reused
@@ -2167,12 +2167,12 @@ def test_haplogrep3_classifies_with_the_chosen_tree(tmp_path, mini_tree):
 @pytest.mark.parametrize(
     ("tree", "expected"),
     [
-        (None, ["phylotree-fu-rcrs"]),
+        (None, ["yfull-mtree-rcrs"]),
         ("mitotree-rcrs", ["mitotree-rcrs"]),
         ("yfull-mtree-rcrs", ["yfull-mtree-rcrs"]),
         (
-            "yfull-mtree-rcrs, phylotree-fu-rcrs",
-            ["phylotree-fu-rcrs", "yfull-mtree-rcrs"],
+            "phylotree-fu-rcrs, yfull-mtree-rcrs",
+            ["yfull-mtree-rcrs", "phylotree-fu-rcrs"],
         ),
         (
             "yfull-mtree-rcrs,mitotree-rcrs",
@@ -2236,7 +2236,7 @@ def test_a_modified_tree_is_downloaded_again(tmp_path, mini_tree):
     library.mkdir()
     argv = ["lineage", "mt", "--input", vcf, "--ref", str(library)]
     run_wgsextract(*argv, "--haplogrep-path", _haplogrep(tmp_path))
-    tree_xml = next(library.glob("haplogrep3/trees/phylotree-fu-rcrs/*/tree.xml"))
+    tree_xml = next(library.glob("haplogrep3/trees/yfull-mtree-rcrs/*/tree.xml"))
     original = tree_xml.read_bytes()
     tree_xml.write_text("<phylotree/>", encoding="utf-8")
     run_wgsextract(*argv, "--haplogrep-path", _haplogrep(tmp_path))

@@ -89,21 +89,34 @@ def phylotree_subtree_page(haplogroup: str) -> str:
     return "index"
 
 
+def isogg_top_level_page(haplogroup: str) -> str:
+    """Map a Y-DNA haplogroup to its top-level ISOGG tree page stem (A–T)."""
+    hg = haplogroup.strip().upper()
+    if hg and "A" <= hg[0] <= "T":
+        return f"ISOGG_Hapgrp{hg[0]}"
+    return "index"
+
+
 def _render_links(
     ids: Sequence[str],
     templates: Mapping[str, LineageLinkTemplate],
     encoded_haplogroup: str,
     raw_haplogroup: str = "",
+    *,
+    encoded_clade: str = "",
 ) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for link_id in ids:
         if link_id not in templates:
             continue
-        target = (
-            phylotree_subtree_page(raw_haplogroup or encoded_haplogroup)
-            if link_id == "phylotree"
-            else encoded_haplogroup
-        )
+        if link_id == "phylotree":
+            target = phylotree_subtree_page(raw_haplogroup or encoded_haplogroup)
+        elif link_id == "isogg":
+            target = isogg_top_level_page(raw_haplogroup or encoded_haplogroup)
+        elif link_id in {"yfull", "theytree", "hras"} and encoded_clade:
+            target = encoded_clade
+        else:
+            target = encoded_haplogroup
         out.append(
             (
                 templates[link_id].label,
@@ -146,6 +159,27 @@ def _is_theytree_id(tree_id: str | None) -> bool:
     return lowered == "theytree" or lowered.startswith("theytree-")
 
 
+def _is_yfull_id(tree_id: str | None) -> bool:
+    if not tree_id:
+        return False
+    lowered = tree_id.strip().lower()
+    return lowered == "yfull" or lowered.startswith("yfull-")
+
+
+def _is_isogg_id(tree_id: str | None) -> bool:
+    if not tree_id:
+        return False
+    lowered = tree_id.strip().lower()
+    return lowered == "isogg" or lowered.startswith("isogg-")
+
+
+def _clade_target(haplogroup: object) -> str:
+    cleaned_hg = sanitize_haplogroup_text(haplogroup)
+    if cleaned_hg:
+        return normalize_haplogroup(cleaned_hg.split("*", 1)[0])
+    return ""
+
+
 def link_target(
     haplogroup: object,
     *,
@@ -155,18 +189,17 @@ def link_target(
 ) -> str:
     """Preferred normalized identifier for public tree and frequency links.
 
-    For Y-DNA results on YFull/FTDNA/ISOGG, prefer the first valid terminal
-    branch marker (e.g. ``M269`` from ``M269;PF6517;etc.``) over the long-form
-    Yleaf haplogroup name, falling back to ``haplogroup``. TheYtree Y links
-    resolve canonical clade node names (e.g. ``R-M269``, ``O-M122``, ``O``)
-    rather than bare SNPs, stripping any ``*(x...)`` paragroup suffix.
+    YFull, TheYtree, and ISOGG/HRAS Y links resolve canonical haplogroup/clade
+    node names (e.g. ``R-Y188092``, ``R-M269``, ``O-M122``) rather than bare
+    SNPs, stripping any ``*(x...)`` paragroup suffix. For FTDNA, prefer the
+    first valid terminal branch marker (e.g. ``M269`` from ``M269;PF6517;etc.``)
+    over the long-form Yleaf haplogroup name, falling back to ``haplogroup``.
     Mitochondrial results always use ``haplogroup``.
     """
-    if not mitochondrial and _is_theytree_id(tree_id):
-        cleaned_hg = sanitize_haplogroup_text(haplogroup)
-        if cleaned_hg:
-            return normalize_haplogroup(cleaned_hg.split("*", 1)[0])
-        return ""
+    if not mitochondrial and (
+        _is_theytree_id(tree_id) or _is_yfull_id(tree_id) or _is_isogg_id(tree_id)
+    ):
+        return _clade_target(haplogroup)
     if not mitochondrial and isinstance(marker, str):
         for part in marker.split(";"):
             cleaned = normalize_haplogroup(part)
@@ -176,21 +209,40 @@ def link_target(
 
 
 def tree_links(
-    haplogroup: str, *, mitochondrial: bool = False
+    haplogroup: str,
+    *,
+    mitochondrial: bool = False,
+    marker: object = None,
 ) -> list[tuple[str, str]]:
     """(label, URL) of the public resources showing ``haplogroup``; real endpoints
     only, containing only the URL-encoded haplogroup name. FamilyTreeDNA's mtDNA
     pages use Mitotree names, which match Haplogrep's ``mitotree-rcrs`` tree and
     often PhyloTree's."""
-    cleaned = normalize_haplogroup(haplogroup)
-    if not cleaned:
-        return []
-    value = quote(cleaned, safe="")
     if mitochondrial:
+        cleaned = normalize_haplogroup(haplogroup)
+        if not cleaned:
+            return []
+        value = quote(cleaned, safe="")
         return _render_links(
             _MT_TREE_LINK_IDS["default"], _MT_TEMPLATES, value, cleaned
         )
-    return _render_links(_Y_TREE_LINK_IDS["default"], _Y_TEMPLATES, value, cleaned)
+    clade = _clade_target(haplogroup)
+    cleaned = (
+        link_target(haplogroup, marker=marker)
+        if marker is not None
+        else normalize_haplogroup(haplogroup)
+    )
+    if not cleaned and not clade:
+        return []
+    value = quote(cleaned or clade, safe="")
+    encoded_clade = quote(clade, safe="") if clade else ""
+    return _render_links(
+        _Y_TREE_LINK_IDS["default"],
+        _Y_TEMPLATES,
+        value,
+        cleaned or clade,
+        encoded_clade=encoded_clade,
+    )
 
 
 def tree_links_for(

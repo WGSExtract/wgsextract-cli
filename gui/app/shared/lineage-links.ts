@@ -9,7 +9,7 @@ import { defaultPolicy, type LineageLinkTemplate } from "./policy.js";
  */
 
 export type LineageKind = "y" | "mt";
-export type LineageExternalLinkId = "yfull" | "hras" | "ftdna" | "phylotree" | "mitoleaf" | "theytree";
+export type LineageExternalLinkId = "yfull" | "hras" | "ftdna" | "phylotree" | "mitoleaf" | "theytree" | "isogg";
 export type LineageExternalLink = { id: LineageExternalLinkId; href: string; haplogroup: string };
 
 const lineagePolicy = defaultPolicy().network_links.lineage_links;
@@ -32,7 +32,7 @@ const mtTemplatesById: ReadonlyMap<string, LineageLinkTemplate> = new Map(
     lineagePolicy.mt_templates.map((tpl) => [tpl.id, tpl]),
 );
 
-const ALLOWED_LINK_ID_SET: ReadonlySet<string> = new Set<LineageExternalLinkId>(["yfull", "hras", "ftdna", "phylotree", "mitoleaf", "theytree"]);
+const ALLOWED_LINK_ID_SET: ReadonlySet<string> = new Set<LineageExternalLinkId>(["yfull", "hras", "ftdna", "phylotree", "mitoleaf", "theytree", "isogg"]);
 
 function isLineageExternalLinkId(id: string): id is LineageExternalLinkId {
     return ALLOWED_LINK_ID_SET.has(id);
@@ -210,7 +210,15 @@ export function phylotreeSubtreePage(haplogroup: string): string {
     return "index";
 }
 
-/** Build YFull, HRAS, FTDNA, or tree-specific (e.g. TheYtree) links containing only the URL-encoded haplogroup name. */
+/** Map a Y-DNA haplogroup to its top-level ISOGG tree page stem (matching Python & Go). */
+export function isoggTopLevelPage(haplogroup: string): string {
+    const hg = haplogroup.trim().toUpperCase();
+    const lead = hg[0] ?? "";
+    if (lead >= "A" && lead <= "T") return `ISOGG_Hapgrp${lead}`;
+    return "index";
+}
+
+/** Build YFull, HRAS, FTDNA, or tree-specific (e.g. TheYtree, ISOGG) links containing only the URL-encoded haplogroup name. */
 export function lineageExternalLinks(
     kind: LineageKind,
     haplogroup: unknown,
@@ -236,7 +244,11 @@ export function lineageExternalLinks(
         if (!isLineageExternalLinkId(id)) continue;
         const tpl = templates.get(id);
         if (!tpl) continue;
-        const target = id === "phylotree" ? encodeHaplogroup(phylotreeSubtreePage(cleaned)) : encoded;
+        const target = id === "phylotree"
+            ? encodeHaplogroup(phylotreeSubtreePage(cleaned))
+            : id === "isogg"
+                ? encodeHaplogroup(isoggTopLevelPage(cleaned))
+                : encoded;
         links.push({ id, href: tpl.url_template.replace("{haplogroup}", target), haplogroup: cleaned });
     }
     return links;

@@ -29,10 +29,18 @@ class ContigStats:
     md5_declared: str | None
     md5_ok: bool | None
     ploidy: float | None
+    ref_n_bases: int = 0
+
+    @property
+    def callable_length(self) -> int:
+        return max(self.length - self.ref_n_bases, 0)
 
     @property
     def called_pct(self) -> float | None:
-        return (100.0 * self.called / self.length) if self.length > 0 else None
+        # Adjust for reference N gaps when known; may exceed 100% when reads
+        # overlap into N boundaries and are included in the cFASTA.
+        denom = self.callable_length if self.ref_n_bases > 0 else self.length
+        return (100.0 * self.called / denom) if denom > 0 else None
 
     @property
     def unread_pct(self) -> float | None:
@@ -71,6 +79,7 @@ class ContigStats:
             "md5_declared": self.md5_declared,
             "md5_ok": self.md5_ok,
             "ploidy": self.ploidy,
+            "ref_n_bases": self.ref_n_bases,
         }
 
 
@@ -110,6 +119,9 @@ class CfastaInfoSummary:
     target: str | None = None
     haplotype: str | None = None
     contig_names: tuple[str, ...] = ()
+    source_file: str | None = None
+    source_ard: str | None = None
+    source_gbases: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -128,6 +140,9 @@ class CfastaInfoSummary:
             "reference_code": self.reference_code,
             "build": self.build,
             "caller": self.caller,
+            "source_file": self.source_file,
+            "source_ard": self.source_ard,
+            "source_gbases": self.source_gbases,
             "uncalled": self.uncalled,
             "min_dp": self.min_dp,
             "min_gq": self.min_gq,
@@ -179,6 +194,12 @@ def _compression_label(summary: CfastaInfoSummary) -> str:
 
 def _provenance_items(summary: CfastaInfoSummary) -> list[str]:
     parts: list[str] = []
+    if summary.source_file:
+        parts.append(f"source={summary.source_file}")
+    if summary.source_ard:
+        parts.append(f"ard={summary.source_ard}")
+    if summary.source_gbases:
+        parts.append(f"gbases={summary.source_gbases}")
     if summary.caller:
         parts.append(f"caller={summary.caller}")
     if summary.uncalled:

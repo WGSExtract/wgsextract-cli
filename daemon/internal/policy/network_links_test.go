@@ -162,7 +162,7 @@ func TestLineageLinksParityWithPythonAndGUI(t *testing.T) {
 	wantY := []LineageExternalLink{
 		{ID: "yfull", Label: "YFull", Href: "https://www.yfull.com/tree/J-ZS241/"},
 		{ID: "hras", Label: "HRAS", Href: "https://hras.yseq.net/?dna_type=y&hg=J-ZS241"},
-		{ID: "ftdna", Label: "FTDNA", Href: "https://discover.familytreedna.com/y-dna/J-ZS241/tree"},
+		{ID: "ftdna", Label: "FTDNA", Href: "https://discover.familytreedna.com/y-dna/J-ZS241/classic"},
 	}
 	if len(yLinks) != len(wantY) {
 		t.Fatalf("len(yLinks) = %d, want %d", len(yLinks), len(wantY))
@@ -203,8 +203,10 @@ func TestLineageLinksParityWithPythonAndGUI(t *testing.T) {
 	} else if u, ok := resolved.AllowedExternalURL(mlOnly[0].Href); !ok || u.String() != mlOnly[0].Href {
 		t.Fatalf("AllowedExternalURL rejected mitoleaf link %q", mlOnly[0].Href)
 	}
-	if isoggOnly := resolved.LineageExternalLinksForTree(LineageKindY, "isogg", "R-M269"); len(isoggOnly) != 1 || isoggOnly[0].ID != "hras" {
-		t.Fatalf("isogg links = %+v, want single hras link", isoggOnly)
+	if isoggOnly := resolved.LineageExternalLinksForTree(LineageKindY, "isogg", "R-M269"); len(isoggOnly) != 1 || isoggOnly[0].ID != "isogg" || isoggOnly[0].Href != "https://isogg.org/tree/ISOGG_HapgrpR.html" {
+		t.Fatalf("isogg links = %+v, want single isogg top-level link", isoggOnly)
+	} else if u, ok := resolved.AllowedExternalURL(isoggOnly[0].Href); !ok || u.String() != isoggOnly[0].Href {
+		t.Fatalf("AllowedExternalURL rejected isogg link %q", isoggOnly[0].Href)
 	}
 
 	// Unknown/oversized/unsafe haplogroups produce zero links.
@@ -221,8 +223,8 @@ func TestLineageLinksParityWithPythonAndGUI(t *testing.T) {
 		"https://www.yfull.com/tree/J-ZS241/#frag",
 		"https://www.yfull.com/tree/NA/",
 		"https://hras.yseq.net/?dna_type=y&hg=J-ZS241&sample=private",
-		"https://discover.familytreedna.com/y-dna/J-ZS241/tree?sample=private",
-		"https://discover.familytreedna.com/y-dna/Unknown/tree",
+		"https://discover.familytreedna.com/y-dna/J-ZS241/classic?sample=private",
+		"https://discover.familytreedna.com/y-dna/Unknown/classic",
 	} {
 		if _, ok := resolved.LineageLinkURL(badURL); ok {
 			t.Fatalf("LineageLinkURL must reject %q", badURL)

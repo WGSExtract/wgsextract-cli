@@ -512,9 +512,9 @@ class Settings:
     )
     haplogrep_tree: str | None = setting(
         None,
-        "Haplogrep 3 tree for mtDNA haplogroups: phylotree-fu-rcrs "
-        "(default), phylotree-rcrs, mitotree-rcrs, mitoleaf-rcrs, yfull-mtree-rcrs "
-        "(YFull, also called on every run) or a [mt_trees] id",
+        "Haplogrep 3 tree for mtDNA haplogroups: yfull-mtree-rcrs "
+        "(default), phylotree-fu-rcrs, phylotree-rcrs, mitotree-rcrs, "
+        "mitoleaf-rcrs or a [mt_trees] id",
     )
     # Each tree's own fields are checked when the tree is used.
     mt_trees: Mapping[str, Mapping[str, Any]] | None = setting(
@@ -1006,7 +1006,7 @@ _DEFAULT_CONFIG_SECTIONS: Final[
         (
             ("haplogrep_executable", "/path/to/haplogrep3"),
             ("haplocheck_executable", "/path/to/haplocheck"),
-            ("haplogrep_tree", "phylotree-fu-rcrs"),
+            ("haplogrep_tree", "yfull-mtree-rcrs"),
             ("jar_directory", "/path/to/jars"),
             ("native_aligners", "auto"),
             ("wgse_bwa_path", r"C:\tools\wgse-bwa.exe"),

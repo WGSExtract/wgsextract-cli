@@ -705,13 +705,13 @@ def test_lineage_cards_include_public_tree_links():
     y_result = results.CommandResult(command="lineage y", status="ok")
     y_result.add_metrics(haplogroup="R-M269", haplogroup_marker="M269")
     y_html = result_card.render_card(y_result)
-    assert 'data-lineage-link href="https://www.yfull.com/tree/M269/"' in y_html
+    assert 'data-lineage-link href="https://www.yfull.com/tree/R-M269/"' in y_html
     assert (
-        'data-lineage-link href="https://hras.yseq.net/?dna_type=y&amp;hg=M269"'
+        'data-lineage-link href="https://hras.yseq.net/?dna_type=y&amp;hg=R-M269"'
         in y_html
     )
     assert (
-        'data-lineage-link href="https://discover.familytreedna.com/y-dna/M269/tree"'
+        'data-lineage-link href="https://discover.familytreedna.com/y-dna/M269/classic"'
         in y_html
     )
 
@@ -753,9 +753,9 @@ def test_lineage_cards_include_public_tree_links():
     )
     multi_y_html = result_card.render_card(multi_y)
     assert "Haplogroups by tree" in multi_y_html
-    assert 'data-lineage-link href="https://www.yfull.com/tree/M269/"' in multi_y_html
+    assert 'data-lineage-link href="https://www.yfull.com/tree/R-M269/"' in multi_y_html
     assert (
-        'data-lineage-link href="https://discover.familytreedna.com/y-dna/U106/tree"'
+        'data-lineage-link href="https://discover.familytreedna.com/y-dna/U106/classic"'
         in multi_y_html
     )
 
@@ -910,6 +910,6 @@ def test_clade_finder_tree_card_shows_score_candidates_and_terminal_links(
     assert f'<td class="num">{score if score is not None else "—"}</td>' in html
     for candidate in candidates:
         assert candidate["haplogroup"] in html
-        assert f"https://www.yfull.com/tree/{candidate['derived_markers'][0]}/" in html
+        assert f"https://www.yfull.com/tree/{candidate['haplogroup']}/" in html
     if not candidates:
         assert "data-lineage-link href=" not in html

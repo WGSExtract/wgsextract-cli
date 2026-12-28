@@ -77,7 +77,7 @@ var (
 		"report make": {}, "qc multiqc": {},
 	}
 	differentiatingServerParams = []string{
-		"detailed", "input2", "conflict", "output", "quick", "with_bins", "bins", "by", "region",
+		"detailed", "input2", "conflict", "output", "quick", "with_bins", "bins", "by", "wes", "region",
 		"gene", "genes", "preset", "formats", "poz", "ybrowse", "export", "filter", "expr",
 		"sample", "build", "table_format", "fraction", "mode", "caller", "variants", "engine",
 		"model", "panel", "metrics_only", "dense_sa", "count_ns", "verify_md5", "header",
@@ -488,14 +488,13 @@ func checkExistingFreshnessAndContainment(
 	allManifestFiles []string,
 	manifestPath, configFile string,
 ) (*ResultDocument, int64, bool) {
-	var maxInputMtimeNs int64
+	var configMtimeNs int64
 	if configFile != "" {
 		if info, err := os.Stat(configFile); err == nil {
-			if mt := info.ModTime().UnixNano(); mt > maxInputMtimeNs {
-				maxInputMtimeNs = mt
-			}
+			configMtimeNs = info.ModTime().UnixNano()
 		}
 	}
+	var maxInputMtimeNs int64
 	for _, inp := range recorded {
 		if strings.Contains(inp.path, "://") {
 			continue
@@ -544,6 +543,17 @@ func checkExistingFreshnessAndContainment(
 	}
 	if minOutputMtimeNs == math.MaxInt64 || minOutputMtimeNs < maxInputMtimeNs {
 		return nil, 0, false
+	}
+	if configMtimeNs > 0 {
+		runMtimeNs := maxOutputMtimeNs
+		if info, err := os.Stat(manifestPath); err == nil {
+			if mt := info.ModTime().UnixNano(); mt > runMtimeNs {
+				runMtimeNs = mt
+			}
+		}
+		if runMtimeNs < configMtimeNs {
+			return nil, 0, false
+		}
 	}
 	if _, isAgg := aggregatingCommands[doc.Command]; isAgg {
 		for _, other := range allManifestFiles {

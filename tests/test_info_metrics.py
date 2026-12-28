@@ -820,8 +820,8 @@ def test_render_detailed_v5_coverage_and_sex_chromosome_star():
     )
     text = render.render_info({"chrom_table_csv": table}, detailed=True)
     rows = {line.split()[0]: line for line in text.splitlines() if line.strip()}
-    assert rows["chrX"].endswith("15 x* 84.86 %")
-    assert rows["chr1"].endswith("30 x  90.85 %")
+    assert rows["chrX"].endswith("15 x*   84.86 %")
+    assert rows["chr1"].endswith("30 x    90.85 %")
     assert len(rows["chrX"]) == len(rows["chr1"])
     assert "* Expect smaller Map ARD on chrX and chrY" in text
     assert "Coverage                    89.05 %" in text
@@ -831,6 +831,18 @@ def test_render_detailed_v5_coverage_and_sex_chromosome_star():
     assert "\nCoverage " not in render.render_info(
         {"chrom_table_csv": bare}, detailed=True
     )
+
+
+def test_render_detailed_estimated_coverage_labels():
+    table = (
+        "Seq Name,Model Len,Model N Len,# Segs Map,Map Gbases,Map ARD,Breadth Coverage\n"
+        "chr1,1000,0,10,0.00,30,~99.64 %\n"
+        "Total,1000,0,10,0.00,30,~99.64 %\n"
+    )
+    text = render.render_info({"chrom_table_csv": table}, detailed=True)
+    assert "Est. Breadth" in text
+    assert "Estimated Coverage          ~99.64 %" in text
+    assert "\nCoverage " not in text
 
 
 def test_cram_coverage_passes_the_reference(tmp_path):
@@ -856,8 +868,8 @@ def test_unreadable_coverage_cache_is_recomputed(tmp_path, monkeypatch, caplog):
 
     monkeypatch.setattr(render, "run_command", fake_run)
     assert render.run_full_coverage(str(sample), None, str(out)) == {
-        "1": "25 %",
-        "TOTAL_EST": "25 %",
+        "1": "25.00 %",
+        "TOTAL_EST": "25.00 %",
     }
     assert "Ignoring unreadable coverage file" in caplog.text
 
@@ -882,7 +894,37 @@ def test_all_n_contig_leaves_breadth_total_alone():
     result = breadth_map(
         {"chr1": (10, 10), "chr2": (0, 10)}, with_total=True, excluded={"2": 10}
     )
-    assert result == {"1": "100 %", "TOTAL_EST": "100 %"}
+    assert result == {"1": "100.00 %", "TOTAL_EST": "100.00 %"}
+
+
+def test_breadth_map_uses_two_decimal_places():
+    from wgsextract_cli.commands.inspect.breadth import breadth_map
+
+    exact = breadth_map({"chr1": (9964, 10000)}, with_total=True)
+    assert exact == {"1": "99.64 %", "TOTAL_EST": "99.64 %"}
+
+    approx = breadth_map({"chr1": (9964, 10000)}, with_total=True, approx=True)
+    assert approx == {"1": "~99.64 %", "TOTAL_EST": "~99.64 %"}
+
+
+def test_legacy_integer_breadth_cache_is_invalidated():
+    from wgsextract_cli.commands.inspect.runner import _has_legacy_breadth_precision
+
+    legacy = (
+        "Seq Name,Model Len,Model N Len,# Segs Map,Map Gbases,Map ARD,Breadth Coverage\n"
+        "chr1,1000,0,10,0.00,30,100 %\n"
+    )
+    current = (
+        "Seq Name,Model Len,Model N Len,# Segs Map,Map Gbases,Map ARD,Breadth Coverage\n"
+        "chr1,1000,0,10,0.00,30,100.00 %\n"
+    )
+    empty = (
+        "Seq Name,Model Len,Model N Len,# Segs Map,Map Gbases,Map ARD,Breadth Coverage\n"
+        "chr1,1000,0,10,0.00,30,\n"
+    )
+    assert _has_legacy_breadth_precision(legacy) is True
+    assert _has_legacy_breadth_precision(current) is False
+    assert _has_legacy_breadth_precision(empty) is False
 
 
 def test_other_row_leaves_out_alt_contig_ns():

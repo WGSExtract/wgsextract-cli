@@ -104,7 +104,15 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         header_line1 = LOG_MESSAGES["info_header1"]
         header_line2 = LOG_MESSAGES["info_header2"]
         if has_coverage:
-            header_line1 += LOG_MESSAGES["info_header_breadth"]
+            is_estimated = any(
+                (r.get("Breadth Coverage") or "").strip().startswith("~")
+                for r in reader
+            )
+            header_line1 += LOG_MESSAGES[
+                "info_header_breadth_estimated"
+                if is_estimated
+                else "info_header_breadth"
+            ]
             header_line2 += LOG_MESSAGES["info_header_coverage"]
 
         output_lines.append(
@@ -124,7 +132,7 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             sex = "*" if r["Seq Name"] in _SEX_CHROMOSOMES else " "
             row = f"{r['Seq Name']:<7} {fmt_num(r['Model Len']):>8} {fmt_num(r['Model N Len']):>8} {fmt_num(r['# Segs Map']):>9} {float(r['Map Gbases']):>8.2f} {float(r['Map ARD']):>6.0f} x{sex}"
             if has_coverage:
-                row += f"{r['Breadth Coverage']:>8}"
+                row += f"{r['Breadth Coverage']:>10}"
                 if r["Seq Name"] == "Total":
                     total_breadth = r["Breadth Coverage"].strip()
             output_lines.append(row.rstrip())
@@ -169,7 +177,12 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         )
         if total_breadth:
             # v5's Coverage: the Total row's breadth, after Breadth of Coverage.
-            output_lines.append(f"{LOG_MESSAGES['info_coverage']:<28}{total_breadth}")
+            label = LOG_MESSAGES[
+                "info_coverage_estimated"
+                if total_breadth.startswith("~")
+                else "info_coverage"
+            ]
+            output_lines.append(f"{label:<28}{total_breadth}")
         output_lines.append("")
 
     output_lines.append(

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
-  checkedOptionsForContext, disabledReason, hydrateRows, initialCheckedOptions, initialFieldValues,
+  checkedOptionsForContext, commandContextFromState, disabledReason, hydrateRows, initialCheckedOptions, initialFieldValues,
   missingPlaceholders, multiPathControlsFromManifest, optionDisabledReason, parseFlatToml, renderedCommand, withoutDisabledOptions,
 } from "../dist/shared/rendering.js";
 
@@ -119,10 +119,26 @@ test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header 
 });
 
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam", "--tree-links", "--tree", "ftdna,isogg,yfull"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam", "--tree-links", "--tree", "ftdna,isogg,theytree,yfull"]);
   assert.deepEqual(wgsCommand("info-bam", "run-yleaf", {}, {
     yleaf_tree: ["yfull", "ftdna"], yleaf_ancient: ["--ancient"], yleaf_no_ref_inference: ["--no-ref-inference"],
   }).slice(4), ["--tree-links", "--tree", "ftdna,yfull", "--ancient", "--no-ref-inference"]);
+});
+
+test("WGSExtract locked haplogrep_tree option (yfull-mtree-rcrs) is always included even when omitted from saved state", () => {
+  const ctx = commandContextFromState({
+    manifest: wgsManifest,
+    bundleRootPath: "bundle",
+    fieldValues: { ...initialFieldValues(wgsManifest), bam_path: "sample.bam" },
+    checkedOptions: {
+      haplogrep_tree: new Set(["mitoleaf-rcrs", "mitotree-rcrs", "phylotree-fu-rcrs", "phylotree-rcrs"]),
+    },
+    configValues: {},
+  });
+  const args = renderedCommand(wgsAction("info-bam", "run-haplogrep").command, ctx).arguments;
+  const treeIdx = args.indexOf("--tree");
+  assert.ok(treeIdx >= 0);
+  assert.ok(args[treeIdx + 1].split(",").includes("yfull-mtree-rcrs"), args[treeIdx + 1]);
 });
 
 test("WGSExtract opt-in policies render flags and preserve manifest paths with spaces", () => {

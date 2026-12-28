@@ -251,6 +251,11 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "origins/haplogrep_tree",
     // Owner request: Y Tree and Mito tree selectors are available in Basic mode.
     "info-bam/haplogrep_tree",
+    // Owner request: core VCF annotations (VEP, ClinVar, gnomAD) and Chain are available in Basic mode.
+    "extract-vcf/chain_annotations_basic",
+    "extract-vcf/vcf-clinvar",
+    "extract-vcf/vcf-gnomad",
+    "extract-vcf/vcf-chain-annotate-basic",
   ]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {

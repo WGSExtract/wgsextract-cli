@@ -1307,7 +1307,7 @@ test(
         assert.deepEqual(opened, [
           "https://www.yfull.com/tree/M-leaf/",
           "https://hras.yseq.net/?dna_type=y&hg=M-leaf",
-          "https://discover.familytreedna.com/y-dna/M-leaf/tree",
+          "https://discover.familytreedna.com/y-dna/M-leaf/classic",
           "https://www.phylotree.org/tree/R0.htm",
           "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
           "https://discover.familytreedna.com/mtdna/H1a%2B152/classic",

@@ -681,7 +681,36 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
                     ["bcftools", "view", "-h", prepared_vcf], capture_output=True
                 ).stdout
                 detected_caller = detect_caller(vcf_header.splitlines())
-            provenance_meta: dict[str, str] = {"uncalled": uncalled}
+            provenance_meta: dict[str, str] = {
+                "source": Path(params.input).name,
+                "uncalled": uncalled,
+            }
+            if called_from_alignment:
+                import json
+
+                from wgsextract_cli.commands.inspect.cache import info_cache_path
+
+                try:
+                    cache_file = info_cache_path(str(params.input), outdir)
+                    if cache_file.is_file():
+                        cached_metrics = (
+                            json.loads(cache_file.read_text(encoding="utf-8")).get(
+                                "metrics"
+                            )
+                            or {}
+                        )
+                        if isinstance(cached_metrics.get("ard_mapped"), (int, float)):
+                            provenance_meta["ard"] = (
+                                f"{float(cached_metrics['ard_mapped']):.1f}x"
+                            )
+                        if isinstance(
+                            cached_metrics.get("gbases_mapped"), (int, float)
+                        ):
+                            provenance_meta["gbases"] = (
+                                f"{float(cached_metrics['gbases_mapped']):.2f}"
+                            )
+                except (OSError, ValueError, TypeError):
+                    pass
             if detected_caller and detected_caller != "unknown":
                 provenance_meta["caller"] = detected_caller
             if params.min_dp > 0:
