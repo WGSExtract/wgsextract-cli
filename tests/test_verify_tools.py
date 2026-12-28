@@ -11,7 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ("samtools", "bcftools", "tabix", "bwa", "minimap2", "fastp", "fastqc")
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="probe requires bash")
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None,
+    reason="probe requires POSIX bash (not the Windows WSL launcher)",
+)
 @pytest.mark.parametrize("broken", [None, *TOOLS])
 def test_verify_tools_checks_mandatory_exit_status(tmp_path, broken):
     for tool in TOOLS:
