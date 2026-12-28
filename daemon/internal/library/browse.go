@@ -535,7 +535,7 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 	seenCount := 0
 
 	var browseErr error
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		for {
 			if ctx.Err() != nil {
 				browseErr = ctx.Err()
@@ -685,10 +685,13 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 				return nil
 			}
 			if rerr != nil {
-				return nil
+				return rerr
 			}
 		}
 	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	if browseErr != nil {
 		return nil, browseErr
 	}
