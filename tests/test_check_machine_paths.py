@@ -261,3 +261,12 @@ def test_changed_scan_detects_a_violation_and_stale_allowance_on_rename(
     assert result.returncode == 1
     assert f"{new}:1: machine-specific path or host: {FIXTURE_HOME}" in result.stdout
     assert f"old.txt: stale allowance for {FIXTURE_HOME}" in result.stdout
+
+
+def test_remote_arguments_end_at_unquoted_shell_separator():
+    from scripts.check_machine_paths import _host_references
+
+    assert list(_host_references("rsync a out/; echo note:done")) == []
+    assert list(
+        _host_references('rsync "privatebox:dir;name" out/; echo note:done')
+    ) == ["privatebox"]

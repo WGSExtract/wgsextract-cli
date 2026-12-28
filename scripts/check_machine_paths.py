@@ -96,7 +96,10 @@ def _host_references(line: str) -> Iterator[str]:
             if match := _SSH_DESTINATION.match(line, start):
                 hosts[match.span("host")] = match["host"]
         else:
-            for match in _REMOTE_PATH.finditer(line, command.end()):
+            end = command.end()
+            while argument := _SHELL_ARGUMENT.match(line, end):
+                end = argument.end()
+            for match in _REMOTE_PATH.finditer(line, command.end(), end):
                 hosts[match.span("host")] = match["host"]
     for _, host in sorted(hosts.items()):
         if host.lower() not in _PLACEHOLDER_HOSTS:
