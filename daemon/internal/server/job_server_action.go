@@ -183,11 +183,13 @@ func (s *Server) dispatchServerOperation(
 	registerStop func(func()),
 	emit func(ev map[string]any),
 ) (res runner.ActionRunResult, handled bool, err error) {
+	releaseAdmission := func() {}
 	// Acquire workspace admission gate.
 	if ws.admissionGate != nil {
 		select {
 		case ws.admissionGate <- struct{}{}:
-			defer func() { <-ws.admissionGate }()
+			releaseAdmission = sync.OnceFunc(func() { <-ws.admissionGate })
+			defer releaseAdmission()
 		case <-ctx.Done():
 			return runner.ActionRunResult{}, true, errJobCancelled
 		case <-ws.ctx.Done():
@@ -243,6 +245,7 @@ func (s *Server) dispatchServerOperation(
 	}
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
+	releaseAdmission()
 
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusServiceUnavailable {
 		// Operation not supported by this job server -> fall back to local command runner.
