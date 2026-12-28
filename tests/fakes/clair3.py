@@ -80,8 +80,24 @@ mpileup = subprocess.Popen(
     stdout=subprocess.PIPE,
 )
 ploidy = "1" if "haploid_precise" in opts else "2"
-subprocess.run([{bcftools!r}, "call", "--ploidy", ploidy, "-mv", "-Oz", "-o", calls],
-               stdin=mpileup.stdout, check=True)
+caller = None
+try:
+    caller = subprocess.Popen(
+        [{bcftools!r}, "call", "--ploidy", ploidy, "-mv", "-Oz", "-o", calls],
+        stdin=mpileup.stdout,
+    )
+    mpileup.stdout.close()
+    for process in (caller, mpileup):
+        status = process.wait()
+        if status:
+            raise subprocess.CalledProcessError(status, process.args)
+finally:
+    mpileup.stdout.close()
+    for process in (caller, mpileup):
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
 missed = set()
 if os.path.exists({miss_indels!r}):
     # Like Clair3 on an indel it sees but doesn't call: no record in the VCF,
