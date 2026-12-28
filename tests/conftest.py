@@ -480,6 +480,21 @@ _REAL_CONFIG_LAYERS: tuple[Path, ...] = tuple(
 )
 
 
+@pytest.fixture(scope="session")
+def real_e2e_inputs() -> tuple[str | None, str | None]:
+    """Read only the E2E input selection from the pre-isolation config layers."""
+    import tomllib
+
+    real = tomllib.loads(
+        merged_real_config_text(_REAL_CONFIG_LAYERS, real_home=_REAL_HOME)
+    )
+    ref, reads = real.get("reference_fasta"), real.get("input_path")
+    return (
+        ref if isinstance(ref, str) else None,
+        reads if isinstance(reads, str) else None,
+    )
+
+
 def _isolate(
     monkeypatch: pytest.MonkeyPatch, home: Path, config_text: str = ""
 ) -> None:
