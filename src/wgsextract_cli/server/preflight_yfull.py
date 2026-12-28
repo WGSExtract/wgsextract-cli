@@ -19,6 +19,7 @@ from wgsextract_cli.core.ref_library.bounded import (
 )
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 from wgsextract_cli.core.yfull_realign import (
+    is_t2t_y_mt,
     plan_yfull_realign,
     resolve_yfull_mappers,
 )
@@ -248,7 +249,7 @@ def yfull_diagnostics(
     rows: list[Diagnostic] = []
     specified = getattr(params, "ref", None)
     use_t2t = bool(values.get("t2t"))
-    realigns = use_t2t and build != "t2t"
+    realigns = use_t2t and (build != "t2t" or not is_t2t_y_mt(lengths, header))
     associated_scope = realigns or (
         not use_t2t and values.get("y_scope") == "associated"
     )

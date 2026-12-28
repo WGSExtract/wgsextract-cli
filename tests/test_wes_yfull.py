@@ -29,6 +29,7 @@ from wgsextract_cli.commands.reads import _yfull as _extract_yfull
 from wgsextract_cli.core import process_registry, wes_regions, yfull_realign
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.ref_library.mitochondrial import RCRS_MD5
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.wes_regions import (
     WesScreen,
@@ -563,6 +564,28 @@ def test_t2t_takes_no_y_scope(tmp_path):
         api.ReadsExtractParams(
             region="ymt", input=tmp_path, t2t=True, y_scope="associated"
         )
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize(
+    ("y_length", "mt_tag"), [(57227415, ""), (62460029, f"\tM5:{RCRS_MD5}")]
+)
+def test_mixed_t2t_input_needs_realignment(tmp_path, monkeypatch, y_length, mt_tag):
+    monkeypatch.setattr(
+        yfull_realign, "resolve_reference_library", lambda *_: str(tmp_path)
+    )
+    sample = sam_to_bam(
+        [
+            "@SQ\tSN:chr1\tLN:248387328",
+            f"@SQ\tSN:chrY\tLN:{y_length}",
+            f"@SQ\tSN:chrM\tLN:16569{mt_tag}",
+            "y\t0\tchrY\t101\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII",
+        ],
+        tmp_path / "mixed.bam",
+    )
+    run_wgsextract("library", "facts", "set", "--input", sample, "--sex", "Male")
+    with pytest.raises(UsageError, match="ref get T2Tv20"):
+        run_wgsextract("reads", "extract", "--region", "ymt", "-i", sample, "--t2t")
 
 
 @needs_tools("samtools")
