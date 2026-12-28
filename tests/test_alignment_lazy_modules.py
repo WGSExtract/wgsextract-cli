@@ -161,6 +161,15 @@ def test_heavy_imports_stay_lazy_throughout_the_package() -> None:
         ("X = np.zeros(1)", ["line 3: np is used while the module loads"]),
         ("class C:\n    x: np.ndarray", ["line 4: np is used while the module loads"]),
         ("def f(x=np.nan): ...", ["line 3: np is used while the module loads"]),
+        (
+            "try:\n    import psutil as process\nexcept ImportError:\n    pass\nprocess.virtual_memory()",
+            [
+                "line 4: declare psutil lazy",
+                "line 7: process is used while the module loads",
+            ],
+        ),
+        ("if TYPE_CHECKING:\n    import psutil as process", []),
+        ("def f():\n    import psutil as process", []),
     ],
 )
 def test_lazy_import_check_finds_uses_that_load_the_module(
