@@ -374,6 +374,7 @@ PENDING_MAC = {
     "macos_clair3.yml": unexpanded(1),
     "macos_deepvariant.yml": unexpanded(1),
     "vep_rs.yml": pending_release_package,
+    "warm_daemon_cache.yml": unexpanded(1),
 }
 
 
@@ -393,6 +394,8 @@ def pending_jobs(state: PendingRun, inventory: WorkflowInventory) -> int:
     if event == "pull_request":
         if name != AREA and name not in READY_MAC:
             return 0
+    elif event == "push" and name == "warm_daemon_cache.yml":
+        return rule(state)
     elif event not in {"workflow_dispatch", "schedule"}:
         return 0
     return rule(state)

@@ -1069,3 +1069,14 @@ def test_2848_request_is_persisted_before_first_api_call(
     assert events[-1]["outcome"] == "error"
     assert "error_at" in events[-1]
     assert "API unavailable" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("workflow", ["warm_daemon_cache.yml"])
+def test_main_cache_warmers_reserve_pending_macos_slot(
+    workflow: str, capsys: Any
+) -> None:
+    warmer = run(3, "push", path=f".github/workflows/{workflow}")
+    fake = FakeActions(snapshot((warmer, "queued", [])))
+    code, report, _ = invoke(fake, "--dispatch-macos", capsys=capsys)
+    assert code == ci_capacity.HOLD
+    assert report["macos"]["fan_out_pending"] == 1

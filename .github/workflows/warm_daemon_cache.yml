@@ -1,4 +1,4 @@
-name: Warm Windows CLI daemon cache
+name: Warm CLI caches
 
 on:
   push:
@@ -6,24 +6,44 @@ on:
     paths:
       - daemon/**
       - .github/actions/setup-wgsextractd/**
+      - .github/actions/setup-gui/**
+      - pixi.lock
+      - pixi.toml
+      - .github/actions/setup-pixi/**
       - .github/workflows/warm_daemon_cache.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: warm-cli-daemon-cache
+  group: warm-cli-caches
   cancel-in-progress: false
 
 jobs:
-  daemon:
-    # Windows accounted for most rebuild time. Other platforms seed at night.
-    runs-on: windows-latest
-    timeout-minutes: 10
+  cli:
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            environments: default dev vep-rs fastvep delly
+          - runner: macos-26
+            environments: default dev vep-rs fastvep delly
+          - runner: windows-latest
+            environments: default dev gatk vep-rs fastvep
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Pending runs can be replaced; always cover the newest lock and daemon.
+          ref: main
           persist-credentials: false
+      - uses: ./.github/actions/setup-pixi
+        with:
+          environments: ${{ matrix.environments }}
+          writer: "true"
       - uses: ./.github/actions/setup-wgsextractd
         with:
           writer: "true"

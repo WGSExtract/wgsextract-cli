@@ -1603,7 +1603,11 @@ including docs: routing must not hide a secret in prose.
 
 A push to `main` starts gitleaks and the auto-merge conflict watch. CodeQL
 retains its Markdown exclusion; Release, Pages and Copilot setup retain
-their path filters. Daemon changes also start a Windows binary cache job.
+their path filters. Daemon, Pixi lock/manifest and setup-action changes also start the CLI cache
+warmer. It reads current main and installs Pixi then builds the daemon on each
+OS, with only one runner active at a time. Replaced pending runs therefore
+cover both cache families rather than dropping one. Admission reserves its
+pending macOS slot.
 No OS suite reruns on push. The full, uncached latest-main
 OS suites run nightly. The release workflow also dispatches the four full OS
 suites for the exact tag and blocks publication on failure.
@@ -2232,8 +2236,10 @@ publish exact hit/miss and key in each job summary.
 |---|---|---|
 | Pixi | Overlapping default/dev/optional environment sets; the optional-tools archive alone was 1.07 GB in December | Four CLI OS/architecture sets plus separate Linux lint, policy and tool-only archives |
 | npm | actions/setup-node could save PR-scoped duplicates | One download cache per OS/arch and package-lock hash (~0.1 GB total) |
-| Cargo | The Tauri dependency cache plus a duplicate registry-download cache | One Tauri dependency cache per OS/arch; no cache of workspace crates or installers |
-| CLI daemon | Exact daemon-tree key, seeded by nightly tests | Same key and nightly fallback; a main push touching the daemon or its build action seeds the Windows x64 cache without running tests |
+| Cargo | The Tauri dependency cache plus a duplicate registry-download cache | Separate `tauri` installer and `tauri-check` dependency caches per OS/arch; no workspace crates or installers |
+| CLI daemon | Exact daemon-tree key, seeded by nightly tests | Same key and nightly fallback; the serialized current-main warmer seeds Linux x64, macOS ARM64 and Windows x64 without running tests |
+| Go inputs | No compiler reuse on daemon binary misses | Main-owned OS/arch/toolchain/module-keyed compiler and module inputs, opt-in only in CLI daemon setup; save after an actual successful build, never from tagged GUI release or fresh-setup callers |
+| Chromium | Both complete npm lockfiles | Both locked playwright-core versions plus OS/arch, shared by GUI and node-only bug replay; full browser/library installation retained |
 | mypy | One immutable cache entry per lint run | One per locked toolchain and typecheck configuration |
 | hs38 reference | One main-owned Actions cache (~0.8 GB), keyed to the genome catalog | Not cached; CI downloads the pinned FASTA and prebuilt indexes from GitHub Releases |
 | liftOver chain | A new run-id key on each download | One checksum key (<0.001 GB), main-only writes |
@@ -2271,8 +2277,8 @@ SHA-256 together; retain the old release for older CI revisions. Once this
 change lands and older runs have finished, obsolete `hs38-v1-*` Actions
 entries can be deleted without removing any other cache family.
 
-Only each OS matrix job seeds its CLI Pixi cache; other jobs restore that same
-set and install any missing optional environments without saving duplicate sets.
+The lead OS matrix job and the serialized current-main warmer seed each CLI
+Pixi cache; other jobs restore that same set and install any missing optional environments without saving duplicate sets.
 Pixi keys include the **whole lockfile hash**, pinned Pixi version, OS, architecture,
 scope and workspace-path hash (Conda environments are not relocatable).
 No prefix fallback restores an incompatible environment. GUI CI saves npm

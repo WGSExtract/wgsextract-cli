@@ -1256,24 +1256,46 @@ def test_npm_cache_saves_only_after_both_locked_installs() -> None:
     assert save["if"] == "steps.npm-writer.outputs.trusted == 'true'"
 
 
-def test_main_push_seeds_the_windows_cli_daemon_cache() -> None:
+def test_main_push_warms_current_main_in_one_serial_workflow() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "warm_daemon_cache.yml").read_text())
+    job = workflow["jobs"]["cli"]
+    assert job["strategy"]["max-parallel"] == 1
+    assert set(workflow["jobs"]) == {"cli"}
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    checkout = job["steps"][0]
+    assert checkout["with"]["ref"] == "main"
+    assert [step["uses"] for step in job["steps"][1:]] == [
+        "./.github/actions/setup-pixi", "./.github/actions/setup-wgsextractd"
+    ]
+    assert all(step["with"]["writer"] == "true" for step in job["steps"][1:])
+
+
+def test_main_push_seeds_matching_cli_pixi_environments() -> None:
     filename = "warm_daemon_cache.yml"
     workflow = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))
     assert set(workflow[True]) == {"push"}
     assert workflow[True]["push"]["branches"] == ["main"]
-    assert filename in triggered_workflows(["daemon/go.mod"])
-    assert filename not in triggered_workflows(["docs/ci_routing.md", "pixi.lock"])
-    job = workflow["jobs"]["daemon"]
-    windows_ci = yaml.safe_load(
-        (WORKFLOWS / "windows_ci.yml").read_text(encoding="utf-8")
-    )
-    assert job["runs-on"] == windows_ci["jobs"]["test-windows"]["with"]["runner"]
+    for path in ("pixi.lock", "pixi.toml", ".github/actions/setup-pixi/action.yml", "daemon/go.mod"):
+        assert filename in triggered_workflows([path])
+    assert filename not in triggered_workflows(["docs/ci_routing.md"])
+    job = workflow["jobs"]["cli"]
+    assert job["runs-on"] == "${{ matrix.runner }}"
+    expected = []
+    for lane in ("ubuntu", "macos", "windows"):
+        caller = yaml.safe_load(
+            (WORKFLOWS / f"{lane}_ci.yml").read_text(encoding="utf-8")
+        )["jobs"][f"test-{lane}"]["with"]
+        expected.append({key: caller[key] for key in ("runner", "environments")})
+    assert job["strategy"]["matrix"]["include"] == expected
     setup = next(
         step
         for step in job["steps"]
-        if step.get("uses") == "./.github/actions/setup-wgsextractd"
+        if step.get("uses") == "./.github/actions/setup-pixi"
     )
-    assert setup["with"]["writer"] == "true"
+    assert setup["with"] == {
+        "environments": "${{ matrix.environments }}",
+        "writer": "true",
+    }
 
 
 def test_mypy_seeds_one_cache_per_toolchain_from_main() -> None:
