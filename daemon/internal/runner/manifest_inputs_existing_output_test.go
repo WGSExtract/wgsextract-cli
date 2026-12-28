@@ -444,3 +444,96 @@ func TestParamsMatchDistinguishesMultiqcMetricsOnly(t *testing.T) {
 		t.Fatal("qc multiqc --metrics-only invocation should match a saved metrics_only run")
 	}
 }
+
+func TestFindExistingOutputAllowsReusedOutputsOlderThanConfigWhenManifestIsNewer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	outDir := filepath.Join(dir, "out")
+	if err := os.MkdirAll(filepath.Join(outDir, "manifests"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inputFile := filepath.Join(dir, "sample.cram")
+	if err := os.WriteFile(inputFile, []byte("cram"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	covFile := filepath.Join(outDir, "sample.cram_coverage.tsv")
+	if err := os.WriteFile(covFile, []byte("#rname\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configFile := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(configFile, []byte("threads = 4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cardFile := filepath.Join(outDir, "sample.cram_coverage.tsv.card.html")
+	if err := os.WriteFile(cardFile, []byte("<html>card</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifestJSON, err := json.Marshal(map[string]any{
+		"schema":    "wgsextract.result/1",
+		"command":   "qc coverage",
+		"status":    "ok",
+		"exit_code": 0,
+		"inputs":    []any{map[string]any{"path": inputFile, "role": "input", "exists": true}},
+		"outputs": []any{
+			map[string]any{"path": covFile, "role": "coverage", "exists": true},
+			map[string]any{"path": cardFile, "role": "result_card", "exists": true},
+		},
+		"provenance": map[string]any{
+			"argv":     []any{"qc", "coverage", "--with-bins", "--input", inputFile, "--outdir", outDir},
+			"finished": "2026-12-27T16:56:16Z",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(outDir, "manifests", "sample.cram_coverage.tsv.manifest.json")
+	if err := os.WriteFile(manifestPath, manifestJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	_ = os.Chtimes(inputFile, now.Add(-30*time.Second), now.Add(-30*time.Second))
+	_ = os.Chtimes(covFile, now.Add(-20*time.Second), now.Add(-20*time.Second))
+	_ = os.Chtimes(configFile, now.Add(-10*time.Second), now.Add(-10*time.Second))
+	_ = os.Chtimes(cardFile, now, now)
+	_ = os.Chtimes(manifestPath, now, now)
+
+	bundleManifest := &BundleManifest{
+		ID: "wgs-extract",
+		ResultDocument: &ResultDocumentSpec{
+			Format:      ResultDocumentFormatV1,
+			Executables: []string{"{{bundleRoot}}/scripts/run-wgsextract.sh"},
+		},
+	}
+	action := ActionSpec{
+		ID:         "calculate-coverage-shown",
+		ResultCard: true,
+		Command: &CommandSpec{
+			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+			Arguments:  []string{"qc", "coverage", "--with-bins", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
+		},
+	}
+	cmdCtx := CommandContext{
+		BundleRootPath: dir,
+		FieldValues:    map[string]any{"bam_path": inputFile, "out_dir": outDir},
+	}
+
+	res, _, err := FindExistingOutput(context.Background(), bundleManifest, action, cmdCtx, dir, ExistingOutputOptions{ConfigFilePath: configFile})
+	if err != nil {
+		t.Fatalf("FindExistingOutput: %v", err)
+	}
+	if res.Kind != "display" || res.CardPath == "" {
+		t.Fatalf("expected kind=display when manifest/card are newer than config.toml, got %+v", res)
+	}
+
+	// If config.toml is edited after the run finished, it still invalidates the run.
+	future := now.Add(10 * time.Second)
+	_ = os.Chtimes(configFile, future, future)
+	resStale, _, err := FindExistingOutput(context.Background(), bundleManifest, action, cmdCtx, dir, ExistingOutputOptions{ConfigFilePath: configFile})
+	if err != nil {
+		t.Fatalf("FindExistingOutput stale config: %v", err)
+	}
+	if resStale.Kind != "none" {
+		t.Fatalf("expected kind=none when config.toml is newer than manifest/outputs, got %+v", resStale)
+	}
+}

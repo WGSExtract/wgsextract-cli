@@ -1,5 +1,6 @@
 import { contextValue } from "./rendering-context.js";
 import { interpolate, placeholdersIn } from "./rendering-placeholders.js";
+import { visibleOptions } from "./ui-mode.js";
 import type { ActionSpec, CommandContext, ConditionSpec, ControlOption, ControlSpec, LooseRecord, PageSection } from "./types.js";
 
 export function isPrecheckReady(precheck: LooseRecord | null | undefined, context: CommandContext): boolean {
@@ -49,15 +50,19 @@ export function withoutDisabledOptions(context: CommandContext, controls: Contro
         const disabled = new Set((control.options ?? [])
             .filter((option) => optionDisabledReason(option, context) != null)
             .map((option) => option.id));
-        if (disabled.size === 0) {
+        if (control.kind === "dropdown" || control.kind === "radio") {
+            const modeOptions = context.uiMode ? visibleOptions(control.options, context.uiMode) : (control.options ?? []);
+            const options = modeOptions.filter((option) => (option.visibleWhen ?? []).every((condition) => conditionMatches(condition, context)));
+            const enabledOptions = options.filter((option) => !disabled.has(option.id));
+            const chosen = String(fieldValues[control.id] ?? control.value ?? options.find((option) => option.selected)?.id ?? "");
+            if (options.length > 0 && !enabledOptions.some((option) => option.id === chosen)) {
+                const defaultID = typeof control.value === "string" ? control.value : options.find((option) => option.selected)?.id ?? "";
+                const fallback = enabledOptions.find((option) => option.id === defaultID)?.id ?? enabledOptions[0]?.id ?? "";
+                fieldValues = { ...fieldValues, [control.id]: fallback };
+            }
             continue;
         }
-        if (control.kind === "dropdown" || control.kind === "radio") {
-            const options = control.options ?? [];
-            const chosen = String(fieldValues[control.id] ?? control.value ?? options.find((option) => option.selected)?.id ?? "");
-            if (disabled.has(chosen)) {
-                fieldValues = { ...fieldValues, [control.id]: options.find((option) => !disabled.has(option.id))?.id ?? "" };
-            }
+        if (disabled.size === 0) {
             continue;
         }
         const selected = String(checkedOptions[control.id] ?? "").split(",").filter(Boolean);

@@ -633,8 +633,8 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
 
         primary_tree_id = str(provenance.get("id") or "") or None
         for row in rows:
-            # The terminal SNP identifies branches in YFull/FTDNA/ISOGG, while
-            # TheYtree resolves canonical clade node names.
+            # YFull and TheYtree resolve canonical haplogroup/clade node names,
+            # while FTDNA/ISOGG link by terminal SNP marker.
             print_tree_links(
                 link_target(
                     row.get("Hg"),

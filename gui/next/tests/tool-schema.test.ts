@@ -372,6 +372,10 @@ test("#1992: an empty score checklist cannot silently start the server’s defau
 
 test("#2201: microarray tool recipe defaults to Classic recommended formats and exposes the full matrix", () => {
   assert.deepEqual(initialRecipeDrafts("microarray/make", "microarray"), { formats: "all,23andme_v5,23andme_v35" });
+  assert.deepEqual(initialRecipeDrafts("lineage/y", "y-haplogroup"), { tree: "yfull,theytree,ftdna,isogg" });
+  assert.deepEqual(initialRecipeDrafts("lineage/mt", "mt-haplogroup"), {
+    tree: "yfull-mtree-rcrs,phylotree-fu-rcrs,phylotree-rcrs,mitotree-rcrs",
+  });
   assert.deepEqual(initialRecipeDrafts(scoresOp, "scores"), { annotations: "" });
   assert.deepEqual(initialRecipeDrafts("call/all", "call-variants"), {});
   const formats = recipeFor("microarray/make", "microarray")?.rows.find(

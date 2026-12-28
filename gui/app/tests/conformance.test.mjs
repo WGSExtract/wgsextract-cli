@@ -123,11 +123,11 @@ test("WGSExtract v0.18.2 controls start unset and platform-limited sections hide
   }
   const yTree = controls.find((candidate) => candidate.id === "yleaf_tree");
   assert.equal(yTree.kind, "checkboxGroup");
-  assert.deepEqual(yTree.options.filter((option) => option.selected).map((option) => option.id), ["yfull", "ftdna", "isogg"]);
+  assert.deepEqual(yTree.options.filter((option) => option.selected).map((option) => option.id), ["yfull", "theytree", "ftdna", "isogg"]);
   assert.match(yTree.options.find((option) => option.id === "ftdna")?.tooltip ?? "", /non-commercial/i);
   const mitoTree = controls.find((candidate) => candidate.id === "haplogrep_tree");
   assert.equal(mitoTree.kind, "checkboxGroup");
-  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["phylotree-fu-rcrs", "phylotree-rcrs", "mitotree-rcrs", "mitoleaf-rcrs", "yfull-mtree-rcrs"]);
+  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["yfull-mtree-rcrs", "phylotree-fu-rcrs", "phylotree-rcrs", "mitotree-rcrs", "mitoleaf-rcrs"]);
   assert.match(mitoTree.options.find((option) => option.id === "mitotree-rcrs")?.tooltip ?? "", /non-commercial/i);
   assert.ok(controls.find((control) => control.id === "deepvariant_model").options.some((option) => option.id === "ONT_R104"));
 
@@ -154,8 +154,8 @@ test("WGSExtract v0.18.2 controls start unset and platform-limited sections hide
 test("#629: ACMG classes run only once research use is ticked and confirmed", async () => {
   const bundle = await loadReadOnlyWgsExtractBundle();
   const sections = bundle.manifest.pages.flatMap((page) => page.sections ?? []);
-  const annotations = sections.find((section) => section.id === "more-annotations");
-  const action = annotations.actions.find((candidate) => candidate.id === "vcf-acmg");
+  const acmgSection = sections.find((section) => section.id === "vcf-acmg");
+  const action = acmgSection.actions.find((candidate) => candidate.id === "vcf-acmg");
   const context = (checked) => ({
     fieldValues: { vcf_path: "/tmp/sample_vep.vcf.gz" },
     checkedOptions: checked ? { acmg_research: "--research-acmg" } : {},
@@ -167,7 +167,7 @@ test("#629: ACMG classes run only once research use is ticked and confirmed", as
   assert.match(action.confirm.message, /not a diagnosis/);
   assert.match(displayCommand(action.command, context(true)), /health acmg --vcf-input \/tmp\/sample_vep\.vcf\.gz --research-acmg/);
   assert.doesNotMatch(displayCommand(action.command, context(false)), /--research-acmg/);
-  assert.equal(isActionVisible(action, context(true)), currentSetupPlatform() !== "windows");
+  assert.equal(isSectionVisible(acmgSection, context(true)), currentSetupPlatform() !== "windows");
 });
 
 test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report target the app's last run, never themselves", async () => {
@@ -521,7 +521,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(repairBamAction.command.optionalArguments[0], ["--outdir", "{{out_dir}}"]);
 
   const annotate = bundle.manifest.pages
-    .find((page) => page.id === "vcf")
+    .find((page) => page.id === "extract-vcf")
     .sections.find((section) => section.id === "vcf-annotation");
   assert.equal(annotate.dataSource.path, "scripts/run-wgsextract.sh");
   assert.deepEqual(annotate.dataSource.arguments, ["ref", "status", "--values"]);

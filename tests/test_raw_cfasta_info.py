@@ -326,3 +326,89 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
     res_html = api.inspect.inspect(default_params)
     assert res_html.exit_code == 0
     assert (tmp_path / "WGSEv6" / "t2t_x_cfasta_info.html").is_file()
+
+
+def test_cfasta_detailed_n_count_adjusted_called_pct(tmp_path: Path) -> None:
+    """Reference N counts adjust whole-contig called_pct (unclamped, safe on 0 callable,
+    skipped for regions and unmatched/default fallback references)."""
+    ref_dir = tmp_path / "refs"
+    ref_dir.mkdir()
+    ref_fa = ref_dir / "customref.fa"
+    # chr1: 20bp total, 10 N -> 10 callable
+    # chr2: 10bp total, 5 N -> 5 callable (we'll call 7 bases -> 140.0% unclamped)
+    # chr3: 10bp total, 10 N -> 0 callable (all-N contig)
+    ref_fa.write_text(
+        ">chr1\n"
+        + ("ACGTACGTAC" + "N" * 10)
+        + "\n>chr2\n"
+        + ("ACGTA" + "N" * 5)
+        + "\n>chr3\n"
+        + ("N" * 10)
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    cfa = tmp_path / "sample.cfa"
+    cfa.write_text(
+        ">chr1 [LN=20] [reference=customref]\n"
+        + ("ACGTACGT" + "N" * 12)
+        + "\n>chr2 [LN=10] [reference=customref]\n"
+        + ("ACGTACG" + "N" * 3)
+        + "\n>chr3 [LN=10] [reference=customref]\n"
+        + ("AC" + "N" * 8)
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # Unavailable N counts (no _ncnt.csv yet) -> unadjusted percentage (8/20 = 40.0%)
+    res_unavail = api.inspect.inspect(
+        InspectParams(input=cfa, ref=ref_dir, detailed=True, html=False)
+    )
+    by_name_unavail = {c["name"]: c for c in res_unavail.details["contigs"]}
+    assert by_name_unavail["chr1"]["called_pct"] == pytest.approx(40.0)
+
+    # Write standard <stem>_ncnt.csv sidecar (SN, NumBP, NumNs)
+    (ref_dir / "customref_ncnt.csv").write_text(
+        "#SN\tNumBP\tNumNs\nchr1\t20\t10\nchr2\t10\t5\nchr3\t10\t10\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # Resolved via reference library directory using [reference=customref]
+    res = api.inspect.inspect(
+        InspectParams(input=cfa, ref=ref_dir, detailed=True, html=False)
+    )
+    by_name = {c["name"]: c for c in res.details["contigs"]}
+    assert by_name["chr1"]["called_pct"] == pytest.approx(80.0)
+    assert by_name["chr2"]["called_pct"] == pytest.approx(140.0)
+    # All-N contig has 0 callable bases: reports None without ZeroDivisionError
+    assert by_name["chr3"]["called_pct"] is None
+    # Total: 17 called / (40 - 25 = 15 callable) = 113.33...%
+    assert res.details["totals"]["called_pct"] == pytest.approx(17 / 15 * 100.0)
+
+    # Regional slice entry is NOT adjusted by whole-contig N counts
+    reg_cfa = tmp_path / "regional.cfa"
+    reg_cfa.write_text(
+        ">chr1:1-10 [LN=10] [reference=customref]\n" + ("ACGTACGTNN") + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res_reg = api.inspect.inspect(
+        InspectParams(input=reg_cfa, ref=ref_fa, detailed=True, html=False)
+    )
+    assert res_reg.details["contigs"][0]["called_pct"] == pytest.approx(80.0)
+
+    # Missing/unmatched [reference=...] in a directory with an unrelated FASTA does NOT fall back
+    unmatched = tmp_path / "unmatched.cfa"
+    unmatched.write_text(
+        ">chr1 [LN=20] [reference=otherref]\n" + ("ACGTACGT" + "N" * 12) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res_unmatched = api.inspect.inspect(
+        InspectParams(input=unmatched, ref=ref_dir, detailed=True, html=False)
+    )
+    # Unadjusted: 8/20 = 40.0% (NOT 8/10 = 80.0% from unrelated customref.fa)
+    assert res_unmatched.details["contigs"][0]["called_pct"] == pytest.approx(40.0)

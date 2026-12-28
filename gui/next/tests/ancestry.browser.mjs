@@ -1283,7 +1283,7 @@ test(
           }
         );
         await page.getByText("R1b1", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
-        const yGroup = page.getByRole("group", { name: "External links for M-leaf" });
+        const yGroup = page.getByRole("group", { name: "External links for R1b1" });
         const mtGroup = page.getByRole("group", { name: "External links for H1a+152" });
         const yYfull = yGroup.getByRole("button", { name: "YFull", exact: true });
         const yHras = yGroup.getByRole("button", { name: "HRAS", exact: true });
@@ -1293,8 +1293,8 @@ test(
         const mtFtdna = mtGroup.getByRole("button", { name: "FTDNA", exact: true });
         await yYfull.waitFor();
         await mtHras.waitFor();
-        await assertDisclosure(yYfull, "Opens www.yfull.com (YTree) with haplogroup M-leaf");
-        await assertDisclosure(yHras, "Opens hras.yseq.net with haplogroup M-leaf");
+        await assertDisclosure(yYfull, "Opens www.yfull.com (YTree) with haplogroup R1b1");
+        await assertDisclosure(yHras, "Opens hras.yseq.net with haplogroup R1b1");
         await assertDisclosure(yFtdna, "Opens discover.familytreedna.com (Y-DNA) with haplogroup M-leaf");
         await assertDisclosure(mtPhylotree, "PhyloTree Build 17 (H1a+152)");
         await assertDisclosure(mtHras, "Opens hras.yseq.net with haplogroup H1a+152");
@@ -1309,9 +1309,9 @@ test(
         await clickExternal(mtHras);
         await clickExternal(mtFtdna);
         assert.deepEqual(opened, [
-          "https://www.yfull.com/tree/M-leaf/",
-          "https://hras.yseq.net/?dna_type=y&hg=M-leaf",
-          "https://discover.familytreedna.com/y-dna/M-leaf/tree",
+          "https://www.yfull.com/tree/R1b1/",
+          "https://hras.yseq.net/?dna_type=y&hg=R1b1",
+          "https://discover.familytreedna.com/y-dna/M-leaf/classic",
           "https://www.phylotree.org/tree/R0.htm",
           "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
           "https://discover.familytreedna.com/mtdna/H1a%2B152/classic",
@@ -2092,7 +2092,7 @@ test(
         });
         // Lineage external links: YFull/PhyloTree / HRAS / FTDNA stay compact on ONE single row on desktop.
         for (const [hg, first] of [
-          ["L26", "YFull"],
+          ["J-L26", "YFull"],
           ["H1a+152", "PhyloTree"],
         ]) {
           const group = summary.getByRole("group", { name: `External links for ${hg}`, exact: true }); // locator-guard: dynamic — fixture haplogroup label
@@ -2166,7 +2166,7 @@ test(
               content: ".lineage-external-links .ui-button { font-size: calc(var(--fs-xs) * 1.25) !important; }",
             });
             for (const [hg, names] of [
-              ["L26", ["YFull", "HRAS", "FTDNA"]],
+              ["J-L26", ["YFull", "HRAS", "FTDNA"]],
               ["H1a+152", ["PhyloTree", "HRAS", "FTDNA"]],
             ]) {
               const group = summary.getByRole("group", { name: `External links for ${hg}`, exact: true }); // locator-guard: dynamic — fixture haplogroup label

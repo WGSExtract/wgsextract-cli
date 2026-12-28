@@ -213,7 +213,6 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
     section = _section("lineage", [y, mt], ctx)
     from wgsextract_cli.core.lineage_links import (
         candidate_link_target,
-        link_target,
         normalize_haplogroup,
         sanitize_haplogroup_text,
         tree_links,
@@ -253,8 +252,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
             )
             if x
         )
-        link_hg = link_target(haplogroup, marker=marker, mitochondrial=mitochondrial)
-        links = tree_links(link_hg, mitochondrial=mitochondrial)
+        links = tree_links(haplogroup, marker=marker, mitochondrial=mitochondrial)
         tree_calls = source.details.get("tree_calls")
         if score_based and isinstance(tree_calls, list) and tree_calls:
             # The first selected tree is primary, as in the caller and Result Card.

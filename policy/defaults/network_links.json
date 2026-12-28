@@ -118,7 +118,7 @@
     "tree_link_ids_y": {
       "default": ["yfull", "hras", "ftdna"],
       "ftdna": ["ftdna"],
-      "isogg": ["hras"],
+      "isogg": ["isogg"],
       "theytree": ["theytree"],
       "yfull": ["yfull", "hras"]
     },
@@ -148,12 +148,17 @@
       {
         "id": "ftdna",
         "label": "FTDNA",
-        "url_template": "https://discover.familytreedna.com/y-dna/{haplogroup}/tree"
+        "url_template": "https://discover.familytreedna.com/y-dna/{haplogroup}/classic"
       },
       {
         "id": "theytree",
         "label": "TheYtree",
         "url_template": "https://www.theytree.com/tree/{haplogroup}"
+      },
+      {
+        "id": "isogg",
+        "label": "ISOGG",
+        "url_template": "https://isogg.org/tree/{haplogroup}.html"
       }
     ]
   },

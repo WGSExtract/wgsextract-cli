@@ -440,6 +440,36 @@ def test_status_says_whether_with_bins_would_show_its_reports_again(
     assert status("--input", str(tmp_path / "missing.bam"))["current"] is False
 
 
+@needs_samtools
+def test_status_uses_configured_default_outdir(tmp_path, tmp_path_factory, monkeypatch):
+    import json
+
+    from tests.fakes.in_process_cli import run_cli_in_process
+    from wgsextract_cli.core import config
+
+    lines = ["@SQ\tSN:chrY\tLN:4", "r1\t0\tchrY\t1\t60\t1M\t*\t0\t0\tA\tI"]
+    bam = _cached_indexed_bam(
+        tmp_path_factory, "tiny_single_read_v1", lines, tmp_path / "tiny.bam"
+    )
+    default_out = tmp_path / "WGSEv6"
+    monkeypatch.setattr(config, "output_directory", lambda _inputs: str(default_out))
+
+    code, stdout, stderr = run_cli_in_process(
+        ["--json", "qc", "coverage", "--status", "--input", bam]
+    )
+    assert code == 0, stderr
+    assert json.loads(stdout)["details"]["current"] is False
+
+    run_wgsextract("qc", "coverage", "--with-bins", "--input", bam)
+    code, stdout, stderr = run_cli_in_process(
+        ["--json", "qc", "coverage", "--status", "--input", bam]
+    )
+    assert code == 0, stderr
+    details = json.loads(stdout)["details"]
+    assert details["current"] is True
+    assert Path(details["coverage_bins"]) == default_out / "tiny.bam_coverage_bins.tsv"
+
+
 @pytest.mark.parametrize("extra", [["--bins"], ["--by", "targets.bed"], ["-r", "chrY"]])
 def test_status_is_refused_with_bins_by_or_region(tmp_path, extra):
     from wgsextract_cli.core.utils import UsageError

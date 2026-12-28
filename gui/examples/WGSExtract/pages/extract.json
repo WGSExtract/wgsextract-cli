@@ -24,13 +24,6 @@
           "tooltip": "controls.info-bam.inputs.bam_path.tooltip"
         },
         {
-          "id": "out_dir",
-          "label": "controls.info-bam.inputs.out_dir.label",
-          "kind": "path",
-          "tooltip": "controls.info-bam.inputs.out_dir.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "cram_version",
           "label": "controls.info-bam.inputs.cram_version.label",
           "kind": "dropdown",

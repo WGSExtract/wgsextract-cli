@@ -23,13 +23,6 @@
           "multiple": true,
           "defaultDirectory": "{{mygenomes_library}}",
           "tooltip": "controls.vcf.vcf-inputs.vcf_path.tooltip"
-        },
-        {
-          "id": "out_dir",
-          "label": "controls.vcf.vcf-inputs.out_dir.label",
-          "kind": "path",
-          "tooltip": "controls.vcf.vcf-inputs.out_dir.tooltip",
-          "advancedOnly": true
         }
       ]
     },
@@ -101,6 +94,7 @@
           "openOutput": ["variantqc_report"],
           "title": "actions.vcf.info-commands.vcf-variantqc.title",
           "tooltip": "actions.vcf.info-commands.vcf-variantqc.tooltip",
+          "estimatedDurationMinutes": 15,
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
@@ -133,6 +127,7 @@
           "resultCard": true,
           "title": "actions.vcf.info-commands.vcf-granite-qc.title",
           "tooltip": "actions.vcf.info-commands.vcf-granite-qc.tooltip",
+          "estimatedDurationMinutes": 15,
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
@@ -144,813 +139,6 @@
               "{{vcf_path}}"
             ],
             "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "vcf-annotation",
-      "title": "sections.vcf.vcf-annotation.title",
-      "iconName": "annotation",
-      "textIcon": "✅",
-      "dataSource": {
-        "path": "scripts/run-wgsextract.sh",
-        "arguments": [
-          "ref",
-          "status",
-          "--values"
-        ],
-        "optionalArguments": [
-          [
-            "--ref",
-            "{{ref_path}}"
-          ],
-          [
-            "--mygenomes-library",
-            "{{mygenomes_library}}"
-          ],
-          [
-            "--annotation-vcf",
-            "{{vcf_ann_vcf}}"
-          ],
-          [
-            "--input",
-            "{{vcf_path}}"
-          ]
-        ]
-      },
-      "controls": [
-        {
-          "id": "vcf_region",
-          "label": "controls.vcf.variant-calling.vcf_region.label",
-          "kind": "text",
-          "placeholder": "controls.vcf.variant-calling.vcf_region.placeholder",
-          "tooltip": "controls.vcf.variant-calling.vcf_region.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_gene",
-          "label": "controls.vcf.variant-calling.vcf_gene.label",
-          "kind": "text",
-          "placeholder": "controls.vcf.variant-calling.vcf_gene.placeholder",
-          "tooltip": "controls.vcf.variant-calling.vcf_gene.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_exclude_gaps",
-          "label": "controls.vcf.variant-calling.vcf_exclude_gaps.label",
-          "kind": "toggle",
-          "value": "false",
-          "tooltip": "controls.vcf.variant-calling.vcf_exclude_gaps.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_filter_expr",
-          "label": "controls.vcf.variant-calling.vcf_filter_expr.label",
-          "kind": "text",
-          "placeholder": "controls.vcf.variant-calling.vcf_filter_expr.placeholder",
-          "tooltip": "controls.vcf.variant-calling.vcf_filter_expr.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_ann_vcf",
-          "label": "controls.vcf.variant-calling.vcf_ann_vcf.label",
-          "kind": "path",
-          "tooltip": "controls.vcf.variant-calling.vcf_ann_vcf.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_annotate_cols",
-          "label": "controls.cli.vcf_annotate_cols.label",
-          "kind": "text",
-          "tooltip": "controls.cli.vcf_annotate_cols.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "alphamissense_min_score",
-          "label": "controls.cli.alphamissense_min_score.label",
-          "kind": "text",
-          "tooltip": "controls.cli.alphamissense_min_score.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "vcf-annotate",
-          "role": "primary",
-          "title": "actions.vcf.variant-calling.vcf-annotate.title",
-          "tooltip": "actions.vcf.variant-calling.vcf-annotate.tooltip",
-          "disabledTooltip": "actions.vcf.variant-calling.vcf-annotate.disabledTooltip",
-          "disabledWhen": [
-            {
-              "placeholder": "library.annotationVcfReady",
-              "notEquals": "true"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "custom",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ann-vcf",
-                "{{library.annotationVcfArgument}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--cols",
-                "{{vcf_annotate_cols}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf-spliceai",
-          "title": "actions.vcf.variant-calling.vcf-spliceai.title",
-          "tooltip": "actions.vcf.variant-calling.vcf-spliceai.tooltip",
-          "disabledTooltip": "actions.vcf.variant-calling.vcf-spliceai.disabledTooltip",
-          "disabledWhen": [
-            {
-              "placeholder": "library.spliceaiInstalled",
-              "notEquals": "true"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "spliceai",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--spliceai-file",
-                "{{library.spliceaiFile}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf-alphamissense",
-          "title": "actions.vcf.variant-calling.vcf-alphamissense.title",
-          "tooltip": "actions.vcf.variant-calling.vcf-alphamissense.tooltip",
-          "disabledTooltip": "actions.vcf.variant-calling.vcf-alphamissense.disabledTooltip",
-          "disabledWhen": [
-            {
-              "placeholder": "library.alphamissenseInstalled",
-              "notEquals": "true"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "alphamissense",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--am-file",
-                "{{library.alphamissenseFile}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--min-score",
-                "{{alphamissense_min_score}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf-pharmgkb",
-          "title": "actions.vcf.variant-calling.vcf-pharmgkb.title",
-          "tooltip": "actions.vcf.variant-calling.vcf-pharmgkb.tooltip",
-          "disabledTooltip": "actions.vcf.variant-calling.vcf-pharmgkb.disabledTooltip",
-          "disabledWhen": [
-            {
-              "placeholder": "library.pharmgkbInstalled",
-              "notEquals": "true"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "pharmgkb",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--pharmgkb-file",
-                "{{library.pharmgkbFile}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf-filter",
-          "title": "actions.vcf.variant-calling.vcf-filter.title",
-          "tooltip": "actions.vcf.variant-calling.vcf-filter.tooltip",
-          "visibleWhen": [
-            {
-              "placeholder": "vcf_exclude_gaps",
-              "equals": "false"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "vcf",
-              "filter",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--expr",
-                "{{vcf_filter_expr}}"
-              ],
-              [
-                "--gene",
-                "{{vcf_gene}}"
-              ],
-              [
-                "--region",
-                "{{vcf_region}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf-filter-gap-aware",
-          "title": "actions.vcf.variant-calling.vcf-filter-gap-aware.title",
-          "tooltip": "actions.vcf.variant-calling.vcf-filter-gap-aware.tooltip",
-          "visibleWhen": [
-            {
-              "placeholder": "vcf_exclude_gaps",
-              "equals": "true"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "vcf",
-              "filter",
-              "--vcf-input",
-              "{{vcf_path}}",
-              "--exclude-near-gaps"
-            ],
-            "optionalArguments": [
-              [
-                "--expr",
-                "{{vcf_filter_expr}}"
-              ],
-              [
-                "--gene",
-                "{{vcf_gene}}"
-              ],
-              [
-                "--region",
-                "{{vcf_region}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        }
-      ]
-    },
-    {
-      "id": "more-annotations",
-      "title": "sections.cli.more-annotations.title",
-      "subtitle": "sections.cli.more-annotations.subtitle",
-      "iconName": "tags",
-      "textIcon": "🏷️",
-      "advancedOnly": true,
-      "controls": [
-        {
-          "id": "clinvar_file",
-          "label": "controls.cli.clinvar_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.clinvar_file.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "gnomad_file",
-          "label": "controls.cli.gnomad_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.gnomad_file.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "gnomad_max_af",
-          "label": "controls.cli.gnomad_max_af.label",
-          "kind": "text",
-          "tooltip": "controls.cli.gnomad_max_af.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "revel_file",
-          "label": "controls.cli.revel_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.revel_file.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "revel_min_score",
-          "label": "controls.cli.revel_min_score.label",
-          "kind": "text",
-          "tooltip": "controls.cli.revel_min_score.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "cadd_file",
-          "label": "controls.cli.cadd_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.cadd_file.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "cadd_indel_file",
-          "label": "controls.cli.cadd_indel_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.cadd_indel_file.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "cadd_min_score",
-          "label": "controls.cli.cadd_min_score.label",
-          "kind": "text",
-          "tooltip": "controls.cli.cadd_min_score.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "gerp_file",
-          "label": "controls.cli.gerp_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.gerp_file.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "gerp_min_score",
-          "label": "controls.cli.gerp_min_score.label",
-          "kind": "text",
-          "tooltip": "controls.cli.gerp_min_score.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "phylop_file",
-          "label": "controls.cli.phylop_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.phylop_file.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "phylop_min_score",
-          "label": "controls.cli.phylop_min_score.label",
-          "kind": "text",
-          "tooltip": "controls.cli.phylop_min_score.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "chain_annotations",
-          "label": "controls.cli.chain_annotations.label",
-          "kind": "text",
-          "tooltip": "controls.cli.chain_annotations.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "chain_keep",
-          "label": "controls.cli.chain_keep.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--keep-intermediates",
-              "title": "controls.cli.chain_keep.label"
-            }
-          ],
-          "tooltip": "controls.cli.chain_keep.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "confidence_depth_low",
-          "label": "controls.cli.confidence_depth_low.label",
-          "kind": "text",
-          "tooltip": "controls.cli.confidence_depth_low.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "confidence_depth_high",
-          "label": "controls.cli.confidence_depth_high.label",
-          "kind": "text",
-          "tooltip": "controls.cli.confidence_depth_high.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "confidence_gq_low",
-          "label": "controls.cli.confidence_gq_low.label",
-          "kind": "text",
-          "tooltip": "controls.cli.confidence_gq_low.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "confidence_gq_high",
-          "label": "controls.cli.confidence_gq_high.label",
-          "kind": "text",
-          "tooltip": "controls.cli.confidence_gq_high.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "acmg_research",
-          "label": "controls.cli.acmg_research.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--research-acmg",
-              "title": "controls.cli.acmg_research.label"
-            }
-          ],
-          "tooltip": "controls.cli.acmg_research.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "acmg_sa_dir",
-          "label": "controls.cli.acmg_sa_dir.label",
-          "kind": "path",
-          "pathType": "directory",
-          "tooltip": "controls.cli.acmg_sa_dir.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "acmg_gff3",
-          "label": "controls.cli.acmg_gff3.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.acmg_gff3.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "vcf-clinvar",
-          "role": "primary",
-          "title": "actions.cli.vcf-clinvar.title",
-          "tooltip": "actions.cli.vcf-clinvar.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "clinvar",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--clinvar-file",
-                "{{clinvar_file}}"
-              ],
-              [
-                "--confidence-depth",
-                "{{confidence_depth_low}}",
-                "{{confidence_depth_high}}"
-              ],
-              [
-                "--confidence-gq",
-                "{{confidence_gq_low}}",
-                "{{confidence_gq_high}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "vcf-gnomad",
-          "title": "actions.cli.vcf-gnomad.title",
-          "tooltip": "actions.cli.vcf-gnomad.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "gnomad",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--gnomad-file",
-                "{{gnomad_file}}"
-              ],
-              [
-                "--max-af",
-                "{{gnomad_max_af}}"
-              ],
-              [
-                "--confidence-depth",
-                "{{confidence_depth_low}}",
-                "{{confidence_depth_high}}"
-              ],
-              [
-                "--confidence-gq",
-                "{{confidence_gq_low}}",
-                "{{confidence_gq_high}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "vcf-revel",
-          "title": "actions.cli.vcf-revel.title",
-          "tooltip": "actions.cli.vcf-revel.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "revel",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--revel-file",
-                "{{revel_file}}"
-              ],
-              [
-                "--min-score",
-                "{{revel_min_score}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "vcf-cadd",
-          "title": "actions.cli.vcf-cadd.title",
-          "tooltip": "actions.cli.vcf-cadd.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "cadd",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--cadd-file",
-                "{{cadd_file}}"
-              ],
-              [
-                "--cadd-indel-file",
-                "{{cadd_indel_file}}"
-              ],
-              [
-                "--min-score",
-                "{{cadd_min_score}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "vcf-gerp",
-          "title": "actions.cli.vcf-gerp.title",
-          "tooltip": "actions.cli.vcf-gerp.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "gerp",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--gerp-file",
-                "{{gerp_file}}"
-              ],
-              [
-                "--min-score",
-                "{{gerp_min_score}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "vcf-phylop",
-          "title": "actions.cli.vcf-phylop.title",
-          "tooltip": "actions.cli.vcf-phylop.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "phylop",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--phylop-file",
-                "{{phylop_file}}"
-              ],
-              [
-                "--min-score",
-                "{{phylop_min_score}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "vcf-chain-annotate",
-          "title": "actions.cli.vcf-chain-annotate.title",
-          "tooltip": "actions.cli.vcf-chain-annotate.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "chain",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--annotations",
-                "{{chain_annotations}}"
-              ],
-              [
-                "{{chain_keep}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "vcf-acmg",
-          "title": "actions.cli.vcf-acmg.title",
-          "tooltip": "actions.cli.vcf-acmg.tooltip",
-          "disabledTooltip": "actions.cli.vcf-acmg.disabledTooltip",
-          "advancedOnly": true,
-          "visibleWhen": [
-            {
-              "placeholder": "hostPlatform",
-              "notEquals": "windows"
-            }
-          ],
-          "disabledWhen": [
-            {
-              "placeholder": "acmg_research",
-              "notEquals": "--research-acmg"
-            }
-          ],
-          "confirm": {
-            "title": "actions.cli.vcf-acmg.confirm.title",
-            "message": "actions.cli.vcf-acmg.confirm.message",
-            "confirmButtonTitle": "actions.cli.vcf-acmg.confirm.confirmButtonTitle",
-            "cancelButtonTitle": "actions.cli.vcf-acmg.confirm.cancelButtonTitle"
-          },
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "health",
-              "acmg",
-              "--vcf-input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "{{acmg_research}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--sa-dir",
-                "{{acmg_sa_dir}}"
-              ],
-              [
-                "--gff3",
-                "{{acmg_gff3}}"
-              ],
               [
                 "--outdir",
                 "{{out_dir}}"
@@ -1004,6 +192,7 @@
           "openOutput": ["pharmcat_report"],
           "title": "actions.cli.vcf-pharmcat.title",
           "tooltip": "actions.cli.vcf-pharmcat.tooltip",
+          "estimatedDurationMinutes": 15,
           "advancedOnly": true,
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
@@ -1038,6 +227,104 @@
                 "--confidence-gq",
                 "{{confidence_gq_low}}",
                 "{{confidence_gq_high}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "vcf-acmg",
+      "title": "sections.vcf.vcf-acmg.title",
+      "subtitle": "sections.vcf.vcf-acmg.subtitle",
+      "iconName": "report",
+      "textIcon": "🧬",
+      "advancedOnly": true,
+      "visibleWhen": [
+        {
+          "placeholder": "hostPlatform",
+          "notEquals": "windows"
+        }
+      ],
+      "controls": [
+        {
+          "id": "acmg_research",
+          "label": "controls.cli.acmg_research.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--research-acmg",
+              "title": "controls.cli.acmg_research.label"
+            }
+          ],
+          "tooltip": "controls.cli.acmg_research.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "acmg_sa_dir",
+          "label": "controls.cli.acmg_sa_dir.label",
+          "kind": "path",
+          "pathType": "directory",
+          "tooltip": "controls.cli.acmg_sa_dir.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "acmg_gff3",
+          "label": "controls.cli.acmg_gff3.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.acmg_gff3.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "vcf-acmg",
+          "role": "primary",
+          "title": "actions.cli.vcf-acmg.title",
+          "tooltip": "actions.cli.vcf-acmg.tooltip",
+          "disabledTooltip": "actions.cli.vcf-acmg.disabledTooltip",
+          "estimatedDurationMinutes": 20,
+          "advancedOnly": true,
+          "disabledWhen": [
+            {
+              "placeholder": "acmg_research",
+              "notEquals": "--research-acmg"
+            }
+          ],
+          "confirm": {
+            "title": "actions.cli.vcf-acmg.confirm.title",
+            "message": "actions.cli.vcf-acmg.confirm.message",
+            "confirmButtonTitle": "actions.cli.vcf-acmg.confirm.confirmButtonTitle",
+            "cancelButtonTitle": "actions.cli.vcf-acmg.confirm.cancelButtonTitle"
+          },
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "health",
+              "acmg",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{acmg_research}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--sa-dir",
+                "{{acmg_sa_dir}}"
+              ],
+              [
+                "--gff3",
+                "{{acmg_gff3}}"
               ],
               [
                 "--outdir",
@@ -1214,255 +501,6 @@
               [
                 "--outdir",
                 "{{out_dir}}"
-              ]
-            ]
-          }
-        }
-      ],
-      "advancedOnly": true
-    },
-    {
-      "id": "vep-analysis",
-      "title": "sections.vcf.vep-analysis.title",
-      "iconName": "annotation",
-      "textIcon": "✅",
-      "controls": [
-        {
-          "id": "vep_input_vcf",
-          "label": "controls.vcf.vep-analysis.vep_input_vcf.label",
-          "kind": "path",
-          "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.vcf.vep-analysis.vep_input_vcf.tooltip"
-        },
-        {
-          "id": "vcf_vep_args",
-          "label": "controls.vcf.vep-analysis.vcf_vep_args.label",
-          "kind": "text",
-          "tooltip": "controls.vcf.vep-analysis.vcf_vep_args.tooltip"
-        },
-        {
-          "id": "vep_assembly",
-          "label": "controls.cli.vep_assembly.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "GRCh37",
-              "title": "options.cli.value.GRCh37.title"
-            },
-            {
-              "id": "GRCh38",
-              "title": "options.cli.value.GRCh38.title"
-            }
-          ],
-          "tooltip": "controls.cli.vep_assembly.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vep_preset",
-          "label": "controls.cli.vep_preset.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "everything",
-              "title": "options.cli.value.everything.title"
-            },
-            {
-              "id": "fast",
-              "title": "options.cli.value.fast.title"
-            }
-          ],
-          "tooltip": "controls.cli.vep_preset.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vep_engine",
-          "label": "controls.cli.vep_engine.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "vep-rs",
-              "title": "options.cli.value.vep-rs.title"
-            },
-            {
-              "id": "ensembl",
-              "title": "options.cli.value.ensembl.title"
-            }
-          ],
-          "tooltip": "controls.cli.vep_engine.tooltip"
-        },
-        {
-          "id": "vep_vcf_type",
-          "label": "controls.cli.vep_vcf_type.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "auto",
-              "title": "options.cli.value.auto.title"
-            },
-            {
-              "id": "snp-indel",
-              "title": "options.cli.value.snp-indel.title"
-            },
-            {
-              "id": "cnv",
-              "title": "options.cli.value.cnv.title"
-            },
-            {
-              "id": "sv",
-              "title": "options.cli.value.sv.title"
-            }
-          ],
-          "tooltip": "controls.cli.vep_vcf_type.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vep_cache_version",
-          "label": "controls.cli.vep_cache_version.label",
-          "kind": "text",
-          "tooltip": "controls.cli.vep_cache_version.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vep_add_chr",
-          "label": "controls.cli.vep_add_chr.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--add-chr",
-              "title": "controls.cli.vep_add_chr.label"
-            }
-          ],
-          "tooltip": "controls.cli.vep_add_chr.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vep_region",
-          "label": "controls.cli.vep_region.label",
-          "kind": "text",
-          "tooltip": "controls.cli.vep_region.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vep_format",
-          "label": "controls.cli.vep_format.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "vcf",
-              "title": "options.cli.value.vcf.title"
-            },
-            {
-              "id": "tab",
-              "title": "options.cli.value.tab.title"
-            },
-            {
-              "id": "json",
-              "title": "options.cli.value.json.title"
-            }
-          ],
-          "tooltip": "controls.cli.vep_format.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vep_ploidy",
-          "label": "controls.cli.vep_ploidy.label",
-          "kind": "text",
-          "tooltip": "controls.cli.vep_ploidy.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vep_ploidy_file",
-          "label": "controls.cli.vep_ploidy_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.vep_ploidy_file.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "vcf-vep-run",
-          "role": "primary",
-          "title": "actions.vcf.vep-analysis.vcf-vep-run.title",
-          "tooltip": "actions.vcf.vep-analysis.vcf-vep-run.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "annotate",
-              "vep",
-              "--input",
-              "{{vep_input_vcf}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--vep-args={{vcf_vep_args}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--assembly",
-                "{{vep_assembly}}"
-              ],
-              [
-                "--preset",
-                "{{vep_preset}}"
-              ],
-              [
-                "--engine",
-                "{{vep_engine}}"
-              ],
-              [
-                "--vcf-type",
-                "{{vep_vcf_type}}"
-              ],
-              [
-                "--vep-cache-version",
-                "{{vep_cache_version}}"
-              ],
-              [
-                "{{vep_add_chr}}"
-              ],
-              [
-                "--region",
-                "{{vep_region}}"
-              ],
-              [
-                "--format",
-                "{{vep_format}}"
-              ],
-              [
-                "--ploidy",
-                "{{vep_ploidy}}"
-              ],
-              [
-                "--ploidy-file",
-                "{{vep_ploidy_file}}"
               ]
             ]
           }

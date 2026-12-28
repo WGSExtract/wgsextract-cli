@@ -58,6 +58,23 @@ function valuesForUIMode(state: StateLike): { fieldValues: ValueMap; checkedOpti
                 if (def) {
                     fieldValues[control.id] = def;
                 }
+            } else if (control.kind === "text" && fieldValues[control.id] == null) {
+                const def = controlDefaultValue(control);
+                if (def) {
+                    fieldValues[control.id] = def;
+                }
+            }
+            if (control.kind === "checkboxGroup") {
+                const locked = (control.options ?? []).filter((option) => option.locked === true).map((option) => option.id);
+                if (locked.length > 0) {
+                    const current = checked[control.id];
+                    const existing = current instanceof Set || Array.isArray(current)
+                        ? normalizeSelectedIDs(current)
+                        : typeof current === "string"
+                            ? current.split(",").map((item) => item.trim()).filter(Boolean)
+                            : [];
+                    checked[control.id] = [...new Set([...locked, ...existing])];
+                }
             }
         }
     }
@@ -76,6 +93,15 @@ function valuesForUIMode(state: StateLike): { fieldValues: ValueMap; checkedOpti
             const selected = checked[id];
             if (selected instanceof Set || Array.isArray(selected)) {
                 checked[id] = normalizeSelectedIDs(selected).filter((option) => !hiddenOptions.has(option));
+            }
+            if (typeof fieldValues[id] === "string" && hiddenOptions.has(fieldValues[id])) {
+                const control = allControls(state.manifest).find((item) => item.id === id);
+                const visibleFallback = control
+                    ? (controlDefaultValue(control) && !hiddenOptions.has(controlDefaultValue(control))
+                        ? controlDefaultValue(control)
+                        : (control.options ?? []).find((option) => !hiddenOptions.has(option.id))?.id ?? "")
+                    : "";
+                fieldValues[id] = visibleFallback;
             }
         }
         for (const control of configEditorControls(state.manifest)) {

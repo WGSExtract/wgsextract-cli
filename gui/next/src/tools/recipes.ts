@@ -224,6 +224,10 @@ export const readExtractSlug = (region?: string) =>
 export function initialRecipeDrafts(op: string, slug: string, selector?: string | null): Record<string, Draft> {
   if (op === scoresOp && slug === "scores") return { annotations: "" };
   if (op === "microarray/make") return { formats: recommendedMicroarrayFormats.join(",") };
+  if (op === "lineage/y") return { tree: "yfull,theytree,ftdna,isogg" };
+  if (op === "lineage/mt") {
+    return { tree: "yfull-mtree-rcrs,phylotree-fu-rcrs,phylotree-rcrs,mitotree-rcrs" };
+  }
   if (op === "call/small") {
     if (Object.hasOwn(smallCallerRecipes, slug)) return { caller: slug };
     if (selector === "indel") return { variants: selector };
