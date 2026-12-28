@@ -377,6 +377,26 @@ def test_split_disentangles_runs_and_mates_of_a_mixed_file(tmp_path):
     }
 
 
+@pytest.mark.parametrize("missing_first", [False, True])
+def test_split_keeps_unknown_flowcell_apart_from_missing_run(tmp_path, missing_first):
+    reads = [
+        _read("unknown", 1, 0, 1),
+        _read("OTHER", 1, 1, 1),
+        f"@unassigned\n{SEQ}\n+\n{QUAL}\n",
+    ]
+    source = _fastq(tmp_path / "s.fastq.gz", reads[::-1] if missing_first else reads)
+    result = api.reads.split(
+        ReadsSplitParams(input=source, split_runs=True, outdir=tmp_path / "o")
+    )
+    parts = {
+        output.metrics.get("run"): gzip.decompress(
+            Path(output.path).read_bytes()
+        ).decode()
+        for output in result.outputs
+    }
+    assert parts == {"unknown": reads[0], "OTHER": reads[1], None: reads[2]}
+
+
 def test_split_with_nothing_to_split_is_refused(tmp_path):
     one_run = _fastq(
         tmp_path / "s_R1.fastq.gz", [_read("HABCDEFXX", 1, n, 1) for n in range(3)]

@@ -314,15 +314,24 @@ def run_split(params: ReadsSplitParams) -> None:
                     ):
                         unknown += 1
                     key = (
-                        (origin.run or "unknown") if params.split_runs else None,
+                        origin.run if params.split_runs else None,
                         origin.lane if params.split_lanes else None,
                         (origin.mate or 1 + index % 2) if params.split_pairs else None,
                     )
                     writer = writers.get(key)
                     if writer is None:
-                        name = _part_name(family, *key)
-                        if (folder / name).resolve() == source.resolve():
-                            name = name.replace(".fastq.gz", "_split.fastq.gz")
+                        run, lane, mate = key
+                        label = (run or "unknown") if params.split_runs else None
+                        name = _part_name(family, label, lane, mate)
+                        stem = name.removesuffix(".fastq.gz")
+                        number = 1
+                        while (
+                            Path(staging, name).exists()
+                            or (folder / name).resolve() == source.resolve()
+                        ):
+                            suffix = "_split" if number == 1 else f"_split{number}"
+                            name = f"{stem}{suffix}.fastq.gz"
+                            number += 1
                         writer = writers[key] = _BgzfWriter(
                             Path(staging, name), threads
                         )
