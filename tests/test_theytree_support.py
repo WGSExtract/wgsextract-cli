@@ -412,6 +412,12 @@ def test_2772_normalize_mt_mutation_handles_variants() -> None:
     ]
 
 
+@pytest.mark.parametrize("alt", [None, "AN", "D", "-"])
+def test_structured_insertions_require_inserted_bases(alt: str | None) -> None:
+    with pytest.raises(ValueError, match="insertion"):
+        normalize_mt_mutation({"pos": 5, "type": "INS", "alt": alt})
+
+
 def test_2772_theytree_outbound_links_and_result_card() -> None:
     assert link_target("O-M122*(xO-F36)", marker="M122", tree_id="theytree") == "O-M122"
     assert link_target("O", marker="M175", tree_id="theytree") == "O"

@@ -657,13 +657,15 @@ def normalize_mt_mutation(raw: str | Mapping[str, Any]) -> list[MtMutation]:
         if pos <= 0:
             raise ValueError(f"mtDNA mutation missing positive position: {raw!r}")
         suffix = "!" if back else ""
-        if mtype == "DEL" or alt in {"-", "D", "DEL"}:
+        if mtype == "DEL" or (mtype != "INS" and alt in {"-", "D", "DEL"}):
             return [
                 MtMutation(
                     f"{pos}d{suffix}", pos, ref=ref, alt="-", kind="DEL", back=back
                 )
             ]
         if mtype == "INS" or (not mtype and ref in {"-", ""}):
+            if not alt or not VALID_BASES.issuperset(alt):
+                raise ValueError(f"Invalid mtDNA insertion allele {alt!r} in {raw!r}")
             return [
                 MtMutation(
                     f"{pos}.1{alt}{suffix}",
