@@ -200,6 +200,23 @@ def test_index_builds_fai_dict_and_bwa_index(tmp_path):
     assert not bwa_mem2.has_index(str(ref))
 
 
+@needs_tools("samtools", "bgzip", "bwa")
+def test_reindex_bgz_creates_canonical_dictionary_beside_legacy(tmp_path):
+    ref = _bgzipped_fasta(tmp_path, _random_seqs()).rename(tmp_path / "ref.fa.bgz")
+    legacy = Path(f"{ref}.dict")
+    run_command(["samtools", "dict", str(ref), "-o", str(legacy)])
+    previous = legacy.read_bytes()
+    canonical = tmp_path / "ref.dict"
+    assert not canonical.exists()
+
+    result = api.ref.index(RefIndexParams(ref=ref, aligner="bwa"))
+
+    assert canonical.is_file()
+    assert legacy.read_bytes() == previous
+    assert canonical in {Path(output.path) for output in result.outputs}
+    assert read_fai_lengths(ref) == {"chr1": 3000, "chr2": 1200}
+
+
 @needs_tools("samtools", "bgzip", "bwa-mem2")
 def test_index_with_bwa_mem2_builds_its_index_not_bwas(tmp_path, monkeypatch):
     ref = _bgzipped_fasta(tmp_path, _random_seqs())

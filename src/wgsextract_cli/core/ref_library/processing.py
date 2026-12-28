@@ -50,6 +50,7 @@ from wgsextract_cli.core.prebuilt_indexes import (
     lookup_genome_sidecars,
 )
 from wgsextract_cli.core.ref_library.assets import (
+    fasta_prefix,
     genome_restart_dir,
     genome_restart_target,
     has_ploidy_content,
@@ -410,7 +411,7 @@ def process_reference_file(
         if cancel_event and cancel_event.is_set():
             return False
 
-    dict_path = reference_dict_path(bgzf_path)
+    dict_path = fasta_prefix(bgzf_path) + ".dict"
     try:
         _require_reuse_identity(bgzf_path, active_identity)
         logging.info("Generating sequence dictionary...")
@@ -841,7 +842,7 @@ def _publish_genome_replacement(
     pairs = verified_indexes(dest)
     retired = list(managed_genome_files(dest))
     retired.append(Path(reference_dict_path(dest)))
-    outputs = {Path(reference_dict_path(staged)): retired[-1]}
+    outputs = {Path(reference_dict_path(staged)): Path(fasta_prefix(dest) + ".dict")}
     for suffix in (".fai", ".gzi"):
         index = Path(f"{staged}{suffix}")
         if index.is_file():
