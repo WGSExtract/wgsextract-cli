@@ -1541,3 +1541,66 @@ def test_3010_timeout_snapshot_does_not_wait_for_stuck_ps(
     finally:
         release.set()
     assert killed.wait(10)
+
+
+def test_supervisor_tracks_original_group_after_bootstrap_exit():
+    import ast
+    from types import SimpleNamespace
+
+    from scripts import ci_certify_ssh as ssh
+
+    tree = ast.parse(ssh.SUPERVISOR)
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "active_posix_groups"
+    )
+    namespace = {
+        "child": SimpleNamespace(pid=1234, poll=lambda: 1),
+        "observed": {},
+        "posix_processes": lambda: {1235: (1, 1234, "S", "start")},
+    }
+    exec(
+        compile(ast.Module(body=[function], type_ignores=[]), "supervisor", "exec"),
+        namespace,
+    )
+    assert namespace["active_posix_groups"]() == {1234}
+
+
+def test_heartbeat_join_is_bounded_before_cancellation(tmp_path, monkeypatch):
+    import io
+    from types import SimpleNamespace
+
+    from scripts import ci_certify_ssh as ssh
+
+    joins = []
+
+    class Watcher:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def join(self, timeout=None):
+            joins.append(timeout)
+            assert timeout is not None and timeout > 0
+
+    process = SimpleNamespace(
+        stdin=io.StringIO(),
+        stdout=io.StringIO(),
+        wait=lambda **kwargs: 0,
+        poll=lambda: 0,
+    )
+    monkeypatch.setattr(
+        ssh, "threading", SimpleNamespace(Thread=Watcher, Event=ssh.threading.Event)
+    )
+    monkeypatch.setattr(ssh.subprocess, "Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr(
+        ssh.subprocess, "check_output", lambda *args, **kwargs: "stopped"
+    )
+    monkeypatch.setattr(ssh, "ssh_command", lambda host: ["ssh"])
+    assert ssh.stream_remote(
+        SimpleNamespace(alias="guest"), "pass", tmp_path / "log"
+    ) == (0, "")
+    assert joins
