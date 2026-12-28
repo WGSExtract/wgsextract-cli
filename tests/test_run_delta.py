@@ -163,7 +163,16 @@ def test_reordered_findings_match_unchanged_evidence_first(
         def edit(sections):
             finding = _variant_finding(sections, 11)
             sections["clinvar"]["findings"] = [
-                dict(finding, detail=text) for text in evidence
+                dict(
+                    finding,
+                    detail=text,
+                    evidence={
+                        "file": f"{name}/clinvar.tsv",
+                        "manifest": f"{name}/manifest.json",
+                    },
+                    links=[{"label": "source", "url": f"{name}/report.html"}],
+                )
+                for text in evidence
             ]
 
         return _edited(runs["november"], tmp_path / name, edit)

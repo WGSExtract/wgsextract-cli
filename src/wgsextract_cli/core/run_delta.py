@@ -349,8 +349,9 @@ def _keyed(
             if not isinstance(finding, Mapping):
                 continue
             keys = available.get(_finding_key(finding), [])
+            content = _state(finding, []), _result(finding)
             for key in keys:
-                if previous[key] == finding:
+                if (_state(previous[key], []), _result(previous[key])) == content:
                     matches[i] = key
                     keys.remove(key)
                     break
