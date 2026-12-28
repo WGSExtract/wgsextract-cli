@@ -117,6 +117,11 @@ _RERUN_REVIEW = _boolean_query(
     "review",
     "Review public data for a failed or interrupted analysis; excludes resume.",
 )
+# POST rerun flags accept only literal 0 and 1, unlike other boolean queries.
+_RERUN_QUERY_FLAGS = [
+    {**parameter, "schema": {"type": "string", "enum": ["0", "1"]}}
+    for parameter in (_RESUME, _OFFLINE, _RERUN_REVIEW, _ALLOW_ONLINE_ONLY)
+]
 _PLAN_RESPONSE: dict[str, Any] = {
     "description": "Offline rerun or public download disclosure; no job is started.",
     "content": {
@@ -1171,15 +1176,13 @@ def openapi_document(
                     "Flags accept 0 or 1, once each. Alternatively send a JSON body "
                     "without query options; desktop reruns require this form. "
                     "Public downloads return 409 with a consent disclosure and "
-                    "single-use approval ticket (403 when network settings block "
-                    "the transfer). After consent, repeat with the ticket in the "
-                    "JSON body. Query options full, download, allow_large_download, "
+                    "single-use ticket in consent.approval (403 when network "
+                    "settings block the transfer, with no ticket). After consent, "
+                    "copy consent.approval to approval in the JSON request body. "
+                    "Query options full, download, allow_large_download, "
                     "plan and network are not supported.",
                     "parameters": [
-                        _RESUME,
-                        _OFFLINE,
-                        _RERUN_REVIEW,
-                        _ALLOW_ONLINE_ONLY,
+                        *_RERUN_QUERY_FLAGS,
                         _ONLINE_ONLY_DIGEST,
                     ],
                     "requestBody": {
