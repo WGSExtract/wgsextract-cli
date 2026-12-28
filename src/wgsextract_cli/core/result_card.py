@@ -187,7 +187,12 @@ def publish(result: CommandResult, card: Path | None) -> Path | None:
             base_dir / f"{stem}.failed{CARD_SUFFIX}",
         ):
             if not _is_result_data(result, old_card):
-                old_card.unlink(missing_ok=True)
+                try:
+                    old_card.unlink(missing_ok=True)
+                except OSError as exc:
+                    logging.warning(
+                        "Could not remove stale result card %s: %s", old_card, exc
+                    )
     return manifest
 
 

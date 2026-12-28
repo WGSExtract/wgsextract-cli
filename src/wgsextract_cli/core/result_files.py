@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 from wgsextract_cli.core.artifact_records import ArtifactRecord
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.paths import is_cloud_offline
-from wgsextract_cli.core.provenance_records import Fingerprint
 from wgsextract_cli.core.result_warnings import Scalar
 
 SCHEMA_ID: Final = "wgsextract.result/1"
@@ -120,7 +119,7 @@ def manifest_path_for(
 def file_kind(path: str | os.PathLike[str]) -> str:
     """The file type a manifest reports, from the name (or ``directory``)."""
     name = os.fspath(path).lower()
-    if os.path.isdir(name) or os.path.isdir(os.fspath(path)):
+    if os.path.isdir(os.fspath(path)):
         return "directory"
     for suffix, kind in _KINDS:
         if name.endswith(suffix):
@@ -201,7 +200,12 @@ class FileRecord:
     exists: bool = False
     size_bytes: Annotated[int | None, Constraints(minimum=0)] = None
     mtime: Annotated[str | None, Constraints(format="date-time")] = None
-    fingerprint: Fingerprint = None
+    fingerprint: Annotated[
+        Annotated[str, Constraints(pattern="^(?:wgse-fp1|url):[0-9a-f]{64}$")] | None,
+        Constraints(
+            description="Local wgse-fp1 content fingerprint or remote url identity digest; see docs/result-manifest.md."
+        ),
+    ] = None
     index: Annotated[
         str | None,
         Constraints(

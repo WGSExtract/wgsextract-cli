@@ -212,7 +212,16 @@
           "format": "date-time"
         },
         "fingerprint": {
-          "$ref": "#/$defs/fingerprint"
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:wgse-fp1|url):[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Local wgse-fp1 content fingerprint or remote url identity digest; see docs/result-manifest.md."
         },
         "index": {
           "anyOf": [
@@ -263,18 +272,6 @@
         "metrics"
       ],
       "additionalProperties": false
-    },
-    "fingerprint": {
-      "anyOf": [
-        {
-          "type": "string",
-          "pattern": "^wgse-fp1:[0-9a-f]{64}$"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "wgse-fp1:<sha256 of the size and the first, middle and last MiB>; see docs/result-manifest.md."
     },
     "scalar": {
       "anyOf": [
@@ -707,6 +704,18 @@
         "attribution"
       ],
       "additionalProperties": false
+    },
+    "fingerprint": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^wgse-fp1:[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "wgse-fp1:<sha256 of the size and the first, middle and last MiB>; see docs/result-manifest.md."
     },
     "provenance": {
       "type": "object",

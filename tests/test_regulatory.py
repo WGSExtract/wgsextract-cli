@@ -566,3 +566,59 @@ def test_2606_resolver_discovers_screen_installed_with_patched_pins(
         api.data.get(DataGetParams(dataset="regulatory", ref=library))
         discovered = ReferenceLibrary(str(library)).regulatory_file
         assert discovered == str(regulatory_data.path(str(library)))
+
+
+def test_3157_local_import_hashes_compressed_snapshot(tmp_path, monkeypatch):
+    source = tmp_path / "input.bed"
+    source.write_bytes(BED)
+    from contextlib import contextmanager
+
+    original_open = Path.open
+
+    @contextmanager
+    def replacing_reader(path, *args, **kwargs):
+        with original_open(path, *args, **kwargs) as stream:
+            yield stream
+        source.write_bytes(BED.replace(b"EH38E2", b"EH38E9"))
+
+    def open_with_replacement(path, *args, **kwargs):
+        if args == ("rb",) and (path == source or path.name == "source.bed"):
+            return replacing_reader(path, *args, **kwargs)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_with_replacement)
+    table = tmp_path / "track.bed.gz"
+    regulatory_data.install(table, source)
+    receipt = json.loads(regulatory_data.marker(table).read_text())
+    assert receipt["source_sha256"] == hashlib.sha256(BED).hexdigest()
+    assert b"EH38E2" in gzip.decompress(table.read_bytes())
+    assert b"EH38E9" not in gzip.decompress(table.read_bytes())
+
+
+def test_3157_sparse_query_reports_already_failed_child(tmp_path, monkeypatch):
+    import subprocess
+
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    real_popen = subprocess.Popen
+    children = []
+
+    def failed_query(*args, **kwargs):
+        child = real_popen(
+            [
+                sys.executable,
+                "-c",
+                "print('chr1\\t100\\t110\\tid\\tPLS'); raise SystemExit(1)",
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        child.wait(timeout=5)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(regulatory_overlap, "popen", failed_query)
+    with pytest.raises(WGSExtractError, match="Could not read SCREEN"):
+        with regulatory_overlap._intervals(tmp_path / "track", "chr1", 0) as rows:
+            assert next(rows) == (100, 110, "id", "PLS")
+    assert children[0].returncode == 1

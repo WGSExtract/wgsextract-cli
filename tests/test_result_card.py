@@ -913,3 +913,20 @@ def test_clade_finder_tree_card_shows_score_candidates_and_terminal_links(
         assert f"https://www.yfull.com/tree/{candidate['derived_markers'][0]}/" in html
     if not candidates:
         assert "data-lineage-link href=" not in html
+
+
+def test_3157_published_manifest_survives_stale_card_directory(tmp_path):
+    result = results.CommandResult(command="inspect", status="ok")
+    output = tmp_path / "sample.txt"
+    output.write_text("data")
+    result.add_output(output, "report")
+    manifest = results.manifest_path_for(output)
+    old = result_card.reports_dir_for(tmp_path) / (
+        manifest.name.removesuffix(results.MANIFEST_SUFFIX)
+        + ".failed"
+        + result_card.CARD_SUFFIX
+    )
+    old.mkdir(parents=True)
+    assert result_card.publish(result, None) == manifest
+    assert manifest.is_file()
+    assert old.is_dir()

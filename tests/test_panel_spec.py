@@ -827,3 +827,21 @@ def test_panel_bed_accepts_hgnc_ids(tmp_path):
         "44909393",
         "APOE",
     ]
+
+
+def test_3157_large_integer_gets_bound_diagnostic(tmp_path):
+    panel = _panel()
+    panel["defaults"]["max_af"] = 10**400
+    result = _check(_write(tmp_path, panel, ".json"))
+    assert result.status == "failed"
+    assert "max_af" in str(result.details)
+
+
+def test_3157_allele_name_cannot_end_with_newline(tmp_path):
+    panel = _panel()
+    alleles = panel["haplotypes"][0]["alleles"]
+    name = next(iter(alleles))
+    alleles[name + "\n"] = alleles.pop(name)
+    result = _check(_write(tmp_path, panel, ".json"))
+    assert result.status == "failed"
+    assert "allele name" in str(result.details)

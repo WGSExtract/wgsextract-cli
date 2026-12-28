@@ -228,3 +228,55 @@ def test_read_presence_uses_the_index_or_stops_at_the_first_read(tmp_path):
         _index_bam(bam)
     assert output_checks.bam_has_reads(full) is True
     assert output_checks.bam_has_reads(empty) is False
+
+
+def test_3157_first_line_probe_has_deadline(monkeypatch):
+    import subprocess
+    import sys
+    import threading
+
+    from wgsextract_cli.core import output_checks
+
+    monkeypatch.setattr(output_checks, "PROBE_TIMEOUT", 0.05, raising=False)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(1)"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    guard = threading.Timer(3, proc.kill)
+    guard.start()
+    try:
+        assert output_checks._first_line_or_none(proc) is None
+        assert proc.returncode is not None
+        assert proc.stdout.closed
+    finally:
+        guard.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+
+def test_3157_first_line_decode_error_reaps_child():
+    import subprocess
+    import sys
+
+    from wgsextract_cli.core.output_checks import _first_line_or_none
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import os,time; os.write(1, b'\\xff\\n'); time.sleep(30)",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        assert _first_line_or_none(proc) is None
+        assert proc.returncode is not None
+        assert proc.stdout.closed
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()

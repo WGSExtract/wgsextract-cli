@@ -224,6 +224,10 @@ def install(
                 )
             origin, digest = "upstream", SHA256
         else:
+            snapshot = Path(stage, "source" + "".join(source.suffixes))
+            with reference_read(source):
+                shutil.copyfile(source, snapshot)
+            source = snapshot
             origin, digest = "local-import", _sha256(source)
         try:
             _compress_bed(source, staged, cancel)

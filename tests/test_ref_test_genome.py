@@ -288,3 +288,8 @@ def test_3074_a_verb_without_a_target_is_a_usage_error(tmp_path, capsys, verb):
     assert exit_info.value.code == 2
     assert "--test-genome" in capsys.readouterr().err
     assert os.listdir(tmp_path) == []
+
+
+def test_3157_empty_manifest_entries_are_incomplete(tmp_path):
+    (tmp_path / "manifest.json").write_text('{"files":{"bam":"","vcf":null}}')
+    assert mini_genome.missing_files(tmp_path) == ["manifest.json"]

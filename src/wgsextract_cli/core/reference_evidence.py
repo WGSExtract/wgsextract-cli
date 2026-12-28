@@ -209,6 +209,11 @@ def parse_provenance(line: str) -> Provenance | None:
     }
     if values.get("Schema") != SCHEMA:
         return None
+    exclusions = tuple(item for item in values.get("PloidyZero", "").split(",") if item)
+    for item in exclusions:
+        match = re.fullmatch(r"(.+):(\d+)-(\d+)", item)
+        if match is None or not 1 <= int(match[2]) <= int(match[3]):
+            raise WGSExtractError(f"Invalid {HEADER_KEY} PloidyZero interval: {item!r}")
     mq = values.get("MinMQ", "")
     return Provenance(
         engine=values.get("Engine", ""),
@@ -219,7 +224,7 @@ def parse_provenance(line: str) -> Provenance | None:
         region=values.get("Region") or None,
         ploidy=values.get("Ploidy", ""),
         sex=values.get("Sex", ""),
-        ploidy_zero=tuple(item for item in values.get("PloidyZero", "").split(",") if item),
+        ploidy_zero=exclusions,
     )  # fmt: skip
 
 
