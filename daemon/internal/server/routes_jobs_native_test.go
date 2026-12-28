@@ -1119,7 +1119,7 @@ func TestNativeNextLogAbortsTruncatedSnapshot(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	path := filepath.Join(stateDir, "jobs", snap.ID()+".log")
-	for _, query := range []string{"", "bytes=0-"} {
+	for _, query := range []string{"", "bytes=0-", "v1", "download"} {
 		t.Run(query, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte("complete log\n"), 0600); err != nil {
 				t.Fatal(err)
@@ -1132,7 +1132,14 @@ func TestNativeNextLogAbortsTruncatedSnapshot(t *testing.T) {
 			}()
 			r := httptest.NewRequest("GET", "/log", nil)
 			r.Header.Set("Range", query)
-			(&Server{}).serveNativeNextLogPreview(w, r, workspaceSnapshot{}, mgr, snap.ID())
+			switch query {
+			case "v1":
+				(&Server{}).serveNativeV1JobLog(w, r, mgr, snap.ID())
+			case "download":
+				(&Server{}).streamNativeFullLogDownload(w, mgr, snap.ID())
+			default:
+				(&Server{}).serveNativeNextLogPreview(w, r, workspaceSnapshot{}, mgr, snap.ID())
+			}
 		})
 	}
 }

@@ -51,3 +51,21 @@ func TestIsStrictlyInsideDirAcceptsTwoDotNames(t *testing.T) {
 		t.Fatal("accepted parent traversal")
 	}
 }
+
+func TestParsedResultNumericParamsMatch(t *testing.T) {
+	doc := ParseResultDocumentText(`{"schema":"wgsextract.result/1","status":"ok","metrics":{"rows":7},"provenance":{"params":{"min_score":20.0,"zero":0}}}`, "")
+	if doc == nil {
+		t.Fatal("missing document")
+	}
+	params := provenanceMap(doc.Raw)["params"].(map[string]any)
+	current := parseExistingArgs([]string{"annotate", "cadd", "--min-score", "20"}, 2, "")
+	if !paramsMatch(current, params, "") {
+		t.Fatal("parsed numeric option no longer matches")
+	}
+	if truthyParam(params["zero"]) {
+		t.Fatal("parsed numeric zero became true")
+	}
+	if rows, ok := doc.Metrics["rows"].(float64); !ok || rows != 7 {
+		t.Fatalf("metrics number changed type/value: %#v", doc.Metrics)
+	}
+}

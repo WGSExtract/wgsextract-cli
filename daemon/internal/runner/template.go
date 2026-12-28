@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/url"
 	"path/filepath"
@@ -782,15 +781,43 @@ func ParseResultDocumentText(text, format string) *ResultDocument {
 		return nil
 	}
 	var raw map[string]any
-	decoder := json.NewDecoder(strings.NewReader(trimmed))
-	decoder.UseNumber()
-	if err := decoder.Decode(&raw); err != nil || raw == nil {
+	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil || raw == nil {
 		return nil
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil
+	doc := ParseResultDocument(raw, format)
+	if doc == nil || len(doc.Outputs) == 0 {
+		return doc
 	}
-	return ParseResultDocument(raw, format)
+	// Raw and metrics retain their float64 contract with existing consumers.
+	// Decode only output sizes a second time to avoid rounding integer tokens.
+	var fields struct {
+		Outputs []json.RawMessage `json:"outputs"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &fields); err != nil {
+		return doc
+	}
+	outputIndex := 0
+	for _, item := range fields.Outputs {
+		var output map[string]json.RawMessage
+		if err := json.Unmarshal(item, &output); err != nil {
+			continue
+		}
+		var path string
+		if err := json.Unmarshal(output["path"], &path); err != nil || path == "" {
+			continue
+		}
+		doc.Outputs[outputIndex].SizeBytes = nil
+		var size any
+		decoder := json.NewDecoder(strings.NewReader(string(output["size_bytes"])))
+		decoder.UseNumber()
+		if err := decoder.Decode(&size); err == nil {
+			if n, ok := exactSize(size); ok {
+				doc.Outputs[outputIndex].SizeBytes = &n
+			}
+		}
+		outputIndex++
+	}
+	return doc
 }
 
 // ParseResultDocument validates and normalizes a raw result document object.

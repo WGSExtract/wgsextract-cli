@@ -360,8 +360,33 @@ func TestDataSourceRejectsTruncatedStdout(t *testing.T) {
 }
 
 func TestProcessManagerExitDrainDoesNotTimeOut(t *testing.T) {
-	pm := NewProcessManager(ProcessManagerOptions{ExitDrain: time.Second})
-	res, err := pm.Run(t.Context(), "/bin/sh", []string{"-c", "sleep 0.6 & exit 0"}, RunOptions{Timeout: 400 * time.Millisecond})
+	fifo := filepath.Join(t.TempDir(), "drain")
+	if err := syscall.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(fifo, os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	pm := NewProcessManager(ProcessManagerOptions{ExitDrain: 10 * time.Second})
+	handle, err := pm.Start(t.Context(), "/bin/sh", []string{"-c", `cat "$1" &`, "sh", fifo}, RunOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = TerminateProcessTree(context.Background(), handle.PID(), 0) })
+	select {
+	case <-handle.Exited():
+	case <-time.After(10 * time.Second):
+		t.Fatal("direct child was not reaped")
+	}
+	// Keep the descendant's output pipe open past the original deadline, after
+	// confirming the direct child was reaped. Startup has a generous 5s budget.
+	time.Sleep(6 * time.Second)
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	res, err := handle.Wait()
 	if err != nil || res.ExitCode == nil || *res.ExitCode != 0 {
 		t.Fatalf("exited child reported as timeout: %+v %v", res, err)
 	}
@@ -386,7 +411,7 @@ func TestCopyPathRecursiveRejectsFIFO(t *testing.T) {
 		if err == nil {
 			t.Fatal("copied FIFO")
 		}
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(3 * time.Second):
 		syscall.Close(fd)
 		<-done
 		t.Fatal("FIFO reached blocking copy path")
