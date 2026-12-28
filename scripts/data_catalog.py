@@ -13,7 +13,7 @@ import argparse
 import hashlib
 import json
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -369,6 +369,60 @@ def merge_for_new_release(
     return data_catalog.validate_catalog_document(doc)
 
 
+def rolling_update_blockers(
+    existing: Mapping[str, Any] | None, created: Mapping[str, Any]
+) -> list[str]:
+    """Name entries whose content or supported app range would be lost."""
+    if existing is None:
+        return []
+    blockers: list[str] = []
+    genomes = {
+        (str(g["code"]).upper(), str(g["source"]).upper()): g
+        for g in created["genomes"]
+    }
+    entries: list[
+        tuple[
+            str,
+            Mapping[str, Any],
+            Mapping[str, Any] | None,
+            Callable[[Mapping[str, Any], Mapping[str, Any]], bool],
+        ]
+    ] = [
+        (f"pack {key}", old, created["data_packs"].get(key), _pack_covered_by)
+        for key, old in existing["data_packs"].items()
+    ]
+    entries.extend(
+        (f"genome {key[0]}/{key[1]}", old, genomes.get(key), _genome_covered_by)
+        for old in existing["genomes"]
+        for key in [(str(old["code"]).upper(), str(old["source"]).upper())]
+    )
+    for label, old, new, covered in entries:
+        if new is None:
+            blockers.append(f"{label}: entry removed")
+            continue
+        if not covered(new, old):
+            blockers.append(f"{label}: previous content/version no longer covered")
+        if covered is _genome_covered_by and _genome_revision(new) < _genome_revision(
+            old
+        ):
+            blockers.append(f"{label}: revision decreased")
+        minimum = data_catalog.compare_versions(
+            new["min_app_version"], old["min_app_version"]
+        )
+        if minimum is None or minimum > 0:
+            blockers.append(f"{label}: min_app_version increased")
+        old_max, new_max = old.get("max_app_version"), new.get("max_app_version")
+        if new_max is not None:
+            maximum = (
+                data_catalog.compare_versions(new_max, old_max)
+                if old_max is not None
+                else None
+            )
+            if maximum is None or maximum < 0:
+                blockers.append(f"{label}: max_app_version reduced")
+    return blockers
+
+
 def sync_release_catalog(
     *,
     tag: str,
@@ -448,6 +502,12 @@ def main(argv: list[str] | None = None) -> int:
     p_sync.add_argument("--existing", type=Path, default=None)
     p_sync.add_argument("--github-output", type=Path, default=None)
     p_sync.add_argument("--ref-output", type=Path, default=None)
+    p_sync.add_argument("--github-summary", type=Path, default=None)
+    p_sync.add_argument(
+        "--allow-rolling-removals",
+        action="store_true",
+        help="Explicitly allow removing rolling entries or narrowing their app compatibility.",
+    )
 
     args = parser.parse_args(argv)
     if args.command == "build":
@@ -482,6 +542,33 @@ def main(argv: list[str] | None = None) -> int:
         action, doc, raw = sync_release_catalog(
             tag=args.tag, existing_bytes=existing_bytes
         )
+        try:
+            existing = (
+                data_catalog.parse_catalog_bytes(existing_bytes)
+                if existing_bytes
+                else None
+            )
+            blockers = rolling_update_blockers(existing, doc)
+        except ValueError:
+            blockers = [
+                "existing catalog: invalid document; preservation cannot be checked"
+            ]
+        update_rolling = action == "create" and (
+            not blockers or args.allow_rolling_removals
+        )
+        if blockers:
+            decision = (
+                "removals explicitly allowed"
+                if args.allow_rolling_removals
+                else "not updated"
+            )
+            warning = f"### Warning: rolling data catalog {decision}\n\n" + "".join(
+                f"- {reason}\n" for reason in blockers
+            )
+            print(warning)
+            if args.github_summary is not None:
+                with args.github_summary.open("a", encoding="utf-8") as stream:
+                    stream.write(warning + "\n")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(raw)
         digest = _write_sha256(args.output, raw)
@@ -505,6 +592,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.github_output is not None:
             with args.github_output.open("a", encoding="utf-8") as stream:
                 stream.write(f"action={action}\n")
+                stream.write(f"update_rolling={str(update_rolling).lower()}\n")
                 stream.write(f"catalog_version={catalog_version}\n")
                 stream.write(f"sha256={digest}\n")
         print(
