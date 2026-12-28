@@ -38,6 +38,8 @@ _DATA_EXTENSIONS = tuple(
 )
 # Other file and folder names are shown only when they are programs.
 _PROGRAM_EXTENSIONS = (".py", ".sh", ".exe", ".bat", ".dll", ".so", ".dylib", ".jar")
+_PACKAGE = Path(__file__).parents[2]
+_PACKAGE_SOURCE = re.compile(r"(?:[A-Za-z_]\w*/)*[A-Za-z_]\w*\.py")
 _SAFE_PROGRAMS = frozenset(
     name.lower()
     for name in (
@@ -290,20 +292,23 @@ class Redactor:
     def path(self, value: str) -> str:
         """One path, reduced to ``<path>/`` and a non-identifying file name.
 
-        Paths inside this package or a Python environment keep their place
-        there (``wgsextract_cli/core/x.py``), which is what a traceback needs."""
+        Keep package source locations (``wgsextract_cli/core/x.py``) in tracebacks."""
         trimmed = value.rstrip(".:")
         tail = value[len(trimmed) :]
         normal = trimmed.replace("\\", "/")
-        for anchor in ("site-packages/", "wgsextract_cli/"):
-            index = normal.find(anchor)
-            if index >= 0:
-                self.counts["folder"] += 1
-                return f"<{anchor.rstrip('/')}>/{normal[index + len(anchor) :]}{tail}"
+        self.counts["folder"] += 1
+        root, _, source = normal.rpartition("/wgsextract_cli/")
+        if (
+            (root.endswith("/site-packages") or root == _PACKAGE.parent.as_posix())
+            and _PACKAGE_SOURCE.fullmatch(source)
+            and (_PACKAGE / source).parent.is_dir()
+        ):
+            if root.endswith("/site-packages"):
+                return f"<site-packages>/wgsextract_cli/{source}{tail}"
+            return f"<wgsextract_cli>/{source}{tail}"
         name = normal.rstrip("/").rsplit("/", 1)[-1]
         if name in ("", "~") or re.fullmatch(r"[A-Za-z]:", name):
             name = ""
-        self.counts["folder"] += 1
         reduced = "<path>/" + self._file_name(name) if name else "<path>"
         return reduced + tail
 

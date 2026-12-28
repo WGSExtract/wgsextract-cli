@@ -185,6 +185,21 @@ def test_last_failed_reports_the_failure_after_a_later_success(
     ("text", "secret", "placeholder"),
     [
         ("Cannot open /home/jdoe42/data/x.cram", "/home/jdoe42", "<path>/<file>.cram"),
+        (
+            'Reading "/data/wgsextract_cli/PrivateProject/output.log"',
+            "PrivateProject",
+            "<path>/<file>.log",
+        ),
+        (
+            'File "/data/notwgsextract_cli/PrivateProject/module.py"',
+            "PrivateProject",
+            "<path>/module.py",
+        ),
+        (
+            'File "/data/site-packages/wgsextract_cli/PrivateProject/module.py"',
+            "PrivateProject",
+            "<path>/module.py",
+        ),
         (r"Missing C:\Users\jdoe42\JaneQ.vcf.gz", "JaneQ", "<path>/<file>.vcf.gz"),
         (
             "'/Volumes/Jane Q Public/J Q.bam' bad",
