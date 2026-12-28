@@ -155,3 +155,31 @@ def test_link_request_serializes_with_other_publishers(tmp_path):
     stdout, stderr = child.communicate(timeout=10)
     assert child.returncode == 1, (stdout, stderr)
     assert ci_admission.records(path)[request.request_id]["run_id"] == 1
+
+
+def test_link_lock_timeout_is_reported_without_traceback(tmp_path, monkeypatch, capsys):
+    from contextlib import contextmanager
+
+    from scripts import ci_admission
+    from wgsextract_cli.core import file_lock
+
+    @contextmanager
+    def locked(*args):
+        raise file_lock.LockTimeoutError("busy")
+        yield
+
+    monkeypatch.setattr(file_lock, "exclusive_lock", locked)
+    assert (
+        ci_admission.main(
+            [
+                "--admission-log",
+                str(tmp_path / "log"),
+                "--link-request",
+                "id",
+                "--run-id",
+                "1",
+            ]
+        )
+        == 1
+    )
+    assert "busy" in capsys.readouterr().err

@@ -504,7 +504,9 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
             or json.loads(
                 subprocess.check_output(
                     ["gh", "repo", "view", "--json", "nameWithOwner"],
-                    timeout=max(0.0, deadline - time.monotonic()) if args.wait else 60,
+                    timeout=max(0.0, deadline - time.monotonic())
+                    if args.wait and args.timeout > 0
+                    else 60,
                     text=True,
                     encoding="utf-8",
                 )

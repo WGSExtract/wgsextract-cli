@@ -1100,3 +1100,36 @@ def test_repository_lookup_is_bounded(monkeypatch, tmp_path):
         == ci_capacity.ERROR
     )
     assert seen and 0 < seen[0] <= 60
+
+
+def test_zero_wait_allows_one_repository_lookup(monkeypatch, tmp_path):
+    import subprocess
+
+    from scripts import ci_capacity
+
+    def lookup(*args, **kwargs):
+        if kwargs.get("timeout", 0) <= 0:
+            raise subprocess.TimeoutExpired(args[0], 0)
+        return '{"nameWithOwner": "owner/repo"}'
+
+    monkeypatch.setattr(ci_capacity.subprocess, "check_output", lookup)
+    measured = []
+
+    class Capacity:
+        ok = True
+
+        def summary(self):
+            return "OK"
+
+    monkeypatch.setattr(
+        ci_capacity,
+        "measure",
+        lambda *args, **kwargs: measured.append(True) or Capacity(),
+    )
+    assert (
+        ci_capacity.main(
+            ["--wait", "--timeout", "0", "--admission-log", str(tmp_path / "log")]
+        )
+        == 0
+    )
+    assert measured == [True]
