@@ -1,0 +1,252 @@
+[
+ {
+  "id": "F024-015",
+  "file": "daemon/internal/server/mcp_isolation_workspace_preflight_test.go",
+  "start": 262,
+  "end": 293,
+  "summary": "Distinguish unavailable Python from bridge failures in the real integration case.",
+  "trigger": "Run with Python able to import the worker but failing the prepare call, for example because the installed worker has an incompatible bridge response.",
+  "impact": "The integration check silently succeeds without testing the real network cap because it ignores every prepare error.",
+  "fix_hint": "After interpreter discovery, fail on unexpected bridge errors or nil submissions and explicitly handle any expected refusal."
+ },
+ {
+  "id": "F024-017",
+  "file": "daemon/internal/server/mcp_isolation_workspace_preflight_test.go",
+  "start": 385,
+  "end": 402,
+  "summary": "Register cleanup before asserting on the read-write MCP fixture.",
+  "trigger": "A loopback transport error during MCP initialization calls t.Fatal before the explicit closes.",
+  "impact": "The listener remains live and the separate MCP jobs directory is never removed by Server.Close.",
+  "fix_hint": "Register cleanup for both servers immediately after creation."
+ },
+ {
+  "id": "F024-018",
+  "file": "daemon/internal/server/mcp_isolation_workspace_preflight_test.go",
+  "start": 684,
+  "end": 725,
+  "summary": "Make the busy test fail promptly instead of deadlocking on regressions.",
+  "trigger": "In the busy test let the initial estimate return an HTTP error before entering the evaluator.",
+  "impact": "The status goes to estDone but the test waits only on estEntered until suite timeout.",
+  "fix_hint": "Select on entry, completion and a deadline and defer an idempotent release before server close."
+ },
+ {
+  "id": "F024-030",
+  "file": "daemon/internal/server/next_probe_cache.go",
+  "start": 303,
+  "end": 314,
+  "summary": "Do not coalesce reference probes for different config-layer sets.",
+  "trigger": "Create workspace config.toml externally during a legacy-only reference probe and request references again without force before completion.",
+  "impact": "The second request joins by generation and epoch alone and returns inventory for the previous layer list.",
+  "fix_hint": "Compare normalized layer lists when joining flights as well as when reusing snapshots."
+ },
+ {
+  "id": "F024-032",
+  "file": "daemon/internal/server/next_probe_cache.go",
+  "start": 451,
+  "end": 473,
+  "summary": "Watch the selected environment's tool directory, not just its ancestry.",
+  "trigger": "After caching a successful Windows tools check, add a tool under an existing selected prefix\u2019s Library/bin outside the daemon PATH and repeat the non-forced check.",
+  "impact": "The worker prepends that directory but the cache fingerprints only its ancestors and daemon PATH, so the inventory still reports the tool missing.",
+  "fix_hint": "Fingerprint the effective worker PATH including the selected runtime\u2019s Scripts and Library/bin directories."
+ },
+ {
+  "id": "F024-031",
+  "file": "daemon/internal/server/next_probe_cache.go",
+  "start": 551,
+  "end": 565,
+  "summary": "Do not cache an inventory observed before a watched filesystem change under the post-change key.",
+  "trigger": "Add a tool to a watched PATH directory after inventory collection but before the tools probe publishes.",
+  "impact": "The old inventory receives the new directory stamp and subsequent normal requests keep returning stale results.",
+  "fix_hint": "Compare pre- and post-probe stamps and skip caching across changes, including reference layers."
+ },
+ {
+  "id": "F025-025",
+  "file": "daemon/internal/server/remote_listener_limits_test.go",
+  "start": 212,
+  "end": 235,
+  "summary": "The timeout assertions accept the test client's own deadline as a server close.",
+  "trigger": "Run the remote-listener timeout test when a server connection remains open past its two-second client read deadline.",
+  "impact": "The client timeout satisfies the non-nil error assertion and the test falsely reports that the server closed the connection.",
+  "fix_hint": "Reject timeout errors and require evidence of peer closure."
+ },
+ {
+  "id": "F026-005",
+  "file": "daemon/internal/server/roots_workspace_outputs_settings_test.go",
+  "start": 879,
+  "end": 910,
+  "summary": "Unexpected failures can hang the test rather than fail promptly",
+  "trigger": "In the rerun settings test let file lock acquisition return an error before its callback executes.",
+  "impact": "writeDone receives the error but the main goroutine waits forever on lockHeld instead of reporting it.",
+  "fix_hint": "Wait on entry, errors and a deadline; defer release and return HTTP worker errors through a channel."
+ },
+ {
+  "id": "F026-008",
+  "file": "daemon/internal/server/routes_actions.go",
+  "start": 347,
+  "end": 377,
+  "summary": "Stop may report success without stopping a newly registered run",
+  "trigger": "Send a stop for a client-specified run ID between admission registering the run and installation of its stop callback.",
+  "impact": "The handler returns ok while cancel sees a nil callback and the action can proceed.",
+  "fix_hint": "Initialize the callback before publishing the run or latch early cancellation."
+ },
+ {
+  "id": "F026-009",
+  "file": "daemon/internal/server/routes_actions.go",
+  "start": 682,
+  "end": 698,
+  "summary": "File-state route discards stale-generation errors from its actual snapshot",
+  "trigger": "Switch bundles during file-state body decoding after the old generation header passes its first check.",
+  "impact": "The route ignores the snapshot\u2019s stale-generation error and can return 200 with values from a different root.",
+  "fix_hint": "Propagate snapshot generation errors before evaluating file state."
+ },
+ {
+  "id": "F026-013",
+  "file": "daemon/internal/server/routes_assets.go",
+  "start": 49,
+  "end": 73,
+  "summary": "An availability check opens data and can block before checking its type",
+  "trigger": "Request the UI on POSIX with a FIFO instead of index.html in the configured Next asset root.",
+  "impact": "Reader.Open uses an ordinary blocking open, so the availability check can hang before Stat.",
+  "fix_hint": "Use confined metadata and require a regular file."
+ },
+ {
+  "id": "F026-024",
+  "file": "daemon/internal/server/routes_bundle.go",
+  "start": 247,
+  "end": 259,
+  "summary": "Picker accepts bundle archives the default loader will not load",
+  "trigger": "Pick an existing bundle ZIP and send the remembered path unchanged to the default bundle load route.",
+  "impact": "The picker accepts it but the shipped loader rejects regular files other than manifest.json with HTTP 400.",
+  "fix_hint": "Align picker formats with the default loader or use the existing archive resolver with managed lifetime."
+ },
+ {
+  "id": "F027-011",
+  "file": "daemon/internal/server/routes_desktop.go",
+  "start": 1180,
+  "end": 1228,
+  "summary": "An unchanged root list can leave the live access-only option out of sync with config.",
+  "trigger": "With native library access-only false, submit a duplicate root add with matching expected paths and accessOnly true.",
+  "impact": "The no-op skips persistence but updates the live option, while the response rereads false from config.",
+  "fix_hint": "Publish the committed option only, including on unchanged root lists."
+ },
+ {
+  "id": "F027-015",
+  "file": "daemon/internal/server/routes_desktop.go",
+  "start": 1480,
+  "end": 1542,
+  "summary": "External roots ignore the inode deduplication used across core roots.",
+  "trigger": "Place hard links to one 4096-byte file in separate external output and log directories and request storage usage.",
+  "impact": "Independent inode maps count 8192 bytes in total even though canonical folder deduplication removed no duplicate directories.",
+  "fix_hint": "Compute total usage with a shared inode map across all top-level roots, separately from folder display counts."
+ },
+ {
+  "id": "F028-007",
+  "file": "daemon/internal/server/routes_jobs_native.go",
+  "start": 605,
+  "end": 609,
+  "summary": "Summary pagination can overflow before computing its slice end.",
+  "trigger": "Request native GET /v1/jobs summaries with at least two jobs, offset 1 and limit equal to MaxInt.",
+  "impact": "Atoi accepts the limit and the end calculation wraps negative, causing a slice panic instead of returning the remaining job.",
+  "fix_hint": "Compare limit against total minus offset before adding."
+ },
+ {
+  "id": "F028-016",
+  "file": "daemon/internal/server/routes_jobs_native_test.go",
+  "start": 585,
+  "end": 591,
+  "summary": "Three tests poll for terminal state and silently continue if the deadline expires.",
+  "trigger": "Delay job completion past the three-second polling deadline, then let a job finish between the detailed GET and its conditional repeat.",
+  "impact": "The loop falls through with live jobs, so a valid changed ETag can fail the test or stable in-progress responses can pass without terminal coverage.",
+  "fix_hint": "Require successful terminal waits before log edits or ETag checks."
+ },
+ {
+  "id": "F028-024",
+  "file": "daemon/internal/server/routes_library_native.go",
+  "start": 292,
+  "end": 321,
+  "summary": "Browse query validation silently discards URL decoding errors.",
+  "trigger": "Send a native GET /v1/browse with a valid root and path, no picker, and an extra parameter bad=%ZZ.",
+  "impact": "URL.Query silently drops the malformed pair, so the request gets a listing instead of the usage error returned for a well-encoded unknown parameter.",
+  "fix_hint": "Parse RawQuery with url.ParseQuery and reject any error before checking keys."
+ },
+ {
+  "id": "F028-030",
+  "file": "daemon/internal/server/routes_library_native_test.go",
+  "start": 417,
+  "end": 454,
+  "summary": "The upstream hit counter is read and written without synchronization.",
+  "trigger": "Run the proxy test with the Go race detector; upstream handlers increment an ordinary int and the test reads it before upstream.Close.",
+  "impact": "Receiving HTTP bytes does not establish a Go happens-before edge for the shared counter, so the test has a data race even when the count is two.",
+  "fix_hint": "Use atomic.Int32 for increments and the final load."
+ },
+ {
+  "id": "F029-007",
+  "file": "daemon/internal/server/routes_library_scan.go",
+  "start": 1009,
+  "end": 1037,
+  "summary": "A failed deep-scan worker exit can be reported as success.",
+  "trigger": "A deep-scan helper flushes done and then exits unsuccessfully during shutdown with clean stdout EOF.",
+  "impact": "The scan route discards the wait error and the store reports done rather than failure.",
+  "fix_hint": "Check the exit result before accepting success while preserving explicit cancellation and error events."
+ },
+ {
+  "id": "F030-003",
+  "file": "daemon/internal/server/routes_next_references.go",
+  "start": 79,
+  "end": 86,
+  "summary": "Native mode reads the active destructive setting outside its mutex.",
+  "trigger": "A native reference request snapshots the workspace just before concurrent Classic managed-server startup publishes its new setting.",
+  "impact": "The initial pointer test races the write under restartStateMu and can select stale capability flags.",
+  "fix_hint": "Hold the read lock for the nil check as well as the dereference."
+ },
+ {
+  "id": "F030-018",
+  "file": "daemon/internal/server/routes_next_references.go",
+  "start": 1166,
+  "end": 1180,
+  "summary": "An invalid or incomplete upstream response can be accepted as a successful download reply.",
+  "trigger": "An upstream download launch delivers a complete matching ID object but ends before its announced content length.",
+  "impact": "Ignoring the body read error lets the route return success for an incomplete transport response.",
+  "fix_hint": "Check read errors, size and JSON decoding before accepting the reply."
+ },
+ {
+  "id": "F030-036",
+  "file": "daemon/internal/server/routes_next_results.go",
+  "start": 1272,
+  "end": 1293,
+  "summary": "Current-result status ignores changes in active inherited configuration layers.",
+  "trigger": "After a successful job change an inherited legacy reference_library setting without touching workspace config or the recorded files.",
+  "impact": "The current endpoint checks only the primary config timestamp and old file identities, so it can label the previous result current.",
+  "fix_hint": "Check all effective config layers and account for layer membership changes since the job."
+ },
+ {
+  "id": "F030-047",
+  "file": "daemon/internal/server/routes_ops_mcp_test.go",
+  "start": 648,
+  "end": 650,
+  "summary": "Bad-origin test panics instead of reporting HTTP transport errors.",
+  "trigger": "A loopback reset before the bad-origin request receives headers makes client.Do return nil and an error.",
+  "impact": "The test dereferences the nil response and panics instead of reporting the transport error.",
+  "fix_hint": "Check err before reading the response body."
+ },
+ {
+  "id": "F031-004",
+  "file": "daemon/internal/server/routes_ops_native.go",
+  "start": 423,
+  "end": 438,
+  "summary": "Route-level capabilities cache bypasses the evaluator's runtime-keyed cache.",
+  "trigger": "Query native /v1/system, replace the installed runtime with one reporting different capabilities, then query again without restarting the daemon.",
+  "impact": "The unkeyed server cache bypasses the evaluator\u2019s runtime fingerprint and returns the obsolete capabilities.",
+  "fix_hint": "Use the runtime-keyed evaluator cache or key and invalidate the route cache identically."
+ },
+ {
+  "id": "F031-021",
+  "file": "daemon/internal/server/routes_p5s2_parity_test.go",
+  "start": 479,
+  "end": 497,
+  "summary": "A request failure can hang the test instead of producing its assertion.",
+  "trigger": "A transport failure occurs in the parity test\u2019s background download request.",
+  "impact": "doParityRequest calls Fatalf in the worker, which exits without sending the result and leaves the parent blocked.",
+  "fix_hint": "Return errors to the parent and bound waits for request completion and evaluator entry."
+ }
+]

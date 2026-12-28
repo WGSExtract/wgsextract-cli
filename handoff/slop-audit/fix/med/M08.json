@@ -1,0 +1,252 @@
+[
+ {
+  "id": "B002-016",
+  "file": "tests/test_move_new_file.py",
+  "start": 42,
+  "end": 43,
+  "summary": "Guard the dangling symlink case on hosts that cannot create one.",
+  "trigger": "Run the symlink parameters on Windows without Developer Mode or symlink privilege.",
+  "impact": "Path.symlink_to raises WinError 1314 before either move backend can be tested.",
+  "fix_hint": "Skip just the symlink cases on the specific unsupported or privilege error."
+ },
+ {
+  "id": "B003-011",
+  "file": "tests/test_mutation_sample.py",
+  "start": 93,
+  "end": 113,
+  "summary": "Regression test never forces the source timestamp to match its seeded bytecode",
+  "trigger": "Let the baseline pytest run cross a timestamp second before the same-size mutant is written.",
+  "impact": "Even without invalidation Python rejects the older timestamp cache, so this regression can pass without exercising stale bytecode reuse.",
+  "fix_hint": "Force a common source mtime for baseline and mutant writes and seed timestamp-based bytecode explicitly."
+ },
+ {
+  "id": "B004-024",
+  "file": "tests/test_network_mode.py",
+  "start": 200,
+  "end": 229,
+  "summary": "Worker subprocess can hang before reaching its timeout.",
+  "trigger": "Run the network-mode subprocess test with PYTHONVERBOSE=2 so startup diagnostics fill stderr.",
+  "impact": "The child blocks while the parent collects stdout to EOF, preventing the 15-second wait and leaving the outer guard to end the test.",
+  "fix_hint": "Redirect stderr to a file or drain both pipes concurrently under a watchdog."
+ },
+ {
+  "id": "B005-018",
+  "file": "tests/test_online_only_files_remaining.py",
+  "start": 61,
+  "end": 67,
+  "summary": "Viewer loader permanently changes the Python test process's import path.",
+  "trigger": "Run the viewer loader tests in a worker where the viewer scripts directory is not already on sys.path.",
+  "impact": "The inserted directory remains first after exec_module, changing subsequent bare imports in that worker.",
+  "fix_hint": "Scope the path insertion to module execution and restore it in finally."
+ },
+ {
+  "id": "B006-016",
+  "file": "tests/test_ont_hg002.py",
+  "start": 63,
+  "end": 80,
+  "summary": "The integration test ignores both samtools view exit codes.",
+  "trigger": "A samtools view subprocess can emit the expected primary records before encountering a damaged trailing block and exiting nonzero.",
+  "impact": "The integration check reads only stdout and can report success for a failed decode.",
+  "fix_hint": "Pass check=True to both view commands."
+ },
+ {
+  "id": "B007-029",
+  "file": "tests/test_path_and_registry_regressions.py",
+  "start": 543,
+  "end": 553,
+  "summary": "Two 100 ms child sleeps do not guarantee simultaneous registration.",
+  "trigger": "Deschedule the test thread after launching the first 100 ms child long enough for its waiter to unregister it before the count assertion.",
+  "impact": "The test sees one or zero registered children and fails despite correct registry cleanup.",
+  "fix_hint": "Keep both children blocked on a release signal until after the count check."
+ },
+ {
+  "id": "B007-030",
+  "file": "tests/test_path_and_registry_regressions.py",
+  "start": 609,
+  "end": 617,
+  "summary": "On early failure the Windows test can lose track of already-running descendants.",
+  "trigger": "On Windows terminate one launcher after it starts a child but before all four PID files are populated.",
+  "impact": "The early assertion enters finally with no recorded descendants and excludes the dead launcher, leaving its children running until their 60-second sleeps finish.",
+  "fix_hint": "Track descendant identities incrementally or own the trees through a Windows job object."
+ },
+ {
+  "id": "B008-025",
+  "file": "tests/test_pgs.py",
+  "start": 1027,
+  "end": 1028,
+  "summary": "The test does not explicitly close its PGS table file.",
+  "trigger": "Run the calibrated PGS table test with ResourceWarning enabled.",
+  "impact": "The temporary DictReader releases an unclosed text file after next(), producing an unclosed-file warning and relying on finalization for cleanup.",
+  "fix_hint": "Read the row inside with table.open(...) as stream."
+ },
+ {
+  "id": "B010-019",
+  "file": "tests/test_pipeline.py",
+  "start": 37,
+  "end": 46,
+  "summary": "The failure test opens devnull without managing its lifetime.",
+  "trigger": "Run the failing upstream-stage test while pytest.raises retains the pipeline traceback.",
+  "impact": "The caller-owned devnull descriptor remains open in the retained frame until collection and can emit ResourceWarning.",
+  "fix_hint": "Use a context-managed devnull handle or subprocess.DEVNULL."
+ },
+ {
+  "id": "B011-003",
+  "file": "tests/test_plan_helper.py",
+  "start": 453,
+  "end": 469,
+  "summary": "Pipe reads can hang before the process timeout is reached.",
+  "trigger": "With inherited verbose Python import tracing, the helper can fill its stderr pipe before emitting the ready line.",
+  "impact": "The parent reads stdout first, so neither the stderr loop nor the 20-second wait starts before the suite deadline.",
+  "fix_hint": "Continuously consume stderr and bound the handshake with a watchdog."
+ },
+ {
+  "id": "B011-010",
+  "file": "tests/test_plan_helper.py",
+  "start": 1630,
+  "end": 1652,
+  "summary": "The oversize fixture depends on the checkout\u2019s temporary path length.",
+  "trigger": "Use a short writable pytest --basetemp such as /x, yielding a test directory like /x/test_deep_scan_stream_emits_ch0.",
+  "impact": "The 45,000 repeated entries occupy only about 4,005,000 bytes, so the test fails its 4 MiB precondition before exercising the size limits.",
+  "fix_hint": "Compute the repeat count from the encoded entry size and MAX_REQUEST_BYTES."
+ },
+ {
+  "id": "B011-024",
+  "file": "tests/test_policy_core.py",
+  "start": 869,
+  "end": 890,
+  "summary": "Any child crash is accepted as a successful policy rejection.",
+  "trigger": "If Node exits during module import or the Go parity binary fails during snapshot generation, the negative fixture sees a nonzero exit.",
+  "impact": "The test counts that unrelated failure as validation rejection without confirming which operation failed.",
+  "fix_hint": "Require a distinct expected validation outcome from each harness and reject launcher or serialization errors."
+ },
+ {
+  "id": "B012-014",
+  "file": "tests/test_prepared_input_identity.py",
+  "start": 397,
+  "end": 399,
+  "summary": "The SQLite provenance check leaves the connection open.",
+  "trigger": "Run the prepared-input provenance test under the project's Python 3.13 with ResourceWarning enabled.",
+  "impact": "The SQLite context manager ends the transaction but does not close the connection, leaving the file handle to collection and emitting a warning.",
+  "fix_hint": "Wrap sqlite3.connect(...) in contextlib.closing."
+ },
+ {
+  "id": "B013-026",
+  "file": "tests/test_raw_cfasta_phase.py",
+  "start": 562,
+  "end": 582,
+  "summary": "The supposed unindexed parents are both indexed.",
+  "trigger": "The mixed-parent case creates both plain parents with _write_cfa(compress=False), which still builds FAIs.",
+  "impact": "ConsensusFastaReader treats both as indexed, so broken unindexed parent insertion loading would not fail this test.",
+  "fix_hint": "Remove the parent FAIs and verify the reader modes before phasing."
+ },
+ {
+  "id": "B017-011",
+  "file": "tests/test_reference_processing.py",
+  "start": 1747,
+  "end": 1755,
+  "summary": "The bcftools parity check can silently compare the fallback with itself.",
+  "trigger": "Run the parity test with a discoverable bcftools whose ploidy query prints usage rather than the table.",
+  "impact": "The helper returns its own fallback template, so the test reports parity without obtaining any external rules.",
+  "fix_hint": "Query bcftools directly in this test and require recognizable table output before comparing rules."
+ },
+ {
+  "id": "B017-024",
+  "file": "tests/test_release_notes.py",
+  "start": 231,
+  "end": 237,
+  "summary": "Test commits can pick up real global signing and hook settings.",
+  "trigger": "Run the release-notes repository fixture with GIT_CONFIG_GLOBAL pointing to a signing-enabled configuration and no working signer.",
+  "impact": "The isolated HOME hides ordinary user config but not that explicit override, so the fixture commit fails before release-note checks run.",
+  "fix_hint": "Disable signing and hooks explicitly for fixture commits or isolate the inherited Git configuration overrides."
+ },
+ {
+  "id": "B018-009",
+  "file": "tests/test_remote_wait_guard.py",
+  "start": 70,
+  "end": 73,
+  "summary": "The Python guard misses a remote wait when subprocess arguments use a keyword.",
+  "trigger": "Scan a tracked Python script containing subprocess.run(args=['ssh', 'host', 'sleep 5']).",
+  "impact": "The guard ignores keyword arguments and returns no violation for the same argv that it flags positionally, confirmed in memory.",
+  "fix_hint": "Walk keyword argument values as well as positional arguments when analyzing calls."
+ },
+ {
+  "id": "B019-005",
+  "file": "tests/test_resource_estimates.py",
+  "start": 349,
+  "end": 351,
+  "summary": "Gigabyte metadata stubs bypass the shared sparse-file fixture helper.",
+  "trigger": "Run the chr20.bam disk-estimate test on an NTFS volume with less than 1,093,938,924 bytes available.",
+  "impact": "The ordinary non-sparse truncate can exhaust space and fail fixture creation before the estimate runs.",
+  "fix_hint": "Use the already imported sparse_truncate helper for both parameter values."
+ },
+ {
+  "id": "B021-005",
+  "file": "tests/test_serve_go_engine.py",
+  "start": 159,
+  "end": 165,
+  "summary": "Startup assertion can hang before reaching subprocess cleanup.",
+  "trigger": "Run a Go engine wrapper test with PYTHONVERBOSE=2 inherited by the Python CLI so stderr fills while importing modules.",
+  "impact": "The parent waits for the ready line before draining stderr, so startup deadlocks until the outer pytest guard intervenes.",
+  "fix_hint": "Drain diagnostics during startup and bound readiness and cleanup independently."
+ },
+ {
+  "id": "B021-013",
+  "file": "tests/test_serve_go_engine.py",
+  "start": 836,
+  "end": 868,
+  "summary": "Failure to spawn the second wrapper leaks the first.",
+  "trigger": "Exhaust available file descriptors on the second _spawn_serve call in the history retention test.",
+  "impact": "The first server has started outside the cleanup block and remains running when the second Popen raises.",
+  "fix_hint": "Register cleanup immediately after each successful spawn using ExitStack."
+ },
+ {
+  "id": "B022-003",
+  "file": "tests/test_server_lookups.py",
+  "start": 142,
+  "end": 166,
+  "summary": "The lookup exception test passes while the helper exposes the exception text.",
+  "trigger": "The existing read_manifest test injects a RuntimeError containing its private-detail sentinel, which passes through _read_json to handle_request.",
+  "impact": "The helper includes the sentinel in error.message while the test checks only the 500/internal pair and passes.",
+  "fix_hint": "Check the full response for the sentinel and use a generic unexpected lookup error in the helper."
+ },
+ {
+  "id": "B022-004",
+  "file": "tests/test_server_lookups.py",
+  "start": 379,
+  "end": 389,
+  "summary": "A failed MCP assertion or request leaves the spawned server open.",
+  "trigger": "After Mcp starts, let the first report request time out or its result assertion fail.",
+  "impact": "Execution bypasses the only close call, leaving the HTTP server subprocess running and its pipes open.",
+  "fix_hint": "Register cleanup immediately after startup or put close in a finally block and check the exit code on success."
+ },
+ {
+  "id": "B024-002",
+  "file": "tests/test_server_worker_errors.py",
+  "start": 300,
+  "end": 321,
+  "summary": "Queued cancellation can lose a race to lease rejection.",
+  "trigger": "After the request and cancel are flushed together, scheduling can delay the watcher until the main thread rejects the missing workspace lease.",
+  "impact": "The failure handler observes an unset cancellation latch and emits failed instead of the expected cancelled result.",
+  "fix_hint": "Synchronize observation of already queued cancellation before lease validation or explicitly test both allowed orderings."
+ },
+ {
+  "id": "B025-019",
+  "file": "tests/test_smoke_real_vcf.py",
+  "start": 200,
+  "end": 232,
+  "summary": "The no-bgzip fallback writes paths that the test never passes to trio.",
+  "trigger": "Run the trio smoke case with complete cached data and bcftools but no resolved bgzip.",
+  "impact": "Setup writes plain VCFs while the CLI receives nonexistent .vcf.gz paths, failing the test even with pysam installed.",
+  "fix_hint": "Use pysam independently of bgzip availability or pass the actual plain paths."
+ },
+ {
+  "id": "B025-022",
+  "file": "tests/test_smoke_real_vcf_ann.py",
+  "start": 279,
+  "end": 290,
+  "summary": "Chain smoke reports a fixture error instead of skipping when samtools is absent.",
+  "trigger": "Run the annotation chain with cached shared inputs, pysam and bcftools available, but no samtools on PATH.",
+  "impact": "The bcftools-only mark allows setup to reach the bare samtools faidx call and raise FileNotFoundError.",
+  "fix_hint": "Require samtools and invoke it through the resolver-aware runner."
+ }
+]

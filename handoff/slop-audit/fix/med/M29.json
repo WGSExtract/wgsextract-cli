@@ -1,0 +1,252 @@
+[
+ {
+  "id": "C000-017",
+  "file": "src/wgsextract_cli/commands/_lineage/cfasta_yprivate.py",
+  "start": 42,
+  "end": 60,
+  "summary": "The missing-FAI repair is reached too late by the command that needs it.",
+  "trigger": "Run lineage y-private on a supported cFASTA with matching readable unmanaged --ref FASTA lacking its .fai and the required marker resources.",
+  "impact": "An empty length map causes a false reference mismatch before select_cfasta_y_calls can build the index.",
+  "fix_hint": "Ensure the cFASTA reference indexes exist before checking contig lengths."
+ },
+ {
+  "id": "C000-024",
+  "file": "src/wgsextract_cli/commands/_lineage/closest.py",
+  "start": 218,
+  "end": 236,
+  "summary": "Closest-match text bypasses the command result collector.",
+  "trigger": "Call api.lineage.mt with closest ranking enabled, a local table and sufficient evidence.",
+  "impact": "Ranking details are recorded but the human-readable matches go to process stdout rather than Result.text.",
+  "fix_hint": "Route ranking text through human_output."
+ },
+ {
+  "id": "C002-008",
+  "file": "src/wgsextract_cli/commands/ancestry/_cfasta.py",
+  "start": 43,
+  "end": 50,
+  "summary": "Admixture uses a stale cFASTA suffix detector",
+  "trigger": "Give ancestry admixture a binary sample.bfa from consensus cfasta.",
+  "impact": "The local suffix list omits .bfa, so the raw kit parser receives binary data instead of consensus genotypes.",
+  "fix_hint": "Use core.raw.reader.is_cfasta_path for dispatch."
+ },
+ {
+  "id": "C002-019",
+  "file": "src/wgsextract_cli/commands/ancestry/admixture.py",
+  "start": 806,
+  "end": 809,
+  "summary": "Chip fallback can choose an entirely empty second panel",
+  "trigger": "Paint a raw kit matching 2,000 of 10,000 base sites but no usable chip sites.",
+  "impact": "Only the base count is checked, so painting receives an empty matrix and fails after the ancestry table is written.",
+  "fix_hint": "Check the chip overlap before publication and fall back to the base panel or report insufficient overlap."
+ },
+ {
+  "id": "C009-025",
+  "file": "src/wgsextract_cli/commands/inspect/runner.py",
+  "start": 464,
+  "end": 490,
+  "summary": "Alignment-only input guidance crashes on hFASTA.",
+  "trigger": "Run qc coverage --input sample.hfna on an existing haploid consensus FASTA.",
+  "impact": "The alignment guard looks up hfasta in a mapping without that key and raises KeyError instead of a usage error.",
+  "fix_hint": "Map hfasta to inspect in the command guidance table."
+ },
+ {
+  "id": "C010-002",
+  "file": "src/wgsextract_cli/commands/inspect/vcf.py",
+  "start": 146,
+  "end": 157,
+  "summary": "The fallback record scanner counts blank lines and doesn't handle incomplete gzip reads.",
+  "trigger": "Inspect a small unindexed VCF with a blank body line or a gzip file with a readable header but missing trailer.",
+  "impact": "The fallback counts a phantom record and contig for the blank line or propagates EOFError on the truncated stream.",
+  "fix_hint": "Skip whitespace-only lines and handle EOFError alongside decompression errors."
+ },
+ {
+  "id": "F003-008",
+  "file": "daemon/internal/hts/hts.go",
+  "start": 649,
+  "end": 671,
+  "summary": "A whitespace-only FASTQ read identifier is accepted.",
+  "trigger": "Run wgsextractd sniff on four lines containing '@   ', 'AC', '+' and 'II'.",
+  "impact": "The length check accepts whitespace alone and the command reports FASTQ success without a first-read identifier.",
+  "fix_hint": "Reject a header with no identifier fields after the at sign."
+ },
+ {
+  "id": "F003-009",
+  "file": "daemon/internal/hts/hts.go",
+  "start": 748,
+  "end": 771,
+  "summary": "Two VCF contig parsers interpret structured metadata differently.",
+  "trigger": "wgsextractd sniff reads a VCF contig with OtherID=wrong and Otherlength=77 before ID=chr1 and length=100.",
+  "impact": "Unanchored regexes report wrong:77 rather than the actual contig and length.",
+  "fix_hint": "Share structured field parsing with the library and match exact keys."
+ },
+ {
+  "id": "G037-004",
+  "file": "gui/tests/wgsextract/test_bundle_cli_args.py",
+  "start": 129,
+  "end": 142,
+  "summary": "Interpreter probing can fail before trying a working candidate",
+  "trigger": "Run the bundle argument tests with an executable-only wgsextract shim on PATH and a usable current Python.",
+  "impact": "Reading the shim raises PermissionError before any candidate is probed; an env shebang also identifies env instead of its interpreter.",
+  "fix_hint": "Probe known interpreters first, tolerate unreadable candidates and resolve simple env shebangs."
+ },
+ {
+  "id": "G037-005",
+  "file": "gui/tests/wgsextract/test_settings_lock_interop.py",
+  "start": 201,
+  "end": 213,
+  "summary": "Readiness wait is unbounded and failed child processes are not reaped",
+  "trigger": "Run the settings interop test with a CLI saver stalled in import before it prints ready.",
+  "impact": "The blocking readline precedes the timed wait, and early failures also leave saver cleanup without a wait or explicit pipe closure.",
+  "fix_hint": "Bound readiness and register kill, wait and stream closure as soon as each child starts."
+ },
+ {
+  "id": "E003-023",
+  "file": "src/wgsextract_cli/cli/registration/dev.py",
+  "start": 45,
+  "end": 52,
+  "summary": "Benchmark clears the configured output folder after it has already been used.",
+  "trigger": "Run dev benchmark --profile smoke without --outdir while output_directory points to an existing regular file.",
+  "impact": "Dispatch fails creating the configured folder before the benchmark wrapper clears it, despite the documented independent default.",
+  "fix_hint": "Clear the inherited folder before dispatch and keep benchmark manifest resolution consistent."
+ },
+ {
+  "id": "C002-004",
+  "file": "src/wgsextract_cli/commands/alignment/short_reads.py",
+  "start": 873,
+  "end": 881,
+  "summary": "Stock CPU fallback incorrectly depends on the compact build being installed",
+  "trigger": "Request stock GPU-capable bwa-mem3 without the optional compact build when available RAM fits the CPU estimate but not the GPU estimate.",
+  "impact": "fit_mem3 returns the over-budget GPU plan instead of disabling acceleration, so a feasible alignment can fail memory preflight.",
+  "fix_hint": "Check stock CPU fit before looking for compact binaries."
+ },
+ {
+  "id": "C006-003",
+  "file": "src/wgsextract_cli/commands/consensus/apply.py",
+  "start": 432,
+  "end": 452,
+  "summary": "Query subprocess is not stopped or reaped on a streaming exception.",
+  "trigger": "Run consensus apply with uncalled bases masked in a long-lived API process and exhaust disk space while writing a gap before query output ends.",
+  "impact": "The exception skips stdout closure and wait, leaving the registered query blocked on a full pipe.",
+  "fix_hint": "Close the pipe and terminate and reap the child on exceptional exit."
+ },
+ {
+  "id": "C007-044",
+  "file": "src/wgsextract_cli/commands/health/_acmg_fastvep.py",
+  "start": 59,
+  "end": 71,
+  "summary": "FastVEP readiness waits indefinitely if stderr stops producing lines.",
+  "trigger": "Start ACMG annotation with fastVEP stalled on database I/O before writing a complete setup marker line.",
+  "impact": "Construction blocks in the synchronous stderr iterator indefinitely, so require_ready and normal teardown cannot run.",
+  "fix_hint": "Drain stderr asynchronously and use a bounded, cancellable setup wait with process cleanup."
+ },
+ {
+  "id": "C010-013",
+  "file": "src/wgsextract_cli/commands/lookup/gene.py",
+  "start": 28,
+  "end": 29,
+  "summary": "Export can crash on a VCF missing the gene's contig.",
+  "trigger": "Request lookup gene --export all for a chr17 gene with a compatible chr17 BAM and a chr1-only VCF.",
+  "impact": "The summary records a missing VCF contig and returns no variants table, but export asserts that the table exists.",
+  "fix_hint": "Report an unavailable export when summary.variants is absent instead of asserting."
+ },
+ {
+  "id": "C013-024",
+  "file": "src/wgsextract_cli/commands/realignment/resources.py",
+  "start": 551,
+  "end": 571,
+  "summary": "A CPU disk fallback can retain the previous aligner's memory floor model.",
+  "trigger": "Use automatic realignment that selects staged compact bwa-mem3, with insufficient staging space but enough disk for direct BWA and a known reference size.",
+  "impact": "Fallback updates the command and estimate but not tool, so host admission compares RAM against the compact model rather than the direct BWA minimum.",
+  "fix_hint": "Reset tool from fallback.command.memory_model before calculating the floor."
+ },
+ {
+  "id": "C015-002",
+  "file": "src/wgsextract_cli/commands/tools/needs.py",
+  "start": 89,
+  "end": 95,
+  "summary": "A prerequisite check can create or update a genome config.",
+  "trigger": "Check inspect --genome sample with tools needs when a writable genome folder contains one discoverable BAM and no config.",
+  "impact": "Parsing persists genome-config.toml before recording is paused, mutating the library during a prerequisite query.",
+  "fix_hint": "Pass persist_genome=False to parse_command_line for prerequisite inspection."
+ },
+ {
+  "id": "C016-029",
+  "file": "src/wgsextract_cli/commands/workflow/run.py",
+  "start": 406,
+  "end": 413,
+  "summary": "Generated batch files do not round-trip VCF filenames containing comma or semicolon.",
+  "trigger": "Generate a workflow batch containing a VCF named a,b.vcf or a;b.vcf, then analyze the generated file.",
+  "impact": "The reader splits the decoded field again on the filename punctuation and attempts to open nonexistent fragments.",
+  "fix_hint": "Encode path lists unambiguously with a backward-compatible reader or reject unrepresentable paths at generation."
+ },
+ {
+  "id": "C006-029",
+  "file": "src/wgsextract_cli/commands/data_resources/vep_rs_cache.py",
+  "start": 524,
+  "end": 534,
+  "summary": "Valid JSON with a non-object root produces an uncaught error when checking a cache.",
+  "trigger": "Run data check vep --engine vep-rs with readable info.json containing [] in an existing cache.",
+  "impact": "JSON decoding succeeds but list.get raises AttributeError before a cache error can be reported.",
+  "fix_hint": "Validate the decoded root as an object before reading fields."
+ },
+ {
+  "id": "C014-002",
+  "file": "src/wgsextract_cli/commands/ref/core_commands.py",
+  "start": 259,
+  "end": 264,
+  "summary": "Duplicate dictionary contigs can pass the FASTA consistency check.",
+  "trigger": "Verify a custom FASTA with chr1 length 100, matching FAI and two dictionary chr1 records of lengths 99 then 100.",
+  "impact": "The final dictionary entry overwrites the first and verification accepts the inconsistent dictionary.",
+  "fix_hint": "Reject repeated SN tags across sequence records before inserting lengths."
+ },
+ {
+  "id": "E004-010",
+  "file": "src/wgsextract_cli/policy/schema.py",
+  "start": 218,
+  "end": 228,
+  "summary": "Policy integer validation can raise an unhandled OverflowError.",
+  "trigger": "Call load_policy with a policy root whose clinical consent_versions.health_gate is the JSON integer 10**400 written in decimal.",
+  "impact": "The positiveInt schema permits it, but float conversion raises OverflowError outside the ValueError handler.",
+  "fix_hint": "Compare integers directly against schema bounds without float conversion."
+ },
+ {
+  "id": "E009-016",
+  "file": "src/wgsextract_cli/ydna/ystr/analysis.py",
+  "start": 508,
+  "end": 511,
+  "summary": "Failed alignment reads leave the temporary BED among results.",
+  "trigger": "Run lineage y-str on an indexed BAM whose header and preliminary checks succeed but whose damaged alignment block makes samtools view -M -L fail during panel extraction.",
+  "impact": "The exception skips the unlink in analyze, leaving the temporary ystr/ystr.bed file in the results directory.",
+  "fix_hint": "Register BED cleanup in read_alignments immediately after creation so it runs on both success and failure."
+ },
+ {
+  "id": "F002-021",
+  "file": "daemon/internal/confined/confined.go",
+  "start": 64,
+  "end": 72,
+  "summary": "The confined read API does not enforce its regular-file contract.",
+  "trigger": "A Unix Classic asset such as styles.css is a named pipe with no writer when the asset route serves it.",
+  "impact": "Reader.Open blocks before the descriptor can be checked, tying up the request indefinitely.",
+  "fix_hint": "Use a confined nonblocking open and verify a regular descriptor before reading."
+ },
+ {
+  "id": "F003-001",
+  "file": "daemon/internal/dataless/dataless_darwin.go",
+  "start": 53,
+  "end": 75,
+  "summary": "A failed policy restore puts the modified OS thread back into use.",
+  "trigger": "A macOS library scan changes thread policy successfully but restoring the original policy fails.",
+  "impact": "The deferred unlock returns the modified thread to the scheduler, so unrelated file operations can inherit the wrong policy.",
+  "fix_hint": "Isolate policy changes on a dedicated locked goroutine and retire the thread on restore failure."
+ },
+ {
+  "id": "F016-036",
+  "file": "daemon/internal/netcost/netcost.go",
+  "start": 45,
+  "end": 52,
+  "summary": "A completed probe remains briefly joinable despite the no-completed-cache contract.",
+  "trigger": "Pause the leader after closing done, let a waiter return, then issue another Detect call after a network change before the leader clears inflight.",
+  "impact": "The new call can join the completed probe and return the previous network cost without probing.",
+  "fix_hint": "Clear inflight and signal completion under the same mutex."
+ }
+]

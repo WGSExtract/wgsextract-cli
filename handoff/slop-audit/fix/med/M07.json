@@ -1,0 +1,252 @@
+[
+ {
+  "id": "A023-008",
+  "file": "tests/test_config_layering.py",
+  "start": 326,
+  "end": 353,
+  "summary": "The worker test's timeout does not cover its blocking pipe reads.",
+  "trigger": "Run the configuration worker test with inherited PYTHONVERBOSE=2 so import diagnostics fill the stderr pipe before the result.",
+  "impact": "The parent waits on stdout without draining stderr, so the 30-second wait is never reached and the outer guard can kill the test worker.",
+  "fix_hint": "Drain stderr concurrently or redirect it to a file and arm a watchdog before reading stdout."
+ },
+ {
+  "id": "A023-009",
+  "file": "tests/test_config_layering.py",
+  "start": 450,
+  "end": 462,
+  "summary": "Failed ref/status operations can satisfy the explicit-empty case.",
+  "trigger": "If the final worker encounters an I/O failure reading explicit-empty.toml, it can emit a failed result with no legacy path and still exit zero.",
+  "impact": "The helper checks only the process status and the negative path assertion passes without a successful ref/status result.",
+  "fix_hint": "Assert result status is ok before checking the reference path."
+ },
+ {
+  "id": "A026-018",
+  "file": "tests/test_dev_annotate_proxy.py",
+  "start": 267,
+  "end": 306,
+  "summary": "The upstream server is not cleaned up if proxy setup fails.",
+  "trigger": "During _running_proxy setup, exhaust the remaining socket descriptors after the upstream thread starts so binding the proxy raises OSError.",
+  "impact": "The finally block has not been entered and the thread keeps its listening socket alive for the worker lifetime.",
+  "fix_hint": "Register upstream shutdown, close and join immediately after startup with an ExitStack."
+ },
+ {
+  "id": "A027-003",
+  "file": "tests/test_docs_commands.py",
+  "start": 108,
+  "end": 128,
+  "summary": "The docs guard silently consumes unknown options as missing values.",
+  "trigger": "Add a shell example wgsextract inspect --input --not-an-option to a scanned guide and run test_user_docs_command_examples.",
+  "impact": "The guard consumes the unknown flag as a value and accepts a command argparse rejects for missing input.",
+  "fix_hint": "Do not consume option-like tokens as required values; account for negative numbers and attached values."
+ },
+ {
+  "id": "A027-008",
+  "file": "tests/test_download_file_ftp.py",
+  "start": 429,
+  "end": 458,
+  "summary": "Wall-clock delays can change the branch under test.",
+  "trigger": "Suspend the FTP test worker for over 60 seconds after cancellation and before the retry.",
+  "impact": "The matching whole-second timestamp now qualifies for REST, so the test can fail its payload and no-REST assertions against correct age-based behavior.",
+  "fix_hint": "Freeze the timestamp comparison clock for both attempts."
+ },
+ {
+  "id": "A027-021",
+  "file": "tests/test_exon_callability.py",
+  "start": 208,
+  "end": 212,
+  "summary": "Two tests can validate stale reports after a failed callability run.",
+  "trigger": "Run the module on one worker and let a subsequent callability attempt fail before replacing the reports written by the first test.",
+  "impact": "With check=False the ignored failure leaves the previous TSV and JSON available, so both consumers can report success on stale results.",
+  "fix_hint": "Assert exit_code == 0 before reading either report or use the successful _called_sample fixture."
+ },
+ {
+  "id": "A028-024",
+  "file": "tests/test_fake_tool_launchers.py",
+  "start": 75,
+  "end": 105,
+  "summary": "Readiness file is observed before its JSON is necessarily written.",
+  "trigger": "On Windows ARM64, schedule the parent between creation and flushing of ready.json in the child.",
+  "impact": "The parent can decode an empty file and fail before collecting PIDs; the finally block still kills the launcher.",
+  "fix_hint": "Publish the complete PID file by atomic rename."
+ },
+ {
+  "id": "A029-017",
+  "file": "tests/test_file_origin_detection.py",
+  "start": 44,
+  "end": 48,
+  "summary": "The line-count helper does not restore an existing thread trace.",
+  "trigger": "Run the pathological-header test under a debugger or coverage engine using sys.settrace.",
+  "impact": "The helper installs its counter then clears tracing instead of restoring the prior callback, losing subsequent events on that thread.",
+  "fix_hint": "Save sys.gettrace() and restore it in finally."
+ },
+ {
+  "id": "A029-018",
+  "file": "tests/test_file_origin_detection.py",
+  "start": 476,
+  "end": 479,
+  "summary": "Two integration tests call a marker without applying it.",
+  "trigger": "Run the BAM file-origin test without samtools; the two integration functions discard their needs_tools decorators in their bodies.",
+  "impact": "The setup hook sees no marker and the BAM test launches a missing executable rather than skipping.",
+  "fix_hint": "Apply @needs_tools to each test definition."
+ },
+ {
+  "id": "A030-021",
+  "file": "tests/test_github_actions_policy.py",
+  "start": 1045,
+  "end": 1047,
+  "summary": "The daily backstop check accepts frequent schedules.",
+  "trigger": "Set the watch workflow schedule to 0 */1 * * * and run the daily backstop policy test.",
+  "impact": "The hour field is not a literal star, so the guard accepts an hourly schedule as daily.",
+  "fix_hint": "Verify exactly one daily occurrence across the schedule rather than testing one token."
+ },
+ {
+  "id": "A030-024",
+  "file": "tests/test_gnomad_af.py",
+  "start": 437,
+  "end": 459,
+  "summary": "A platform without permission to create symlinks fails in fixture setup.",
+  "trigger": "Run the gnomAD symlink test without Windows symlink privilege but with bcftools, bgzip and tabix available.",
+  "impact": "The module marker allows setup and partial.symlink_to fails before the behavior under test runs.",
+  "fix_hint": "Skip on unsupported or permission-denied symlink creation using a capability fixture."
+ },
+ {
+  "id": "A031-015",
+  "file": "tests/test_gui_viewer_reference.py",
+  "start": 220,
+  "end": 220,
+  "summary": "The VCF viewer test fails instead of skipping when only samtools is missing.",
+  "trigger": "Run the VCF viewer test with bcftools, bgzip and tabix present but samtools missing.",
+  "impact": "The marker permits execution and write_fasta asserts that samtools resolves, failing instead of skipping.",
+  "fix_hint": "Add samtools to the marker or use needs_htslib."
+ },
+ {
+  "id": "A031-024",
+  "file": "tests/test_import_layers.py",
+  "start": 264,
+  "end": 268,
+  "summary": "The standalone architecture guards miss a valid spelling of the forbidden imports.",
+  "trigger": "Run the architecture check on htslib_helpers.py containing from wgsextract_cli import api.",
+  "impact": "The ImportFrom branch checks only the package, so CI accepts a forbidden dependency.",
+  "fix_hint": "Check module plus each imported alias name in both standalone guards."
+ },
+ {
+  "id": "A034-007",
+  "file": "tests/test_lab_gui_oracle.py",
+  "start": 405,
+  "end": 449,
+  "summary": "The regression test can orphan its infinite-loop fixture process",
+  "trigger": "If the Linux driver exits before cleanup after starting the fake installer, the background shell keeps the captured pipes open.",
+  "impact": "The 120-second subprocess timeout kills only the driver, leaving the infinite installer loop alive.",
+  "fix_hint": "Start the fixture in its own session and clean up the group in finally, or give the installer a finite lifetime."
+ },
+ {
+  "id": "A034-008",
+  "file": "tests/test_lab_gui_oracle.py",
+  "start": 448,
+  "end": 449,
+  "summary": "Failed process probe is mistaken for no remaining process",
+  "trigger": "Run the Linux test with a pgrep on the pytest PATH that exits 2 without output, while the driver uses its own /usr/bin:/bin PATH.",
+  "impact": "The final assertion reports no survivors despite a failed probe; the suggested malformed path may instead time out earlier because the child inherits the capture pipes.",
+  "fix_hint": "Escape the literal path and require pgrep status 1, reporting stderr on errors."
+ },
+ {
+  "id": "A035-023",
+  "file": "tests/test_load_schema_guard.py",
+  "start": 68,
+  "end": 75,
+  "summary": "The raw-source shortcut skips literals that AST parsing would recognize.",
+  "trigger": "Run the packaged-reader CI guard on an undeclared module whose only asset literal is \"seed_\" \"genomes.csv\".",
+  "impact": "The basename prefilter skips the module before AST string concatenation, silently missing a mapped asset reader.",
+  "fix_hint": "Parse undeclared candidate modules before matching literal values."
+ },
+ {
+  "id": "A036-006",
+  "file": "tests/test_long_executable_launch.py",
+  "start": 203,
+  "end": 205,
+  "summary": "A valid localized Windows error can fail the test.",
+  "trigger": "Run the missing-program test on Windows with localized non-English system errors.",
+  "impact": "The launcher preserves error.strerror, so the English substring assertion rejects a correct launch error.",
+  "fix_hint": "Check the stable launcher prefix and the original OS error rather than English text."
+ },
+ {
+  "id": "A036-015",
+  "file": "tests/test_longrun.py",
+  "start": 278,
+  "end": 304,
+  "summary": "A scheduling race can miss the pre-wait signal timing the test claims to cover.",
+  "trigger": "Deschedule the child after it creates ready until the parent has finished the byte comparison and entered wait.",
+  "impact": "A wait-time SIGTERM satisfies all exit and cleanup assertions without exercising the intended pre-wait interval.",
+  "fix_hint": "Synchronize signal delivery with the Popen wrapper and verify delivery before returning the process."
+ },
+ {
+  "id": "A036-023",
+  "file": "tests/test_macos_spawn.py",
+  "start": 18,
+  "end": 26,
+  "summary": "The spawn probe fails to observe the test FD if the harness has many descriptors.",
+  "trigger": "Run the macOS inherit-fds case with descriptors 0 through 255 occupied and a higher soft limit.",
+  "impact": "The probe omits the inherited pipe from its report and fails even when both launchers preserve it.",
+  "fix_hint": "Pass the actual pipe descriptor to the probe and inspect it explicitly."
+ },
+ {
+  "id": "A038-003",
+  "file": "tests/test_microarray_chm13_integration.py",
+  "start": 322,
+  "end": 328,
+  "summary": "The bootstrap marker-source regression only proves the AADR fallback.",
+  "trigger": "The bootstrap regression invokes _marker_ids with AADR enabled and identical rs10 through rs14 in both sources.",
+  "impact": "Skipping bootstrap row ingestion still produces the expected dictionary, and the separate missing-library check calls another function.",
+  "fix_hint": "Disable AADR in this test or include a bootstrap-only marker."
+ },
+ {
+  "id": "B000-011",
+  "file": "tests/test_microarray_real_data.py",
+  "start": 52,
+  "end": 54,
+  "summary": "Real-data check always queries a chr-prefixed contig.",
+  "trigger": "Use --full-data with a supported numeric-contig alignment and matching reference where chromosome 1 is named 1.",
+  "impact": "The hard-coded chr1 pileup fails and None silently skips the source comparison.",
+  "fix_hint": "Resolve chromosome 1 against the alignment header and distinguish query errors from no coverage."
+ },
+ {
+  "id": "B000-012",
+  "file": "tests/test_microarray_real_data.py",
+  "start": 129,
+  "end": 179,
+  "summary": "Real-data check hard-codes GRCh38 pileup positions on all inputs.",
+  "trigger": "Use a chr-prefixed GRCh37 real input with rs3131972 at 752721 and different bases at 817341.",
+  "impact": "The test checks the GRCh38 coordinate on that input and can reject a correct vendor call.",
+  "fix_hint": "Select pileup coordinates from the detected source assembly."
+ },
+ {
+  "id": "B000-013",
+  "file": "tests/test_microarray_real_data.py",
+  "start": 164,
+  "end": 185,
+  "summary": "Vendor genotype verification can run zero meaningful assertions and pass.",
+  "trigger": "Give the multi-vendor test exports above the row threshold with both selected markers absent or entirely uncalled.",
+  "impact": "No allele assertion runs, yet the test reports successful genotype verification.",
+  "fix_hint": "Track informative comparisons per vendor and require coverage or explicitly skip unsupported fixtures."
+ },
+ {
+  "id": "B001-017",
+  "file": "tests/test_microarray_translation.py",
+  "start": 440,
+  "end": 441,
+  "summary": "The standalone unittest runner cannot initialize this pytest-dependent class.",
+  "trigger": "Run python -m tests.test_microarray_translation in the project environment.",
+  "impact": "unittest.main bypasses the autouse pytest fixture, so the coordinate test raises AttributeError on self.chain_file before its skip check.",
+  "fix_hint": "Use a pytest module entry point or initialize required state in unittest setup."
+ },
+ {
+  "id": "B002-014",
+  "file": "tests/test_mockup_review_edges.py",
+  "start": 135,
+  "end": 197,
+  "summary": "A late server-thread exception can be hidden.",
+  "trigger": "After successful requests, let server_close raise an OS error during serve.main shutdown.",
+  "impact": "The thread catches the exception after the startup error check and teardown joins without reporting it, so pytest can pass a failed shutdown.",
+  "fix_hint": "Check captured exceptions after joining and restoring globals without masking a test failure."
+ }
+]

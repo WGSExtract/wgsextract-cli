@@ -1,0 +1,112 @@
+[
+ {
+  "id": "F001-018",
+  "file": "daemon/internal/auth/sessions.go",
+  "start": 303,
+  "end": 325,
+  "summary": "Fail-closed reload clears sessions but can leave their active streams uncanceled.",
+  "trigger": "Desktop status refresh encounters an unreadable session store while a stream is open.",
+  "impact": "ListSessions clears the session map but returns no cancellations, leaving existing streams active despite the failed refresh.",
+  "fix_hint": "Collect all stream cancellations on both reload error exits."
+ },
+ {
+  "id": "F004-033",
+  "file": "daemon/internal/jobs/manager.go",
+  "start": 1909,
+  "end": 1922,
+  "summary": "Close can report success with terminal records still unsaved.",
+  "trigger": "The last worker's terminal write fails transiently after its running state was persisted and no later job triggers a retry before Close.",
+  "impact": "Close returns success without flushing unsaved records, losing the completed result and allowing restart to recover it as interrupted.",
+  "fix_hint": "Drain pending terminal writes after workers stop and return any persistence failure."
+ },
+ {
+  "id": "F008-009",
+  "file": "daemon/internal/jobs/record.go",
+  "start": 1376,
+  "end": 1383,
+  "summary": "The remote basename fallback is not separator-independent.",
+  "trigger": "A Unix daemon projects a saved Windows directory output ending in a backslash into a remote job result.",
+  "impact": "The host-specific basename fallback retains private parent directories in the projected name.",
+  "fix_hint": "Normalize both separators and trim trailing separators before extracting a name; handle roots explicitly."
+ },
+ {
+  "id": "F012-010",
+  "file": "daemon/internal/library/mygenomes.go",
+  "start": 1577,
+  "end": 1630,
+  "summary": "A dataless policy setup failure reports an absent registry.",
+  "trigger": "A macOS library snapshot cannot establish the thread policy before reading a configured registry.",
+  "impact": "The zero result means absent rather than unreadable, so a remote snapshot misses the visibility-policy error.",
+  "fix_hint": "Return RegistryUnreadable with the scope error."
+ },
+ {
+  "id": "F012-017",
+  "file": "daemon/internal/library/mygenomes.go",
+  "start": 2163,
+  "end": 2179,
+  "summary": "Reader and writer disagree on upgrading a workspace with no schema.",
+  "trigger": "Edit a folder override in a schema-less workspace with a matching file fingerprint and current detector version but obsolete recorded build.",
+  "impact": "Writing the current schema activates previously ignored detected facts, so the next scan can display an incorrect genome build.",
+  "fix_hint": "Discard detected facts on every schema upgrade that the reader treats as incompatible, including absent schema."
+ },
+ {
+  "id": "F012-021",
+  "file": "daemon/internal/library/mygenomes.go",
+  "start": 2534,
+  "end": 2705,
+  "summary": "The grouped migration can discard a removal that the catalog could not save.",
+  "trigger": "Start with a removed catalog person and a valid legacy assignment while the catalog is readable but not writable and the registry is writable.",
+  "impact": "The grouped migration deletes the removal record and assignment after the catalog write fails, permanently losing the tombstone and making the person visible again.",
+  "fix_hint": "Defer the entire group until the removal marker is durably saved."
+ },
+ {
+  "id": "F014-012",
+  "file": "daemon/internal/library/scanner.go",
+  "start": 1193,
+  "end": 1251,
+  "summary": "The fast resolver can serve stale registry-alias metadata.",
+  "trigger": "Cache a catalog-excluded file made visible by a registry assignment through a link in an unscanned browse sibling, then remove just the link.",
+  "impact": "The fast file route still resolves the previously visible file because it checks the target but not the alias, whereas full validation would restore the exclusion.",
+  "fix_hint": "Revalidate assignment aliases before a fast hit or fall back to the full path for alias-dependent snapshots."
+ },
+ {
+  "id": "F020-022",
+  "file": "daemon/internal/runner/test_bundle.go",
+  "start": 641,
+  "end": 654,
+  "summary": "A single report/log destination corrupts output while still returning success",
+  "trigger": "Run a passing test-bundle plan with --report and --log naming the same file.",
+  "impact": "The JSON write truncates the log and the final log records corrupt the report despite exit zero.",
+  "fix_hint": "Reject identical paths and existing file aliases before truncating either destination."
+ },
+ {
+  "id": "F020-024",
+  "file": "daemon/internal/runner/uninstall_bundle.go",
+  "start": 132,
+  "end": 153,
+  "summary": "Failed settings migration can still delete the legacy copy",
+  "trigger": "RunBundleUninstall, even in PrintWorkspace mode, cannot copy legacy settings into an unwritable destination and finds no workspace or legacy path references.",
+  "impact": "Migration deletes the legacy directory before manifest validation, losing the only settings copy.",
+  "fix_hint": "Require confirmed destination persistence and successful safety checks before cleanup."
+ },
+ {
+  "id": "F021-017",
+  "file": "daemon/internal/runner/workspace.go",
+  "start": 338,
+  "end": 345,
+  "summary": "Marking copied scripts executable can change permissions outside the workspace.",
+  "trigger": "A POSIX directory bundle copied into a managed workspace includes a .sh symlink to an existing user-owned file.",
+  "impact": "The executable-marking pass changes the target permissions rather than just those of the managed copy.",
+  "fix_hint": "Limit permission changes to regular files opened without following links."
+ },
+ {
+  "id": "F021-023",
+  "file": "daemon/internal/server/artifact_save.go",
+  "start": 338,
+  "end": 350,
+  "summary": "The no-overwrite fallback can overwrite a concurrently created destination.",
+  "trigger": "On a filesystem without hard-link support another application creates the browser save destination after the fallback existence check.",
+  "impact": "The replacing rename can discard that application\u2019s file despite the no-overwrite promise.",
+  "fix_hint": "Use atomic no-replace publication or fail if unavailable."
+ }
+]

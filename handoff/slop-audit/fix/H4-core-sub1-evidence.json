@@ -1,0 +1,110 @@
+[
+  {
+    "id": "D003-003",
+    "status": "fixed",
+    "commit": "5bdef80625a51bf74aeebcba4b67f30ac66d2eeb",
+    "test": "tests/test_info_metrics.py::test_body_sample_counts_one_base_but_not_missing_sequence",
+    "red": "AssertionError: assert 3.0 == 2",
+    "green": "passed",
+    "notes": "A one-base read contributes to the mean and primary lengths; the SAM missing marker does not."
+  },
+  {
+    "id": "D003-009",
+    "status": "fixed",
+    "commit": "9b732d68e4c3f22a2f33b6f152c660abc1d14701",
+    "test": "tests/test_read_counts.py::test_unpaired_sample_does_not_count_a_failed_index_query_as_empty",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "A failed samtools query at EOF propagates as an error in the existing pairing check. Bounded cutoffs still stop early. The larger realignment selection passed 65 tests with 2 skipped."
+  },
+  {
+    "id": "D008-032",
+    "status": "fixed",
+    "commit": "4aed59e983b99ec5c6c68c0314a5c1f35eec3f7d",
+    "test": "tests/test_report_issue.py::test_default_issue_title_redacts_the_command_before_shortening",
+    "red": "AssertionError: 'inspect /data/Jane_Q_Public/aaa...' != 'inspect <path>/<file>.bam failed (exit code 1)'",
+    "green": "passed",
+    "notes": "The generated title now uses the existing redactor before shortening and link generation."
+  },
+  {
+    "id": "D009-001",
+    "status": "fixed",
+    "commit": "a8a06bd96567efcc13e67bf78b7fbc93907903fd",
+    "test": "tests/test_report_issue.py::test_redactor_removes_identifying_text",
+    "red": "AssertionError: 'privateproject' was retained in '<wgsextract_cli>/privateproject/output.log'",
+    "green": "passed",
+    "notes": "Three new PrivateProject cases exercise mistaken traceback exemptions; known source directories still retain traceback context."
+  },
+  {
+    "id": "D009-019",
+    "status": "fixed",
+    "commit": "3bb9d8d501319fe06af6dd023d9db1f036dbca7b",
+    "test": "tests/test_raw_cfasta_lookup_health.py::test_lookup_cfasta_rejects_incompatible_reference",
+    "red": "Failed: DID NOT RAISE CommandFailed",
+    "green": "passed",
+    "notes": "Both sites and intervals check the detected reference build and matched contig length before comparing bases, including chromosome aliases."
+  },
+  {
+    "id": "D009-025",
+    "status": "fixed",
+    "commit": "3bb2877142088b59f523a0ceba7459bb555c25ee",
+    "test": "tests/test_lookup.py::test_fallback_call_confidence_uses_the_gvcf_header",
+    "red": "AssertionError: assert {'low_mapq', 'low_qd'} <= set()",
+    "green": "passed",
+    "notes": "Lookup uses the header of the file providing the call, preserving the existing confidence rules."
+  },
+  {
+    "id": "D010-003",
+    "status": "fixed",
+    "commit": "26b1e35114b50e6c8438d01d0e33a1018a5bd7a6",
+    "test": "tests/test_microarray_aadr.py::test_overlapping_aadr_exports_do_not_share_staging_files",
+    "red": "FileNotFoundError: [Errno 2] No such file or directory: kit.bed.tmp -> kit.bed",
+    "green": "passed",
+    "notes": "Deterministically interleaved same-prefix exports now use private staging directories and the existing locked, rollback-capable output-set publisher."
+  },
+  {
+    "id": "D011-002",
+    "status": "fixed",
+    "commit": "635d269866142d301218a868c3bd26126c106fbf",
+    "test": "tests/test_microarray_liftover.py::test_liftover_preserves_csv_quotes_in_a_marker_id",
+    "red": "AssertionError: output did not end with '\"rs\"\"one,x\",1,11501,\"AG\"\\n'",
+    "green": "passed",
+    "notes": "Escapes embedded quotes while preserving each field's original quoting, including a marker containing a comma."
+  },
+  {
+    "id": "D013-004",
+    "status": "fixed",
+    "commit": "8b33d7e6f51559a7bff8707c6db45194f47ddb9a",
+    "test": "tests/test_mygenomes.py::test_recording_metrics_preserves_legacy_lab_original",
+    "red": "AssertionError: assert 'generated' == 'lab'",
+    "green": "passed",
+    "notes": "Inspect uses the library's existing origin inference for uncatalogued inputs; --remove-outputs leaves the lab BAM intact."
+  },
+  {
+    "id": "D013-010",
+    "status": "fixed",
+    "commit": "b02b7c208363571f7884c1378f933e2b7b4e62bf",
+    "test": "tests/test_mygenomes_remove.py::test_remove_keeps_unlisted_files_outside_the_display_walk",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "The existing unlisted-file protection documented in #2304 now covers hidden and record directories with and without --remove-outputs. An additional test verifies recognized run records and output indexes remain removable."
+  },
+  {
+    "id": "D014-018",
+    "status": "fixed",
+    "commit": "334cba1f74e01953350f8c13f011c630a9268ac6",
+    "test": "tests/test_personal_report_sections.py::test_acmg_reports_phase_sets_only_for_phased_genotypes",
+    "red": "AssertionError: assert ['100', '200'] == [None, '200']",
+    "green": "passed",
+    "notes": "The report uses the canonical variant row's guarded phase set, retaining PS only for phased genotypes."
+  },
+  {
+    "id": "D015-012",
+    "status": "fixed",
+    "commit": "30781d88d43fca41f59618c7ee6e5d61575faf89",
+    "test": "tests/test_personal_report_sections.py::test_cyp2d6_unresolved_call_counts_as_ambiguous",
+    "red": "AssertionError: assert '1 resolved gene(s)' == '1 ambiguous gene(s)'",
+    "green": "passed",
+    "notes": "The summary uses the resolution reported by Cyrius for PASS and filtered findings. The existing per-gene precedence for multiple sources is unchanged."
+  }
+]

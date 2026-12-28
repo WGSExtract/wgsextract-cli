@@ -1,0 +1,252 @@
+[
+ {
+  "id": "A003-033",
+  "file": "tests/test_accession_scope.py",
+  "start": 172,
+  "end": 193,
+  "summary": "The permission-denied phase never exercises the prepared VCF index.",
+  "trigger": "The denied phase of test_the_scan_reads_indexes_only_with_permission iterates paths[:2], excluding the VCF.",
+  "impact": "Removing the permission check in _indexed_names leaves this test green even if a denied TBI is opened.",
+  "fix_hint": "Scan the VCF too and guard only index opens, permitting header reads."
+ },
+ {
+  "id": "A003-043",
+  "file": "tests/test_agent_workflow_usage.py",
+  "start": 22,
+  "end": 34,
+  "summary": "The SQLite context manager commits but does not close the connection.",
+  "trigger": "Run the workflow accounting tests on Python 3.13 with ResourceWarning enabled.",
+  "impact": "The SQLite context commits but leaves the database handle open until collection, producing an unclosed connection warning.",
+  "fix_hint": "Use contextlib.closing around the connection and keep the transaction context inside."
+ },
+ {
+  "id": "A004-016",
+  "file": "tests/test_alignment_commands.py",
+  "start": 931,
+  "end": 938,
+  "summary": "Cleanup assertion watches the wrong output location",
+  "trigger": "Leave a partial WGSEv6/broken_repaired.bam while the unreadable-input repair test receives the expected CommandFailed.",
+  "impact": "The test checks a different file one directory above and passes despite the partial output.",
+  "fix_hint": "Check the default WGSEv6 destination used by single_output_path."
+ },
+ {
+  "id": "A004-021",
+  "file": "tests/test_alignment_commands.py",
+  "start": 1425,
+  "end": 1427,
+  "summary": "Force-step check succeeds when force is ignored",
+  "trigger": "Have the forced align invocation reuse the completed journal just like the preceding resume.",
+  "impact": "The unchanged timestamp satisfies >= and both remaining assertions already held, so a skipped forced step passes.",
+  "fix_hint": "Set a distinct old timestamp or observe actual aligner execution before forcing the step."
+ },
+ {
+  "id": "A004-024",
+  "file": "tests/test_alignment_lazy_modules.py",
+  "start": 104,
+  "end": 126,
+  "summary": "Package-wide lazy-import guard misses eager imports in compound statements",
+  "trigger": "Run the package import guard on a module importing numpy as np inside a module-level try block then evaluating np.zeros(1).",
+  "impact": "Only direct tree.body imports populate names, so the guard reports neither the missing declaration nor the eager use.",
+  "fix_hint": "Discover imports in executable compound statements while excluding deferred scopes and TYPE_CHECKING branches."
+ },
+ {
+  "id": "A004-032",
+  "file": "tests/test_alt_mapping.py",
+  "start": 87,
+  "end": 91,
+  "summary": "ALT quality test can pass with no primary hits",
+  "trigger": "Run the ALT mapping test with a bwa mem stand-in that exits successfully but emits only SAM headers.",
+  "impact": "Both all checks accept empty lists, so the test passes without a primary hit for any of the 100 reads.",
+  "fix_hint": "Require the expected primary read count in both runs before comparing quality."
+ },
+ {
+  "id": "A005-003",
+  "file": "tests/test_analyze_workflows.py",
+  "start": 238,
+  "end": 251,
+  "summary": "The named skip regression asserts zero and never checks the skip warning.",
+  "trigger": "Run the no-annotation-data case with the annotation_skipped warning suppressed but the early return intact.",
+  "impact": "The test still passes on the zero total and missing outputs despite losing the distinction between skipped discovery and zero findings.",
+  "fix_hint": "Assert annotation_skipped and its reason in the generated manifest as well as checking skipped steps."
+ },
+ {
+  "id": "A005-011",
+  "file": "tests/test_ancestry_painting.py",
+  "start": 215,
+  "end": 237,
+  "summary": "Autouse setup couples pure NumPy tests to tool-backed fixture generation.",
+  "trigger": "Select test_one_component_paints_everything_with_it without pysam or samtools.",
+  "impact": "Autouse groups requests sample, whose ancestry_helpers.build runs samtools faidx and raises FileNotFoundError before the NumPy test.",
+  "fix_hint": "Request groups only in tests needing the staged files."
+ },
+ {
+  "id": "A007-010",
+  "file": "tests/test_basecall.py",
+  "start": 104,
+  "end": 113,
+  "summary": "The shell Dorado fake writes invalid JSON for multiline arguments.",
+  "trigger": "On POSIX run test_a_model_folder_takes_modified_bases with a fresh pytest --basetemp path containing a literal tab.",
+  "impact": "The model argument includes that tab, which the shell fake writes unescaped into a JSON string, so dorado.runs() raises JSONDecodeError.",
+  "fix_hint": "Use a JSON encoder for the shell fake argument log."
+ },
+ {
+  "id": "A007-025",
+  "file": "tests/test_benchmark_modules.py",
+  "start": 244,
+  "end": 288,
+  "summary": "The benchmark fake-data cache matcher can never accept its intended command.",
+  "trigger": "The benchmark setup sends dev fake-data to the installed cache hook, whose prefix loop stops only at qc.",
+  "impact": "It rejects dev as an unknown flag, so matching generation steps always fall through instead of reusing cached inputs.",
+  "fix_hint": "Stop prefix parsing at dev and exercise a valid setup argv."
+ },
+ {
+  "id": "A008-026",
+  "file": "tests/test_build_yfull_tree.py",
+  "start": 423,
+  "end": 428,
+  "summary": "This test is missing the samtools prerequisite guard used by the rest of the module.",
+  "trigger": "Run test_refuses_large_marker_drops with samtools absent from PATH.",
+  "impact": "The cache bypass calls _populate_inputs and _fasta invokes missing samtools, erroring in both parameter cases before marker-drop checks.",
+  "fix_hint": "Apply the same samtools skip marker as adjacent tests."
+ },
+ {
+  "id": "A009-004",
+  "file": "tests/test_cache_records.py",
+  "start": 74,
+  "end": 87,
+  "summary": "Uninstaller timeouts leave a child running.",
+  "trigger": "Suspend the sh or pwsh uninstaller for more than 120 seconds during a cache-record test.",
+  "impact": "Popen.communicate raises TimeoutExpired without killing or waiting for the child, leaving the uninstaller alive after test failure.",
+  "fix_hint": "On timeout terminate the child tree, drain output and reap before re-raising."
+ },
+ {
+  "id": "A010-020",
+  "file": "tests/test_chunked_realign.py",
+  "start": 1950,
+  "end": 1966,
+  "summary": "A command-construction unit test unnecessarily requires external samtools.",
+  "trigger": "Run test_cli15_chunk_group_output_uses_level1_bam_intermediates_for_cram_profiles in a fresh session without samtools.",
+  "impact": "The unguarded ont fixture calls write_fasta, whose tool assertion fails before command construction.",
+  "fix_hint": "Pass a local placeholder reference path instead of requesting ont, or guard the dependency."
+ },
+ {
+  "id": "A011-008",
+  "file": "tests/test_chunked_realign_resume.py",
+  "start": 894,
+  "end": 898,
+  "summary": "The POSIX deny-read test fails under root before running the job.",
+  "trigger": "Run the deny-read parameter as Linux root with DAC override, samtools and minimap2 available.",
+  "impact": "The read succeeds despite chmod(0), so pytest.raises fails before job.run can exercise the fallback.",
+  "fix_hint": "Probe read denial and skip when permissions are bypassed, or simulate denial deterministically."
+ },
+ {
+  "id": "A014-004",
+  "file": "tests/test_ci_changes.py",
+  "start": 490,
+  "end": 507,
+  "summary": "The in-process scan-cache test permanently switches the worker's cache directory.",
+  "trigger": "Run test_ci_changes_scan_cache_and_summary before another repository scan on the same pytest worker.",
+  "impact": "ci_changes.main assigns ci_scan_cache.DIRECTORY and the patch context never restores it, so later scans use the test directory rather than the shared cache.",
+  "fix_hint": "Save and restore DIRECTORY in _isolate_ci_caches."
+ },
+ {
+  "id": "A015-007",
+  "file": "tests/test_ci_impact_gate.py",
+  "start": 822,
+  "end": 824,
+  "summary": "Forkserver timeout fails the assertion without reaping the worker.",
+  "trigger": "If a forkserver child stalls saving coverage, the generated test asserts on exitcode None after join(10) without terminating it.",
+  "impact": "Multiprocessing shutdown joins the live non-daemon child again, delaying the captured failure until the outer test deadline.",
+  "fix_hint": "Terminate and reap overdue children in both generated tests, escalating to kill if needed."
+ },
+ {
+  "id": "A015-012",
+  "file": "tests/test_ci_impact_scopes.py",
+  "start": 173,
+  "end": 175,
+  "summary": "Synthetic commits inherit the developer's signing policy.",
+  "trigger": "Run the diverged-branches test with global commit.gpgSign=true and no usable signing key for the synthetic author.",
+  "impact": "Git still tries to sign despite core.hooksPath, so the first commit fails before the diff is tested.",
+  "fix_hint": "Disable commit.gpgSign in the fixture repository or its Git wrapper."
+ },
+ {
+  "id": "A016-025",
+  "file": "tests/test_ci_scan_cache.py",
+  "start": 298,
+  "end": 322,
+  "summary": "A normal repo PYTHONPATH can make the scanner-version test import the wrong files.",
+  "trigger": "Run the scanner-version test with the checkout on PYTHONPATH.",
+  "impact": "The regular checkout scripts package beats the staged namespace directory, so the child hashes unchanged checkout files and the final inequality fails.",
+  "fix_hint": "Create scripts/__init__.py in the staged tree and isolate the child import path."
+ },
+ {
+  "id": "A018-014",
+  "file": "tests/test_ci_test_timeouts.py",
+  "start": 714,
+  "end": 730,
+  "summary": "A broken timeout could leave a non-daemon test thread spinning forever.",
+  "trigger": "Run the worker timeout test under a debugger tracing the worker thread, which makes enforce_test_timeout yield without arming.",
+  "impact": "The five-second assertion fails but the non-daemon loop survives the test and blocks interpreter shutdown.",
+  "fix_hint": "Use a stop event and signal and join the worker in finally."
+ },
+ {
+  "id": "A019-023",
+  "file": "tests/test_clinvar_review_regressions.py",
+  "start": 120,
+  "end": 144,
+  "summary": "The bgzip fake falls back after it has already written to the output stream.",
+  "trigger": "During a single-threaded plain-resource annotation test, let the fake bgzip flush write part of its buffer and then encounter a transient I/O error.",
+  "impact": "The OSError handler retries through orig_spawn on the same advanced file descriptor, mixing a partial stream with the retry and invalidating the test resource.",
+  "fix_hint": "Fall back only before writing anything; propagate output errors."
+ },
+ {
+  "id": "A021-011",
+  "file": "tests/test_command_migration_concurrency.py",
+  "start": 1380,
+  "end": 1393,
+  "summary": "The waiter thread is only joined on the successful handshake path.",
+  "trigger": "If the waiter is descheduled before entering the lock for over ten seconds, the handshake assertion fails while the thread is still alive.",
+  "impact": "The finally block releases and reaps only the writer, leaving the waiter free to run migration after monkeypatch and fixture teardown.",
+  "fix_hint": "Release the writer and join the started waiter in a finally block before restoring patches."
+ },
+ {
+  "id": "A021-017",
+  "file": "tests/test_command_migration_safety.py",
+  "start": 683,
+  "end": 700,
+  "summary": "The journal fault injection can also fail unrelated fsync calls.",
+  "trigger": "Run the journal failure test when the OS reuses the closed journal descriptor for the atomic marker write.",
+  "impact": "The stale descriptor set injects a second fsync failure, preventing marker publication while the test still reports success.",
+  "fix_hint": "Track open stream objects and reject only the active journal stream, then verify marker publication."
+ },
+ {
+  "id": "A022-012",
+  "file": "tests/test_command_renames.py",
+  "start": 2990,
+  "end": 2990,
+  "summary": "The idempotence test splits each current command into letters and never checks preservation.",
+  "trigger": "walk_commands returns string paths, so joining the characters of inspect generates the argv i n s p e c t.",
+  "impact": "The preservation check exercises nonsense tokens instead of current commands absent from the legacy mapping.",
+  "fix_hint": "Use entry.path directly in the set comprehension."
+ },
+ {
+  "id": "A022-022",
+  "file": "tests/test_command_renames.py",
+  "start": 3993,
+  "end": 4028,
+  "summary": "Repository guards treat package aliases as global and never account for shadowing.",
+  "trigger": "Run the Clair3 guard on a tracked module with from wgsextract_cli.commands import vcf as tools in one function and def render(tools): return tools.clair3 in another.",
+  "impact": "The file-wide alias set incorrectly treats the unrelated parameter as the imported package and fails the repository check.",
+  "fix_hint": "Resolve bindings within the relevant scope and account for rebinding."
+ },
+ {
+  "id": "A022-021",
+  "file": "tests/test_command_renames.py",
+  "start": 5928,
+  "end": 5941,
+  "summary": "Two import guards reject unrelated top-level packages with the same leaf name.",
+  "trigger": "Run the tracked-file guard on a Python file containing an unrelated top-level import matching.",
+  "impact": "The leaf prefilter passes and removeprefix leaves matching unchanged, so the guard falsely reports a retired VCF import; the QC guard has the same defect.",
+  "fix_hint": "Require the full former-package prefix before checking a stripped module name."
+ }
+]

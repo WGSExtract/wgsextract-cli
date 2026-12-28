@@ -1,0 +1,137 @@
+[
+  {
+    "id": "H005-008",
+    "status": "fixed",
+    "commit": "ea6cd447180f736b2e9352a082e7fbec66bca1b1",
+    "test": "tests/test_microarray_rsid_builder.py::test_public_template_census_handles_csv_api_order_and_gzip",
+    "red": "assert {10, 20, 30} == {10, 20, 30, 123}",
+    "green": "passed",
+    "notes": "Decode insertion prefixes in .delta.gz template bodies before parsing fields."
+  },
+  {
+    "id": "H005-014",
+    "status": "fixed",
+    "commit": "6e718ecc14037e171391af9241fd83f52d5f3478",
+    "test": "tests/test_panel.py::test_t2t_mitochondrial_targets_follow_reference_sequence[True]",
+    "red": "assert ('chrM', 3306, 4262) == ('chrM', 0, 16569)",
+    "green": "passed",
+    "notes": "The asset documents its rCRS coordinates. The BED consumer now checks the actual T2T mitochondrial sequence and applies the existing whole-contig fallback unless rCRS is confirmed. Tested both pinned sequences and no FASTA."
+  },
+  {
+    "id": "H005-018",
+    "status": "fixed",
+    "commit": "b38fe87ccbc997cfc7ceaabbae63bcec2b223c0d",
+    "test": "tests/test_prebuilt_indexes.py::test_overlapping_sidecar_writers_report_their_own_bundle",
+    "red": "FileNotFoundError: [Errno 2] No such file or directory: '.reference.sidecars.tar.gz.tmp' -> 'reference.sidecars.tar.gz'",
+    "green": "passed",
+    "notes": "Use unique staging, hash each writer's private bytes and serialize publishing each asset and checksum record. Applies to sidecars and dbSNP indexes."
+  },
+  {
+    "id": "H006-003",
+    "status": "fixed",
+    "commit": "c1b6c342be2b47ec7238bf920214a238ad708773",
+    "test": "tests/test_theytree_support.py::test_y_fasta_requires_a_unique_target_in_an_assembly",
+    "red": "assert 'ACGT' == 'TTGG'",
+    "green": "passed",
+    "notes": "Recognize supported accessions, reject multiple or absent Y records in assemblies, retain single-record custom names."
+  },
+  {
+    "id": "H006-010",
+    "status": "fixed",
+    "commit": "bd54a6b93f7d8c07143783cd59c80340d9cfcaa8",
+    "test": "tests/test_theytree_support.py::test_structured_insertions_require_inserted_bases[None]",
+    "red": "Failed: DID NOT RAISE ValueError",
+    "green": "passed",
+    "notes": "Require nonempty ACGT alleles; explicit insertions cannot fall through to deletion notation."
+  },
+  {
+    "id": "H006-011",
+    "status": "fixed",
+    "commit": "c5b7fd72debc93bf8458520a94b223bec1223999",
+    "test": "tests/test_theytree_support.py::test_reversed_mt_deletion_is_not_an_empty_mutation",
+    "red": "Failed: DID NOT RAISE ValueError",
+    "green": "passed",
+    "notes": "Reject backwards ranges before expansion."
+  },
+  {
+    "id": "H006-013",
+    "status": "fixed",
+    "commit": "ac7e995d8dafea7a1e1d8698f0ff5c974d428b30",
+    "test": "tests/test_theytree_support.py::test_mt_bundle_override_drops_indexes_from_support_and_previous_build",
+    "red": "assert not True (stale index files remained)",
+    "green": "passed",
+    "notes": "Only use companion indexes when using their support FASTA. Clear stale sidecars on rebuild."
+  },
+  {
+    "id": "H006-025",
+    "status": "fixed",
+    "commit": "866edf2f905475b7d79de9dc32ce0c70167dfe34",
+    "test": "tests/test_ystr.py::test_sum_marker_covers_nested_and_out_of_order_tracts",
+    "red": "assert [('1', '3001', '2520')] == [('1', '2501', '2520'), ('2', '3001', '3050')]",
+    "green": "passed",
+    "notes": "Sort widened sum-marker tracts and retain the maximum end when merging overlaps."
+  },
+  {
+    "id": "H006-031",
+    "status": "fixed",
+    "commit": "0d4b4327db58c23ce705d3e628723478395840da",
+    "test": "tests/test_bwa_mem3_qualification.py::test_truth_assessment_uses_only_called_intervals[regions0]",
+    "red": "AssertionError: assessed.bed included chrX and chrY instead of only chr1 from the supplied truth BED",
+    "green": "passed",
+    "notes": "Both stages use the existing autosomal default and honor explicit regions."
+  },
+  {
+    "id": "H006-034",
+    "status": "fixed",
+    "commit": "9682b0fb7f898e27e896f3ceaaacc2e42a361392",
+    "test": "tests/test_bwa_mem3_qualification.py::test_3052_results_are_not_reused_for_replaced_inputs[fasta.fai]",
+    "red": "Failed: DID NOT RAISE SystemExit",
+    "green": "passed",
+    "notes": "Verify FASTA .fai and applicable .gzi and explicitly select and pin the truth CSI/TBI. Compare shared indexes across stages. A real bcftools smoke with both index types recovered the expected SNP."
+  },
+  {
+    "id": "H008-018",
+    "status": "fixed",
+    "commit": "582d81c8940c720f90bec2c8008be2ae1a80e243",
+    "test": "tests/test_ci_test_cache.py::test_cache_replay_preserves_an_interrupted_checkout",
+    "red": "assert 'uncommitted' == 'committed'",
+    "green": "passed",
+    "notes": "Each replay creates a private directory and removes only successfully added checkouts. Tested with a local Git origin and dirty previous checkout."
+  },
+  {
+    "id": "H012-010",
+    "status": "needs-owner",
+    "commit": "",
+    "test": "",
+    "red": "python scripts/clean_outputs.py --dry-run src: would remove .../src (100.1 MiB)",
+    "green": "",
+    "notes": "The existing containment check accepts explicit directories anywhere inside the repository. Does the owner approve a new deletion safety restriction limiting explicit targets to resolved out/ and tmp/ roots and descendants? No files were removed and the cleaner was not changed."
+  },
+  {
+    "id": "H013-019",
+    "status": "fixed",
+    "commit": "5a8b78c7940926dfb948072358a0035a11c6f9b3",
+    "test": "tests/test_ci_installlab_apt.py::test_container_cleanup_uses_only_the_id_created_by_this_run[True]",
+    "red": "AssertionError: assert not True (cleanup targeted another container after docker run failed)",
+    "green": "passed",
+    "notes": "Use the returned ID for provisioning and cleanup. No cleanup occurs after a name collision. Tested with a fake Docker executable."
+  },
+  {
+    "id": "H016-012",
+    "status": "fixed",
+    "commit": "6c8d3a0f5d3085483cb984fcb910af9d6ac6e9a4",
+    "test": "tests/test_pgs_reference_ancestry.py::test_package_rejects_nonfinite_shared_scores[rebuilt]",
+    "red": "Failed: DID NOT RAISE SystemExit (max score difference nan; reference was packaged)",
+    "green": "passed",
+    "notes": "Check both arrays for finite values before the tolerance comparison. SciPy is only installed in the separate builder environment; moved its import into fit and stubbed fitting for the packaging regression."
+  },
+  {
+    "id": "H017-032",
+    "status": "fixed",
+    "commit": "b3faf19543a8c813848cd63082bb8d9f45da5e44",
+    "test": "tests/test_uninstall_script.py::test_uninstall_keeps_project_with_unverified_sibling_environment[dev]",
+    "red": "FileNotFoundError: [Errno 2] No such file or directory: '.../envs/dev/local.txt'",
+    "green": "passed",
+    "notes": "Apply the existing manifest ownership requirement to every environment directory, including hidden siblings."
+  }
+]

@@ -1,0 +1,122 @@
+[
+ {
+  "id": "D015-022",
+  "file": "src/wgsextract_cli/core/personal_report/variant_sections.py",
+  "start": 291,
+  "end": 311,
+  "summary": "An unavailable SV frequency table is reported as zero carried variants.",
+  "trigger": "Delete the SV frequencies TSV after an annotation with rare carried variants and regenerate the report.",
+  "impact": "The empty fallback produces a false zero carried PASS count and no rare findings instead of indicating unavailable evidence.",
+  "fix_hint": "Return an unavailable section before calculating counts when the table cannot be read."
+ },
+ {
+  "id": "D018-002",
+  "file": "src/wgsextract_cli/core/raw/cfasta_evidence.py",
+  "start": 246,
+  "end": 260,
+  "summary": "Consensus FASTA extraction emits literal '=' for deletion-plus-insertion anchors.",
+  "trigger": "Extract an MT consensus from A=C with a homozygous T insertion anchored at position 2.",
+  "impact": "The biological sequence becomes A=TC rather than ATC because the deleted anchor is emitted literally.",
+  "fix_hint": "Suppress the deleted anchor while still processing its insertion."
+ },
+ {
+  "id": "D018-003",
+  "file": "src/wgsextract_cli/core/raw/cfasta_evidence.py",
+  "start": 279,
+  "end": 308,
+  "summary": "A missing contig can publish an empty file before raising.",
+  "trigger": "Run consensus mt on a chr1-only cFASTA with an existing derived MT FASTA destination.",
+  "impact": "The atomic output context publishes an empty file before the no-contigs error, destroying the previous result.",
+  "fix_hint": "Check extracted inside the staging context before publication."
+ },
+ {
+  "id": "D018-017",
+  "file": "src/wgsextract_cli/core/raw/cfasta_info.py",
+  "start": 585,
+  "end": 592,
+  "summary": "Sex statistics may count PAR sequence even when final analysis recognizes the build.",
+  "trigger": "Detail-inspect an unindexed GRCh38 X then Y without build or length tags, with one PAR heterozygote, 1000 non-PAR X calls and an all-N Y.",
+  "impact": "The later Y length establishes the build too late to exclude the PAR call, yielding a false Female inference instead of unknown.",
+  "fix_hint": "Resolve the build before accumulating X statistics or recompute them after inference."
+ },
+ {
+  "id": "D018-022",
+  "file": "src/wgsextract_cli/core/raw/cfasta_phase.py",
+  "start": 72,
+  "end": 86,
+  "summary": "Indexing a FASTA can change inferred sex and resulting phase mode.",
+  "trigger": "Phase a proband with X and an unrecognized 60000-base Y containing 50000 Ns then 10000 As, before and after indexing.",
+  "impact": "Only the streaming path counts the called Y tail, changing male inference and X inheritance mode.",
+  "fix_hint": "Use identical sampling intervals in both fallback paths."
+ },
+ {
+  "id": "D018-027",
+  "file": "src/wgsextract_cli/core/raw/cfasta_phase.py",
+  "start": 757,
+  "end": 764,
+  "summary": "A failed paternal output still triggers publication of the maternal output.",
+  "trigger": "Let paternal bgzip fail on close during consensus phase while the maternal compressor succeeds.",
+  "impact": "The maternal finally block still publishes, replacing one member of a previous pair despite command failure.",
+  "fix_hint": "Finish both staged writers successfully before publishing the pair together."
+ },
+ {
+  "id": "D018-030",
+  "file": "src/wgsextract_cli/core/raw/cfasta_targets.py",
+  "start": 147,
+  "end": 149,
+  "summary": "A deletion-plus-insertion anchor is missed by deletion lookahead.",
+  "trigger": "Generate chip targets for a reference-matching A immediately followed by a deletion with insertion anchor (=).",
+  "impact": "The lookahead misses the deleted position and reports a homozygous reference SNP instead of a spanning indel.",
+  "fix_hint": "Normalize the next symbol with strip_insertion_flag before testing deletion membership."
+ },
+ {
+  "id": "D019-007",
+  "file": "src/wgsextract_cli/core/raw/gvcf_to_hfasta.py",
+  "start": 579,
+  "end": 588,
+  "summary": "A same-length reference can contradict the source contig's known checksum.",
+  "trigger": "Extract haploid MT with ALT policy at R using an explicit same-length G reference despite a source M5 for an A reference.",
+  "impact": "The selected allele flips from G to A while the emitted checksum still identifies the A reference.",
+  "fix_hint": "Verify a supplied reference against the source M5 before using it for allele selection."
+ },
+ {
+  "id": "D019-018",
+  "file": "src/wgsextract_cli/core/raw/segment_match.py",
+  "start": 389,
+  "end": 395,
+  "summary": "Regional comparisons can report segments beyond the region actually compared.",
+  "trigger": "Compare matching chr1:9999-10002 on a 100 kb chromosome with no map and --min-cm 0.02.",
+  "impact": "Two touched bins inflate the four-base comparison into a 1\u201320000 shared segment that incorrectly passes the threshold.",
+  "fix_hint": "Clip candidate boundaries to the compared interval before converting to cM and filtering."
+ },
+ {
+  "id": "D020-021",
+  "file": "src/wgsextract_cli/core/ref_library/ncount.py",
+  "start": 88,
+  "end": 93,
+  "summary": "Publishing the two N-count sidecars can leave a mixed-generation result on failure.",
+  "trigger": "Recount Ns over an existing output pair while the nbin destination is locked against replacement but ncnt is writable.",
+  "impact": "The first replacement persists after the second fails, leaving inconsistent files and losing the old ncnt.",
+  "fix_hint": "Publish both staged sidecars as a rollback-capable output set."
+ },
+ {
+  "id": "D020-022",
+  "file": "src/wgsextract_cli/core/ref_library/ncount.py",
+  "start": 110,
+  "end": 132,
+  "summary": "A FASTA description containing '>' can become a fake sequence at a chunk boundary.",
+  "trigger": "Count Ns in a FASTA whose description contains a second > before a read boundary and whose newline follows that boundary.",
+  "impact": "Holding back only the final > splits one header into two and assigns following Ns to a fictitious contig.",
+  "fix_hint": "Retain the entire incomplete defline and recognize headers only at line starts."
+ },
+ {
+  "id": "D021-020",
+  "file": "src/wgsextract_cli/core/ref_library/segmented.py",
+  "start": 152,
+  "end": 161,
+  "summary": "Last-Modified is treated as strong too early for an HTTP client.",
+  "trigger": "Resume an unpinned download behind a proxy whose Date clock is two seconds ahead of the file server when two equal-size revisions share a Last-Modified second and no ETag.",
+  "impact": "The one-second test accepts the timestamp without evidence of synchronized clocks, so matching If-Range replies can combine old and new bytes.",
+  "fix_hint": "Require a strong ETag or a conservative clock-skew margin when a shared clock is not established (RFC 9110 \u00a78.8.2.2)."
+ }
+]

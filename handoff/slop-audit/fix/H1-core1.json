@@ -1,0 +1,142 @@
+[
+ {
+  "id": "D000-010",
+  "file": "src/wgsextract_cli/core/_acmg_data_tools.py",
+  "start": 121,
+  "end": 139,
+  "summary": "A resumed gnomAD response is not checked for its starting offset.",
+  "trigger": "During a gnomAD build without a published MD5, a retry receives a 206 for an earlier range of the same remaining byte count, such as a repeated record-aligned BGZF block.",
+  "impact": "The reducer can accept decodable duplicated records in place of omitted ones because the total alone passes and the returned range is never checked.",
+  "fix_hint": "Validate Content-Range start, end and total before forwarding any resumed bytes."
+ },
+ {
+  "id": "D001-024",
+  "file": "src/wgsextract_cli/core/_ystr_ftdna_csv.py",
+  "start": 548,
+  "end": 628,
+  "summary": "Recognized additional family copies are silently lost without an expected copy.",
+  "trigger": "Import an FTDNA CSV with columns DYS393,DYS385c and values 13,15 but no DYS385 family cell or expected copies.",
+  "impact": "The parser recognizes the extra allele but silently returns only DYS393 without a mismatch or unknown-column warning.",
+  "fix_hint": "Report extra-only families as copy-count mismatches or reject them explicitly."
+ },
+ {
+  "id": "D001-033",
+  "file": "src/wgsextract_cli/core/acmg_manifest.py",
+  "start": 17,
+  "end": 26,
+  "summary": "A wrong-shaped ACMG manifest is treated as an absent manifest and can be overwritten.",
+  "trigger": "Run data get acmg-data with a non-object JSON manifest and let the first rebuild step complete.",
+  "impact": "The loader returns an empty mapping and the build saves a fresh manifest over the prior contents without reporting the malformed document.",
+  "fix_hint": "Reject non-object JSON before planning or updating the manifest; reserve an empty default for missing files."
+ },
+ {
+  "id": "D004-006",
+  "file": "src/wgsextract_cli/core/atomic_output.py",
+  "start": 154,
+  "end": 208,
+  "summary": "A failed index publish can leave the old primary replaced on volumes without hard links.",
+  "trigger": "Staged alignment replaces an existing BAM on a filesystem with file IDs but no hard links, then index publication fails.",
+  "impact": "Only an identity marker exists, so rollback keeps the replacement and deletes the old index backup, losing the prior pair.",
+  "fix_hint": "Retain a restorable primary backup or abort before replacement."
+ },
+ {
+  "id": "D004-008",
+  "file": "src/wgsextract_cli/core/atomic_output.py",
+  "start": 621,
+  "end": 628,
+  "summary": "New CSI and TBI companions miss the source-mode inheritance used for other indexes.",
+  "trigger": "On POSIX, publish an annotation chain over a 0600 VCF with no existing index and a newly generated 0644 TBI in a shared directory.",
+  "impact": "The generic publisher preserves the VCF mode but skips TBI and CSI inheritance, exposing indexed genomic position metadata to other users.",
+  "fix_hint": "Include .tbi and .csi in generic source-mode inheritance and test fresh indexes on restricted replacements."
+ },
+ {
+  "id": "D004-024",
+  "file": "src/wgsextract_cli/core/calling_reference.py",
+  "start": 135,
+  "end": 140,
+  "summary": "Exact chrY-length evidence is skipped when checking a known alignment assembly.",
+  "trigger": "Run VEP with explicit GRCh37 on a chrY-only GRCh38 alignment and matching chrY-only FASTA without a recognized signature or assembly tag.",
+  "impact": "The exact chrY model is ignored and the forced assembly is then applied to GRCh38 coordinates, allowing wrong annotation.",
+  "fix_hint": "Accept unambiguous chrY length evidence in assembly validation and check it against the requested build."
+ },
+ {
+  "id": "D005-003",
+  "file": "src/wgsextract_cli/core/clinical_evidence.py",
+  "start": 105,
+  "end": 153,
+  "summary": "MNV component subtraction can mix phased calls from different phase sets.",
+  "trigger": "Generate a personal report with a pathogenic 1|0 MNV listing an SNV in PS 10 and a pathogenic 1|0 call for the same SNV and gene in PS 20.",
+  "impact": "The allele-and-gene lookup compares haplotype indices across unrelated phase sets and drops a potentially independent pathogenic call.",
+  "fix_hint": "Key component coverage by validated phase set as well as allele and gene; retain calls when phase cannot be matched."
+ },
+ {
+  "id": "D005-024",
+  "file": "src/wgsextract_cli/core/config.py",
+  "start": 916,
+  "end": 928,
+  "summary": "Issue-report path redaction omits the private working-copy cache path.",
+  "trigger": "Build an issue report whose log mentions only a distinctive basename from [storage].working_copy_dir.",
+  "impact": "The redactor gathers top-level and dev paths but not storage paths, so that private name survives in shareable diagnostics.",
+  "fix_hint": "Include STORAGE_PATH_SETTINGS from the storage table in configured_paths."
+ },
+ {
+  "id": "D006-011",
+  "file": "src/wgsextract_cli/core/data_catalog.py",
+  "start": 801,
+  "end": 806,
+  "summary": "Fetch failures expose unredacted custom catalog URLs",
+  "trigger": "Opt into catalog refresh with a signed HTTPS --url and let the request time out.",
+  "impact": "The warning prints the entire query and exception text may repeat it in the returned error.",
+  "fix_hint": "Remove sensitive URL components and sanitize exception text before emitting either diagnostic."
+ },
+ {
+  "id": "D006-026",
+  "file": "src/wgsextract_cli/core/dev_download_cache.py",
+  "start": 156,
+  "end": 161,
+  "summary": "Reading the umask briefly changes permissions for all process threads",
+  "trigger": "During the first cached download publication under umask 077, another thread creates a regular file while process_umask sets 022.",
+  "impact": "The process-wide mask can give the other file group and world read permission.",
+  "fix_hint": "Derive creation permissions without changing the live process mask."
+ },
+ {
+  "id": "D007-003",
+  "file": "src/wgsextract_cli/core/exon_callability.py",
+  "start": 209,
+  "end": 216,
+  "summary": "Reversed limitation coordinates corrupt base accounting.",
+  "trigger": "Supply health callability --exons with a callable CDS spanning 10\u201330 and limitation dup:20-15.",
+  "impact": "Only the exon and CDS bounds are checked, so the negative limited-base count incorrectly forces specialist_required.",
+  "fix_hint": "Validate ordered positive limitation spans against the declared contig."
+ },
+ {
+  "id": "D007-004",
+  "file": "src/wgsextract_cli/core/exon_callability.py",
+  "start": 422,
+  "end": 436,
+  "summary": "The right flank can extend beyond the end of a contig.",
+  "trigger": "Use matching custom model and evidence contigs of length 100, a CDS ending at 100 and flank 2.",
+  "impact": "The result counts two nonexistent bases as unassessed and reports partial coverage of a fully callable interval.",
+  "fix_hint": "Clamp the assessed end to the known contig length before computing counts."
+ },
+ {
+  "id": "D007-029",
+  "file": "src/wgsextract_cli/core/gene_lists.py",
+  "start": 284,
+  "end": 293,
+  "summary": "Case variants can produce separate records for the same symbol.",
+  "trigger": "Use a custom report TSV with BRCA1 and brca1 on different intervals and perform a named lookup.",
+  "impact": "Case-sensitive merging followed by uppercase dictionary lookup discards the first interval and its metadata, potentially omitting a report match.",
+  "fix_hint": "Merge by the same uppercase key used in named, preserving first-row display metadata."
+ },
+ {
+  "id": "D007-036",
+  "file": "src/wgsextract_cli/core/gene_summary.py",
+  "start": 467,
+  "end": 481,
+  "summary": "Rounded coverage can mark an incompletely callable exon as complete.",
+  "trigger": "Run lookup gene on a 25,000-base exon with one position below the depth threshold.",
+  "impact": "Rounding 0.99996 to 1 before classification removes that incompletely covered exon from exons_below.",
+  "fix_hint": "Determine completeness from the integer callable count and round only the displayed fraction."
+ }
+]

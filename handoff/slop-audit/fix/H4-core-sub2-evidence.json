@@ -1,0 +1,110 @@
+[
+  {
+    "id": "D015-022",
+    "status": "fixed",
+    "commit": "6722f6c4a610267bf81926e577021c5815ba189d",
+    "test": "tests/test_report_documents.py::test_missing_sv_table_does_not_report_zero_carried_variants",
+    "red": "AssertionError: assert 'ok' == 'failed'",
+    "green": "passed",
+    "notes": "Missing, unreadable or headerless tables no longer produce counts. Report and section tests: 53 passed."
+  },
+  {
+    "id": "D018-002",
+    "status": "fixed",
+    "commit": "0d1229d8aea0c313b55411a89e59a897d8d4935f",
+    "test": "tests/test_raw_cfasta_evidence.py::test_deleted_anchor_emits_only_its_homozygous_insertion",
+    "red": "AssertionError: assert 'A=TC' == 'ATC'",
+    "green": "passed",
+    "notes": "Deleted anchors retain a homozygous insertion but emit no placeholder. Extraction tests: 15 passed."
+  },
+  {
+    "id": "D018-003",
+    "status": "fixed",
+    "commit": "6725f3d0d141bb1d4d1d9cfa6a147cff3c5a63a7",
+    "test": "tests/test_raw_cfasta_evidence.py::test_missing_consensus_contig_preserves_previous_fasta",
+    "red": "AssertionError: assert b'' == b'>MT\\nATC\\n'",
+    "green": "passed",
+    "notes": "Extraction now stages even with optional output staging disabled; no requested contigs leave the prior file intact. Extraction tests: 16 passed."
+  },
+  {
+    "id": "D018-017",
+    "status": "fixed",
+    "commit": "ccd1017158b20b4e4e988ab7bbc06269007783a4",
+    "test": "tests/test_raw_cfasta_info.py::test_sex_inference_excludes_par_when_later_contig_identifies_build",
+    "red": "AssertionError: assert 'Female (XX)' is None",
+    "green": "passed",
+    "notes": "Single-pass PAR counters use the final assembly. Inspection and reader tests: 19 passed; synthetic full-length GRCh38 X/Y also confirmed unknown sex."
+  },
+  {
+    "id": "D018-022",
+    "status": "fixed",
+    "commit": "825296cbdfef0fac1d080b4fe54e28b672923249",
+    "test": "tests/test_raw_cfasta_phase.py::test_phase_uses_same_y_sample_before_and_after_indexing",
+    "red": "AssertionError: assert 'maternal_only' == 'diploid'",
+    "green": "passed",
+    "notes": "Both paths sample the same first 50,000 Y bases for unrecognized lengths. Phase tests: 9 passed."
+  },
+  {
+    "id": "D018-027",
+    "status": "fixed",
+    "commit": "1d4cb1098a8b4d74312c8e255b0c85ebb608a072",
+    "test": "tests/test_raw_cfasta_phase.py::test_paternal_compression_failure_preserves_both_haplotypes",
+    "red": "AssertionError: assert b'\\x1f\\x8b\\x0...0\\x00\\x00\\x00' == b'old maternal'",
+    "green": "passed",
+    "notes": "Staged both haplotypes and indexes before rollback-capable publication. Phase tests: 10 passed."
+  },
+  {
+    "id": "D018-030",
+    "status": "fixed",
+    "commit": "c9538f63d02ec52b8bc95b58d9ec388f004d179a",
+    "test": "tests/test_raw_cfasta_microarray.py::test_target_before_deleted_insertion_anchor_is_a_spanning_indel",
+    "red": "AssertionError: assert ['A', '<NON_REF>'] == ['AN', 'A,<NON_REF>']",
+    "green": "passed",
+    "notes": "The shared deletion code set includes =. Microarray tests: 5 passed."
+  },
+  {
+    "id": "D019-007",
+    "status": "fixed",
+    "commit": "6016d8444a7eb48548c90d1198404ee6eac89515",
+    "test": "tests/test_hfasta.py::test_haploid_alt_rejects_wrong_reference_with_matching_length",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "The supplied reference must match the source M5, case-insensitively. Haploid conversion tests: 39 passed."
+  },
+  {
+    "id": "D019-018",
+    "status": "fixed",
+    "commit": "bc7d2ef92b31c01d43b0de2e1329aca89b70d7d8",
+    "test": "tests/test_raw_cfasta_compare.py::test_shared_segments_are_clipped_before_the_cm_cutoff",
+    "red": "AssertionError: assert not (SharedSegment(chrom='chr1', start_bp=1, end_bp=20000, length_bp=20000, start_cm=1.2e-06, end_cm=0.024, length_cm=0.0239988, match_type='full', called_sites=4, exact_matches=4, partial_matches=0, mismatches=0),)",
+    "green": "passed",
+    "notes": "Clipped segment endpoints to the compared bases before converting to cM. Comparison tests: 6 passed."
+  },
+  {
+    "id": "D020-021",
+    "status": "fixed",
+    "commit": "966d15aa306350266ae3fc4f0c648da49a5484b4",
+    "test": "tests/test_ref_library_regressions.py::test_n_count_files_roll_back_together_on_replace_failure",
+    "red": "AssertionError: assert b'#Processing...2\\t0\\t\\t\\t1\\n' == b'previous counts'",
+    "green": "passed",
+    "notes": "Uniquely staged N-count files now publish together with rollback. Reference library and N-count tests: 57 passed."
+  },
+  {
+    "id": "D020-022",
+    "status": "fixed",
+    "commit": "cf7933b365c1820d05d6e47d83d8f5779770d2cb",
+    "test": "tests/test_ref_library_regressions.py::test_n_count_files_match_wgse_layout",
+    "red": "assert (3, 1410, 902) == (2, 1410, 902)",
+    "green": "passed",
+    "notes": "The existing layout regression now splits a description after its second >. Reference library and N-count tests: 57 passed."
+  },
+  {
+    "id": "D021-020",
+    "status": "fixed",
+    "commit": "5596dc5d000253a29505a555e5fcd7ffc9151d51",
+    "test": "tests/test_1225_download_resume_versions.py::test_1225_a_last_modified_as_recent_as_the_reply_is_no_validator[2]",
+    "red": "AssertionError: assert b'T\\x13>\\xa90...x16j\\x08\\xaa(' == b'\\xd6x\\xec>\\...x16j\\x08\\xaa('",
+    "green": "passed",
+    "notes": "Require a one-minute Last-Modified margin; persist response Date and recheck on reload. Legacy date-only partials restart. HTTP/FTP tests: 82 passed, including the additional legacy-state regression."
+  }
+]

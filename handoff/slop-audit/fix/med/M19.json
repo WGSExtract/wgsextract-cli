@@ -1,0 +1,252 @@
+[
+ {
+  "id": "F014-031",
+  "file": "daemon/internal/library/scanner.go",
+  "start": 3914,
+  "end": 3959,
+  "summary": "Location-only registry extras have no dependency record for snapshot validation.",
+  "trigger": "Cache a location-only visibility extra in a dot-prefixed folder with stable stamps, then delete that file without changing the scanned parent.",
+  "impact": "The published directory tree and external dependencies omit the extra, so full snapshot validation can return the deleted file.",
+  "fix_hint": "Track existence, stamp and online state for location-only extras, including missing targets."
+ },
+ {
+  "id": "F014-037",
+  "file": "daemon/internal/library/scanner.go",
+  "start": 5629,
+  "end": 5634,
+  "summary": "A canceled VCF comparison can poison the negative cache for subsequent scans.",
+  "trigger": "Cancel an inventory scan during chunk comparison of an identical plain VCF and compressed copy with older stable stamps.",
+  "impact": "The canceled comparison is cached as unequal, so a subsequent scan can continue suggesting an unnecessary repair.",
+  "fix_hint": "Cache only completed comparisons and distinguish cancellation or read failure from inequality."
+ },
+ {
+  "id": "F015-001",
+  "file": "daemon/internal/library/scanner_enrichment_test.go",
+  "start": 100,
+  "end": 126,
+  "summary": "A missing start hook hangs the test; timeout cleanup can race with the scans.",
+  "trigger": "Delay the follower in the coalescing test beyond its two-second timeout while the leader is paused.",
+  "impact": "Fatal cleanup resets the hooks before the goroutines finish, racing with hook access; the initial start wait also lacks a local timeout.",
+  "fix_hint": "Bound the start wait and release and join both goroutines before resetting hooks."
+ },
+ {
+  "id": "F015-013",
+  "file": "daemon/internal/library/suggest_preview.go",
+  "start": 267,
+  "end": 267,
+  "summary": "A failure setting the no-materialization policy becomes a successful, complete empty preview.",
+  "trigger": "Request a suggestion preview on macOS when setting the thread I/O policy fails before the sweep.",
+  "impact": "Ignoring the wrapper error returns an empty preview marked complete despite examining no entries.",
+  "fix_hint": "Return the policy error before building the preview."
+ },
+ {
+  "id": "F015-023",
+  "file": "daemon/internal/library/types.go",
+  "start": 714,
+  "end": 723,
+  "summary": "The JSON encoder emits literal DEL where Python's ensure_ascii encoder escapes it.",
+  "trigger": "Scan a visible Unix file named sample<U+007F>.vcf and submit the resulting native version to Python edit_person.",
+  "impact": "Go writes a literal DEL where Python emits an ASCII escape, so an unchanged library can fail version comparison.",
+  "fix_hint": "Escape code point 0x7f alongside non-ASCII characters."
+ },
+ {
+  "id": "F015-025",
+  "file": "daemon/internal/library/vcf_readiness.go",
+  "start": 418,
+  "end": 435,
+  "summary": "A failed BGZF tail read is treated as if the end marker were present.",
+  "trigger": "Scan an unindexed local BGZF VCF larger than the order budget whose header is readable but whose final block returns EIO.",
+  "impact": "The failed read looks like a valid EOF marker and the inventory can offer indexing without verifying the trailer.",
+  "fix_hint": "Distinguish unknown trailer state from a verified marker and suppress indexing on read failure."
+ },
+ {
+  "id": "F015-031",
+  "file": "daemon/internal/library/vcf_readiness.go",
+  "start": 1093,
+  "end": 1112,
+  "summary": "A refused or failed order probe is cached as an empty result.",
+  "trigger": "Let a small older unsorted BGZF file pass header inspection but transiently refuse the separate order probe, then rescan with unchanged stamps.",
+  "impact": "The cached empty problem suppresses the later order check and can suggest indexing rather than sorting.",
+  "fix_hint": "Return probe completion separately and cache only conclusive outcomes."
+ },
+ {
+  "id": "F003-018",
+  "file": "daemon/internal/jobs/batch_admission_shutdown_test.go",
+  "start": 42,
+  "end": 60,
+  "summary": "The test assumes shutdown reached a state the hook does not synchronize with.",
+  "trigger": "Suspend the test process after it sets the observation deadline but before Close runs, then resume admission first after two seconds.",
+  "impact": "The hook falls through without observing closing and the batch can commit, failing the stopping assertion for a correct manager.",
+  "fix_hint": "Synchronize on the closing transition and explicitly fail on missed synchronization."
+ },
+ {
+  "id": "F003-039",
+  "file": "daemon/internal/jobs/history.go",
+  "start": 810,
+  "end": 824,
+  "summary": "Pruning announces removal before the durable record retires.",
+  "trigger": "History exceeds its budget and retiring an eligible record fails during rename.",
+  "impact": "The manager has already published removal and dropped memory state while the durable job remains indexed and listable.",
+  "fix_hint": "Separate release eligibility from notification and publish only after retirement."
+ },
+ {
+  "id": "F003-040",
+  "file": "daemon/internal/jobs/history.go",
+  "start": 815,
+  "end": 830,
+  "summary": "A failed log unlink is counted as reclaimed storage for retained records.",
+  "trigger": "Prune cannot unlink a nonempty log belonging to an older retained batch record.",
+  "impact": "It still subtracts the bytes and zeros logBytes, overstating reclaimed storage and preventing subsequent retries.",
+  "fix_hint": "Update accounting only after successful removal or confirmed absence."
+ },
+ {
+  "id": "F004-031",
+  "file": "daemon/internal/jobs/manager.go",
+  "start": 1408,
+  "end": 1426,
+  "summary": "Cancellation can report a nonterminal submission as already finished.",
+  "trigger": "Strict cancellation for a known batch member ID arrives after SaveAdmitted but before SubmitBatch publishes the jobs.",
+  "impact": "The disk fallback reports finished for a queued record and the job can start despite the attempted cancellation.",
+  "fix_hint": "Handle submitting IDs explicitly and check Done before reporting a terminal conflict."
+ },
+ {
+  "id": "F004-030",
+  "file": "daemon/internal/jobs/manager.go",
+  "start": 1885,
+  "end": 1910,
+  "summary": "Shutdown cannot interrupt an in-progress spawn that honors its context.",
+  "trigger": "Close reaches a short deadline while ExecWorkerSpawner is still probing a slow Python runtime through FindRuntime.",
+  "impact": "The background spawn context outlives shutdown and no worker handle exists yet, so Close waits beyond its deadline for the independent probe budget.",
+  "fix_hint": "Cancel a manager-owned spawn context before waiting for unpublished workers."
+ },
+ {
+  "id": "F004-032",
+  "file": "daemon/internal/jobs/manager.go",
+  "start": 2620,
+  "end": 2637,
+  "summary": "A second terminal save can resurrect a removed record.",
+  "trigger": "Between A unlocking in completeWorker and calling persistFinished, B flushes both jobs and history removal deletes A.",
+  "impact": "B cleared both busy flags, so A's delayed unconditional save recreates its removed record and index entry.",
+  "fix_hint": "Claim only the current unsaved record under the mutex and reject stale generations."
+ },
+ {
+  "id": "F005-002",
+  "file": "daemon/internal/jobs/manager_lifecycle_history_test.go",
+  "start": 211,
+  "end": 223,
+  "summary": "A fixed 40 ms sleep can cancel the global writer before it emits its replay.",
+  "trigger": "Delay the global writer's first frame for more than 40 ms on a busy test runner.",
+  "impact": "Cancellation makes writeFrame reject even the replay containing input_unavailable, so the assertion fails intermittently.",
+  "fix_hint": "Signal after writing the expected frame or close the stream deterministically after draining."
+ },
+ {
+  "id": "F005-003",
+  "file": "daemon/internal/jobs/manager_lifecycle_history_test.go",
+  "start": 308,
+  "end": 337,
+  "summary": "Failure paths kill the lock-holder process without reaping it.",
+  "trigger": "Have the owner-lock helper fail to acquire its lock and exit with code 2 before printing LOCKED.",
+  "impact": "The parent reads EOF and calls Kill then Fatalf without Wait, leaving the child unreaped on Unix until the test process exits.",
+  "fix_hint": "Bound readiness and install guaranteed kill-and-wait cleanup immediately after Start."
+ },
+ {
+  "id": "F005-006",
+  "file": "daemon/internal/jobs/manager_lifecycle_history_test.go",
+  "start": 816,
+  "end": 853,
+  "summary": "A scheduler regression can hang the test during failure cleanup.",
+  "trigger": "Exhaust writable space during the second Submit after the first fake has signaled started and blocked on release.",
+  "impact": "Fatal skips closing release and deferred Close waits indefinitely because the fake ignores termination and Terminate waits for doneCh.",
+  "fix_hint": "Defer an idempotent release after registering manager cleanup and use it on the normal path too."
+ },
+ {
+  "id": "F005-010",
+  "file": "daemon/internal/jobs/migration.go",
+  "start": 258,
+  "end": 282,
+  "summary": "Cleaning primary paths before screening drops the forward-slash network marker on Unix.",
+  "trigger": "Native daemon startup receives a Unix --jobs-dir beginning with two forward slashes and an existing candidate directory.",
+  "impact": "Cleaning strips the marker before network screening, allowing migration to examine a root intended to be skipped.",
+  "fix_hint": "Screen raw expanded primary paths before cleaning them."
+ },
+ {
+  "id": "F005-011",
+  "file": "daemon/internal/jobs/migration.go",
+  "start": 324,
+  "end": 329,
+  "summary": "An explicit state directory with unfinished recovery can be skipped when no target roots currently exist.",
+  "trigger": "Native startup has only a missing --jobs-dir under a state directory with a current in-progress marker and no other existing targets.",
+  "impact": "The early no_candidates return bypasses pending recovery even when the state directory is derived from the jobs path.",
+  "fix_hint": "Check journals before the first no-candidates exit."
+ },
+ {
+  "id": "F005-016",
+  "file": "daemon/internal/jobs/migration.go",
+  "start": 576,
+  "end": 596,
+  "summary": "Failed process-tree teardown is ignored when the direct child successfully exited and the pipe-drain grace triggered termination.",
+  "trigger": "The migration leader exits successfully but a descendant retains stderr and tree termination fails after drain grace, before context expiry.",
+  "impact": "Closing the local pipes allows Wait to succeed and migration returns nil despite the failed descendant cleanup.",
+  "fix_hint": "Surface TerminateErr independently of context and wait errors."
+ },
+ {
+  "id": "F006-014",
+  "file": "daemon/internal/jobs/preflight.go",
+  "start": 2334,
+  "end": 2378,
+  "summary": "A one-shot helper can exit with failure but still be treated as successful.",
+  "trigger": "A one-shot preflight helper flushes a success response but exits unsuccessfully during interpreter shutdown.",
+  "impact": "The caller uses WaitErr only for malformed JSON and returns a successful estimate despite the process failure.",
+  "fix_hint": "Reject a nonzero exit before returning successful data while preserving structured refusals."
+ },
+ {
+  "id": "F006-030",
+  "file": "daemon/internal/jobs/preflight_operation_description.go",
+  "start": 42,
+  "end": 48,
+  "summary": "Final struct decode reintroduces earlier duplicate `params` fields.",
+  "trigger": "Use a configured --python preflight helper whose successful describe_op data contains two params objects, first stale and then current.",
+  "impact": "The bridge preserves raw data and the final struct unmarshal merges the objects, so GET /v1/ops/{op} returns stale schema keys absent from the last object.",
+  "fix_hint": "Reject duplicate envelope fields or decode the validated last-value fields rather than the original bytes."
+ },
+ {
+  "id": "F006-033",
+  "file": "daemon/internal/jobs/preflight_pool.go",
+  "start": 378,
+  "end": 405,
+  "summary": "A superseded timer callback can overwrite a newer reaper.",
+  "trigger": "At idle expiry, let checkout clear a fired timer while its callback is descheduled, then check a worker back in before that callback acquires the mutex.",
+  "impact": "The stale callback replaces the new timer reference without stopping it, so multiple reapers can keep rescheduling for the same idle workers.",
+  "fix_hint": "Associate callbacks with a generation and ignore superseded callbacks under the pool lock."
+ },
+ {
+  "id": "F007-006",
+  "file": "daemon/internal/jobs/preflight_test.go",
+  "start": 359,
+  "end": 363,
+  "summary": "Real-module test does not close its persistent worker pool.",
+  "trigger": "Run the real plan-helper module test with an interpreter supporting persistent serve mode.",
+  "impact": "The test leaves the idle Python process and timer alive until expiry or process teardown instead of releasing them at test completion.",
+  "fix_hint": "Register eval.Close with t.Cleanup immediately after construction."
+ },
+ {
+  "id": "F007-013",
+  "file": "daemon/internal/jobs/process_start_darwin.go",
+  "start": 50,
+  "end": 60,
+  "summary": "Darwin errno lookup is not pinned to the OS thread of the failing call.",
+  "trigger": "A Darwin admission lease lookup gets a permission error and the goroutine changes OS threads before reading errno.",
+  "impact": "The unrelated errno can make an existing lease appear stale, incorrectly admitting a conflicting operation.",
+  "fix_hint": "Capture errno with the syscall or pin the thread across both calls and default uncertain results to access denied."
+ },
+ {
+  "id": "F007-017",
+  "file": "daemon/internal/jobs/python_launcher.go",
+  "start": 387,
+  "end": 449,
+  "summary": "Abandoned pre-start pipe setup leaves child-side file descriptors open until GC.",
+  "trigger": "A Python preflight context expires during pipe setup before StartProcessInTree runs.",
+  "impact": "Only caller endpoints close, leaving the command's child descriptors allocated until garbage collection.",
+  "fix_hint": "Explicitly close owned child endpoints on every pre-start abandonment path."
+ }
+]

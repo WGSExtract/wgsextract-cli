@@ -1,0 +1,252 @@
+[
+ {
+  "id": "C013-006",
+  "file": "src/wgsextract_cli/commands/reads/fastq_sets.py",
+  "start": 189,
+  "end": 198,
+  "summary": "FASTQ set commands validate expanded paths but then use unexpanded paths.",
+  "trigger": "Call api.reads.split with split_runs=True and an existing home-relative ~/reads/mixed.fastq path but no literal tilde folder.",
+  "impact": "Validation expands the path without updating the parameter, so open_fastq fails; merge sibling discovery also uses the literal seed.",
+  "fix_hint": "Expand inputs once before validation, directory discovery and reading."
+ },
+ {
+  "id": "C013-008",
+  "file": "src/wgsextract_cli/commands/reads/fastq_sets.py",
+  "start": 324,
+  "end": 326,
+  "summary": "One writer's close failure prevents cleanup of all subsequent writers.",
+  "trigger": "Split a FASTQ into multiple runs and have the first compressor return a nonzero exit code on close.",
+  "impact": "The loop aborts before later writers signal EOF, leaving their registered compressors waiting in a long-lived API process.",
+  "fix_hint": "Register every writer with ExitStack so all are closed even if one fails."
+ },
+ {
+  "id": "C013-018",
+  "file": "src/wgsextract_cli/commands/reads/repair.py",
+  "start": 91,
+  "end": 111,
+  "summary": "The reader escapes cleanup when writer launch fails.",
+  "trigger": "Run reads repair through the API on a large BAM when the system can launch the reader but not the writer.",
+  "impact": "The reader is outside the cleanup block and can remain blocked on its pipe after the API reports the launch failure.",
+  "fix_hint": "Register reader cleanup immediately before attempting to launch the writer."
+ },
+ {
+  "id": "C015-006",
+  "file": "src/wgsextract_cli/commands/vcf/_ftdna.py",
+  "start": 258,
+  "end": 282,
+  "summary": "Malformed column headers can pass repair validation.",
+  "trigger": "Pipe a VCF with a #CHROMOSOME header and an eight-field PASS record through vcf repair --source ftdna.",
+  "impact": "The prefix test accepts and emits an invalid column header despite the promised malformed-input check.",
+  "fix_hint": "Validate the required tab-separated column names before accepting records."
+ },
+ {
+  "id": "C015-028",
+  "file": "src/wgsextract_cli/commands/vcf/panel_slice.py",
+  "start": 167,
+  "end": 177,
+  "summary": "Panel geometry and its recorded digest can come from different BED versions.",
+  "trigger": "Replace a panel BED after interval parsing but before the command reopens it to calculate SHA-256.",
+  "impact": "The slice uses the old intervals but the recorded bed_sha256 describes the replacement.",
+  "fix_hint": "Parse and hash the same immutable snapshot of the BED."
+ },
+ {
+  "id": "C016-002",
+  "file": "src/wgsextract_cli/commands/vcf/prepare_header.py",
+  "start": 85,
+  "end": 93,
+  "summary": "The scan drops contigs used only by POS=0 records.",
+  "trigger": "Run generic VCF repair on a file with an undeclared contig represented only by a telomeric POS=0 record.",
+  "impact": "The zero default prevents registering the contig, so header repair and contig-order checks omit it.",
+  "fix_hint": "Initialize max_pos on first sight even when the position is zero."
+ },
+ {
+  "id": "C016-003",
+  "file": "src/wgsextract_cli/commands/vcf/prepare_header.py",
+  "start": 227,
+  "end": 235,
+  "summary": "Contig-length repair can create duplicate length attributes.",
+  "trigger": "Repair a VCF containing ##contig=<ID=1,length=.> against a reference giving contig 1 a length of 50.",
+  "impact": "The new header inserts length=50 without replacing length=., leaving conflicting attributes.",
+  "fix_hint": "Replace an existing unusable length field and insert only when absent."
+ },
+ {
+  "id": "C016-005",
+  "file": "src/wgsextract_cli/commands/vcf/prepare_header.py",
+  "start": 306,
+  "end": 310,
+  "summary": "Valid right-telomeric breakends can trigger a wrong-build error.",
+  "trigger": "Run generic repair with a 100-base reference contig and a right-telomeric breakend at POS=101.",
+  "impact": "The strict maximum-position check rejects the valid length-plus-one position as a different assembly.",
+  "fix_hint": "Track telomeric breakends separately and allow the legal boundary without relaxing ordinary position checks."
+ },
+ {
+  "id": "C016-013",
+  "file": "src/wgsextract_cli/commands/vcf/repair.py",
+  "start": 583,
+  "end": 601,
+  "summary": "Delly repair mistakes plain gzip for BGZF.",
+  "trigger": "Give Delly repair an ordinary gzip-compressed VCF named sample.vcf.gz.",
+  "impact": "The suffix selects direct bcftools reheader, which cannot consume ordinary gzip, so a readable input fails.",
+  "fix_hint": "Detect compression by content and decode ordinary gzip before reheader and BGZF output."
+ },
+ {
+  "id": "C016-014",
+  "file": "src/wgsextract_cli/commands/vcf/repair_ftdna.py",
+  "start": 97,
+  "end": 100,
+  "summary": "FTDNA repair reads .vcf.bgz as plain text.",
+  "trigger": "Run FTDNA repair on a valid BGZF file named sample.vcf.bgz.",
+  "impact": "Only .gz selects gzip decoding, so compressed bytes reach the text parser and the repair fails.",
+  "fix_hint": "Detect gzip by signature or include .bgz in compressed input handling."
+ },
+ {
+  "id": "C016-016",
+  "file": "src/wgsextract_cli/commands/vcf/site_evidence.py",
+  "start": 23,
+  "end": 26,
+  "summary": "The command and parser disagree on uppercase gzip suffixes.",
+  "trigger": "Supply a gzip-compressed SITES.VCF.GZ to the VCF site-evidence command.",
+  "impact": "The command recognizes VCF but read_sites opens compressed bytes as plain UTF-8 and fails decoding.",
+  "fix_hint": "Normalize case before testing and stripping .gz in the parser."
+ },
+ {
+  "id": "C016-018",
+  "file": "src/wgsextract_cli/commands/vcf/trio_alignments.py",
+  "start": 332,
+  "end": 346,
+  "summary": "Writing the targets file can fail before its cleanup handler starts.",
+  "trigger": "Run trio de novo filtering with isolated candidates and exhaust disk space while flushing the generated targets TSV.",
+  "impact": "The delete=False temporary file survives in the output directory because cleanup begins after the write context exits.",
+  "fix_hint": "Register unlink before writing and cover close failures as well."
+ },
+ {
+  "id": "D002-010",
+  "file": "src/wgsextract_cli/core/alignment/_chunk_index.py",
+  "start": 17,
+  "end": 22,
+  "summary": "A truncated CRAI row is treated as if its slice did not exist.",
+  "trigger": "Plan chunked realignment of a coordinate-sorted CRAM where the only CRAI row for a mapped contig is truncated to five fields.",
+  "impact": "The planner skips that contig as empty; the later local unplaced-read count check protects the proposed unmapped case but does not validate mapped rows.",
+  "fix_hint": "Reject nonblank short CRAI rows before deriving segments or unplaced offsets."
+ },
+ {
+  "id": "D002-011",
+  "file": "src/wgsextract_cli/core/alignment/alt_mapping.py",
+  "start": 32,
+  "end": 36,
+  "summary": "The ALT probe misses a valid @SQ line whose SN tag is last.",
+  "trigger": "Inspect an indexed alignment with the ALT contig SN last on its SQ line and sufficient zero-MAPQ reads in the probe window.",
+  "impact": "The literal trailing-tab check misses the contig and reports unknown ALT awareness instead of detecting the problem.",
+  "fix_hint": "Match complete SN fields on SQ lines regardless of tag order."
+ },
+ {
+  "id": "D002-016",
+  "file": "src/wgsextract_cli/core/alignment/cram_counts.py",
+  "start": 97,
+  "end": 103,
+  "summary": "The CRAM count shortcut never reads the EOF container body it claims to verify.",
+  "trigger": "Corrupt the final EOF block body of an otherwise intact indexed CRAM 3 without altering the header or length.",
+  "impact": "The count shortcut accepts the damaged marker and returns totals instead of declining it; the header counts themselves are unchanged.",
+  "fix_hint": "Validate the EOF block body and checksum before accepting the marker and use real EOF bytes in fixtures."
+ },
+ {
+  "id": "D002-021",
+  "file": "src/wgsextract_cli/core/alignment/fastq_platform.py",
+  "start": 69,
+  "end": 72,
+  "summary": "A bounded prefix with no decoded bytes raises IndexError instead of FastqSampleLimit.",
+  "trigger": "Inspect a concatenated gzip FASTQ with enough empty members to consume the compressed prefix budget before any sequence data.",
+  "impact": "The inexact empty prefix triggers pop on an empty list, bypassing the normal sample-limit handling.",
+  "fix_hint": "Guard the pop with a nonempty list or raise FastqSampleLimit on an empty bounded prefix."
+ },
+ {
+  "id": "D002-024",
+  "file": "src/wgsextract_cli/core/alignment/info_cache.py",
+  "start": 84,
+  "end": 98,
+  "summary": "Header-probe failure escapes an optional cache lookup.",
+  "trigger": "With measurement sharing enabled and a matching info cache, run the quick sex lookup after samtools becomes unavailable.",
+  "impact": "Header verification raises ProbeError outside the cache-read guard, preempting the ordinary cache-miss fallback.",
+  "fix_hint": "Treat a failed header probe as a cache miss without trusting cached measurements."
+ },
+ {
+  "id": "D002-026",
+  "file": "src/wgsextract_cli/core/alignment/memory.py",
+  "start": 200,
+  "end": 204,
+  "summary": "A failed system commit query also discards a known job commit cap.",
+  "trigger": "Run Windows BWA resource preflight with 3 GiB of job commit remaining, a failed GetPerformanceInfo query and 6 GiB of shared demand.",
+  "impact": "The shared estimate reports unknown availability and fails to flag a known job overrun even though the CUDA selector separately falls back when system data is missing.",
+  "fix_hint": "Use the minimum of available limits for budget checking while tracking unknown system headroom separately."
+ },
+ {
+  "id": "D002-029",
+  "file": "src/wgsextract_cli/core/alignment/memory.py",
+  "start": 401,
+  "end": 408,
+  "summary": "Compressed FASTA size times five is not an upper bound on the number of bases.",
+  "trigger": "Estimate minimap2 memory for a repetitive million-base compressed FASTA of 3494 bytes with neither FAI nor ANN.",
+  "impact": "The fallback models 17470 bases and substantially understates index and build memory rather than providing an upper bound.",
+  "fix_hint": "Use validated sequence lengths or a conservative fallback for compressed references of unknown length."
+ },
+ {
+  "id": "D003-001",
+  "file": "src/wgsextract_cli/core/alignment/metrics.py",
+  "start": 98,
+  "end": 111,
+  "summary": "The info index check misses replacement-suffix CSI files.",
+  "trigger": "Run info on sample.bam with sample.csi as its sole valid index.",
+  "impact": "File statistics report indexed=false even though alignment_index recognizes that replacement suffix.",
+  "fix_hint": "Reuse the common alignment index candidates."
+ },
+ {
+  "id": "D017-015",
+  "file": "src/wgsextract_cli/core/raw/_io.py",
+  "start": 307,
+  "end": 315,
+  "summary": "Early generator exit can hang waiting for an incompletely terminated tool.",
+  "trigger": "During consensus conversion abort a query on a multi-sample genotype row while the POSIX query process is blocked on input and ignores SIGTERM.",
+  "impact": "The aborted generator waits indefinitely for the process, which need not write again to notice the closed pipe.",
+  "fix_hint": "Use bounded termination and escalate to kill before reaping."
+ },
+ {
+  "id": "D017-020",
+  "file": "src/wgsextract_cli/core/raw/bfa.py",
+  "start": 496,
+  "end": 503,
+  "summary": "A truncated BFA stream is silently accepted as a completed stream.",
+  "trigger": "Run detailed inspection on a footerless BFA with two bytes missing from the final zero-length marker.",
+  "impact": "The binary iterator treats a partial length as normal completion and reports the truncated stream as valid.",
+  "fix_hint": "Require a complete four-byte record length and explicit terminator."
+ },
+ {
+  "id": "D017-024",
+  "file": "src/wgsextract_cli/core/raw/cfasta_compare.py",
+  "start": 154,
+  "end": 170,
+  "summary": "Recording BFA microarray-indel mismatches can abort a comparison.",
+  "trigger": "Compare valid BFA I and E calls at one marker with a positive mismatch limit.",
+  "impact": "The IBS lookup finds a mismatch but its display path sends I to the ordinary consensus decoder and aborts the comparison.",
+  "fix_hint": "Use the extended BFA allele mapping for displayed pairs."
+ },
+ {
+  "id": "D017-027",
+  "file": "src/wgsextract_cli/core/raw/cfasta_compare.py",
+  "start": 583,
+  "end": 591,
+  "summary": "Microarray comparison paths ignore the promised mismatch-row cap.",
+  "trigger": "Run consensus compare on two RAW kits with a discordant marker and --max-mismatches 0.",
+  "impact": "The RAW summary writer still outputs the mismatch, including on mixed comparisons that use that writer.",
+  "fix_hint": "Apply the cap to RAW mismatch output while preserving total counts."
+ },
+ {
+  "id": "D017-029",
+  "file": "src/wgsextract_cli/core/raw/cfasta_compare_microarray.py",
+  "start": 137,
+  "end": 157,
+  "summary": "The same valid I/E/L marker projects differently when the sample is indexed.",
+  "trigger": "Run a mixed chip comparison against an indexed cFASTA with I at a requested marker.",
+  "impact": "The indexed site decoder rejects I before projection, although the unindexed path emits II.",
+  "fix_hint": "Handle extended microarray codes in indexed site construction as in streaming projection."
+ }
+]

@@ -1,0 +1,252 @@
+[
+ {
+  "id": "F001-019",
+  "file": "daemon/internal/auth/sessions.go",
+  "start": 1311,
+  "end": 1317,
+  "summary": "Expired histories for clients that never return are not reclaimed.",
+  "trigger": "Login failures occur over time from distinct client addresses that never return.",
+  "impact": "Only global history and the current address are aged, so expired per-client slices accumulate indefinitely.",
+  "fix_hint": "Periodically reclaim expired client histories independently of repeat requests."
+ },
+ {
+  "id": "F016-015",
+  "file": "daemon/internal/mcp/mcp_test.go",
+  "start": 715,
+  "end": 720,
+  "summary": "A rejected call or failed worker start hangs the test instead of failing at the wait point.",
+  "trigger": "Exhaust space for job persistence after session setup but before the first info_hold submission.",
+  "impact": "The failed submission can finish into buffered callADone without spawning the fake worker, leaving the test waiting for workerStarted until the suite timeout.",
+  "fix_hint": "Select on workerStarted, callADone and a test deadline."
+ },
+ {
+  "id": "F016-024",
+  "file": "daemon/internal/mcp/server.go",
+  "start": 537,
+  "end": 550,
+  "summary": "Concurrent requests can move a session's last-seen timestamp backward.",
+  "trigger": "Pause request A after sampling time, complete a later request B on the same session, then resume A before its lock acquisition.",
+  "impact": "A overwrites the newer timestamp and the idle session can expire early or be selected for eviction ahead of an older session.",
+  "fix_hint": "Sample time under the session mutex or update lastSeen monotonically."
+ },
+ {
+  "id": "F016-028",
+  "file": "daemon/internal/mcp/server.go",
+  "start": 954,
+  "end": 960,
+  "summary": "Substring matching misreads the client's HTTP content preferences.",
+  "trigger": "Send a progress-emitting MCP call with a progress token and Accept: application/json, text/event-stream;q=0.",
+  "impact": "The substring match starts an SSE response even though the client expressly excluded that representation.",
+  "fix_hint": "Parse media ranges and quality values, including specificity over wildcard ranges."
+ },
+ {
+  "id": "F016-029",
+  "file": "daemon/internal/mcp/server.go",
+  "start": 1230,
+  "end": 1260,
+  "summary": "The MCP directory preview can choose a directory instead of the report the worker will read.",
+  "trigger": "Use report_section on a folder whose newest report-suffixed entry is a directory and whose older regular report is online-only.",
+  "impact": "The Go precheck examines the directory while the worker selects the regular report, so the precheck misses the intended online-only refusal.",
+  "fix_hint": "Match the worker\u2019s non-following regular-file selection and tie breaking."
+ },
+ {
+  "id": "D010-013",
+  "file": "src/wgsextract_cli/core/microarray/chm13_markers.py",
+  "start": 32,
+  "end": 70,
+  "summary": "Duplicated Illumina CSV framing has already drifted on whitespace.",
+  "trigger": "Use a CHM13 indel binding with spaces around the Illumina column names and an otherwise valid GRCh37 probe.",
+  "impact": "Exclusion parsing strips the header but probe parsing does not, so the command aborts with a missing-columns error.",
+  "fix_hint": "Share stripped header and row parsing across both readers."
+ },
+ {
+  "id": "D011-014",
+  "file": "src/wgsextract_cli/core/microarray/raw_parse.py",
+  "start": 268,
+  "end": 274,
+  "summary": "Some malformed positions pass the digit check and abort the whole read.",
+  "trigger": "Inspect a UTF-8 RAW CSV with valid markers and rsBad,1,\u00b2,AA.",
+  "impact": "The superscript passes isdigit but int raises ValueError, aborting the file rather than skipping the malformed row.",
+  "fix_hint": "Catch integer conversion failures and count the skipped row."
+ },
+ {
+  "id": "D011-020",
+  "file": "src/wgsextract_cli/core/microarray/raw_vcf_export.py",
+  "start": 480,
+  "end": 480,
+  "summary": "Optional sex metadata aborts otherwise successful exports over the quick-inspection limit.",
+  "trigger": "Export a valid known-build RAW kit larger than 32 MiB after decompression with reference bases available.",
+  "impact": "The unrestricted parser succeeds but the optional sex screen rereads with the quick limit and aborts VCF export.",
+  "fix_hint": "Infer sex from parsed rows or return unknown when the quick limit is exceeded."
+ },
+ {
+  "id": "D011-026",
+  "file": "src/wgsextract_cli/core/microarray/revisions.py",
+  "start": 804,
+  "end": 813,
+  "summary": "The non-exact score cap can be lower than the true set similarity.",
+  "trigger": "Without installed templates, compare a kit matching a catalog revision except for a repeated marker row.",
+  "impact": "The multiset hash differs despite identical ID sets, so the cap forces a perfect sketch match below the actual set similarity.",
+  "fix_hint": "Use distinct counts and apply the unequal-set bound only when inequality and equal cardinality are known."
+ },
+ {
+  "id": "E000-011",
+  "file": "src/wgsextract_cli/api/_specs/ancestry.py",
+  "start": 33,
+  "end": 39,
+  "summary": "An empty Python input tuple passes required-field validation and later gets indexed.",
+  "trigger": "Call ancestry.relate with inputs=(), no output override, normal defaults and the dependencies available.",
+  "impact": "The empty tuple passes preflight and default_outdir indexes it, producing an internal error instead of a usage error.",
+  "fix_hint": "Reject empty inputs in AncestryRelateParams validation."
+ },
+ {
+  "id": "E000-016",
+  "file": "src/wgsextract_cli/api/_specs/call_variants.py",
+  "start": 742,
+  "end": 758,
+  "summary": "The genotype-probability threshold accepts values above 1.",
+  "trigger": "Run call impute with --min-gp 1.1 on a VCF with valid genotype probabilities.",
+  "impact": "The lower-bound-only check admits the impossible cutoff and even imputed sites with GP 1 receive the low-confidence filter.",
+  "fix_hint": "Validate the inclusive probability range in CallImputeParams."
+ },
+ {
+  "id": "E002-010",
+  "file": "src/wgsextract_cli/api/_specs/support.py",
+  "start": 24,
+  "end": 39,
+  "summary": "The Python API silently accepts two mutually exclusive report selectors.",
+  "trigger": "Call build_issue_report with run pointing to a readable log and last_failed=True for a different run.",
+  "impact": "The API loads the named log and silently ignores last_failed despite the selectors being exclusive on the CLI.",
+  "fix_hint": "Enforce exclusivity in ReportIssueParams.__post_init__."
+ },
+ {
+  "id": "C011-016",
+  "file": "src/wgsextract_cli/commands/microarray/reuse.py",
+  "start": 160,
+  "end": 178,
+  "summary": "Malformed sidecar output records pass freshness and crash replay.",
+  "trigger": "Rerun microarray make after a matching inputs sidecar loses an output role or acquires numeric metrics while file identities remain valid.",
+  "impact": "The freshness check accepts the damaged record and replay raises KeyError or TypeError instead of regenerating the unit.",
+  "fix_hint": "Validate role and metrics types before marking a unit fresh."
+ },
+ {
+  "id": "C011-017",
+  "file": "src/wgsextract_cli/commands/microarray/reuse.py",
+  "start": 212,
+  "end": 220,
+  "summary": "Concurrent sidecar saves share one staging file.",
+  "trigger": "Run concurrent microarray saves for one sidecar and let the second truncate the shared temporary file just before the first renames it.",
+  "impact": "Readers can see incomplete JSON at the final path and the second save loses its staging name.",
+  "fix_hint": "Write each sidecar through a unique sibling temporary file before replacement."
+ },
+ {
+  "id": "C011-021",
+  "file": "src/wgsextract_cli/commands/microarray/vcf.py",
+  "start": 664,
+  "end": 694,
+  "summary": "The two passes disagree on what constitutes a reference block.",
+  "trigger": "Expand a target at position 15 overlapping a 10\u201320 reference block and a dot-ALT record at 15 with declared OTHEREND=15 but no END.",
+  "impact": "The substring check fails to reserve position 15 while the exact parser preserves the original record, producing two records for one target.",
+  "fix_hint": "Use a shared exact INFO/END parser in both passes."
+ },
+ {
+  "id": "F001-027",
+  "file": "daemon/internal/classic/disk_usage.go",
+  "start": 306,
+  "end": 308,
+  "summary": "A complete walk that meets the entry budget exactly is marked incomplete.",
+  "trigger": "Measure a tools environment containing exactly 1,000,000 regular entries and no other descendants.",
+  "impact": "The walk counts every file but returns an entry-limit error to the cache measurement, preventing a complete result from being cached as such.",
+  "fix_hint": "Check for pending or additional entries before reporting truncation at the boundary."
+ },
+ {
+  "id": "F001-043",
+  "file": "daemon/internal/classic/reference_data.go",
+  "start": 454,
+  "end": 475,
+  "summary": "The native reference transform omits the Yleaf and Haplogrep resource rows.",
+  "trigger": "Classic's native reference-data transform receives installed Yleaf and Haplogrep packs from ref status.",
+  "impact": "The native row list omits both resources and their management actions despite the corresponding JavaScript rows.",
+  "fix_hint": "Add both pack rows with their status and storage information."
+ },
+ {
+  "id": "F001-044",
+  "file": "daemon/internal/classic/reference_data.go",
+  "start": 454,
+  "end": 518,
+  "summary": "Reference rows silently ignore actual pack update/version metadata.",
+  "trigger": "Ref status reports installed and available ancestry pack versions with updateAvailable true.",
+  "impact": "The native Classic row uses a fixed version and no update flag, hiding the available update.",
+  "fix_hint": "Use the CLI pack version and update fields with fallback labels."
+ },
+ {
+  "id": "D008-034",
+  "file": "src/wgsextract_cli/core/issue_report/environment.py",
+  "start": 149,
+  "end": 163,
+  "summary": "An optional VCS metadata probe crashes on non-object vcs_info.",
+  "trigger": "Build an issue report from an installed package with no source checkout and direct_url.json containing a null vcs_info.",
+  "impact": "The chained get raises AttributeError and aborts environment collection instead of omitting the optional commit.",
+  "fix_hint": "Check that vcs_info is an object before reading commit_id."
+ },
+ {
+  "id": "D009-002",
+  "file": "src/wgsextract_cli/core/issue_report/runs.py",
+  "start": 75,
+  "end": 79,
+  "summary": "Malformed explicit last-run JSON produces KeyError or a non-dict manifest",
+  "trigger": "Pass --run a JSON object with schema wgsextract.last-run/1 and no result field.",
+  "impact": "Explicit loading indexes the missing field directly and aborts with KeyError instead of a usage error; non-mapping results also escape validation.",
+  "fix_hint": "Validate the result mapping before constructing RunRecord."
+ },
+ {
+  "id": "D009-007",
+  "file": "src/wgsextract_cli/core/issue_report/runs.py",
+  "start": 358,
+  "end": 364,
+  "summary": "CSV parsing errors can abort issue reporting",
+  "trigger": "Build an issue report from a manifest whose provenance names a batch CSV containing a field above the CSV parser limit.",
+  "impact": "The sniff fallback does not cover row iteration, so csv.Error aborts report generation.",
+  "fix_hint": "Handle reader errors with a controlled diagnostic that preserves redaction guarantees."
+ },
+ {
+  "id": "H000-009",
+  "file": "install.sh",
+  "start": 66,
+  "end": 85,
+  "summary": "Source and Pixi downloads can hang on a stalled connection.",
+  "trigger": "Run install.sh against a source download that stops transferring after sending headers but keeps the connection open.",
+  "impact": "The active curl attempt has no transfer or low-speed deadline, so retries and fallback may never start.",
+  "fix_hint": "Set bounded connection and stalled-transfer timeouts on both curl paths."
+ },
+ {
+  "id": "H000-010",
+  "file": "install.sh",
+  "start": 867,
+  "end": 869,
+  "summary": "A relative executable can pass validation but fail after the installer changes directories.",
+  "trigger": "Set PIXI=./pixi to an executable in the invocation directory and install into another directory.",
+  "impact": "The initial executable check succeeds but the relative path no longer resolves after cd to APP_DIR.",
+  "fix_hint": "Resolve the user-supplied executable to an absolute path before changing directories or writing launchers."
+ },
+ {
+  "id": "E000-002",
+  "file": "src/wgsextract_cli/api/_params.py",
+  "start": 372,
+  "end": 392,
+  "summary": "Fixed-length lists are stored as tuples but validated as lists.",
+  "trigger": "Construct AnnotateClinvarParams with confidence_depth=[-2,-1] and a VCF path.",
+  "impact": "The list bypasses the nonnegative minimum check while satisfying LOW <= HIGH, allowing invalid confidence cutoffs.",
+  "fix_hint": "Validate the converted local tuple as well as storing it."
+ },
+ {
+  "id": "E000-008",
+  "file": "src/wgsextract_cli/api/_runtime.py",
+  "start": 513,
+  "end": 526,
+  "summary": "Parameter errors during config filling escape the library's Result contract.",
+  "trigger": "Construct WorkflowRunParams under valid settings, then supply an output directory and crossed depth defaults before workflow.run(check=False).",
+  "impact": "Config filling reconstructs the params before the guarded block, so UsageError escapes instead of a failed Result.",
+  "fix_hint": "Handle config filling and normalization inside the exception-to-result boundary."
+ }
+]

@@ -1,0 +1,112 @@
+[
+ {
+  "id": "F023-013",
+  "file": "daemon/internal/server/job_server_action.go",
+  "start": 235,
+  "end": 243,
+  "summary": "A lost submission response can cause the same job to run upstream and locally.",
+  "trigger": "An upstream action is accepted but its response misses the submission deadline while the parent request remains live.",
+  "impact": "The dispatch returns unhandled and RunAction executes the same operation locally, potentially overwriting concurrent outputs.",
+  "fix_hint": "Return status unknown with the client ID on ambiguous failures; limit fallback to proven non-submission."
+ },
+ {
+  "id": "F027-002",
+  "file": "daemon/internal/server/routes_data_catalog.go",
+  "start": 27,
+  "end": 55,
+  "summary": "Catalog refresh can use a stale update-check preference.",
+  "trigger": "Disable startup update checks during catalog refresh runtime detection while leaving network mode full.",
+  "impact": "The launch still passes --allow-update-checks and can make a network request after the preference was withdrawn.",
+  "fix_hint": "Recheck current startup-update permission immediately before dispatch."
+ },
+ {
+  "id": "F027-019",
+  "file": "daemon/internal/server/routes_desktop.go",
+  "start": 2282,
+  "end": 2305,
+  "summary": "Large positive working-copy settings can be persisted as a negative integer.",
+  "trigger": "Save working_copy_idle_hours of 1e20 through the Next settings route with the correct config path and target.",
+  "impact": "Validation accepts the value but converting it to int64 corrupts the persisted setting and can produce a negative number.",
+  "fix_hint": "Check integer representability before conversion and reject unsupported values."
+ },
+ {
+  "id": "F030-013",
+  "file": "daemon/internal/server/routes_next_references.go",
+  "start": 701,
+  "end": 711,
+  "summary": "Folder creation does not stay confined to the tree it validated.",
+  "trigger": "The filesystem tree changes during a confirmed reference-folder creation after the target list was validated.",
+  "impact": "The subsequent path-based creation can affect a different tree from the one the user confirmed.",
+  "fix_hint": "Create relative to the validated workspace directory handle using confined operations."
+ },
+ {
+  "id": "F034-014",
+  "file": "daemon/internal/server/server.go",
+  "start": 994,
+  "end": 1009,
+  "summary": "The bundle generation check does not protect workspace publication.",
+  "trigger": "Pause managed action startup after its manager check, then let a bundle switch stop the child and clear the workspace before draining that action.",
+  "impact": "Startup can reinstall the stopped child\u2019s address and token after the clear, leaving later requests pointed at a dead or reused port.",
+  "fix_hint": "Synchronize the final generation and manager check with the workspace swap and bundle switch."
+ },
+ {
+  "id": "F034-018",
+  "file": "daemon/internal/server/server.go",
+  "start": 1185,
+  "end": 1208,
+  "summary": "The generation guard is released before publishing state.",
+  "trigger": "Pause a no-restart allowed-roots apply after its generation check, change workspace, and finish a newer roots removal before resuming the old apply.",
+  "impact": "The old apply can restore removed roots in the shared native managers because it runs outside the restart lock and releases workspaceMu before publishing.",
+  "fix_hint": "Serialize generation changes and roots publication, including no-restart applies, with a consistent lock order."
+ },
+ {
+  "id": "F035-015",
+  "file": "daemon/internal/server/workspace_move.go",
+  "start": 630,
+  "end": 655,
+  "summary": "Workspace relocation patches bundle state with a stale whole-document snapshot.",
+  "trigger": "During workspace relocation a concurrent bundle-state request appends a finished job after the move reads state but before it takes the settings lock.",
+  "impact": "The relocated snapshot contains the old jobHistory array, which the default patch branch assigns over the newly committed history.",
+  "fix_hint": "Relocate strings on the latest state inside the settings lock or compare the snapshot and retry."
+ },
+ {
+  "id": "F035-016",
+  "file": "daemon/internal/server/workspace_move.go",
+  "start": 740,
+  "end": 782,
+  "summary": "Folder move checks the expected config value before acquiring its write lock.",
+  "trigger": "Another settings writer saves B after the move validates A but before it finishes transferring A to C.",
+  "impact": "The locked reread unconditionally writes C over B, losing the intervening preference.",
+  "fix_hint": "Lock through validation, transfer and commit, with recovery for failed writes."
+ },
+ {
+  "id": "F035-025",
+  "file": "daemon/internal/viewer/cfasta.go",
+  "start": 271,
+  "end": 297,
+  "summary": "Truncated consensus sequence can be reported as a successful full window.",
+  "trigger": "Open a plain cFASTA truncated to four bases with a stale eight-base FAI entry and request [0,8) through the viewer.",
+  "impact": "The plain reader clips at EOF and the viewer returns a successful eight-base interval containing only four symbols.",
+  "fix_hint": "Require the exact requested sequence length after decoding both FASTA and BFA reads."
+ },
+ {
+  "id": "F035-026",
+  "file": "daemon/internal/viewer/cfasta.go",
+  "start": 639,
+  "end": 657,
+  "summary": "Insertion sequence read failures silently erase insertions from successful responses.",
+  "trigger": "Request a compressed consensus slice with a readable insertion anchor and an indexed insertion in a different, damaged BGZF block.",
+  "impact": "The insertion read error is discarded and the successful response silently omits the indexed allele sequence.",
+  "fix_hint": "Propagate errors for present insertion entries in both formats and check decoded length."
+ },
+ {
+  "id": "F036-012",
+  "file": "daemon/internal/viewer/remote.go",
+  "start": 265,
+  "end": 279,
+  "summary": "Concurrent forget and import can make memory and disk disagree.",
+  "trigger": "Pause remote forget after its stateMu unlock and complete a new import with a different request ID before forget acquires opMu.",
+  "impact": "Forget removes the newly committed config while memory still reports it active, losing the replacement on restart.",
+  "fix_hint": "Under opMu check whether a newer connection was published before removing the file, preserving immediate revocation."
+ }
+]

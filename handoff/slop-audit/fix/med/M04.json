@@ -1,0 +1,252 @@
+[
+ {
+  "id": "H015-024",
+  "file": "scripts/mirror_download_resources.py",
+  "start": 33,
+  "end": 36,
+  "summary": "Release reads and uploads have no subprocess timeout",
+  "trigger": "Run mirror_download_resources publish locally when a gh release upload stops making progress and the child remains alive.",
+  "impact": "The parent waits without a deadline, preventing publication from finishing or reporting failure.",
+  "fix_hint": "Give release subprocesses a finite operation-appropriate timeout and report expiration."
+ },
+ {
+  "id": "H015-026",
+  "file": "scripts/mirror_reference_genomes.py",
+  "start": 236,
+  "end": 242,
+  "summary": "A failed asset listing is silently treated as an empty release",
+  "trigger": "Let the workflow create or confirm the release, then have gh release view fail transiently in plan --skip-uploaded.",
+  "impact": "The planner reports no uploaded files and schedules already mirrored genomes for rebuilding.",
+  "fix_hint": "Fail the plan with the listing error rather than treating it as an empty release."
+ },
+ {
+  "id": "H015-027",
+  "file": "scripts/mirror_resource_transfer.py",
+  "start": 75,
+  "end": 84,
+  "summary": "Retry-After can cause an arbitrarily long sleep despite bounded backoff",
+  "trigger": "Return 503 with Retry-After: 86400 during a mirror range download.",
+  "impact": "The publisher logs the delay but sleeps past the workflow timeout instead of returning an actionable transfer failure.",
+  "fix_hint": "If the requested wait exceeds the available retry budget, abort rather than retrying early."
+ },
+ {
+  "id": "H015-030",
+  "file": "scripts/mutation_sample.py",
+  "start": 150,
+  "end": 157,
+  "summary": "Return annotations still enter the mutation sample",
+  "trigger": "Use mutation_sample --module with matching --tests on a function annotated to return Literal[1].",
+  "impact": "Generic traversal mutates the return annotation to Literal[2], spending a sample slot and potentially lowering the behavioral mutation score.",
+  "fix_hint": "Exclude returns annotations while visiting synchronous and asynchronous function definitions."
+ },
+ {
+  "id": "H015-032",
+  "file": "scripts/mutation_sample.py",
+  "start": 461,
+  "end": 467,
+  "summary": "A custom module without tests fails with a KeyError",
+  "trigger": "Invoke mutation_sample --module with an existing source path outside SAMPLE and omit --tests.",
+  "impact": "The module comprehension indexes SAMPLE with an unknown key and crashes before issuing a usage diagnostic.",
+  "fix_hint": "Require explicit tests for modules not in SAMPLE."
+ },
+ {
+  "id": "H015-033",
+  "file": "scripts/ont_hg002_data.py",
+  "start": 160,
+  "end": 166,
+  "summary": "Truth fixture rebuilding can block indefinitely on remote bcftools reads",
+  "trigger": "Run ont_hg002_data fixture with local CRAM and reference while the remote truth-region bcftools process stalls.",
+  "impact": "The blocking subprocess has no deadline, so the fixture rebuild cannot finish while the child is stuck.",
+  "fix_hint": "Set a bounded timeout for the remote view command and surface the affected region."
+ },
+ {
+  "id": "H015-036",
+  "file": "scripts/output_contract_baselines.py",
+  "start": 209,
+  "end": 255,
+  "summary": "An invalid embedded release tag survives the valid-baseline filter",
+  "trigger": "Run output_contracts.py check with a newly added v1.0.0.json whose release field is missing.",
+  "impact": "The filename passes the filter and newest raises KeyError before the recorded baseline_invalid finding can be reported.",
+  "fix_hint": "Only select records whose embedded release equals the valid filename stem."
+ },
+ {
+  "id": "H015-037",
+  "file": "scripts/output_contract_surface.py",
+  "start": 155,
+  "end": 167,
+  "summary": "Combining alternatives drops each branch\u2019s own reference traversal context",
+  "trigger": "Check a registered schema where r admits either a reference to T containing v or an object with c referencing T and both allow extra keys.",
+  "impact": "Putting T first loses r.c.v because visit_many treats the second branch as recursive, changing the contract when branches are reordered.",
+  "fix_hint": "Resolve each child with its original stack before merging the alternatives."
+ },
+ {
+  "id": "H015-038",
+  "file": "scripts/output_contract_surface.py",
+  "start": 223,
+  "end": 236,
+  "summary": "String and number literals do not weaken merged constraints",
+  "trigger": "Use output_contracts.py check to compare a stable string with minLength 3 against an anyOf adding the literal x.",
+  "impact": "The merged path retains minLength 3 and the checker misses a newly allowed short value.",
+  "fix_hint": "Include literal alternatives when deriving the common bounds and patterns."
+ },
+ {
+  "id": "H015-039",
+  "file": "scripts/output_contract_surface.py",
+  "start": 256,
+  "end": 265,
+  "summary": "Root unions are mistaken for definitions-only documents",
+  "trigger": "Pin a registered schema whose root is anyOf with an object containing a stable field and no top-level type or properties.",
+  "impact": "The empty flattened baseline cannot detect subsequent removal of that field.",
+  "fix_hint": "Visit root applicators such as anyOf and $ref instead of treating them as definitions-only documents."
+ },
+ {
+  "id": "H015-040",
+  "file": "scripts/output_contract_surface.py",
+  "start": 463,
+  "end": 472,
+  "summary": "Finite-domain comparisons confuse JSON serialization with value equality",
+  "trigger": "Check an output against a pinned object enum containing a:1 then b:2, with the output keys in reverse order.",
+  "impact": "Instance checking reports a valid object as outside the domain because the serialized strings differ.",
+  "fix_hint": "Compare decoded JSON values structurally, including equivalent numbers but distinguishing booleans."
+ },
+ {
+  "id": "H016-001",
+  "file": "scripts/output_contracts.py",
+  "start": 122,
+  "end": 128,
+  "summary": "The first matching evidence path can mask valid evidence",
+  "trigger": "Run output_contracts check on a stable scientific child with valid specific evidence and a parent field listed first with a missing validation path.",
+  "impact": "The first matching owner masks the child evidence, making the finding depend on registry order rather than the validation available for that result.",
+  "fix_hint": "Resolve validation by explicit specificity or check all covering evidence paths deterministically."
+ },
+ {
+  "id": "H016-003",
+  "file": "scripts/output_contracts.py",
+  "start": 313,
+  "end": 335,
+  "summary": "Malformed approvals can crash the contract report",
+  "trigger": "Run the contract checker with a matching stable break entry that lacks approval.",
+  "impact": "Registry validation records the error but settle indexes the missing field and aborts the report.",
+  "fix_hint": "Exclude invalid entries from settlement while preserving their validation findings."
+ },
+ {
+  "id": "H016-015",
+  "file": "scripts/pgs_reference/validate.py",
+  "start": 163,
+  "end": 172,
+  "summary": "Genotype database close is skipped if scoring fails",
+  "trigger": "Run phase1 on Windows with a score file changed since calibration so accumulator.add fails after the SQLite database opens.",
+  "impact": "The exception keeps the open database alive during TemporaryDirectory cleanup, which can leave scratch files and obscure the scoring error.",
+  "fix_hint": "Close Genotypes in a finally around accumulator creation and scoring."
+ },
+ {
+  "id": "H016-017",
+  "file": "scripts/pr_checks_ready.py",
+  "start": 276,
+  "end": 292,
+  "summary": "Missing head repository can crash the readiness check",
+  "trigger": "Check a ready PR whose matching pull_request run has no PR associations, the same head branch and a null head_repository.",
+  "impact": "The fallback calls get on None and raises uncaught AttributeError; the separate null PR repository TypeError is already caught.",
+  "fix_hint": "Require both repository objects and nonempty matching names for fallback association."
+ },
+ {
+  "id": "H016-018",
+  "file": "scripts/qualify_30x.ps1",
+  "start": 192,
+  "end": 193,
+  "summary": "Summary failures bypass failure handling and explicit lock disposal",
+  "trigger": "Lock evidence.zip before the final Save-Summary on a resumed qualification with all steps complete.",
+  "impact": "Compress-Archive throws after the success message and outside the catch, skipping failure.txt and explicit lock disposal in the PowerShell host.",
+  "fix_hint": "Run final reporting before success inside the guarded block and always dispose the lock in finally."
+ },
+ {
+  "id": "H016-019",
+  "file": "scripts/qualify_30x_helpers.ps1",
+  "start": 140,
+  "end": 155,
+  "summary": "Log streams can be opened before cleanup is established",
+  "trigger": "Run a qualification step on a volume that fills while Save-StepAttempt writes its initial step.json.",
+  "impact": "Both exclusive log handles remain open until collection or process exit and can prevent the final evidence archive from reading them.",
+  "fix_hint": "Enter try before opening the streams and dispose each acquired resource conditionally."
+ },
+ {
+  "id": "H016-020",
+  "file": "scripts/qualify_30x_helpers.ps1",
+  "start": 211,
+  "end": 221,
+  "summary": "A stream-copy failure is rethrown before process and stream cleanup",
+  "trigger": "Let CopyToAsync fault writing a qualification log just as the child exits.",
+  "impact": "The repeated GetResult in finally interrupts disposal and failed-step recording, although the outer script still attempts Save-Summary.",
+  "fix_hint": "Capture copy failures once, dispose both streams and the process, then record the failure before rethrowing."
+ },
+ {
+  "id": "H016-022",
+  "file": "scripts/reference_signatures.py",
+  "start": 60,
+  "end": 65,
+  "summary": "A data path is interpolated into shell program text",
+  "trigger": "Run reference_signatures.py hg37 using a writable temporary directory containing an apostrophe when no published index is available.",
+  "impact": "The ZIP path breaks the shell quoting, so the length pipeline fails even with a valid archive.",
+  "fix_hint": "Pass the archive path and URL as subprocess arguments, not interpolated shell text."
+ },
+ {
+  "id": "H016-024",
+  "file": "scripts/release_notes.py",
+  "start": 495,
+  "end": 504,
+  "summary": "Query-only links are published against the notes directory",
+  "trigger": "Publish a versioned notes file containing [x](?plain=1) with github-body.",
+  "impact": "The directory passes the existence check and the published URL targets docs/release-notes/ rather than the versioned Markdown file.",
+  "fix_hint": "Resolve links against docs/release-notes/{tag}.md."
+ },
+ {
+  "id": "H016-025",
+  "file": "scripts/restore_pixi_hashes.py",
+  "start": 14,
+  "end": 32,
+  "summary": "Exact duplicate URLs can silently overwrite conflicting declarations",
+  "trigger": "Run restore_pixi_hashes.py with two manifest tables specifying the same URL and different valid digests and a lock entry missing its digest.",
+  "impact": "The recursive dictionary merge drops the first declaration and restores the last pin without reporting the conflict.",
+  "fix_hint": "Preserve every declaration until normalized conflict checking."
+ },
+ {
+  "id": "H016-026",
+  "file": "scripts/site_links.py",
+  "start": 79,
+  "end": 81,
+  "summary": "Refresh metadata with no URL raises instead of returning check results",
+  "trigger": "Build a page with <meta http-equiv=\"refresh\" content=\"30\">.",
+  "impact": "The link checker indexes a nonexistent split element and aborts the build instead of handling the same-page refresh.",
+  "fix_hint": "Recognize an optional case-insensitive URL directive and handle missing content separately."
+ },
+ {
+  "id": "H016-028",
+  "file": "scripts/site_markdown.py",
+  "start": 299,
+  "end": 302,
+  "summary": "Inline Markdown hrefs get HTML-escaped twice",
+  "trigger": "Build a page containing the inline link [x](u?a=1&b=2).",
+  "impact": "The twice-escaped ampersand changes the second parameter name to amp;b in the browser.",
+  "fix_hint": "Unescape the captured href once before attribute escaping."
+ },
+ {
+  "id": "H017-001",
+  "file": "scripts/site_source_validation.py",
+  "start": 130,
+  "end": 136,
+  "summary": "Duplicate front-matter keys pass validation and the later value silently wins.",
+  "trigger": "Validate and build a site page with two different title keys.",
+  "impact": "Line-by-line validation succeeds and parse_front_matter silently overwrites the first title.",
+  "fix_hint": "Track normalized keys per front matter block and report repeats."
+ },
+ {
+  "id": "H017-004",
+  "file": "scripts/sync_yleaf.py",
+  "start": 103,
+  "end": 108,
+  "summary": "Reused release output directories contaminate the checksum inventory.",
+  "trigger": "Run sync_yleaf.py for two upstream tags using the same output directory.",
+  "impact": "SHA256SUMS lists stale tag archives absent from the new manifest and a wildcard upload includes them.",
+  "fix_hint": "Reject stale archives or isolate each release and checksum only generated assets."
+ }
+]

@@ -1,0 +1,252 @@
+[
+ {
+  "id": "G011-031",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-edge.js",
+  "start": 69,
+  "end": 93,
+  "summary": "Submission preflight does not enforce the mock's reported RAM limit.",
+  "trigger": "Estimate and submit qc/vcf with _mock.memGB set to 33 on a 32 GB profile with adequate disk.",
+  "impact": "The estimate promises a preflight block but submission checks disk only and accepts the job.",
+  "fix_hint": "Apply the memory fit rule during mock preflight too."
+ },
+ {
+  "id": "G011-035",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-files.js",
+  "start": 273,
+  "end": 285,
+  "summary": "Adding a generated file to a seed person saves the change but replies 500.",
+  "trigger": "POST /v1/mock/files with whose reginald and template nebula-30x.",
+  "impact": "The file is saved before response construction dereferences a missing generated-person record for the seeded person, returning 500 despite the mutation.",
+  "fix_hint": "Read the generated flag from the resolved person or default absent generated metadata to false."
+ },
+ {
+  "id": "G011-037",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-ops.js",
+  "start": 266,
+  "end": 271,
+  "summary": "The pet-alignment output branch is unreachable.",
+  "trigger": "Submit reads/align with a local FASTQ and species dog or cat to the dev mock.",
+  "impact": "The generic switch returns before the pet planner, omitting the promised VCF from the simulated outputs.",
+  "fix_hint": "Dispatch pet requests before the generic alignment return."
+ },
+ {
+  "id": "G011-038",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-ops.js",
+  "start": 321,
+  "end": 322,
+  "summary": "Local reference indexing still plans a download archive.",
+  "trigger": "Submit ref/index with a local reference and download false in the mock.",
+  "impact": "The CPU plan still uses the static network output branch and reports a download archive rather than locally built indexes.",
+  "fix_hint": "Select outputs using the effective download mode."
+ },
+ {
+  "id": "G011-039",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-ops.js",
+  "start": 365,
+  "end": 373,
+  "summary": "The annotation-chain allowlist rejects tracks advertised by the fixture's schema.",
+  "trigger": "Estimate annotate/chain with a local VCF and annotations set to gtex.",
+  "impact": "The mock returns usage 400 for a track described by the schema and supported by the CLI.",
+  "fix_hint": "Synchronize CHAIN_STEPS with the supported chain tracks, including gtex and regulatory."
+ },
+ {
+  "id": "G012-005",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-routes.js",
+  "start": 110,
+  "end": 112,
+  "summary": "The integer validator accepts a leading integer followed by junk.",
+  "trigger": "GET an existing mock job log with tail=2.5.",
+  "impact": "The handler truncates to two lines and returns 200 instead of rejecting a noninteger.",
+  "fix_hint": "Validate the complete integer token before conversion."
+ },
+ {
+  "id": "G012-006",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-routes.js",
+  "start": 196,
+  "end": 203,
+  "summary": "A failed wait poll turns into a successful HTTP response.",
+  "trigger": "Start a waiting GET on a newly submitted running job, then POST /v1/mock/reset before the deadline.",
+  "impact": "The route resets jobs without aborting HTTP requests, so the poll wraps the missing-job error in a 200 response at timeout.",
+  "fix_hint": "Finish immediately with the original unsuccessful poll response."
+ },
+ {
+  "id": "G012-007",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-seed.js",
+  "start": 64,
+  "end": 68,
+  "summary": "Disk matching mistakes a sibling path for a child of a volume.",
+  "trigger": "Configure a Linux mock volume at /mnt/data and plan an output under /mnt/database.",
+  "impact": "Prefix matching charges the sibling path to the wrong volume, distorting available space and preflight decisions.",
+  "fix_hint": "Match a normalized mount exactly or at a directory separator boundary."
+ },
+ {
+  "id": "G012-010",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-validate.js",
+  "start": 52,
+  "end": 55,
+  "summary": "The operation lookup can mistake an inherited property for a schema.",
+  "trigger": "POST /v1/estimate with op constructor and params {}.",
+  "impact": "The inherited constructor passes the presence check and accessing required.filter produces an internal error instead of unknown_op 404.",
+  "fix_hint": "Require an own schema key before dereferencing it."
+ },
+ {
+  "id": "G012-013",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-views.js",
+  "start": 238,
+  "end": 242,
+  "summary": "Mock provenance breaks arguments containing spaces.",
+  "trigger": "Fetch a completed mock job in full mode after passing an input path containing spaces.",
+  "impact": "Splitting the formatted command at spaces produces multiple quoted fragments for one provenance argument.",
+  "fix_hint": "Build argv first and quote only the display string."
+ },
+ {
+  "id": "G012-016",
+  "file": "gui/next/dev-mock/shared/shells/v2/machine-spec.js",
+  "start": 97,
+  "end": 107,
+  "summary": "A volume name can be reported as a duplicate even when it is the first one.",
+  "trigger": "POST a valid custom Linux profile to /v1/mock/machine with its first disk named Constructor.",
+  "impact": "An inherited property in the name registry triggers a false duplicate error and rejects the profile.",
+  "fix_hint": "Use a Set of normalized names."
+ },
+ {
+  "id": "G012-020",
+  "file": "gui/next/scripts/ancestry-region-colours.mjs",
+  "start": 386,
+  "end": 389,
+  "summary": "A missing --panel path silently regenerates from the default panel.",
+  "trigger": "Run the palette generator with --panel as the final argument on a checkout with the full default panel.",
+  "impact": "The undefined value selects readPanel\u2019s default and regenerates the files from an unintended source rather than failing.",
+  "fix_hint": "Require a path after --panel before loading or writing anything."
+ },
+ {
+  "id": "G012-021",
+  "file": "gui/next/scripts/ancestry-region-colours.mjs",
+  "start": 405,
+  "end": 412,
+  "summary": "The palette generator can fail after modifying only the CSS.",
+  "trigger": "Regenerate with changed colors and a full panel after the TypeScript end marker has been removed but its entries remain.",
+  "impact": "The count guard passes and CSS is rewritten before marker validation fails, leaving the generated files inconsistent.",
+  "fix_hint": "Prepare and validate both replacements before writing either."
+ },
+ {
+  "id": "G012-022",
+  "file": "gui/next/scripts/audit-ui.mjs",
+  "start": 30,
+  "end": 34,
+  "summary": "An invalid width list can silently turn off all layout checks.",
+  "trigger": "Run audit:ui against a healthy preview with --widths bad,100.",
+  "impact": "Filtering removes all widths, so the layout loop makes no visits and reports ALL CLEAN.",
+  "fix_hint": "Reject a width list with no usable entries."
+ },
+ {
+  "id": "G012-029",
+  "file": "gui/next/scripts/run-test-plan.mjs",
+  "start": 281,
+  "end": 284,
+  "summary": "Startup abort can launch two concurrent child termination sequences.",
+  "trigger": "Interrupt test-plan startup while the child remains alive after SIGTERM.",
+  "impact": "The signal handler and rejection cleanup both start termination, sending duplicate termination requests and arming concurrent escalation timers.",
+  "fix_hint": "Share a single termination promise across abort, catch and stop."
+ },
+ {
+  "id": "G012-030",
+  "file": "gui/next/scripts/run-test-plan.mjs",
+  "start": 410,
+  "end": 422,
+  "summary": "The existing-server readiness probe accepts any HTTP response.",
+  "trigger": "Point the real-mode runner at an existing loopback listener returning 404 on /next/.",
+  "impact": "The truthy Response passes readiness and the runner starts the browser against a missing desktop page.",
+  "fix_hint": "Check the expected success status and handle intended redirects explicitly."
+ },
+ {
+  "id": "G013-005",
+  "file": "gui/next/scripts/test-plan-mock.mjs",
+  "start": 232,
+  "end": 235,
+  "summary": "Numeric payload verification accepts nulls, booleans, and arrays as numbers.",
+  "trigger": "Compare a declared numeric threads value of 1 against a captured JSON boolean true in the plan runner.",
+  "impact": "Number(true) equals 1, so the submitted-payload assertion falsely accepts the wrong type.",
+  "fix_hint": "Allow only finite numbers or explicitly supported numeric strings before comparing."
+ },
+ {
+  "id": "G013-008",
+  "file": "gui/next/scripts/test-plan-mock.mjs",
+  "start": 1040,
+  "end": 1045,
+  "summary": "Guided microarray submission ignores presetParams.",
+  "trigger": "Submit a guided microarray plan on a person/file route with input listed in presetParams.",
+  "impact": "The helper waits for a Made from textbox where the person-scoped source renders a summary, timing out before submission.",
+  "fix_hint": "Skip preset parameters in guided form filling while still verifying the request."
+ },
+ {
+  "id": "G013-010",
+  "file": "gui/next/scripts/test-plan-mock.mjs",
+  "start": 1341,
+  "end": 1341,
+  "summary": "The consent action silently accepts failure to dismiss its dialog.",
+  "trigger": "Run the AADR install review-consent step when confirmation starts data/get but leaves the dialog visible.",
+  "impact": "The hidden wait timeout is swallowed, so a matching request, successful job and visible heading can still pass the step.",
+  "fix_hint": "Propagate the hidden wait failure before checking the request."
+ },
+ {
+  "id": "G013-012",
+  "file": "gui/next/scripts/test-plan-mock.mjs",
+  "start": 1449,
+  "end": 1475,
+  "summary": "Real job polling can exceed the assertion's own timeout.",
+  "trigger": "Run a real succeeded assertion with a 1000 ms step timeout and a job detail request taking five seconds.",
+  "impact": "The assertion waits through the request and possibly more endpoints before it checks the expired deadline.",
+  "fix_hint": "Pass a shared deadline into pollOpStatus and bound each request and sleep by the remaining time."
+ },
+ {
+  "id": "G013-018",
+  "file": "gui/next/scripts/test-plan-schema.mjs",
+  "start": 369,
+  "end": 374,
+  "summary": "The schema validates a check-inputs buttonName that execution ignores.",
+  "trigger": "Specify buttonName Validate inputs on a check-inputs action on a page with a Check inputs button.",
+  "impact": "The validated name is ignored and the runner can pass after clicking a different control.",
+  "fix_hint": "Honor the name override or reject it for check-inputs."
+ },
+ {
+  "id": "G013-019",
+  "file": "gui/next/scripts/test-plan-schema.mjs",
+  "start": 430,
+  "end": 438,
+  "summary": "The schema accepts a job-result status that the assertion never reads.",
+  "trigger": "Submit a job that fails and assert job-result with status succeeded on the jobs page without a separate api-op check.",
+  "impact": "The failed row has a visible job link, so the assertion passes despite the wrong outcome.",
+  "fix_hint": "Check the submitted job ID\u2019s status as well as its link when requested."
+ },
+ {
+  "id": "G013-016",
+  "file": "gui/next/scripts/test-plan-schema.mjs",
+  "start": 589,
+  "end": 596,
+  "summary": "A required override can pass plan validation yet be forbidden when supplied.",
+  "trigger": "Validate a plan with empty inputs.values.sample, required sample and only other in overrides.allowed, then run it in real mode.",
+  "impact": "Validation accepts the union of keys but resolution rejects sample when supplied and requires it when absent.",
+  "fix_hint": "Use the same effective allowlist for validation and resolution and reject unsatisfiable required inputs."
+ },
+ {
+  "id": "G014-024",
+  "file": "gui/next/src/jobs/api.ts",
+  "start": 629,
+  "end": 633,
+  "summary": "Out-of-range event IDs can poison the reconnect cursor.",
+  "trigger": "Feed the desktop per-job SSE client a valid progress frame with a 310-digit decimal ID followed by ID 2.",
+  "impact": "The decoder records Infinity, suppresses subsequent finite progress and sends Infinity as the reconnect cursor.",
+  "fix_hint": "Accept converted IDs only when Number.isSafeInteger succeeds."
+ },
+ {
+  "id": "G016-029",
+  "file": "gui/next/src/server-events.ts",
+  "start": 189,
+  "end": 239,
+  "summary": "The stream cap doesn't cover a multi-line event's accumulated data.",
+  "trigger": "Feed streamServerEventsOnce a multiline SSE event in four separate 65000-character data lines followed by a blank line.",
+  "impact": "Each read fits the pending limit but the handler receives 260003 characters, and a continuing event can retain unbounded data.",
+  "fix_hint": "Track aggregate event data including separators, enforce the limit before appending and reset at frame boundaries."
+ }
+]

@@ -1,0 +1,110 @@
+[
+  {
+    "id": "C000-018",
+    "status": "fixed",
+    "commit": "c62e43bbec5c3e3d86b808862a9d454cc6fe446a",
+    "test": "tests/test_raw_cfasta_lineage_ancestry.py::test_y_private_checks_cfasta_y_reference_m5",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "Checked chrY M5 before writing calls, for indexed and streamed cFASTA."
+  },
+  {
+    "id": "C000-020",
+    "status": "fixed",
+    "commit": "fc7f5ebf2f6a1d337332650c550e32b4b383c955",
+    "test": "tests/test_lineage_chm13_parity.py::test_partial_chm13_genotype_cannot_resolve_rcrs_10208",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "Partial phased and unphased genotypes no longer imply a definite base."
+  },
+  {
+    "id": "C000-023",
+    "status": "fixed",
+    "commit": "f7ed802dfa0f65337110c94ddcfcfe106d29fe57",
+    "test": "tests/test_lineage_chm13_parity.py::test_chm13_needs_reference_evidence_and_differing_site",
+    "red": "AssertionError: assert not True",
+    "green": "passed",
+    "notes": "Required a complete reference-only genotype and evidence covering CHM13 9631. Updated unrelated all-sites fixtures to supply that evidence."
+  },
+  {
+    "id": "C001-002",
+    "status": "fixed",
+    "commit": "ed701a2451f34f19d1eed2c15d436a37164b3a1f",
+    "test": "tests/test_y_private.py::test_y_private_filters_split_alleles_per_source_record",
+    "red": "At index 1 diff: 'multi\\tG\\t25,1' != 'single\\tG\\t5,20'",
+    "green": "passed",
+    "notes": "Kept accepted ALT indices per source record and restored original VCF IDs."
+  },
+  {
+    "id": "C001-003",
+    "status": "fixed",
+    "commit": "01fe994565828f46ce5f7b5d9bbb60d1fcffb442",
+    "test": "tests/test_y_private.py::test_y_private_failed_compression_preserves_indexed_vcf",
+    "red": "AssertionError: assert b'partial' == b'\\x1f\\x8b...",
+    "green": "passed",
+    "notes": "Staged the candidate VCF and published it with its index after successful compression and indexing."
+  },
+  {
+    "id": "C003-003",
+    "status": "fixed",
+    "commit": "78d5b497168e5a2fd7f25c7c6da0cc7a4d30588f",
+    "test": "tests/test_vcf_annotations.py::test_overlapping_filters_publish_their_own_indexed_result",
+    "red": "WGSExtractError: first filtering failed: [Errno 2] No such file or directory: .filtered.vcf.gz.partial",
+    "green": "passed",
+    "notes": "Overlapped two filter runs deterministically. Each writer now stages its own VCF and index."
+  },
+  {
+    "id": "C003-004",
+    "status": "fixed",
+    "commit": "2b1038c1cfa9b771156d1f55b7ba73b71599c006",
+    "test": "tests/test_gtex.py::test_gtex_chain_retires_short_vcf_indexes",
+    "red": "AssertionError: assert not True (chain_annotated.vcf.csi still exists)",
+    "green": "passed",
+    "notes": "Retired alternate HTSlib indexes during chain publication."
+  },
+  {
+    "id": "C003-014",
+    "status": "fixed",
+    "commit": "a396b97a44b6cc7c26499638d488b3ee5bc3cc7c",
+    "test": "tests/test_vcf_basic.py::test_custom_annotation_preserves_inputs_named_like_output",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "Reused input alias protection for both sources and staged the indexed output."
+  },
+  {
+    "id": "C003-022",
+    "status": "fixed",
+    "commit": "de5971f8502bfb3c2883e9a28342c86222dd5371",
+    "test": "tests/test_clinvar_review_regressions.py::test_normalized_resource_replaced_with_same_size_and_mtime",
+    "red": "AssertionError: assert [['1', '11', ...]] == []",
+    "green": "passed",
+    "notes": "Cache keys include source, reference and FASTA index file generations."
+  },
+  {
+    "id": "C008-023",
+    "status": "fixed",
+    "commit": "aac5ff38dedc037446746499b10cd35422b0c4cf",
+    "test": "tests/test_genotyping_outside_calls.py::test_no_calls_preserve_curated_outside_calls",
+    "red": "FileNotFoundError: [Errno 2] No such file or directory: s.hla.pharmcat.tsv",
+    "green": "passed",
+    "notes": "Only remove unchanged generated calls using a generation and fingerprint receipt. Tested manual and edited files, plus stale generated output cleanup."
+  },
+  {
+    "id": "C008-011",
+    "status": "fixed",
+    "commit": "f71acc787506bbb9779d5e0776badbc00d4bbf33",
+    "test": "tests/test_genotyping_commands.py::test_failed_cyrius_rerun_preserves_report_pair",
+    "red": "At index 0 diff: TSV contained *1/*1 instead of *1/*2x2",
+    "green": "passed",
+    "notes": "Checked both reports and parsed JSON before transactional publication. Tested missing and malformed JSON."
+  },
+  {
+    "id": "C008-013",
+    "status": "fixed",
+    "commit": "d91252b498df4e43683edbb7dbd10cce26fbc470",
+    "test": "tests/test_genotyping_commands.py::test_hla_rerun_uses_only_current_t1k_outputs",
+    "red": "Failed: DID NOT RAISE CommandFailed; stale hla_allele_vcf and hla_alleles roles reported",
+    "green": "passed",
+    "notes": "Parsed the scratch genotype before moving files and registered only outputs from this run."
+  }
+]

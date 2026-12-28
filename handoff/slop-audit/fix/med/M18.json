@@ -1,0 +1,252 @@
+[
+ {
+  "id": "G008-038",
+  "file": "gui/app/web/src/client/view/controls.ts",
+  "start": 43,
+  "end": 49,
+  "summary": "Actions placed after inline checkbox groups are never rendered",
+  "trigger": "Load a bundle placing a normal command after a visible inline checkbox group via afterControl.",
+  "impact": "The inline branch skips afterControlHtml and the page already excluded the action from the remaining list, so the command is inaccessible.",
+  "fix_hint": "Flush the inline row at a placement point and append its assigned actions."
+ },
+ {
+  "id": "G009-003",
+  "file": "gui/app/web/src/client/view/library-list.ts",
+  "start": 454,
+  "end": 461,
+  "summary": "A null fact crashes rendering instead of being ignored.",
+  "trigger": "Load a library whose bundle data source returns rows and facts containing null followed by a valid fact.",
+  "impact": "The payload accepts arbitrary facts arrays and rendering throws on null.label before drawing the list.",
+  "fix_hint": "Check each fact is a non-null object before reading its fields."
+ },
+ {
+  "id": "G009-006",
+  "file": "gui/app/web/src/client/view/page.ts",
+  "start": 187,
+  "end": 191,
+  "summary": "Advanced mode loses the section-header actions for My Genomes entries.",
+  "trigger": "Expand an ordinary My Genomes entry in Advanced mode.",
+  "impact": "The disclosure header omits section actions already excluded from the body, hiding Back, Edit and Add File.",
+  "fix_hint": "Render section actions alongside the disclosure toggle or retain them in the body."
+ },
+ {
+  "id": "F009-031",
+  "file": "daemon/internal/library/browse.go",
+  "start": 684,
+  "end": 694,
+  "summary": "Directory enumeration can fail while Browse reports a complete successful listing.",
+  "trigger": "Browse a mounted directory that returns an I/O error after one batch.",
+  "impact": "The response presents the partial listing as complete because the callback and its wrapper discard errors.",
+  "fix_hint": "Propagate enumeration and policy errors or mark the listing incomplete."
+ },
+ {
+  "id": "F009-032",
+  "file": "daemon/internal/library/browse.go",
+  "start": 762,
+  "end": 849,
+  "summary": "Cloud policy setup failures become a nil successful genome selection.",
+  "trigger": "Register a file on macOS when the thread policy setup fails before the selection callback runs.",
+  "impact": "Both selection and error stay nil and Register dereferences selection.FileVersion, aborting the request.",
+  "fix_hint": "Return the wrapper error and require a non-nil selection on success."
+ },
+ {
+  "id": "F009-037",
+  "file": "daemon/internal/library/delete.go",
+  "start": 88,
+  "end": 91,
+  "summary": "A valid relative filename starting in two dots is treated as outside the root.",
+  "trigger": "Submit an uncatalogued regular file named ..notes.vcf directly under an allowed root to CheckPathsNotLabProtected.",
+  "impact": "The component-aware root check passes but the redundant prefix test rejects the file as outside the root with HTTP 403.",
+  "fix_hint": "Rely on isPathWithinRoot and the existing component checks."
+ },
+ {
+  "id": "F009-041",
+  "file": "daemon/internal/library/delete.go",
+  "start": 785,
+  "end": 794,
+  "summary": "A late unlink error loses the already-deleted list and skips outer cleanup.",
+  "trigger": "Delete two verified outputs when the second unlink is refused after the first succeeds, for example by a Windows sharing lock.",
+  "impact": "The caller receives no list of completed deletions and returns before reconciling metadata or invalidating the cache.",
+  "fix_hint": "Return the completed paths alongside the error and reconcile only those paths on both caller exits."
+ },
+ {
+  "id": "F009-042",
+  "file": "daemon/internal/library/delete.go",
+  "start": 875,
+  "end": 878,
+  "summary": "Catalog update failures are reported as successful deletion.",
+  "trigger": "Change a writable catalog after DeleteOutputs reads its stamp but before it saves the removal of a generated file.",
+  "impact": "The guarded catalog write fails silently, so the caller can receive success while the catalog still references the removed output.",
+  "fix_hint": "Return catalog write errors while still completing cache invalidation and reporting completed unlinks."
+ },
+ {
+  "id": "F010-001",
+  "file": "daemon/internal/library/disk_cache.go",
+  "start": 58,
+  "end": 107,
+  "summary": "Warm inventory scope omits the access-only mode.",
+  "trigger": "Persist a local snapshot with discovered people, then restart with unchanged roots, no My Genomes folder and access-only enabled and request stale results.",
+  "impact": "The warm scope matches despite the mode change and temporarily shows people outside the current inventory.",
+  "fix_hint": "Include access-only in the persisted scope comparison and version the scope."
+ },
+ {
+  "id": "F010-002",
+  "file": "daemon/internal/library/disk_cache.go",
+  "start": 908,
+  "end": 912,
+  "summary": "An unwriteable payload can falsely report durable cache invalidation.",
+  "trigger": "After persisting a snapshot, scan a single valid VCF with two bcftools merge source names, one containing 3 MiB of ampersands before .vcf, and invalidate after a photo edit.",
+  "impact": "JSON escaping expands that retained source beyond 16 MiB; flush reports success without replacing or unlinking the old snapshot, so restart can restore stale data.",
+  "fix_hint": "Allow trimming the final optional header or signal encoding failure to durable invalidation."
+ },
+ {
+  "id": "F010-011",
+  "file": "daemon/internal/library/disks_linux.go",
+  "start": 90,
+  "end": 96,
+  "summary": "Nested non-Btrfs mounts can be grouped into the surrounding Btrfs disk.",
+  "trigger": "Request Linux disk usage for roots on a Btrfs volume and on an ext4 filesystem mounted beneath that volume.",
+  "impact": "The Btrfs-only prefix search assigns both handles the outer device key, so deduplication hides one disk.",
+  "fix_hint": "Check the actual filesystem type before overriding the handle device key or match the deepest mount of any type."
+ },
+ {
+  "id": "F011-004",
+  "file": "daemon/internal/library/mutations.go",
+  "start": 194,
+  "end": 199,
+  "summary": "Dot-delimited FASTQ pairs can be assigned slots but cannot be paired.",
+  "trigger": "Choose sample.R1.fastq.gz and sample.R2.fastq.gz as paired defaults for one person in the same folder.",
+  "impact": "SetPrimary identifies the slots but rejects the pair because mate discovery lacks the dot-delimited pattern.",
+  "fix_hint": "Use the same bidirectional dot-delimited patterns for slot detection and mate matching."
+ },
+ {
+  "id": "F011-005",
+  "file": "daemon/internal/library/mutations.go",
+  "start": 232,
+  "end": 234,
+  "summary": "Folder truncation can cut a UTF-8 character in half.",
+  "trigger": "Create a My Genomes person with 79 ASCII letters followed by \u00e9.",
+  "impact": "The accepted name is sliced through a UTF-8 sequence, yielding a malformed folder component or a creation failure on filesystems requiring valid UTF-8.",
+  "fix_hint": "Back up to a rune boundary before truncating the folder component."
+ },
+ {
+  "id": "F011-011",
+  "file": "daemon/internal/library/mutations.go",
+  "start": 541,
+  "end": 546,
+  "summary": "A transfer can commit without returning its receipt if cancellation starts during the rescan.",
+  "trigger": "Cancel a catalog-backed move after the post-commit context check but during the fresh inventory walk.",
+  "impact": "The registry and ownership changes persist while the canceled rescan returns an error instead of the mutation receipt.",
+  "fix_hint": "Detach the post-transfer scan from cancellation unconditionally once ownership has committed."
+ },
+ {
+  "id": "F011-014",
+  "file": "daemon/internal/library/mutations.go",
+  "start": 830,
+  "end": 832,
+  "summary": "Full registry blocks removing a catalog-backed person even though removal cannot add a registry record.",
+  "trigger": "Remove a catalog-only person without deleting outputs when unrelated registry people already fill the record limit.",
+  "impact": "The edit fails at the capacity guard although the catalog branch would only delete registry records.",
+  "fix_hint": "Apply the new-person capacity check only to registry-backed tombstones."
+ },
+ {
+  "id": "F011-018",
+  "file": "daemon/internal/library/mutations.go",
+  "start": 1133,
+  "end": 1144,
+  "summary": "Registry capacity checks count records that catalog-backed edits will not create.",
+  "trigger": "Unlist a catalog-owned file without a registry assignment when unrelated visibility records fill the map, or change its catalog origin with a full origins map.",
+  "impact": "The precheck charges a new key even though the authoritative catalog branch removes that registry key.",
+  "fix_hint": "Determine catalog authority first and check the projected registry size after insertions and deletions."
+ },
+ {
+  "id": "F011-020",
+  "file": "daemon/internal/library/mutations.go",
+  "start": 1369,
+  "end": 1381,
+  "summary": "Restoring an unlisted registry FASTQ R1 does not restore its saved R2 default.",
+  "trigger": "Unlist only the registry default FASTQ R1 and restore it while its default R2 remains listed and unchanged.",
+  "impact": "Removing R1 drops both defaults but restoration ignores the saved mate, leaving R2 without its primary mark.",
+  "fix_hint": "Restore an eligible saved mate when its slot is empty and the pair still belongs to the person."
+ },
+ {
+  "id": "F011-029",
+  "file": "daemon/internal/library/mutations_provenance_registry_test.go",
+  "start": 294,
+  "end": 310,
+  "summary": "The concurrency test can hang rather than diagnose a missing scan hook.",
+  "trigger": "If the temporary volume becomes unavailable after the first snapshot, the deletion scan can fail or skip the VCF before its online-only callback.",
+  "impact": "DeleteOutputs can finish into buffered delDone while the test waits indefinitely for inScan.",
+  "fix_hint": "Select on inScan, early completion and a deadline, and release the hook during cleanup."
+ },
+ {
+  "id": "F012-011",
+  "file": "daemon/internal/library/mygenomes.go",
+  "start": 1643,
+  "end": 1646,
+  "summary": "Integral floats outside the int64 range are accepted.",
+  "trigger": "Read a genome catalog with a valid file path and role and size = 9223372036854775808.0.",
+  "impact": "The integral float passes toInt64 and produces an out-of-range conversion stored as a valid size, which catalog serialization can write back incorrectly.",
+  "fix_hint": "Check the half-open interval [-2^63, 2^63) before conversion."
+ },
+ {
+  "id": "F012-034",
+  "file": "daemon/internal/library/photo.go",
+  "start": 919,
+  "end": 948,
+  "summary": "A partial deletion exits before cache invalidation.",
+  "trigger": "Delete a person photo with two uploaded formats when Windows permits deleting the first but holds a sharing lock on the second.",
+  "impact": "The partial-error exit skips both thumbnail eviction and durable invalidation, allowing the removed avatar to remain cached.",
+  "fix_hint": "Run both invalidations on every exit after the first successful unlink."
+ },
+ {
+  "id": "F013-019",
+  "file": "daemon/internal/library/resolve_file_location_test.go",
+  "start": 384,
+  "end": 394,
+  "summary": "Timeout failure can leave a test goroutine blocked at its pause hook.",
+  "trigger": "Delay the background scan or resolver until the five-second wait for its pause hook has timed out, then let the hook run.",
+  "impact": "The test has exited without closing the release channel and the worker remains blocked until process exit.",
+  "fix_hint": "Register an idempotent release with test cleanup before starting each worker."
+ },
+ {
+  "id": "F014-039",
+  "file": "daemon/internal/library/scanner.go",
+  "start": 2492,
+  "end": 2512,
+  "summary": "The published snapshot can reuse an empty directory after a transient ReadDir error.",
+  "trigger": "During a cold scan of a stable directory without a catalog or workspace, let ReadDir transiently fail and then recover.",
+  "impact": "The incomplete entry skips the directory cache but enters the published snapshot, where unchanged stamps can preserve an empty listing.",
+  "fix_hint": "Reject incomplete scans for publication or mark those directories non-reusable."
+ },
+ {
+  "id": "F014-024",
+  "file": "daemon/internal/library/scanner.go",
+  "start": 2903,
+  "end": 2907,
+  "summary": "Serial scans silently omit directories when descriptor or memory exhaustion occurs.",
+  "trigger": "During a serial inventory walk, exhaust available file descriptors while opening a listed child directory.",
+  "impact": "The serial branch silently skips the subtree and can return an incomplete inventory without truncation or error.",
+  "fix_hint": "Propagate resource failures as the parallel walk does and skip only expected disappearance or refusal errors."
+ },
+ {
+  "id": "F014-025",
+  "file": "daemon/internal/library/scanner.go",
+  "start": 2921,
+  "end": 2953,
+  "summary": "A failed cloud-safety scope can be reported as a successful empty or incomplete scan.",
+  "trigger": "A macOS inventory scan or cache check fails to enter WithoutMaterialization.",
+  "impact": "The skipped callback leaves walkErr nil or valid true, allowing an empty inventory or stale cache hit.",
+  "fix_hint": "Propagate walk scope errors and reject cache hits on validation scope failure."
+ },
+ {
+  "id": "F014-030",
+  "file": "daemon/internal/library/scanner.go",
+  "start": 3914,
+  "end": 3959,
+  "summary": "Location-only assignments and visibility records bypass scanner limits.",
+  "trigger": "Use MaxFiles=1 with one ordinary scanned file and a second location-only visibility record pointing into a dot-prefixed folder.",
+  "impact": "The registry pass verifies and projects both files despite the file limit, unlike the budgeted alias path.",
+  "fix_hint": "Charge entries and files for all out-of-walk extras and mark truncation when a budget is exhausted."
+ }
+]

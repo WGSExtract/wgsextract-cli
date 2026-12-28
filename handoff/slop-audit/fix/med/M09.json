@@ -1,0 +1,252 @@
+[
+ {
+  "id": "B027-024",
+  "file": "tests/test_tool_launch_guard.py",
+  "start": 243,
+  "end": 250,
+  "summary": "The launch guard skips evaluated class bases and keywords.",
+  "trigger": "A scanned class computes a class keyword value via a subprocess call during class creation.",
+  "impact": "The visitor traverses decorators and the body but omits evaluated keywords and base expressions, missing the launch.",
+  "fix_hint": "Visit class keyword values and evaluated base expressions while preserving the plain type exemption."
+ },
+ {
+  "id": "B027-023",
+  "file": "tests/test_tool_launch_guard.py",
+  "start": 299,
+  "end": 302,
+  "summary": "The first launcher argument is exempted even when it executes code.",
+  "trigger": "A scanned module imports the shared launcher and passes an eagerly evaluated subprocess call as part of its first argument.",
+  "impact": "Skipping that whole argument hides a direct launch that occurs before the shared launcher is called.",
+  "fix_hint": "Exempt only the factory reference, not calls evaluated to construct it."
+ },
+ {
+  "id": "B027-022",
+  "file": "tests/test_tool_launch_guard.py",
+  "start": 331,
+  "end": 333,
+  "summary": "The repository scan skips some files its own AST guard would flag.",
+  "trigger": "A scanned module containing only def launch_program(factory, cmd): return factory(cmd) lacks every starter module substring.",
+  "impact": "The repository prefilter skips the file even though direct_launches would report the shadow launcher.",
+  "fix_hint": "Remove the substring filter or cover all independent AST findings in it."
+ },
+ {
+  "id": "B028-006",
+  "file": "tests/test_trio_alignments.py",
+  "start": 154,
+  "end": 161,
+  "summary": "Alignment tests bypass wrapper-aware execution for resolved tools.",
+  "trigger": "Run the joint-filter case from outside Pixi with all HTS tools resolvable and bcftools available only through its Pixi wrapper.",
+  "impact": "The needs_tools check accepts the wrapper string but subprocess.run treats it as one executable filename and fails.",
+  "fix_hint": "Use run_command for the query or expand the resolved command into argv."
+ },
+ {
+  "id": "B030-008",
+  "file": "tests/test_vcf_annotations.py",
+  "start": 924,
+  "end": 944,
+  "summary": "PharmGKB test invokes real BGZF/index tools without declaring its dependency",
+  "trigger": "Run the unmarked PharmGKB download case without bgzip available to the command runner.",
+  "impact": "The valid second response reaches write_table and fails compression instead of satisfying the success assertion.",
+  "fix_hint": "Mark the case as requiring bgzip and tabix or isolate the positive control with a suitable fixture."
+ },
+ {
+  "id": "B032-013",
+  "file": "tests/test_vcf_table_protein_columns.py",
+  "start": 299,
+  "end": 303,
+  "summary": "SQLite context manager does not close the connection",
+  "trigger": "Run the protein-column SQLite check and leave its sqlite3 connection context.",
+  "impact": "The context ends the transaction but keeps the database handle open until collection, which can emit ResourceWarning on Python 3.13 and later.",
+  "fix_hint": "Wrap sqlite3.connect in contextlib.closing."
+ },
+ {
+  "id": "B034-008",
+  "file": "tests/test_windows_arm64.py",
+  "start": 40,
+  "end": 43,
+  "summary": "The skip condition checks host architecture, not whether Python runs natively.",
+  "trigger": "Run the native-process pipe test under emulated x64 Python on Windows ARM64 with PowerShell available.",
+  "impact": "The host-only guard admits the test but the audit rejects the copied x64 executable and running interpreter before pipe draining can be verified.",
+  "fix_hint": "Require a native ARM64 interpreter as well as an ARM64 host."
+ },
+ {
+  "id": "B035-009",
+  "file": "tests/test_workflow_readiness.py",
+  "start": 830,
+  "end": 849,
+  "summary": "The draft workflow guard silently skips valid YAML formatting.",
+  "trigger": "Use a flow-style on: {pull_request: {types: [synchronize, ready_for_review]}} trigger with an ungated job.",
+  "impact": "The event regex finds nothing and the draft-runner test returns without checking the job, even though the workflow is active.",
+  "fix_hint": "Use the existing parsed event helper and inspect the parsed jobs mapping."
+ },
+ {
+  "id": "B035-015",
+  "file": "tests/test_working_copies.py",
+  "start": 814,
+  "end": 840,
+  "summary": "The worker test can deadlock before its timeout takes effect.",
+  "trigger": "Run the working-copy worker test with verbose Python import diagnostics or tool logging exceeding the stderr pipe capacity.",
+  "impact": "The parent reads stdout to EOF first, so the child cannot finish and the 30-second wait is bypassed until pytest intervenes.",
+  "fix_hint": "Drain diagnostics in parallel or redirect them to a file and start a deadline before pipe I/O."
+ },
+ {
+  "id": "B036-013",
+  "file": "tests/test_yfull_from_cfasta.py",
+  "start": 20,
+  "end": 83,
+  "summary": "The cFASTA and gVCF tests do not declare their real tool requirements.",
+  "trigger": "Run tests/test_yfull_from_cfasta.py with no resolvable samtools installation.",
+  "impact": "All three tests fail at faidx instead of skipping because the setup hook only checks declared tools.",
+  "fix_hint": "Require samtools and bgzip for cFASTA and additionally bcftools and tabix for gVCF."
+ },
+ {
+  "id": "B036-016",
+  "file": "tests/test_yleaf_native.py",
+  "start": 1014,
+  "end": 1036,
+  "summary": "An empty upstream report passes optional replay without a comparison.",
+  "trigger": "Pass --yleaf-parity-output pointing to a header-only hg_prediction.hg and --yleaf-library, omitting --yleaf-parity-input.",
+  "impact": "The replay reports a pass without comparing a single prediction because the loop is empty and extraction is optional.",
+  "fix_hint": "Require at least one expected sample before iterating."
+ },
+ {
+  "id": "B036-019",
+  "file": "tests/test_yleaf_native.py",
+  "start": 1095,
+  "end": 1099,
+  "summary": "The multi-tree regression uses real bcftools without a dependency marker.",
+  "trigger": "Run test_analyze_extra_trees_shares_extraction_and_handles_primary_na without a resolvable bcftools executable.",
+  "impact": "The counting wrapper forwards the header command to real execution, so the unmarked test fails instead of skipping.",
+  "fix_hint": "Add @needs_tools(\"bcftools\") to the multi-tree test."
+ },
+ {
+  "id": "B037-007",
+  "file": "tests/timeout_guard.py",
+  "start": 555,
+  "end": 570,
+  "summary": "The timer can interrupt startup before the guard has installed its cleanup.",
+  "trigger": "With almost no phase budget remaining, deschedule the target after start releases its lock but before the context manager enters its try block.",
+  "impact": "A timeout injected in that window bypasses guard.exit, leaving the canceller registered and escalation able to terminate later work.",
+  "fix_hint": "Include guard.start inside the protected try/finally."
+ },
+ {
+  "id": "D000-004",
+  "file": "src/wgsextract_cli/core/_acmg_data_build.py",
+  "start": 675,
+  "end": 685,
+  "summary": "The tabix producer is not reliably reaped if bgzip fails to start or exits unsuccessfully.",
+  "trigger": "During an ACMG SpliceAI build, tabix starts on a large contig but bgzip cannot spawn, for example because the process limit is reached.",
+  "impact": "The step-level error handler continues other work with the producer pipe open and the child unreaped; a failed compressor also short-circuits wait.",
+  "fix_hint": "Close the parent pipe in a finally block and stop and reap the producer on all failure paths."
+ },
+ {
+  "id": "D000-011",
+  "file": "src/wgsextract_cli/core/_acmg_data_tools.py",
+  "start": 164,
+  "end": 172,
+  "summary": "An unknown HEAD size guarantees that an otherwise successful nonempty stream is rejected.",
+  "trigger": "A gnomAD HEAD response omits Content-Length but the following GET delivers a complete nonempty VCF and bcftools succeeds.",
+  "impact": "step_gnomad passes zero for the unknown length, so the final equality test deletes the reduced file and reports failure.",
+  "fix_hint": "Represent unknown size separately and obtain a reliable GET length or other integrity evidence before accepting the result."
+ },
+ {
+  "id": "D000-012",
+  "file": "src/wgsextract_cli/core/_bgzf_magic.py",
+  "start": 15,
+  "end": 20,
+  "summary": "A truncated extra field can pass as a BGZF header.",
+  "trigger": "Give the BGZF inspection API a gzip header declaring six extra bytes but ending after the four-byte BC subfield header.",
+  "impact": "It reports BGZF and the recompression path can skip conversion without even reading the two required size bytes.",
+  "fix_hint": "Require the declared extra field and each subfield payload to be present."
+ },
+ {
+  "id": "D000-016",
+  "file": "src/wgsextract_cli/core/_command_migration_rewrite.py",
+  "start": 314,
+  "end": 337,
+  "summary": "The VCF-input pre-scan ignores the option terminator that the rewrite loop honors.",
+  "trigger": "Migrate a saved legacy vcf info command containing --input old.vcf -- --vcf-input; the journal migration accepts arbitrary string argv.",
+  "impact": "The literal after the terminator makes the pre-scan drop the actual input, corrupting the recorded command even though the rewrite loop preserves the literal.",
+  "fix_hint": "Scan only the option prefix preceding the first terminator."
+ },
+ {
+  "id": "D000-015",
+  "file": "src/wgsextract_cli/core/_command_migration_rewrite.py",
+  "start": 458,
+  "end": 470,
+  "summary": "Migrated dense-SA list/remove argv keeps a build-only thread option.",
+  "trigger": "Migrate a saved argv for ref index --dense-sa --list --ref r.fa --threads 4.",
+  "impact": "The rewritten ref list invocation retains --threads, which RefListParams and RefRemoveParams do not support despite the structured migration dropping threads.",
+  "fix_hint": "Strip both --threads and -t with their values in the dense-SA list/remove rewrite."
+ },
+ {
+  "id": "D001-018",
+  "file": "src/wgsextract_cli/core/_tabix_sweep.py",
+  "start": 44,
+  "end": 47,
+  "summary": "Decompressor cleanup is not installed when watcher startup can fail.",
+  "trigger": "During a dense local Tabix sweep with cancellation enabled, exhaust thread capacity after bgzip has spawned.",
+  "impact": "Watcher startup raises before cleanup, leaving the child unreaped and potentially blocked writing to the pipe.",
+  "fix_hint": "Protect watcher construction and startup with process cleanup and join only a started thread."
+ },
+ {
+  "id": "D001-019",
+  "file": "src/wgsextract_cli/core/_variant_table_fields.py",
+  "start": 15,
+  "end": 22,
+  "summary": "Infinity raises an unhandled OverflowError during variant table export.",
+  "trigger": "Export a text VCF with a carried GT:GQ value of 0/1:1e9999 or 0/1:inf.",
+  "impact": "The sample field reaches round(float(raw)), which raises OverflowError rather than treating the malformed value as missing.",
+  "fix_hint": "Reject nonfinite numbers or catch OverflowError alongside ValueError."
+ },
+ {
+  "id": "D002-005",
+  "file": "src/wgsextract_cli/core/acmg_sites.py",
+  "start": 425,
+  "end": 458,
+  "summary": "The record writer can block while its child's stderr pipe is full.",
+  "trigger": "During a large ACMG site fill, a verbose bcftools annotate process emits a pipeful of diagnostics while the parent is still feeding VCF records.",
+  "impact": "The child waits for stderr space and the parent waits for stdin space, so neither reaches communicate.",
+  "fix_hint": "Drain stderr concurrently or redirect it to a temporary file and retain a bounded diagnostic tail."
+ },
+ {
+  "id": "D003-018",
+  "file": "src/wgsextract_cli/core/annotation_resources.py",
+  "start": 498,
+  "end": 508,
+  "summary": "Index validation can block when tabix fills its stderr pipe.",
+  "trigger": "Check an existing BGZF/index pair where tabix -l succeeds but the last-contig query emits a diagnostic larger than the stderr pipe, for example one quoting an oversized malformed record.",
+  "impact": "The parent waits for stdout EOF while tabix waits for stderr space, hanging index validation.",
+  "fix_hint": "Drain stderr concurrently or redirect it to a file while counting stdout records."
+ },
+ {
+  "id": "D003-024",
+  "file": "src/wgsextract_cli/core/artifact_facts.py",
+  "start": 528,
+  "end": 538,
+  "summary": "A same-size replacement that preserves mtime reuses the old sample and index facts.",
+  "trigger": "In one process read an unindexed VCF\u2019s facts, then atomically replace it with an equal-size VCF naming another sample and preserve mtime.",
+  "impact": "The LRU key remains unchanged and a second consumer or manifest receives the old sample identity.",
+  "fix_hint": "Include file identity and change time for primary and index files or scope the cache to a verified generation."
+ },
+ {
+  "id": "D003-023",
+  "file": "src/wgsextract_cli/core/artifact_facts.py",
+  "start": 541,
+  "end": 548,
+  "summary": "A BAM with a binary sequence dictionary but no textual @SQ lines can get a false index mismatch.",
+  "trigger": "Validate a BAM with textual @HD only, a one-reference binary dictionary and a matching one-reference BAI.",
+  "impact": "The facts path leaves bam_sequences disabled, so index_state compares one reference with zero and rejects the valid pair.",
+  "fix_hint": "Enable the bounded binary dictionary fallback for BAM facts."
+ },
+ {
+  "id": "D004-014",
+  "file": "src/wgsextract_cli/core/bigwig_resources.py",
+  "start": 104,
+  "end": 119,
+  "summary": "An unverified existing track can be reported installed without being readable.",
+  "trigger": "Run the GERP hg19 installer with a zero-byte gerp_hg19.bw and no local receipt; its nonredistributable catalog entry has no mirror parts.",
+  "impact": "Both verification helpers return false and the installer reports success even though the track cannot be opened.",
+  "fix_hint": "Validate unverified existing tracks with open_bigwig before returning success."
+ }
+]

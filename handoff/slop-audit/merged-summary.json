@@ -1,0 +1,516 @@
+{
+ "totals": {
+  "findings": 6831,
+  "verified": 6831,
+  "confirmed_or_partial": 6500,
+  "needed": 331,
+  "unique_removable_lines": 38954,
+  "duplicate_groups": 159
+ },
+ "by_category_risk": {
+  "dead-code|high": {
+   "findings": 34,
+   "lines": 792
+  },
+  "dead-code|low": {
+   "findings": 357,
+   "lines": 2283
+  },
+  "dead-code|medium": {
+   "findings": 92,
+   "lines": 1453
+  },
+  "debug-leftover|high": {
+   "findings": 2,
+   "lines": 4
+  },
+  "debug-leftover|low": {
+   "findings": 13,
+   "lines": 61
+  },
+  "debug-leftover|medium": {
+   "findings": 10,
+   "lines": 8
+  },
+  "duplicate-logic|high": {
+   "findings": 454,
+   "lines": 3877
+  },
+  "duplicate-logic|low": {
+   "findings": 706,
+   "lines": 5384
+  },
+  "duplicate-logic|medium": {
+   "findings": 1317,
+   "lines": 19277
+  },
+  "impossible-case|high": {
+   "findings": 156,
+   "lines": 429
+  },
+  "impossible-case|low": {
+   "findings": 371,
+   "lines": 640
+  },
+  "impossible-case|medium": {
+   "findings": 125,
+   "lines": 362
+  },
+  "noop-wrapper|high": {
+   "findings": 30,
+   "lines": 156
+  },
+  "noop-wrapper|low": {
+   "findings": 125,
+   "lines": 497
+  },
+  "noop-wrapper|medium": {
+   "findings": 70,
+   "lines": 459
+  },
+  "other|high": {
+   "findings": 440,
+   "lines": 63
+  },
+  "other|low": {
+   "findings": 186,
+   "lines": 101
+  },
+  "other|medium": {
+   "findings": 651,
+   "lines": 74
+  },
+  "over-engineering|high": {
+   "findings": 28,
+   "lines": 106
+  },
+  "over-engineering|low": {
+   "findings": 139,
+   "lines": 500
+  },
+  "over-engineering|medium": {
+   "findings": 79,
+   "lines": 499
+  },
+  "redundant-comment|high": {
+   "findings": 8,
+   "lines": 7
+  },
+  "redundant-comment|low": {
+   "findings": 394,
+   "lines": 512
+  },
+  "redundant-comment|medium": {
+   "findings": 17,
+   "lines": 15
+  },
+  "test-cannot-fail|high": {
+   "findings": 17,
+   "lines": 18
+  },
+  "test-cannot-fail|low": {
+   "findings": 168,
+   "lines": 286
+  },
+  "test-cannot-fail|medium": {
+   "findings": 143,
+   "lines": 289
+  },
+  "unneeded-legacy|high": {
+   "findings": 7,
+   "lines": 27
+  },
+  "unneeded-legacy|low": {
+   "findings": 18,
+   "lines": 70
+  },
+  "unneeded-legacy|medium": {
+   "findings": 15,
+   "lines": 151
+  },
+  "unused-param-or-var|high": {
+   "findings": 20,
+   "lines": 53
+  },
+  "unused-param-or-var|low": {
+   "findings": 256,
+   "lines": 371
+  },
+  "unused-param-or-var|medium": {
+   "findings": 52,
+   "lines": 130
+  }
+ },
+ "top_areas": {
+  "dead-code": [
+   [
+    "src/wgsextract_cli",
+    1714
+   ],
+   [
+    "daemon/internal",
+    857
+   ],
+   [
+    "gui/app",
+    400
+   ],
+   [
+    "gui/next",
+    245
+   ],
+   [
+    "scripts/ci_select_tests.py",
+    186
+   ],
+   [
+    "gui/examples",
+    83
+   ],
+   [
+    "tests/smoke_utils.py",
+    67
+   ],
+   [
+    "tests/realign_fixtures.py",
+    54
+   ]
+  ],
+  "duplicate-logic": [
+   [
+    "daemon/internal",
+    5157
+   ],
+   [
+    "gui/next",
+    3452
+   ],
+   [
+    "src/wgsextract_cli",
+    3260
+   ],
+   [
+    "gui/app",
+    966
+   ],
+   [
+    "tests/fakes",
+    602
+   ],
+   [
+    "tests/test_microarray_indel_integration.py",
+    346
+   ],
+   [
+    "daemon/cmd",
+    342
+   ],
+   [
+    "tests/test_ci_selection.py",
+    261
+   ]
+  ],
+  "test-cannot-fail": [
+   [
+    "gui/next",
+    129
+   ],
+   [
+    "daemon/internal",
+    109
+   ],
+   [
+    "tests/test_phase7_import_decoupling.py",
+    45
+   ],
+   [
+    "tests/test_ci_phase3_efficiency.py",
+    39
+   ],
+   [
+    "tests/test_policy_limits_redaction.py",
+    38
+   ],
+   [
+    "gui/app",
+    17
+   ],
+   [
+    "tests/test_cli_online_only.py",
+    14
+   ],
+   [
+    "tests/test_logic.py",
+    14
+   ]
+  ],
+  "other": [
+   [
+    "daemon/internal",
+    66
+   ],
+   [
+    "src/wgsextract_cli",
+    40
+   ],
+   [
+    "tests/test_deps_ready.py",
+    37
+   ],
+   [
+    "tests/test_vcf_annotations.py",
+    20
+   ],
+   [
+    "tests/test_longrun.py",
+    9
+   ],
+   [
+    "tests/test_workflow_readiness.py",
+    8
+   ],
+   [
+    "tests/test_config_layering.py",
+    7
+   ],
+   [
+    "tests/timeout_guard.py",
+    5
+   ]
+  ],
+  "over-engineering": [
+   [
+    "daemon/internal",
+    226
+   ],
+   [
+    "src/wgsextract_cli",
+    122
+   ],
+   [
+    "gui/next",
+    114
+   ],
+   [
+    "tests/test_github_actions_policy.py",
+    87
+   ],
+   [
+    "gui/app",
+    54
+   ],
+   [
+    "tests/test_lab_housekeeping.py",
+    35
+   ],
+   [
+    "tests/test_workflow_readiness.py",
+    30
+   ],
+   [
+    "tests/test_server_preflight_yfull_refs.py",
+    23
+   ]
+  ],
+  "noop-wrapper": [
+   [
+    "daemon/internal",
+    339
+   ],
+   [
+    "src/wgsextract_cli",
+    328
+   ],
+   [
+    "gui/next",
+    129
+   ],
+   [
+    "gui/app",
+    47
+   ],
+   [
+    "tests/test_analyze_comprehensive.py",
+    18
+   ],
+   [
+    "scripts/_ci_select_cli_groups.py",
+    11
+   ],
+   [
+    "scripts/ci_certify.py",
+    10
+   ],
+   [
+    "tests/test_ci_release_gate_reuse.py",
+    9
+   ]
+  ],
+  "unused-param-or-var": [
+   [
+    "daemon/internal",
+    206
+   ],
+   [
+    "src/wgsextract_cli",
+    100
+   ],
+   [
+    "gui/next",
+    51
+   ],
+   [
+    "tests/server_preflight_client.py",
+    19
+   ],
+   [
+    "gui/app",
+    19
+   ],
+   [
+    "scripts/_ci_select_cli_groups.py",
+    12
+   ],
+   [
+    "tests/test_vep_rs.py",
+    6
+   ],
+   [
+    "tests/test_imputation.py",
+    6
+   ]
+  ],
+  "redundant-comment": [
+   [
+    "daemon/internal",
+    129
+   ],
+   [
+    "src/wgsextract_cli",
+    114
+   ],
+   [
+    "gui/next",
+    65
+   ],
+   [
+    "gui/app",
+    25
+   ],
+   [
+    "tests/test_online_only_files_remaining.py",
+    18
+   ],
+   [
+    "tests/test_analyze_comprehensive.py",
+    9
+   ],
+   [
+    "tests/test_command_renames.py",
+    7
+   ],
+   [
+    "tests/test_smoke_real_expert.py",
+    6
+   ]
+  ],
+  "impossible-case": [
+   [
+    "daemon/internal",
+    645
+   ],
+   [
+    "src/wgsextract_cli",
+    349
+   ],
+   [
+    "gui/next",
+    109
+   ],
+   [
+    "gui/app",
+    55
+   ],
+   [
+    "tests/test_deepvariant_staging.py",
+    14
+   ],
+   [
+    "scripts/build_theytree_tree.py",
+    14
+   ],
+   [
+    "scripts/_ci_select_cli_groups.py",
+    14
+   ],
+   [
+    "scripts/build_microarray_ref_bases.py",
+    13
+   ]
+  ],
+  "debug-leftover": [
+   [
+    "gui/next",
+    41
+   ],
+   [
+    "tests/test_ci_embedded_scan_superset.py",
+    9
+   ],
+   [
+    "daemon/internal",
+    8
+   ],
+   [
+    "tests/test_microarray_real_data.py",
+    7
+   ],
+   [
+    "tests/test_analyze_comprehensive.py",
+    4
+   ],
+   [
+    "tests/test_chunked_realign.py",
+    2
+   ],
+   [
+    "gui/examples",
+    2
+   ]
+  ],
+  "unneeded-legacy": [
+   [
+    "src/wgsextract_cli",
+    105
+   ],
+   [
+    "gui/tools",
+    45
+   ],
+   [
+    "gui/next",
+    34
+   ],
+   [
+    "tests/fake_tools.py",
+    13
+   ],
+   [
+    "daemon/internal",
+    8
+   ],
+   [
+    "tests/test_bam_commands.py",
+    7
+   ],
+   [
+    "gui/app",
+    7
+   ],
+   [
+    "tests/test_online_only_reference_checksums.py",
+    4
+   ]
+  ]
+ }
+}

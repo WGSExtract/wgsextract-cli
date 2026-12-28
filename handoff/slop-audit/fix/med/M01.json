@@ -1,0 +1,252 @@
+[
+ {
+  "id": "H006-033",
+  "file": "scripts/bwa_mem3_qualification.py",
+  "start": 623,
+  "end": 624,
+  "summary": "Incomplete truth-file arguments are sometimes silently ignored",
+  "trigger": "Run a valid qualification slice with only --truth-bed or only --fasta among the calling options.",
+  "impact": "Both sides of the validation comparison are false and the slice silently skips calling and scoring.",
+  "fix_hint": "Reject partial groups with any(options) and not all(options)."
+ },
+ {
+  "id": "H006-035",
+  "file": "scripts/bwa_mem3_qualification.py",
+  "start": 746,
+  "end": 747,
+  "summary": "Nonpositive read counts reach the benchmark report",
+  "trigger": "Give a valid mapping slice --pairs 0 or a negative pair count.",
+  "impact": "Reporting divides by zero after mapping or emits a negative projected runtime.",
+  "fix_hint": "Require positive integers for both pair counts at argument parsing."
+ },
+ {
+  "id": "H006-036",
+  "file": "scripts/check_agent_text.py",
+  "start": 56,
+  "end": 78,
+  "summary": "Bare fence toggles do not recognize nested Markdown examples",
+  "trigger": "Put a three-backtick example containing a heading inside a four-backtick block in a checked instruction file.",
+  "impact": "The inner delimiter turns scanning on, so a link to a nonexistent example-only anchor can pass.",
+  "fix_hint": "Track opening fence character and length for both link and anchor scans."
+ },
+ {
+  "id": "H006-037",
+  "file": "scripts/check_env_settings.py",
+  "start": 175,
+  "end": 190,
+  "summary": "Environment-key signatures ignore shadowing of module constants",
+  "trigger": "Replace an allowed literal HOME environment read with a function parameter NAME shadowing a module constant NAME set to HOME.",
+  "impact": "The scanner still emits the literal HOME signature and the per-file allowance accepts a dynamic key.",
+  "fix_hint": "Resolve constants only when the binding is not shadowed in the use scope."
+ },
+ {
+  "id": "H006-039",
+  "file": "scripts/check_machine_paths.py",
+  "start": 93,
+  "end": 100,
+  "summary": "Remote-path scanner reads past the end of scp and rsync commands",
+  "trigger": "Scan a tracked shell line rsync a out/; echo note:done.",
+  "impact": "The unbounded remote argument search treats note as a private host in an unrelated command and falsely fails the check.",
+  "fix_hint": "Stop at unquoted shell separators."
+ },
+ {
+  "id": "H007-012",
+  "file": "scripts/check_retired_commands.py",
+  "start": 414,
+  "end": 421,
+  "summary": "The preliminary comment split also chops quoted shell arguments.",
+  "trigger": "Scan a shell caller containing wgsextract --outdir \"my #dir\" align.",
+  "impact": "The preliminary comment split truncates the quoted path and drops the retired command, allowing the check to pass.",
+  "fix_hint": "Let the quote-aware lexer handle shell comments."
+ },
+ {
+  "id": "H007-016",
+  "file": "scripts/check_terminology.py",
+  "start": 378,
+  "end": 384,
+  "summary": "Any fence-looking line toggles Markdown scan state.",
+  "trigger": "Place a triple-backtick code example inside a four-backtick Markdown fence followed by prohibited prose.",
+  "impact": "The terminology scanner checks example code and can skip the actual prose after the outer closing fence.",
+  "fix_hint": "Close only a matching fence of at least the opening length."
+ },
+ {
+  "id": "H007-017",
+  "file": "scripts/check_test_locators.py",
+  "start": 275,
+  "end": 286,
+  "summary": "A regex after an if/for/while head gets tokenized as code.",
+  "trigger": "Scan JavaScript containing if (x) /a.getByText(\"NoSuchTranslationXYZ\")/.test(y); in a checked test file.",
+  "impact": "The lexer disallows a regex after the statement head and reports an untranslated locator that exists only in the pattern.",
+  "fix_hint": "Include closes_statement_head in regex_allowed."
+ },
+ {
+  "id": "H007-020",
+  "file": "scripts/ci_admission.py",
+  "start": 161,
+  "end": 174,
+  "summary": "Concurrent run-link commands can both succeed for conflicting IDs.",
+  "trigger": "Start two --link-request commands with different run IDs for one unlinked admitted request before either appends.",
+  "impact": "Both commands can report success and records() keeps only the last ID for the request.",
+  "fix_hint": "Serialize the read, conflict check and append under one file lock."
+ },
+ {
+  "id": "H007-023",
+  "file": "scripts/ci_bugfix_go_cases.go",
+  "start": 44,
+  "end": 53,
+  "summary": "The selector excludes a Go test function that the Go runner accepts.",
+  "trigger": "Add a Go regression named TestMain with parameter t *testing.T in a new test file.",
+  "impact": "Go runs it as an ordinary test, but the selector treats it as shared setup and emits no test name for replay.",
+  "fix_hint": "Distinguish TestMain taking *testing.T from the *testing.M hook."
+ },
+ {
+  "id": "H008-010",
+  "file": "scripts/ci_bugfix_red_green.py",
+  "start": 811,
+  "end": 830,
+  "summary": "Failed worktree removal can silently leave a stale worktree registration.",
+  "trigger": "A replay command locks its detached worktree before the red-green context exits.",
+  "impact": "Single-force removal fails and prune cannot remove a still-present locked checkout; later temporary cleanup leaves a stale Git registration without warning.",
+  "fix_hint": "Report removal failures and verify deregistration after cleanup."
+ },
+ {
+  "id": "H008-011",
+  "file": "scripts/ci_bugfix_red_green.py",
+  "start": 1152,
+  "end": 1176,
+  "summary": "Pytest timeout does not terminate test-spawned descendants.",
+  "trigger": "Replay a regression that starts a persistent server and hangs until the pytest timeout.",
+  "impact": "The timeout kills only pytest, leaving the descendant alive and its port occupied.",
+  "fix_hint": "Launch replay in an isolated process group or job and terminate the whole group on timeout."
+ },
+ {
+  "id": "H008-016",
+  "file": "scripts/ci_cache_replay.py",
+  "start": 74,
+  "end": 94,
+  "summary": "Cache estimates can pair runs from unrelated PRs sharing a branch name.",
+  "trigger": "Replay two merged PRs that reused one branch name with a successful ready run preceding the second PR.",
+  "impact": "The branch-only query pairs unrelated heads and counts their cache estimates for both PRs.",
+  "fix_hint": "Filter workflow runs by PR identity before pairing."
+ },
+ {
+  "id": "H008-017",
+  "file": "scripts/ci_cache_replay.py",
+  "start": 127,
+  "end": 129,
+  "summary": "Changed paths are incorrectly tokenized before test selection.",
+  "trigger": "Replay a ready push modifying a test named tests/test_two words.py.",
+  "impact": "Whitespace splitting passes two nonexistent paths to selection and distorts the selected and skipped file estimates.",
+  "fix_hint": "Read git diff --name-only -z without stripping and split on NUL."
+ },
+ {
+  "id": "H008-021",
+  "file": "scripts/ci_capacity.py",
+  "start": 475,
+  "end": 476,
+  "summary": "Nonfinite wait flags can disable the deadline or fail inside sleep.",
+  "trigger": "Give --wait --timeout nan while capacity stays unavailable.",
+  "impact": "The deadline never expires because min takes the finite delay each time, so the command keeps polling.",
+  "fix_hint": "Reject nonfinite timeout and interval values before polling."
+ },
+ {
+  "id": "H008-020",
+  "file": "scripts/ci_capacity.py",
+  "start": 493,
+  "end": 502,
+  "summary": "Default repository resolution can block longer than the entire admission wait.",
+  "trigger": "Run ci_capacity --wait --pr 42 --timeout 60 without --repo while gh repo view stalls.",
+  "impact": "The unbounded lookup precedes the polling deadline, so admission can hang beyond the requested limit.",
+  "fix_hint": "Start the deadline before repository resolution and bound the subprocess by the remaining budget."
+ },
+ {
+  "id": "H009-002",
+  "file": "scripts/ci_certify.py",
+  "start": 177,
+  "end": 181,
+  "summary": "Windows pytest work directories accumulate outside the repository logs.",
+  "trigger": "Repeat a Windows preflight test step that uses tmp_path, even for the same commit.",
+  "impact": "Each unique explicit pytest base retains files outside the run directory and consumes additional disk space.",
+  "fix_hint": "Clean up the allocated Windows leaf after each subprocess or implement bounded retention."
+ },
+ {
+  "id": "H009-008",
+  "file": "scripts/ci_certify_inputs.py",
+  "start": 693,
+  "end": 695,
+  "summary": "A missing or mistyped reference-check flag returns success without checking anything.",
+  "trigger": "Invoke scripts/ci_certify_inputs.py --refrence instead of --reference.",
+  "impact": "The standalone process exits successfully without validating any reference; the normal certification caller does pass the right flag.",
+  "fix_hint": "Require --reference using argparse and reject unknown arguments."
+ },
+ {
+  "id": "H009-014",
+  "file": "scripts/ci_certify_setup.py",
+  "start": 37,
+  "end": 48,
+  "summary": "Concurrent publishers share and delete the same partial wheel file.",
+  "trigger": "Run two certify-setup processes against the same missing wheel and let the second open the shared partial after the first verifies it but before replacement.",
+  "impact": "The first can publish a truncated file and the second can lose the pathname it needs to verify.",
+  "fix_hint": "Give each download a unique sibling temporary file and replace only from that file."
+ },
+ {
+  "id": "H009-016",
+  "file": "scripts/ci_certify_ssh.py",
+  "start": 243,
+  "end": 263,
+  "summary": "Cleanup can acknowledge completion without checking the known bootstrap process group.",
+  "trigger": "During remote certification, the POSIX bootstrap starts git fetch and is killed before the next process snapshot sees git.",
+  "impact": "The reparented process retains the bootstrap group but is absent from observed, so cleanup can acknowledge completion while it runs.",
+  "fix_hint": "Track and verify the original session group through teardown as well as separately observed descendants."
+ },
+ {
+  "id": "H009-017",
+  "file": "scripts/ci_certify_ssh.py",
+  "start": 427,
+  "end": 448,
+  "summary": "An unbounded heartbeat join can prevent the cancellation it precedes.",
+  "trigger": "A local SSH client stops draining stdin long enough for the heartbeat pipe to fill, then the controller is interrupted during a blocked flush.",
+  "impact": "The unlimited watcher join prevents the independent cancellation and acknowledgement connection from starting; SSH keepalives cannot help a frozen local client.",
+  "fix_hint": "Bound heartbeat writes and stop the transport before waiting on a blocked writer or closing its buffered stream."
+ },
+ {
+  "id": "H009-018",
+  "file": "scripts/ci_certify_vm.py",
+  "start": 314,
+  "end": 328,
+  "summary": "The same nonzero VM launcher exit is treated differently depending on when it is observed.",
+  "trigger": "After a successful VM command, let the launcher exit 1 during the shutdown wait rather than before its initial poll.",
+  "impact": "The later poll reports clean shutdown and the wrapper returns zero instead of UNCLEAN_STOP.",
+  "fix_hint": "Check the launcher return code at both exit points."
+ },
+ {
+  "id": "H009-019",
+  "file": "scripts/ci_certify_vm.py",
+  "start": 329,
+  "end": 332,
+  "summary": "The emergency Tart shutdown helper is not bounded.",
+  "trigger": "A Tart guest misses the graceful shutdown deadline and the emergency tart stop command hangs waiting for the VM.",
+  "impact": "The wrapper never reaches bounded process-group termination and retains its resources.",
+  "fix_hint": "Time-limit tart stop and run group cleanup even on timeout or launch failure."
+ },
+ {
+  "id": "H009-025",
+  "file": "scripts/ci_efficiency_report.py",
+  "start": 66,
+  "end": 80,
+  "summary": "The weekly report's retries do not bound an individual GitHub request.",
+  "trigger": "A weekly report API response stalls mid-transfer without terminating gh.",
+  "impact": "ReportGitHub sets no deadline, so its exception-based retries never run and the workflow can expire without publishing.",
+  "fix_hint": "Give each report request a deadline and handle TimeoutExpired within the retry budget."
+ },
+ {
+  "id": "H010-004",
+  "file": "scripts/ci_github.py",
+  "start": 218,
+  "end": 236,
+  "summary": "Give the job-log fetch a bounded timeout.",
+  "trigger": "Failure classification reaches a job with steps and inconclusive annotations, then the job-log download stalls.",
+  "impact": "The classifier waits until the job is killed instead of treating the log as unavailable.",
+  "fix_hint": "Bound the log subprocess and return unavailable evidence on timeout."
+ }
+]

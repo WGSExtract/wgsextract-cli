@@ -1,0 +1,252 @@
+[
+ {
+  "id": "F032-006",
+  "file": "daemon/internal/server/routes_p5s3b_viewer_test.go",
+  "start": 947,
+  "end": 971,
+  "summary": "The worker can exit without signaling completion.",
+  "trigger": "After the delayed HEAD starts, reset the remote-open POST connection before response headers arrive.",
+  "impact": "postJSON calls Fatalf in the worker and exits without sending openDone, leaving the main test blocked until the suite timeout.",
+  "fix_hint": "Send status and error from the worker and use a bounded receive in the test goroutine."
+ },
+ {
+  "id": "F032-014",
+  "file": "daemon/internal/server/routes_proxy.go",
+  "start": 696,
+  "end": 699,
+  "summary": "Photo content errors always use the v1 error envelope.",
+  "trigger": "With an upstream configured, request a Next person photo for which upstream returns HTTP 200 text/html.",
+  "impact": "The photo helper forces the v1 nested 502 envelope instead of the flat error selected by the Next route.",
+  "fix_hint": "Pass spec.jobServerErrorShape through to writePhotoProxyResponse."
+ },
+ {
+  "id": "F032-015",
+  "file": "daemon/internal/server/routes_proxy.go",
+  "start": 767,
+  "end": 803,
+  "summary": "Manual path entry unnecessarily requires a healthy browse backend.",
+  "trigger": "With no native picker, native services or upstream, submit an absolute directory after the picker advertises newRoot manual mode.",
+  "impact": "Unconditional root discovery returns 503 before the manual path branch can validate the selection.",
+  "fix_hint": "Fetch browse roots only for selections that use root-relative resolution."
+ },
+ {
+  "id": "F032-020",
+  "file": "daemon/internal/server/routes_rerun.go",
+  "start": 194,
+  "end": 236,
+  "summary": "The early query rejection makes CLI query-style rerun options unreachable.",
+  "trigger": "An authenticated loopback CLI-only POST to /v1/jobs/{id}/rerun?resume=1&offline=1 with the documented empty body reaches handleJobRerun through handleV1Proxy.",
+  "impact": "The unconditional RawQuery check returns 400 before the CLI flag parser or job dispatch.",
+  "fix_hint": "Keep the desktop query ban but validate and parse the documented CLI-only parameters separately."
+ },
+ {
+  "id": "F032-024",
+  "file": "daemon/internal/server/routes_setup.go",
+  "start": 148,
+  "end": 203,
+  "summary": "An in-flight probe can repopulate the cache after invalidation.",
+  "trigger": "A catalog request probes a configured non-Pixi Python without a sibling CLI while uninstall removes the imported package and clears the cache before that probe publishes.",
+  "impact": "The old success is cached indefinitely for the still-existing interpreter, so later readiness checks incorrectly succeed.",
+  "fix_hint": "Increment a cache generation on invalidation and reject publications from earlier generations."
+ },
+ {
+  "id": "F032-028",
+  "file": "daemon/internal/server/routes_setup.go",
+  "start": 741,
+  "end": 793,
+  "summary": "Setup reports completion before the requested state write and ignores write failures.",
+  "trigger": "Run setup with persistResult enabled and a writable installation but a read-only bundle state directory.",
+  "impact": "The client receives complete before the failed state patch, so reload shows the old or missing setup result without warning.",
+  "fix_hint": "Delay terminal success until persistence is attempted and report any save failure separately from installation status."
+ },
+ {
+  "id": "F033-015",
+  "file": "daemon/internal/server/routes_viewer.go",
+  "start": 414,
+  "end": 434,
+  "summary": "A dataless scope restore error leaks the opened directory handle.",
+  "trigger": "On macOS, opening viewer settings succeeds in OpenDirNoFollow but restoring a changed thread policy fails on return from WithoutRecall.",
+  "impact": "The scope error bypasses deferred Close and leaves the directory descriptor open until garbage collection.",
+  "fix_hint": "Register cleanup for a non-nil parentFD before handling the scope error."
+ },
+ {
+  "id": "F033-019",
+  "file": "daemon/internal/server/routes_viewer.go",
+  "start": 1484,
+  "end": 1488,
+  "summary": "Case-folded deduplication hides distinct tracks on case-sensitive filesystems.",
+  "trigger": "On a case-sensitive volume place Sample.bam and sample.bam in one genome root and request /api/viewer/library-tracks in fallback mode.",
+  "impact": "Lowercasing the cleaned paths combines distinct files and omits one selectable track; overlays use the same key.",
+  "fix_hint": "Preserve case for case-sensitive paths and apply consistent filesystem-aware identity across all branches."
+ },
+ {
+  "id": "F033-026",
+  "file": "daemon/internal/server/saved_artifacts_working_copies_logs_test.go",
+  "start": 639,
+  "end": 650,
+  "summary": "The test hangs instead of failing if the admission never reaches upstream.",
+  "trigger": "A local upstream connection failure before delivery of the ping POST ends the handler and closes admissionDone without closing admissionEntered.",
+  "impact": "The test waits only on admissionEntered and hangs until the suite timeout.",
+  "fix_hint": "Select on entry, early completion and a timer, reporting the recorded response on early completion."
+ },
+ {
+  "id": "F033-028",
+  "file": "daemon/internal/server/saved_artifacts_working_copies_logs_test.go",
+  "start": 798,
+  "end": 803,
+  "summary": "Both swap subtests can deadlock on an early report response.",
+  "trigger": "If the loopback request fails before the lookup (for example, a dial failure under descriptor pressure), the goroutine sends its error only to done.",
+  "impact": "Both subtests wait solely on entered and hang until the Go suite timeout.",
+  "fix_hint": "Select between entered, done and a deadline; release blocked hooks during cleanup."
+ },
+ {
+  "id": "F033-030",
+  "file": "daemon/internal/server/saved_artifacts_working_copies_logs_test.go",
+  "start": 1015,
+  "end": 1034,
+  "summary": "Negative assertions can pass on an invalid jobs response or unfinished fixture.",
+  "trigger": "Delay a negative fixture beyond the five-second wait, then let it finish after the query.",
+  "impact": "Wait returns a live snapshot without error and the route selects only successful jobs, so the omission check passes without testing sample filtering.",
+  "fix_hint": "Require a succeeded snapshot and validate the jobs array and entries."
+ },
+ {
+  "id": "F034-004",
+  "file": "daemon/internal/server/saved_file_identity_test.go",
+  "start": 237,
+  "end": 246,
+  "summary": "Fixture file descriptor leaks when the write fails.",
+  "trigger": "Run the in-place rewrite on a filesystem that cannot allocate a copy-on-write block after OpenFile succeeds.",
+  "impact": "A failed Write calls Fatal before Close, retaining the descriptor until finalization or process exit.",
+  "fix_hint": "Defer a checked Close after opening."
+ },
+ {
+  "id": "F034-017",
+  "file": "daemon/internal/server/server.go",
+  "start": 1045,
+  "end": 1046,
+  "summary": "Retained generations keep their cancelable contexts until server shutdown.",
+  "trigger": "Repeated successful managed server starts replace the workspace with cancelExistingStreams false, even when no old streams remain.",
+  "impact": "Each discarded WithCancel child stays registered with serverCtx until shutdown, accumulating memory over the daemon lifetime.",
+  "fix_hint": "Track retained streams and cancel retired generations when the last reader releases them."
+ },
+ {
+  "id": "F034-025",
+  "file": "daemon/internal/server/server_test.go",
+  "start": 138,
+  "end": 142,
+  "summary": "The symlink escape test may pass with no symlink fixture.",
+  "trigger": "Run the asset test on Windows without permission to create symlinks.",
+  "impact": "Ignoring Symlink failure lets the 404 for a missing file count as successful confinement.",
+  "fix_hint": "Check creation and explicitly skip only unsupported environments."
+ },
+ {
+  "id": "F034-027",
+  "file": "daemon/internal/server/server_test.go",
+  "start": 1325,
+  "end": 1348,
+  "summary": "A missing upstream request can stall the concurrency test.",
+  "trigger": "A transient upstream dial failure on the held comparison yields a gateway error before the upstream handler runs.",
+  "impact": "The worker reports an error but the main test cannot get opsEntered and stalls the suite.",
+  "fix_hint": "Select on entry, worker completion and a deadline, with guaranteed release."
+ },
+ {
+  "id": "F034-029",
+  "file": "daemon/internal/server/server_test.go",
+  "start": 1730,
+  "end": 1737,
+  "summary": "The test assumes one TCP read contains the full HTTP status text.",
+  "trigger": "A short TCP read can end partway through the valid 408 status line.",
+  "impact": "The test fails on the incomplete substring without reading the remaining bytes.",
+  "fix_hint": "Read a complete status line with the existing deadline or use http.ReadResponse."
+ },
+ {
+  "id": "F034-035",
+  "file": "daemon/internal/server/state_files_streams_child_lifecycle_unix_test.go",
+  "start": 65,
+  "end": 76,
+  "summary": "Locale confinement check passes when the endpoint fails.",
+  "trigger": "A truncated locales response before the list arrives leaves an empty or partial body and a read error.",
+  "impact": "The test ignores the error and accepts the absence of EscapedFrench even without a valid listing.",
+  "fix_hint": "Require 200, successful decoding and a known bundled locale."
+ },
+ {
+  "id": "F034-036",
+  "file": "daemon/internal/server/state_files_streams_child_lifecycle_unix_test.go",
+  "start": 390,
+  "end": 422,
+  "summary": "Slow-reader cancellation test can pass without starting a stream.",
+  "trigger": "Run the flood fixture where the temporary filesystem disallows executing the script.",
+  "impact": "Startup can fail without an active child, yet any stream headers and stop status satisfy the test once ActiveCount is zero.",
+  "fix_hint": "Verify stream success and actual child activity before stopping, then check the stop response."
+ },
+ {
+  "id": "F034-042",
+  "file": "daemon/internal/server/stream_writer.go",
+  "start": 114,
+  "end": 116,
+  "summary": "Start can rearm the write deadline after cancellation.",
+  "trigger": "The streaming desktop tools check binds cancellation before Start, so a cancellation callback can expire the deadline before Start sets its own.",
+  "impact": "Start overwrites the interrupt and still writes and flushes headers, potentially delaying cancellation for the five-second write timeout.",
+  "fix_hint": "Recheck interrupted immediately after arming the initial deadline and before writing headers."
+ },
+ {
+  "id": "F034-043",
+  "file": "daemon/internal/server/stream_writer.go",
+  "start": 199,
+  "end": 209,
+  "summary": "A buffered flush failure is reported as a successful event write.",
+  "trigger": "A small setup event fits in the HTTP buffer but its flush fails when the client disconnects.",
+  "impact": "The void Flusher call discards the error, leaving the stream marked healthy and allowing further event attempts.",
+  "fix_hint": "Use ResponseController.Flush and propagate failures while setting broken."
+ },
+ {
+  "id": "F035-005",
+  "file": "daemon/internal/server/viewer_import_forget_settings_test.go",
+  "start": 368,
+  "end": 375,
+  "summary": "The final empty-status assertion can pass on a broken status response.",
+  "trigger": "A truncated post-forget status body makes Decode fail after postJSON has returned headers.",
+  "impact": "The zero-valued destination and ID then pass the empty-status check even though status was not verified.",
+  "fix_hint": "Require success and decode the expected status shape before comparing fields."
+ },
+ {
+  "id": "F035-013",
+  "file": "daemon/internal/server/workspace_move.go",
+  "start": 529,
+  "end": 565,
+  "summary": "A failed moved config.toml rewrite does not fail the move.",
+  "trigger": "The workspace move succeeds but atomic replacement of a moved config containing old absolute paths fails.",
+  "impact": "The ignored lock callback error lets the setup route emit complete with stale paths.",
+  "fix_hint": "Propagate the rewrite error through the existing relocation recovery path."
+ },
+ {
+  "id": "F035-014",
+  "file": "daemon/internal/server/workspace_move.go",
+  "start": 666,
+  "end": 669,
+  "summary": "A workspace move can report completion without saving its new location.",
+  "trigger": "App settings cannot be saved after a workspace move, but native rebinding succeeds.",
+  "impact": "The success path updates only live state and emits complete, so reopening can select the previous location.",
+  "fix_hint": "Return the actual destination and persistence error for route recovery."
+ },
+ {
+  "id": "G011-025",
+  "file": "gui/next/dev-mock/mock-server/server.mjs",
+  "start": 85,
+  "end": 99,
+  "summary": "Valid JSON with an invalid top-level shape is not treated as unreadable state.",
+  "trigger": "Start the mock server with --state pointing to JSON null or an array.",
+  "impact": "The storage adapter assumes a record, so null breaks clock initialization and an array drops named state entries on serialization.",
+  "fix_hint": "Require a non-null, non-array object before accepting parsed storage."
+ },
+ {
+  "id": "G011-028",
+  "file": "gui/next/dev-mock/shared/shells/v2/api-admin.js",
+  "start": 21,
+  "end": 27,
+  "summary": "Invalid clock input mutates the simulated clock before the request fails.",
+  "trigger": "POST an invalid date string as now to /v1/clock.",
+  "impact": "The clock stores NaN before ISO formatting throws, so subsequent clock reads also fail with 500.",
+  "fix_hint": "Validate the proposed timestamp before mutating any clock state and reject invalid values with 400."
+ }
+]

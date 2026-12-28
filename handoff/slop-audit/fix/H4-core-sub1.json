@@ -1,0 +1,122 @@
+[
+ {
+  "id": "D003-003",
+  "file": "src/wgsextract_cli/core/alignment/metrics.py",
+  "start": 195,
+  "end": 212,
+  "summary": "A real one-base SAM sequence is treated as an absent sequence.",
+  "trigger": "Inspect a BAM with primary sequences A and AAA and valid matching CIGARs.",
+  "impact": "The one-base read is discarded as if absent, producing a mean of three rather than two bases and an incorrect primary length distribution.",
+  "fix_hint": "Exclude the SAM missing-sequence marker explicitly instead of requiring length greater than one."
+ },
+ {
+  "id": "D003-009",
+  "file": "src/wgsextract_cli/core/alignment/read_counts.py",
+  "start": 67,
+  "end": 83,
+  "summary": "SAM consumers cannot distinguish a failed samtools process from successful EOF.",
+  "trigger": "Realign a BAM with 10000 initial paired records and unplaced single-end reads where a broken index makes samtools view of * fail but sequential decoding works.",
+  "impact": "The pairing guard treats the failed query as empty, allowing paired extraction to omit the unplaced single-end reads.",
+  "fix_hint": "Distinguish intentional sample cutoff from failed EOF and refuse or retry an inconclusive pairing check."
+ },
+ {
+  "id": "D008-032",
+  "file": "src/wgsextract_cli/core/issue_report/__init__.py",
+  "start": 300,
+  "end": 314,
+  "summary": "The redactor passed to the default title is never used, so that title skips redaction.",
+  "trigger": "A report uses --run with a result manifest containing a sample path in command and no title override.",
+  "impact": "The generated title bypasses redaction and includes the path in the GitHub link.",
+  "fix_hint": "Redact the composed default title before truncation and URL construction."
+ },
+ {
+  "id": "D009-001",
+  "file": "src/wgsextract_cli/core/issue_report/redaction.py",
+  "start": 295,
+  "end": 302,
+  "summary": "Package-path exception can retain arbitrary private path components",
+  "trigger": "Build an issue report with a quoted log path under an unrelated wgsextract_cli directory followed by a private project name unknown to the redactor.",
+  "impact": "The substring exception preserves the full suffix, exposing that project name in diagnostics.",
+  "fix_hint": "Restrict traceback exceptions to known package roots and safe source paths."
+ },
+ {
+  "id": "D009-019",
+  "file": "src/wgsextract_cli/core/lookup/cfasta_lookup.py",
+  "start": 263,
+  "end": 272,
+  "summary": "Consensus lookup uses alleles from a wrong-build reference if contig names match",
+  "trigger": "A consensus lookup uses an unqualified site and an indexed reference from a different build with a shared contig name and a different base.",
+  "impact": "Only the consensus build is checked, so the lookup can report a homozygous reference call as a variant.",
+  "fix_hint": "Check reference build and contig compatibility before site or region comparison."
+ },
+ {
+  "id": "D009-025",
+  "file": "src/wgsextract_cli/core/lookup/genotypes.py",
+  "start": 517,
+  "end": 534,
+  "summary": "Fallback gVCF calls use the VCF's caller and mapping-quality metadata",
+  "trigger": "Look up an absent FreeBayes VCF site recovered from a compatible GATK gVCF with low QD.",
+  "impact": "The fallback document uses the primary header and can omit the caller-specific low_qd confidence reason even when the overall status remains weak.",
+  "fix_hint": "Derive caller and mapping-quality kind from the source that supplied the calls."
+ },
+ {
+  "id": "D010-003",
+  "file": "src/wgsextract_cli/core/microarray/aadr.py",
+  "start": 329,
+  "end": 381,
+  "summary": "Concurrent exports targeting one prefix share and delete each other's staging files.",
+  "trigger": "Two independent microarray exports use the same output directory, base name and AADR panel concurrently.",
+  "impact": "Shared temporary paths let one writer modify another's published inode or remove its remaining files, corrupting the set.",
+  "fix_hint": "Use per-run staging and serialize publication of the entire prefix."
+ },
+ {
+  "id": "D011-002",
+  "file": "src/wgsextract_cli/core/microarray/raw_liftover.py",
+  "start": 200,
+  "end": 209,
+  "summary": "Liftover corrupts literal double quotes in valid CSV fields.",
+  "trigger": "Lift a valid CSV marker with a doubled embedded quotation mark in its ID.",
+  "impact": "The writer surrounds the decoded ID with quotes without escaping its literal quote, corrupting the identifier on reread.",
+  "fix_hint": "Use CSV escaping and preserve the original per-field quoting where possible."
+ },
+ {
+  "id": "D013-004",
+  "file": "src/wgsextract_cli/core/mygenomes/outputs.py",
+  "start": 166,
+  "end": 173,
+  "summary": "Recording metrics can relabel a lab original as generated.",
+  "trigger": "Inspect records metrics on an uncatalogued lab BAM inside an older non-created genome folder.",
+  "impact": "The saved generated origin overrides entry_files' lab inference, permitting remove --remove-outputs to delete the original.",
+  "fix_hint": "Reuse the library's created and generated_origin inference for uncatalogued inputs."
+ },
+ {
+  "id": "D013-010",
+  "file": "src/wgsextract_cli/core/mygenomes/plan.py",
+  "start": 594,
+  "end": 613,
+  "summary": "Removal deletes files in directories its safety checks skip.",
+  "trigger": "An otherwise empty genome folder contains an uncatalogued lab report under .archive.",
+  "impact": "Both walks skip the directory even with include_hidden, so ordinary library removal recursively deletes the report.",
+  "fix_hint": "Check all descendants for unaccounted files before recursive deletion."
+ },
+ {
+  "id": "D014-018",
+  "file": "src/wgsextract_cli/core/personal_report/acmg_calls.py",
+  "start": 211,
+  "end": 211,
+  "summary": "ACMG report exposes phase-set values on unphased calls.",
+  "trigger": "Generate an ACMG report for a carried pathogenic variant with GT:PS equal to 0/1:100.",
+  "impact": "The finding publishes a phase set for an unphased genotype even though the canonical variant row correctly omits it.",
+  "fix_hint": "Use the variant row\u2019s guarded phase_set instead of raw FORMAT/PS."
+ },
+ {
+  "id": "D015-012",
+  "file": "src/wgsextract_cli/core/personal_report/genotyping.py",
+  "start": 66,
+  "end": 77,
+  "summary": "The gene summary counts an unresolved Cyrius call as resolved.",
+  "trigger": "Report a standalone CYP2D6 PASS call with a nonempty diplotype and unresolved Cyrius call status.",
+  "impact": "The finding says unresolved but the summary counts the gene as resolved because genotype_unresolved is not no_call.",
+  "fix_hint": "Use explicit Cyrius resolution status in the per-gene aggregation."
+ }
+]

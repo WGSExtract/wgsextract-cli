@@ -1,0 +1,252 @@
+[
+ {
+  "id": "H013-028",
+  "file": "scripts/installlab/guest/gui-linux.sh",
+  "start": 184,
+  "end": 191,
+  "summary": "A Linux control run can be accepted after the stand-in crashes or fails to uninstall.",
+  "trigger": "Run the Linux GUI control and let apt removal fail after WebKit logs page loaded: True.",
+  "impact": "The guest exits zero and the host accepts installed package leftovers as possible background noise.",
+  "fix_hint": "Record and require successful installation, window exit and removal in the control verdict."
+ },
+ {
+  "id": "H013-031",
+  "file": "scripts/installlab/guest/inventory.sh",
+  "start": 16,
+  "end": 25,
+  "summary": "Failure to allocate a diagnostics file makes a subtree disappear silently.",
+  "trigger": "Run the POSIX inventory with an unwritable temporary directory but a writable results volume.",
+  "impact": "Failed mktemp leaves an empty redirect target, so find never runs and the snapshot silently omits the tree without an error marker.",
+  "fix_hint": "Emit an inventory error immediately if diagnostics allocation or redirection fails."
+ },
+ {
+  "id": "H014-006",
+  "file": "scripts/installlab/guest/windows/gui-scenario.ps1",
+  "start": 109,
+  "end": 114,
+  "summary": "A failed scheduled-task launch is treated as a long-running action.",
+  "trigger": "A Windows GUI uninstall task is created but schtasks /Run returns nonzero without a terminating PowerShell error.",
+  "impact": "The action waits up to 7200 seconds for a completion file instead of reporting the launch failure.",
+  "fix_hint": "Check LASTEXITCODE immediately after /Run inside the cleanup block."
+ },
+ {
+  "id": "H014-007",
+  "file": "scripts/installlab/guest/windows/gui-scenario.ps1",
+  "start": 303,
+  "end": 305,
+  "summary": "A partial last event can abort a healthy setup.",
+  "trigger": "Windows GUI setup polling reads an event log while the app is still appending a large JSON record.",
+  "impact": "ConvertFrom-Json treats the incomplete final line as an error, failing setup and closing the running app.",
+  "fix_hint": "Parse complete newline-terminated records and defer a trailing fragment until the next poll."
+ },
+ {
+  "id": "H014-010",
+  "file": "scripts/installlab/guest/windows/inventory.ps1",
+  "start": 47,
+  "end": 59,
+  "summary": "The registry inventory cannot distinguish an unreadable key from a missing key.",
+  "trigger": "The Windows lab account cannot read a monitored registry key during both inventory snapshots.",
+  "impact": "Silent registry access failures look like absent keys, so changes beneath that key can go unreported.",
+  "fix_hint": "Distinguish missing keys from read failures and emit inventory error records for the latter."
+ },
+ {
+  "id": "H014-011",
+  "file": "scripts/installlab/guest/windows/workload.ps1",
+  "start": 29,
+  "end": 49,
+  "summary": "The same metadata step overwrites its own evidence in both workloads.",
+  "trigger": "Let the first sample_sex command fail transiently and the second succeed in either guest workload.",
+  "impact": "The second step overwrites the first log and status, so both oracle checks read success despite the earlier failure.",
+  "fix_hint": "Set the fact once or use distinct evidence and oracle names for both attempts."
+ },
+ {
+  "id": "H014-015",
+  "file": "scripts/installlab/gui_build.py",
+  "start": 57,
+  "end": 69,
+  "summary": "A failed DMG attach leaks its created mountpoint.",
+  "trigger": "Provide an existing corrupt DMG to the macOS Install Lab build with --gui-repo and --dmg.",
+  "impact": "The checked attach fails before the cleanup block and leaks the newly created empty mount directory.",
+  "fix_hint": "Clean up the mount directory on failed attach and detach only after a successful mount."
+ },
+ {
+  "id": "H014-014",
+  "file": "scripts/installlab/gui_build.py",
+  "start": 239,
+  "end": 255,
+  "summary": "The build tarball omits dangling symlinks.",
+  "trigger": "Build a Linux GUI checkout containing a Git-listed relative symlink to a file generated only inside the container.",
+  "impact": "Path.exists follows the missing target and drops the link from src.tar.gz, so the expected alias is absent even after generation.",
+  "fix_hint": "Archive symlinks themselves as well as existing regular files."
+ },
+ {
+  "id": "H014-020",
+  "file": "scripts/installlab/gui_oracle.py",
+  "start": 177,
+  "end": 181,
+  "summary": "A JSON document with the wrong shape aborts the oracle instead of failing its check.",
+  "trigger": "Run lab.py judge on GUI evidence with setup-result.json containing an array instead of an object.",
+  "impact": "The unchecked setup.get call raises AttributeError outside the handled exceptions and prevents verdict generation.",
+  "fix_hint": "Validate the JSON object shape before returning it and raise ValueError on mismatch."
+ },
+ {
+  "id": "H014-021",
+  "file": "scripts/installlab/housekeeping.py",
+  "start": 68,
+  "end": 76,
+  "summary": "Concurrent cache touches lose ledger entries.",
+  "trigger": "Two concurrent runs sharing the main checkout ledger read the same snapshot before touching different cache keys.",
+  "impact": "The last atomic replacement drops the other timestamp, so garbage collection can expire a recently used cache.",
+  "fix_hint": "Serialize the whole ledger read-modify-replace sequence across processes."
+ },
+ {
+  "id": "H014-036",
+  "file": "scripts/installlab/housekeeping.py",
+  "start": 83,
+  "end": 90,
+  "summary": "A valid JSON ledger with a null timestamp crashes cleanup.",
+  "trigger": "Run Install Lab garbage collection with a damaged last-used.json containing {\"x\":null}.",
+  "impact": "float(None) raises an uncaught TypeError and stops the cleanup rather than falling back as for other malformed ledger values.",
+  "fix_hint": "Handle TypeError when decoding timestamps, preferably per entry."
+ },
+ {
+  "id": "H014-027",
+  "file": "scripts/installlab/lab.py",
+  "start": 123,
+  "end": 155,
+  "summary": "An interrupted tar build can be reused as a finished dataset.",
+  "trigger": "Interrupt a first lab run during tar creation and run another scenario against the same cache.",
+  "impact": "Existence alone admits the truncated archive, and the guest checksum is derived from those same incomplete bytes.",
+  "fix_hint": "Build and close a unique temporary archive before atomically publishing it and reject existing incomplete archives."
+ },
+ {
+  "id": "H014-028",
+  "file": "scripts/installlab/lab.py",
+  "start": 563,
+  "end": 571,
+  "summary": "Incomplete or error-marked control snapshots can pass.",
+  "trigger": "Run a control whose baseline and final inventories contain the same walk error marker.",
+  "impact": "The symmetric difference removes the error and the control passes with incomplete evidence.",
+  "fix_hint": "Validate snapshots for missing content and error markers before computing differences."
+ },
+ {
+  "id": "H014-030",
+  "file": "scripts/installlab/lab.py",
+  "start": 716,
+  "end": 721,
+  "summary": "Windows accepts options its guest never implements.",
+  "trigger": "Run lab.py run windows --update-from v0.8.10 without --verify-update-source.",
+  "impact": "The guest runs the current installer twice and the verdict can report a passing upgrade from a version never installed.",
+  "fix_hint": "Reject unsupported Windows options before starting the run or implement and verify the requested source version."
+ },
+ {
+  "id": "H014-031",
+  "file": "scripts/installlab/lab.py",
+  "start": 732,
+  "end": 765,
+  "summary": "The evidence-only command reports success after a guest script fails.",
+  "trigger": "Run a Linux scenario with --no-judge and let docker exec fail before the guest script starts.",
+  "impact": "The ignored return code makes the command announce evidence collection and exit zero even with only host metadata; a later judge cannot recover the missing evidence.",
+  "fix_hint": "Distinguish scenario execution failure from recorded failing steps and propagate collection failure even without judgment."
+ },
+ {
+  "id": "H014-032",
+  "file": "scripts/installlab/oracle.py",
+  "start": 269,
+  "end": 274,
+  "summary": "Missing chromosome 20 crashes judgment instead of failing the info check.",
+  "trigger": "Judge a CLI run with otherwise readable inspect manifests but no 20, row in chrom_table_csv.",
+  "impact": "The unhandled StopIteration aborts judgment and prevents verdict.json from being written.",
+  "fix_hint": "Convert a missing or malformed chromosome row to a handled ValueError."
+ },
+ {
+  "id": "H014-038",
+  "file": "scripts/installlab/windows_vm.py",
+  "start": 389,
+  "end": 401,
+  "summary": "QEMU control requests can report success when QEMU returned an error.",
+  "trigger": "Run windows_vm.py screenshot with a live socket and an output path whose parent does not exist.",
+  "impact": "The client ignores the QMP error reply and exits successfully without producing a screenshot.",
+  "fix_hint": "Parse framed replies, skip asynchronous events and raise on command errors."
+ },
+ {
+  "id": "H014-039",
+  "file": "scripts/installlab/windows_vm.py",
+  "start": 729,
+  "end": 750,
+  "summary": "Failed Windows base preparation misses teardown.",
+  "trigger": "Let Windows base preparation time out waiting for SSH after QEMU has written to the building image.",
+  "impact": "The exception path kills the VM but leaves staging images and unattended media outside the Windows GC inventory.",
+  "fix_hint": "Wait for VM exit and remove unpublished staging files and socket resources in failure cleanup."
+ },
+ {
+  "id": "H015-001",
+  "file": "scripts/longrun.py",
+  "start": 221,
+  "end": 235,
+  "summary": "Cancellation during finalization can still be reported as PASS",
+  "trigger": "Deliver SIGTERM to a successful LongRun driver while its final _record call is writing the handoff.",
+  "impact": "The handler stores the signal, but __exit__ never checks it again, so the driver announces PASS and exits zero despite cancellation.",
+  "fix_hint": "Reconcile deferred signals before reporting status and propagate cancellation after cleanup."
+ },
+ {
+  "id": "H015-005",
+  "file": "scripts/maintainer_files.py",
+  "start": 30,
+  "end": 36,
+  "summary": "A failed verification poisons the persistent cache",
+  "trigger": "Run build_reference_bootstrap with an empty chain cache and a temporary HTTP 200 error page instead of chain bytes.",
+  "impact": "The unverified download is renamed before hashing, so subsequent runs fail even after service recovers until someone deletes the bad file.",
+  "fix_hint": "Verify the partial before rename; retain the deliberate refusal to replace existing mismatched pins."
+ },
+ {
+  "id": "H015-006",
+  "file": "scripts/maintainer_files.py",
+  "start": 31,
+  "end": 33,
+  "summary": "The download has no explicit timeout",
+  "trigger": "Build reference bootstrap with an uncached chain and a server that accepts the request but stops sending bytes.",
+  "impact": "urlretrieve has no socket timeout by default, so the local builder can block indefinitely before verification.",
+  "fix_hint": "Use urlopen with a finite timeout and stream to the partial file."
+ },
+ {
+  "id": "H015-008",
+  "file": "scripts/microarray_aadr_markers.py",
+  "start": 13,
+  "end": 17,
+  "summary": "A duplicate HO marker can hide a panel disagreement",
+  "trigger": "Pass a one-marker 1240K file and an HO file with two rows for that ID, first conflicting and then matching.",
+  "impact": "The dictionary retains only the matching row and the builder accepts inconsistent panel metadata instead of reporting disagreement.",
+  "fix_hint": "Reject conflicting duplicate HO IDs during parsing."
+ },
+ {
+  "id": "H015-009",
+  "file": "scripts/microarray_chip_catalogue.py",
+  "start": 103,
+  "end": 117,
+  "summary": "ZIP range reads can buffer the entire remote archive",
+  "trigger": "Run the catalogue corpus command through a server or proxy returning the entire ZIP for a short Range request.",
+  "impact": "The unbounded read can exhaust memory or download the full archive eight times before failing.",
+  "fix_hint": "Check for 206 and the requested Content-Range before a bounded read."
+ },
+ {
+  "id": "H015-012",
+  "file": "scripts/microarray_chip_catalogue.py",
+  "start": 185,
+  "end": 199,
+  "summary": "A site-cache write failure is recorded as a permanent bad sample",
+  "trigger": "Run corpus with an unwritable sites subdirectory but a writable fingerprints.jsonl, then correct the permissions and resume.",
+  "impact": "The site write error becomes a completed member in seen, so build silently excludes a valid export.",
+  "fix_hint": "Propagate local persistence failures before appending the member record."
+ },
+ {
+  "id": "H015-015",
+  "file": "scripts/microarray_chip_catalogue.py",
+  "start": 271,
+  "end": 275,
+  "summary": "Fingerprint rows are filtered by a substring instead of an error key",
+  "trigger": "Build a catalogue from a group of three valid fingerprint rows whose shared base64 sketch contains the lowercase substring error.",
+  "impact": "The raw-line filter discards those rows, falsely failing the minimum-three-exports check.",
+  "fix_hint": "Decode each record first and test for the error key as survey does."
+ }
+]

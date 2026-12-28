@@ -1,0 +1,252 @@
+[
+ {
+  "id": "D021-010",
+  "file": "src/wgsextract_cli/core/ref_library/removal.py",
+  "start": 134,
+  "end": 167,
+  "summary": "Annotation and gnomAD removal duplicate glob and sidecar discovery and have drifted.",
+  "trigger": "Delete ClinVar when downloads/clinvar_hg38.vcf.gz.partial.tbi is the only remaining artifact.",
+  "impact": "Discovery handles .tbi.partial but not .partial.tbi, so the base is never found and the fragment remains.",
+  "fix_hint": "Include partial-before-index suffixes in annotation discovery."
+ },
+ {
+  "id": "D021-018",
+  "file": "src/wgsextract_cli/core/ref_library/resolver.py",
+  "start": 155,
+  "end": 161,
+  "summary": "A directory can be returned as the default FASTA or a file resource.",
+  "trigger": "Resolve a default reference without a matching signature when a catalog FASTA name is a directory at the library root and a regular file under genomes/.",
+  "impact": "The first exists() match masks the usable FASTA and can make reference preparation fail.",
+  "fix_hint": "Require is_file() for file candidates while retaining the scope check."
+ },
+ {
+  "id": "E004-018",
+  "file": "src/wgsextract_cli/server/coverage_results.py",
+  "start": 429,
+  "end": 437,
+  "summary": "An incomplete raw job bypasses the intended unverified-receipt response.",
+  "trigger": "Send job_coverage to the plan helper with valid allowed roots and job containing only op equal to qc/coverage.",
+  "impact": "The unchecked job cast leads to KeyError on status and a 500 instead of coverage_source_unverified.",
+  "fix_hint": "Validate required receipt fields including status and id before indexing."
+ },
+ {
+  "id": "E005-012",
+  "file": "src/wgsextract_cli/server/library_catalog.py",
+  "start": 53,
+  "end": 57,
+  "summary": "Reference recommendations can retain stale catalog matches across requests.",
+  "trigger": "In a persistent plan helper, estimate an alignment before and after selecting a library whose validated catalog adds its signature.",
+  "impact": "The signature-only cache reuses the initial miss despite the changed catalog, suppressing a valid reference recommendation.",
+  "fix_hint": "Scope catalog matches to a request or key them on the active catalog generation."
+ },
+ {
+  "id": "E005-022",
+  "file": "src/wgsextract_cli/server/library_scan_helper.py",
+  "start": 234,
+  "end": 240,
+  "summary": "A POSIX folder name ending in whitespace is changed before scanning.",
+  "trigger": "Request a quick library scan for a POSIX subfolder ending in a space when its trimmed sibling also exists.",
+  "impact": "Root matching strips the requested name and returns proposals for the other directory.",
+  "fix_hint": "Use strip only to reject blank requests and preserve the original path for matching."
+ },
+ {
+  "id": "E006-017",
+  "file": "src/wgsextract_cli/server/plan_helper.py",
+  "start": 925,
+  "end": 934,
+  "summary": "Restricted one-shot mode can exit without a response for a malformed action.",
+  "trigger": "Pass {\"action\":[]} to the helper in --library-import mode.",
+  "impact": "The frozenset membership test raises TypeError before a structured usage response is written.",
+  "fix_hint": "Check that action is a string before testing membership."
+ },
+ {
+  "id": "E006-018",
+  "file": "src/wgsextract_cli/server/plan_helper.py",
+  "start": 1005,
+  "end": 1008,
+  "summary": "An invalid deep-scan context bypasses the NDJSON error response.",
+  "trigger": "Pass a line containing {\"context\":[]} to --stream-scan.",
+  "impact": "parse_context raises RequestError outside the event handler and the helper exits without an NDJSON error event.",
+  "fix_hint": "Translate context parsing errors into the existing scan error event."
+ },
+ {
+  "id": "E006-019",
+  "file": "src/wgsextract_cli/server/plan_helper_coverage.py",
+  "start": 98,
+  "end": 105,
+  "summary": "Malformed recorded operation values can turn coverage validation into a 500.",
+  "trigger": "Send {\"action\":\"job_coverage\",\"job\":{\"op\":{}}} to the plan helper.",
+  "impact": "Set membership raises TypeError and returns 500 internal rather than the unsupported-operation response.",
+  "fix_hint": "Require a string op before testing coverage membership."
+ },
+ {
+  "id": "E007-008",
+  "file": "src/wgsextract_cli/server/preflight_analysis_data.py",
+  "start": 379,
+  "end": 391,
+  "summary": "Required annotation files are sized as alternative mirrors.",
+  "trigger": "Estimate an analysis missing hg38 CADD with cached sizes for both data files and both indexes.",
+  "impact": "The single asset takes the maximum data size and omits the indexes, understating the actual download.",
+  "fix_hint": "Model each missing required file as a separate asset, reserving URL alternatives for mirrors."
+ },
+ {
+  "id": "E007-009",
+  "file": "src/wgsextract_cli/server/preflight_callers.py",
+  "start": 174,
+  "end": 192,
+  "summary": "Preflight's SV selection can disagree with the actual runner.",
+  "trigger": "Request caller checks for PacBio reads with pacbio and long_read set, no explicit caller, pbsv installed and Sniffles absent on supported Linux.",
+  "impact": "Preflight reports missing Sniffles although the worker prioritizes pacbio and selects installed pbsv.",
+  "fix_hint": "Share the worker\u2019s caller-selection precedence with preflight."
+ },
+ {
+  "id": "E007-024",
+  "file": "src/wgsextract_cli/server/queries.py",
+  "start": 321,
+  "end": 326,
+  "summary": "An empty list accepted by the plan helper crashes query parsing.",
+  "trigger": "Send a plan-helper query_variants lookup with query.path containing a filename and query.columns set to [].",
+  "impact": "The empty list passes validation but values[-1] raises IndexError; the helper returns internal 500 rather than parsing the array or reporting a usage error.",
+  "fix_hint": "Handle array values first and validate empty scalar lists."
+ },
+ {
+  "id": "E007-030",
+  "file": "src/wgsextract_cli/server/queries.py",
+  "start": 668,
+  "end": 674,
+  "summary": "TSV byte limit is enforced as a Unicode character limit.",
+  "trigger": "Query a UTF-8 variants TSV with six fields each containing 100,000 two-byte characters in one row.",
+  "impact": "Each field fits the CSV limit and the line passes the character check despite exceeding the 1 MiB byte limit, so the query accepts it.",
+  "fix_hint": "Enforce the bound on decompressed bytes before decoding or check the encoded line length."
+ },
+ {
+  "id": "E007-031",
+  "file": "src/wgsextract_cli/server/queries.py",
+  "start": 1196,
+  "end": 1198,
+  "summary": "Falsy malformed sections are accepted as an empty report.",
+  "trigger": "Request a report overview for a wgsextract.report/1 JSON object with sections set to [].",
+  "impact": "The falsy fallback substitutes an empty object and returns success instead of reporting malformed sections.",
+  "fix_hint": "Default only an absent key and validate every supplied sections value."
+ },
+ {
+  "id": "H000-016",
+  "file": "native/bench/bench.sh",
+  "start": 214,
+  "end": 217,
+  "summary": "Fetch trusts a sidecar and file length instead of checking cached bytes.",
+  "trigger": "Rerun bench.sh fetch after a cached read file changes by one byte without changing its size or sidecar.",
+  "impact": "Fetch reports the tier present without detecting that the bytes no longer match the release digest.",
+  "fix_hint": "Recompute the digest of cached files before accepting them as verified."
+ },
+ {
+  "id": "H000-015",
+  "file": "native/bench/bench.sh",
+  "start": 383,
+  "end": 390,
+  "summary": "A successful aligner can be marked pass after the hash step fails.",
+  "trigger": "Run a configuration with extra arguments and let the hash utility fail after consuming the successful aligner's stream.",
+  "impact": "Only the first pipeline status is retained and no expected hash is required, so an empty hash can pass.",
+  "fix_hint": "Check all pipeline statuses and require a valid digest before declaring a pass."
+ },
+ {
+  "id": "H000-014",
+  "file": "native/bench/bench.sh",
+  "start": 609,
+  "end": 624,
+  "summary": "The comparison pass reparses configs and misses minimap2's default K=0.",
+  "trigger": "Benchmark mm2:cpu and mm2:cpu:K0 with equal threads and differing backend builds that produce different hashes.",
+  "impact": "Although both omit -K, the comparison assigns different keys and misses the disagreement.",
+  "fix_hint": "Derive the comparison key from the effective parsed settings, including minimap2's zero default."
+ },
+ {
+  "id": "H000-020",
+  "file": "native/bench/power.py",
+  "start": 196,
+  "end": 209,
+  "summary": "Samples delivered in one pipe read get overlapping time intervals.",
+  "trigger": "Delay the power reader until two complete one-second plists arrive in one read spanning the idle/run boundary.",
+  "impact": "Both intervals receive the same end time, so integration can attribute idle energy to the measured command.",
+  "fix_hint": "Use sample timestamps or reconstruct consecutive end times backwards from the last sample and elapsed durations."
+ },
+ {
+  "id": "H000-021",
+  "file": "native/bench/power.py",
+  "start": 333,
+  "end": 348,
+  "summary": "A sampler startup failure can prevent the requested command from running.",
+  "trigger": "Invoke power.py run with an executable sampler file that has no valid executable format.",
+  "impact": "which succeeds but Popen raises before the fallback handler, so the requested command never runs despite the documented guarantee.",
+  "fix_hint": "Handle sampler startup OSError through the same failed-sampling fallback as wait_idle."
+ },
+ {
+  "id": "H001-003",
+  "file": "native/deepvariant/tests/postprocess_spool_errors.py",
+  "start": 84,
+  "end": 89,
+  "summary": "Malformed-protobuf case actually exercises a checksum failure",
+  "trigger": "Run the invalid-call regression against a build with the protobuf parse check removed but TFRecord checksum checks intact.",
+  "impact": "The changed payload still has its original CRC, so checksum failure names the file and satisfies the test before parsing.",
+  "fix_hint": "Recompute the masked payload CRC after mutation and require the protobuf-specific diagnostic."
+ },
+ {
+  "id": "H001-005",
+  "file": "native/deepvariant/tests/postprocess_write_errors.py",
+  "start": 62,
+  "end": 77,
+  "summary": "Transient write regression can pass without an injected write fault",
+  "trigger": "Run the write regression with a preload library that aborts during initialization before bcf_write runs.",
+  "impact": "The transient case accepts an unrelated nonzero exit without the completion message as proof of a handled write failure.",
+  "fix_hint": "Emit and require a marker at the injected write and check the expected writer error."
+ },
+ {
+  "id": "H001-007",
+  "file": "native/deepvariant/tests/smoke.sh",
+  "start": 72,
+  "end": 85,
+  "summary": "Valid VCF rows followed by gzip corruption can pass smoke validation",
+  "trigger": "Run the ONT smoke check on output with correct decompressed rows but a damaged final gzip trailer.",
+  "impact": "gzip exits unsuccessfully but awk succeeds, so the pipeline passes without validating the compressed file.",
+  "fix_hint": "Check gzip integrity independently or check the decompressor exit before validating the rows."
+ },
+ {
+  "id": "H001-008",
+  "file": "native/deepvariant/tests/trio_merge_errors.py",
+  "start": 76,
+  "end": 79,
+  "summary": "Trio prefix case does not check the prefix actually exists",
+  "trigger": "Run the trio harness with a merge binary writing exactly one TFRecord per write.",
+  "impact": "The shim injects ENOSPC without first writing a prefix, yet a nonzero exit and one injection pass the prefix case with zero records.",
+  "fix_hint": "Require one complete output record and the prefix marker for that case."
+ },
+ {
+  "id": "H001-013",
+  "file": "native/minimap2/tests/upstream.sh",
+  "start": 135,
+  "end": 140,
+  "summary": "Failed capabilities command silently skips GPU parity",
+  "trigger": "Run upstream.sh on a Metal host when the Metal capability query transiently exits without JSON but ordinary alignment still works.",
+  "impact": "The conditional grep treats failure as absent hardware and the parity test can skip GPU coverage even if the separate CTest probe passes.",
+  "fix_hint": "Capture one successful capabilities response and validate it before choosing the backend."
+ },
+ {
+  "id": "H001-021",
+  "file": "packaging/arm64/gkl/build-linux-aarch64.sh",
+  "start": 71,
+  "end": 76,
+  "summary": "Readelf failures can yield a passing dependency audit",
+  "trigger": "Run the Linux ARM64 GKL build when readelf -h works but readelf -d fails without producing dynamic entries.",
+  "impact": "The trailing true masks the pipeline failure and the empty dependency list passes the audit.",
+  "fix_hint": "Check readelf separately and tolerate only the filter's no-match status."
+ },
+ {
+  "id": "H001-023",
+  "file": "packaging/arm64/gkl/build-windows-arm64.sh",
+  "start": 137,
+  "end": 137,
+  "summary": "An empty LLVM license directory does not stop packaging",
+  "trigger": "Build Windows ARM64 GKL with working LLVM runtimes but no matching LLVM license directories under MINGW_PREFIX.",
+  "impact": "The first test in the AND list is exempt from errexit, so packaging continues with no LLVM license notices.",
+  "fix_hint": "Check each required license directory independently for actual license files and fail explicitly."
+ }
+]

@@ -1,0 +1,101 @@
+[
+  {
+    "id": "C000-003",
+    "status": "fixed",
+    "commit": "6457d6fec69aba55704a2ec84d2526e9d4384fe6",
+    "test": "tests/test_cli_help.py::test_lookup_example_passes_alleles_without_shell_redirection",
+    "red": "AssertionError: assert '>' in 'GRCh38:chr19:44908684:T'",
+    "green": "passed",
+    "notes": "Quoted the complete locus in the help catalog and the lookup guide. 66 CLI help tests passed."
+  },
+  {
+    "id": "C002-009",
+    "status": "fixed",
+    "commit": "31b30ea29d54542269c62ff56178ab59a62eac9d",
+    "test": "tests/test_ancestry_painting.py::test_painting_reuses_consensus_only_for_the_selected_sample",
+    "red": "assert any(o.role == _cfasta.ROLE for o in second.outputs) was False",
+    "green": "passed",
+    "notes": "Resolved the selected gVCF sample before cache lookup and matched recorded sample identity. Verified A to B regeneration, B reuse, and unknown sample rejection. 27 tests passed."
+  },
+  {
+    "id": "C002-016",
+    "status": "fixed",
+    "commit": "d47128509231753c11e1f19db0ab341010057cb7",
+    "test": "tests/test_somalier_relate.py::test_relate_fills_only_absent_sites_not_incompatible_alleles",
+    "red": "AssertionError: assert '20' not in {'10': '0/1:10,10', '20': '0/0:20,0', '30': '0/0:20,0'}",
+    "green": "passed",
+    "notes": "Occupied, incompatible sites remain unknown; absent autosomal sites still fill. Relate and segments: 51 passed, 22 skipped."
+  },
+  {
+    "id": "C002-026",
+    "status": "fixed",
+    "commit": "b3e35bbe466200664f73e36541c831a9c6bb7863",
+    "test": "tests/test_qc_roh.py::test_roh_preserves_previous_markers_when_no_sites_match",
+    "red": "AssertionError: assert b'chrom\\tpos\\tstate\\tquality\\n' == b'previous markers\\n'",
+    "green": "passed",
+    "notes": "Moved the existing no-marker error inside atomic marker publication. All 25 ROH tests passed."
+  },
+  {
+    "id": "C004-010",
+    "status": "fixed",
+    "commit": "712018dead1c00db26f31508ca8a77e9b676e893",
+    "test": "tests/test_clair3.py::test_ambiguous_cram_index_cannot_excuse_missing_clair3_evidence",
+    "red": "AssertionError: clair3._calls_contigs_with_reads returned False for CRAI reference IDs -2, -3 and 99",
+    "green": "passed",
+    "notes": "An ambiguous or invalid CRAI ID now leaves all header contigs eligible, consistent with contig_calling. Clair3, caller gVCF and genotype QC: 131 passed."
+  },
+  {
+    "id": "C005-003",
+    "status": "fixed",
+    "commit": "5a3835a399dacc2072ff33fd70327445b627f238",
+    "test": "tests/test_extract_commands.py::test_mito_call_preserves_existing_bam_and_index",
+    "red": "FileNotFoundError: [Errno 2] No such file or directory: 'male_MT_temp.bam'",
+    "green": "passed",
+    "notes": "Used the same owned scratch directory and indexed VCF publication path as Y calling. 63 extraction and cFASTA evidence tests passed."
+  },
+  {
+    "id": "C005-015",
+    "status": "fixed",
+    "commit": "9689108c9b1f0c39a28d35590d40c812a3b8cee1",
+    "test": "tests/test_phasing.py::test_rephasing_cannot_replace_input_vcf",
+    "red": "Failed: Started phasing with the input VCF as the destination",
+    "green": "passed",
+    "notes": "Included the phased VCF, its indexes and blocks in the existing shared output alias guard, retaining tagged-read protection. Same-path and hardlink cases passed. Phasing: 38 passed, 20 skipped."
+  },
+  {
+    "id": "C006-009",
+    "status": "fixed",
+    "commit": "f1cf4701111da04bb257524604fb64b3aa5b03ae",
+    "test": "tests/test_raw_consensus_fasta.py::test_cfasta_reads_female_evidence_after_the_fileformat_line",
+    "red": "AssertionError: assert {'chr1', 'chrY'} == {'chr1'}",
+    "green": "passed",
+    "notes": "Shared the existing line-by-line provenance reader with the whole-genome omission path. 44 consensus and alignment tests passed."
+  },
+  {
+    "id": "C007-026",
+    "status": "fixed",
+    "commit": "64a069e75c059289f5174338db5cb7d69194d32e",
+    "test": "tests/test_benchmark_modules.py::test_benchmarks_started_in_the_same_second_keep_both_reports",
+    "red": "assert {12} == {11, 12}",
+    "green": "passed",
+    "notes": "Claimed timestamp folders exclusively, allocating a unique sibling on collision. Both seeds kept independent reports. 110 benchmark tests passed."
+  },
+  {
+    "id": "C007-039",
+    "status": "fixed",
+    "commit": "55d6d72906fa2d08edc8729611107ddbc630645f",
+    "test": "tests/test_fake_data_generation.py::test_generating_bam_preserves_existing_sam",
+    "red": "FileNotFoundError: [Errno 2] No such file or directory: 'fake.sam'",
+    "green": "passed",
+    "notes": "Only legacy generation now creates and cleans up an owned SAM. Streaming and legacy preserve an existing fake.sam. All 25 generation tests passed."
+  },
+  {
+    "id": "C009-023",
+    "status": "fixed",
+    "commit": "e1ca0c8154310580714d83fdaf663ee808890321",
+    "test": "tests/test_info.py::test_overlapping_full_coverage_runs_publish_independent_tables",
+    "red": "AssertionError: assert stage.exists() was False after the overlapping coverage writer published",
+    "green": "passed",
+    "notes": "Each run reads and atomically publishes its own sibling staging file. 154 inspection and coverage tests passed."
+  }
+]

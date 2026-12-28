@@ -1,0 +1,252 @@
+[
+ {
+  "id": "H002-016",
+  "file": "scripts/_ci_select_ast.py",
+  "start": 87,
+  "end": 135,
+  "summary": "Writing typing.TYPE_CHECKING does not invalidate pruning",
+  "trigger": "Run CI selection on a leaf imported only inside a test's `if typing.TYPE_CHECKING:` after assigning True to that attribute.",
+  "impact": "The store is an Attribute, not a rebinding of the typing name, so the executed import is pruned and the test can be skipped.",
+  "fix_hint": "Disable pruning on writes to TYPE_CHECKING through typing aliases."
+ },
+ {
+  "id": "H003-011",
+  "file": "scripts/_ci_select_scan.py",
+  "start": 429,
+  "end": 450,
+  "summary": "Attached literal -m targets are neither resolved nor marked unsafe.",
+  "trigger": "Change a module invoked only by a test using [sys.executable, '-mwgsextract_cli.leaf'].",
+  "impact": "The flag scanner returns safe and the string lacks the required package prefix, so selection misses the test.",
+  "fix_hint": "Extract the attached module or treat attached -m as unsafe."
+ },
+ {
+  "id": "H003-016",
+  "file": "scripts/_ci_select_verifiers.py",
+  "start": 1049,
+  "end": 1128,
+  "summary": "The exact-contract verifier does not check either dispatch statement.",
+  "trigger": "Keep the first parse assignment but replace the second statement with `parse_args(*cached_lazy_parser(), ['ref','download'])[0].func(args)` in the helper, then select for a later ref handler change.",
+  "impact": "The verifier accepts the altered dispatch, so a caller passing another command can be omitted despite running the ref handler.",
+  "fix_hint": "Verify both assignment targets and exact dispatch calls and arguments."
+ },
+ {
+  "id": "H003-018",
+  "file": "scripts/ancestry_reference/aadr.py",
+  "start": 159,
+  "end": 175,
+  "summary": "The truncated-row guard checks only three of seven accessed columns.",
+  "trigger": "Give the regions builder a local annotation table with Date mean in BP last and one row missing only that final field.",
+  "impact": "Header discovery accepts that order, but the row passes the three-index guard and raises IndexError when reading its date.",
+  "fix_hint": "Use the maximum of all seven resolved column indices."
+ },
+ {
+  "id": "H003-020",
+  "file": "scripts/ancestry_reference/build.py",
+  "start": 101,
+  "end": 114,
+  "summary": "Cloud listing can block indefinitely before downloads begin.",
+  "trigger": "Start ancestry_reference/build.py fetch and have GCS accept a listing connection but stop sending the response.",
+  "impact": "The listing has no socket timeout, so the command can hang before the bounded download loop.",
+  "fix_hint": "Set a finite timeout on listing requests."
+ },
+ {
+  "id": "H003-021",
+  "file": "scripts/ancestry_reference/build.py",
+  "start": 252,
+  "end": 264,
+  "summary": "Training treats a lone frequency file as a completed fit.",
+  "trigger": "Resume train in a partially restored work directory containing train.7.P but no train.7.Q.",
+  "impact": "Training skips that fit on every retry and package fails loading Q.",
+  "fix_hint": "Publish a completion marker after validating both outputs and require it for reuse."
+ },
+ {
+  "id": "H003-024",
+  "file": "scripts/ancestry_reference/dense.py",
+  "start": 85,
+  "end": 124,
+  "summary": "The upstream bcftools child is not always waited on.",
+  "trigger": "Run dense on a BCF where query exits nonzero while view is still producing data.",
+  "impact": "The short-circuited wait leaves the worker without guaranteed cleanup of view, which can remain running or unreaped.",
+  "fix_hint": "Manage both children with context managers and collect both statuses before testing them."
+ },
+ {
+  "id": "H003-028",
+  "file": "scripts/ancestry_reference/regions.py",
+  "start": 331,
+  "end": 352,
+  "summary": "Published source counts include eligible IDs not used in the fit.",
+  "trigger": "Run regions-v2 with one eligible annotation absent from the patch individuals while enough matched people remain.",
+  "impact": "Frequencies use only matched people, but population and training totals overstate their count.",
+  "fix_hint": "Derive both metadata and picked indices from the same per-group intersection."
+ },
+ {
+  "id": "H004-001",
+  "file": "scripts/bench_pair.py",
+  "start": 150,
+  "end": 159,
+  "summary": "A failed worktree removal is reported as success.",
+  "trigger": "In bench_pair ref mode, let a benchmark lock its detached Git worktree before returning successfully.",
+  "impact": "Single-force removal fails silently and temporary-directory cleanup deletes the checkout but leaves a locked registration behind.",
+  "fix_hint": "Check the removal result and surface stderr and the worktree path."
+ },
+ {
+  "id": "H004-014",
+  "file": "scripts/benchmark_microarray_parallel.py",
+  "start": 131,
+  "end": 134,
+  "summary": "The fresh-output-directory check misses partial earlier runs.",
+  "trigger": "Interrupt a comparison after serial exports for A and reuse its directory with a differently named B before the final report exists.",
+  "impact": "The serial directory contains exports for both stems and its hashes falsely differ from the new parallel run.",
+  "fix_hint": "Reject pre-existing run directories, not just the final report."
+ },
+ {
+  "id": "H004-016",
+  "file": "scripts/benchmark_ystr_lab.py",
+  "start": 607,
+  "end": 614,
+  "summary": "Remote timeouts bypass the download retry loop.",
+  "trigger": "Let a remote samtools view exceed its 1800-second timeout on the first download attempt.",
+  "impact": "TimeoutExpired bypasses the RuntimeError retry handler and work_on records a failed sample with two attempts still available.",
+  "fix_hint": "Catch subprocess.TimeoutExpired in the fetch retry handler too."
+ },
+ {
+  "id": "H004-019",
+  "file": "scripts/bootstrap_windows_prereqs.ps1",
+  "start": 281,
+  "end": 290,
+  "summary": "Machine-scope installation can version-check a different Pixi than the one it installed.",
+  "trigger": "Bootstrap machine scope with an older Pixi earlier on PATH than an already listed empty machine bin directory.",
+  "impact": "After installation Get-Command resolves the older executable and can reject a successful installation.",
+  "fix_hint": "Resolve the installed machine executable by its absolute path as in the initial check."
+ },
+ {
+  "id": "H004-028",
+  "file": "scripts/build_daemon_wheels.py",
+  "start": 350,
+  "end": 361,
+  "summary": "The cleanup catch-and-reraise misses interruptions.",
+  "trigger": "Interrupt the daemon wheel builder with Ctrl-C while it writes a ZIP in the output directory.",
+  "impact": "KeyboardInterrupt bypasses except Exception and leaves an incomplete temporary wheel outside the disposable staging directory.",
+  "fix_hint": "Unlink the temporary path in finally with missing_ok=True."
+ },
+ {
+  "id": "H005-003",
+  "file": "scripts/build_microarray_chm13_map.py",
+  "start": 555,
+  "end": 556,
+  "summary": "An in-place rebuild can leave the CHM13 manifest and its checksum out of sync.",
+  "trigger": "Interrupt a changed in-place CHM13 build after replacing manifest.json but before replacing its checksum.",
+  "impact": "The previous checksum remains and the reader rejects the new manifest until repaired.",
+  "fix_hint": "Publish the checked pair in a versioned directory switched by a single atomic pointer."
+ },
+ {
+  "id": "H005-009",
+  "file": "scripts/build_mockup_previews.py",
+  "start": 153,
+  "end": 180,
+  "summary": "A branch without a publishable index can abort the site build or produce a broken preview link.",
+  "trigger": "Publish a mockups branch containing only gui/mockups/serve.py.",
+  "impact": "No eligible file creates dest and shared.mkdir raises an uncaught FileNotFoundError, aborting the Pages build.",
+  "fix_hint": "Require a published root index before writing metadata and skip missing-index branches via ValueError."
+ },
+ {
+  "id": "H005-010",
+  "file": "scripts/build_mockup_previews.py",
+  "start": 154,
+  "end": 164,
+  "summary": "Published preview limits do not bound how much archive data the builder buffers.",
+  "trigger": "Build a preview whose mockups directory includes many large nonpublishable files exceeding available runner memory in aggregate.",
+  "impact": "The entire uncompressed archive is captured before the publication caps run, so the builder can exhaust memory even for a small published preview.",
+  "fix_hint": "Stream git archive and bound total input including skipped members."
+ },
+ {
+  "id": "H005-016",
+  "file": "scripts/build_prebuilt_indexes.py",
+  "start": 94,
+  "end": 113,
+  "summary": "Failed GitHub lookups silently disable the skip-uploaded filter.",
+  "trigger": "Run plan-sidecars --skip-uploaded for an existing populated tag while gh cannot authenticate.",
+  "impact": "The failed lookup is treated as an empty release and the plan unnecessarily schedules all uploaded bundles.",
+  "fix_hint": "Distinguish a confirmed absent release from lookup failures and report the latter."
+ },
+ {
+  "id": "H005-024",
+  "file": "scripts/build_report_gene_lists.py",
+  "start": 89,
+  "end": 96,
+  "summary": "A stalled report source can hang the generator indefinitely.",
+  "trigger": "Run the report gene-list generator without a cached GFF and let the server stall mid-response.",
+  "impact": "The blocking read has no socket timeout and may never finish.",
+  "fix_hint": "Give urlopen a finite timeout."
+ },
+ {
+  "id": "H005-026",
+  "file": "scripts/build_report_mt_variants.py",
+  "start": 177,
+  "end": 181,
+  "summary": "ClinVar checksum recorded in the output is not checked against the input read.",
+  "trigger": "Rebuild during a ClinVar release replacement where the MD5 sidecar still describes the previous VCF but the new records pass the allele checks.",
+  "impact": "The table attributes the previous checksum to different data because bcftools reads the URL separately without content verification.",
+  "fix_hint": "Verify a local copy against the advertised digest and query that same copy."
+ },
+ {
+  "id": "H005-028",
+  "file": "scripts/build_site.py",
+  "start": 212,
+  "end": 228,
+  "summary": "The generated all-pages URL bypasses the site's output collision checks.",
+  "trigger": "Build a valid site_src Markdown page with output: all-pages.html.",
+  "impact": "Its output passes record() but is silently replaced by the generated page index; the Markdown source remains intact.",
+  "fix_hint": "Reserve all-pages.html in record before writing pages."
+ },
+ {
+  "id": "H006-002",
+  "file": "scripts/build_theytree_tree.py",
+  "start": 89,
+  "end": 100,
+  "summary": "Suffixless snapshot files fail before JSON parsing",
+  "trigger": "Run the Y tree builder with required options and suffixless JSON files passed to --nodes and --mutations.",
+  "impact": "The empty suffix list raises IndexError before JSON parsing.",
+  "fix_hint": "Default to an empty format when suffixes is empty, as in the mtDNA path."
+ },
+ {
+  "id": "H006-026",
+  "file": "scripts/build_ystr_panel.py",
+  "start": 786,
+  "end": 793,
+  "summary": "Fresh custom output directory fails after generation work",
+  "trigger": "Run the panel builder with valid cached inputs and --out pointing to a new directory.",
+  "impact": "Only the cache is created, so opening markers.tsv raises FileNotFoundError after generation.",
+  "fix_hint": "Create the output directory and its parents before generation."
+ },
+ {
+  "id": "H006-027",
+  "file": "scripts/bump_version.py",
+  "start": 72,
+  "end": 79,
+  "summary": "Release bump rollback does not cover desktop writes in progress",
+  "trigger": "Run the release bump with a later GUI pin readable but unwritable after an earlier pin is changed.",
+  "impact": "The parent restores only CLI versions and reports nothing changed while the desktop files are partly bumped.",
+  "fix_hint": "Stage and roll back the entire GUI write set as well."
+ },
+ {
+  "id": "H006-029",
+  "file": "scripts/bwa_mem3_qualification.py",
+  "start": 232,
+  "end": 239,
+  "summary": "A supplementary tag change alone is counted as a core SAM change",
+  "trigger": "Compare SAM streams containing otherwise identical supplementary records with no optional tags on one side and a single NM tag on the other.",
+  "impact": "The raw untagged QUAL includes LF, so the comparison reports two core differences rather than zero.",
+  "fix_hint": "Strip line endings before taking the first eleven fields on both sides."
+ },
+ {
+  "id": "H006-030",
+  "file": "scripts/bwa_mem3_qualification.py",
+  "start": 278,
+  "end": 313,
+  "summary": "Pair comparison cache ignores the tag filter it was run with",
+  "trigger": "Compare a mapper build whose native and mem2-compatible modes emit identical records lacking HN and MQ against mem2 records with a differing MQ tag.",
+  "impact": "The native-versus-mem2 row reuses the unfiltered compatibility comparison even though it should ignore MQ and HN.",
+  "fix_hint": "Include the ignored tag tuple in the comparison cache key."
+ }
+]

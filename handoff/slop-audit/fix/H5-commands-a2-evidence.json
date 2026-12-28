@@ -1,0 +1,110 @@
+[
+  {
+    "id": "C008-014",
+    "status": "fixed",
+    "commit": "4b80efeea2116a144a64a48212880ade120ea60b",
+    "test": "tests/test_typing_str_long_reads.py::test_strkit_ploidy_matches_accession_contigs",
+    "red": "AssertionError: assert False (no haploid override matched NC_000023.11)",
+    "green": "passed",
+    "notes": "STRkit uses resolved contigs, including the Y-locus sex check."
+  },
+  {
+    "id": "C009-006",
+    "status": "fixed",
+    "commit": "731a6e66e808d2561197e52344e244c167a56dd1",
+    "test": "tests/test_pharmcat.py::test_lowercase_definition_is_filled_only_once",
+    "red": "AssertionError: assert 2 == 1",
+    "green": "passed",
+    "notes": "One normalized REF key covers both synthesis paths."
+  },
+  {
+    "id": "C009-009",
+    "status": "needs-owner",
+    "commit": "",
+    "test": "",
+    "red": "Confirmed _summary_rows: chr1:1000-1060 HTT Huntington disease pathogenic",
+    "green": "",
+    "notes": "Should disease thresholds for custom catalogs require a verified build, interval and motif, leaving other repeats sized but unclassified? Recommended, pending owner approval for the change in scientific interpretation. Existing test_nanopore_reads_go_to_longtr_and_an_expanded_htt_is_pathogenic and test_issue_846_all_weak_fxn_and_incomplete_recessive_typing_output explicitly expect classifications at synthetic noncanonical loci. See out/3151/owner-review.log."
+  },
+  {
+    "id": "C009-011",
+    "status": "fixed",
+    "commit": "d08e19c2446b21a6044ddc165f3463a24bcce6f2",
+    "test": "tests/test_genotyping_commands.py::test_smn_failed_publication_restores_both_reports",
+    "red": "FileNotFoundError: [Errno 2] No such file or directory: NA12878.smn.json",
+    "green": "passed",
+    "notes": "Destination-volume staging and rollback include obsolete report names."
+  },
+  {
+    "id": "C012-011",
+    "status": "fixed",
+    "commit": "dcd04ed7da523d0a7082f12eaf8c1bbd4ec08899",
+    "test": "tests/test_bam_merge_runs.py::test_merge_rejects_a_damaged_data_block_after_a_valid_header",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "A real BAM with damaged data CRC and intact header and EOF now fails validation."
+  },
+  {
+    "id": "C012-018",
+    "status": "fixed",
+    "commit": "5bab24b544df7f7db90861d849d9a64e2f4360cb",
+    "test": "tests/test_wes_yfull.py::test_mixed_t2t_input_needs_realignment",
+    "red": "Failed: DID NOT RAISE UsageError",
+    "green": "passed",
+    "notes": "CHM13v11Y and conflicting mitochondrial MD5 both require realignment. Export tags and preflight share the same check."
+  },
+  {
+    "id": "C013-003",
+    "status": "fixed",
+    "commit": "c4d0efc2602690f99141a4202be299a03ea6e0eb",
+    "test": "tests/test_fastq_sets.py::test_merge_separates_unterminated_lane_records",
+    "red": "At index 71 diff: b'@' != b'\\n'",
+    "green": "passed",
+    "notes": "Verified compressed and plain lane tails and read counts."
+  },
+  {
+    "id": "C013-007",
+    "status": "fixed",
+    "commit": "83d8d22910ba8c4e312a134d94bf9725ef769897",
+    "test": "tests/test_fastq_sets.py::test_split_keeps_unknown_flowcell_apart_from_missing_run",
+    "red": "AssertionError: Right contains 1 more item: {None: '@unassigned...'}",
+    "green": "passed",
+    "notes": "Verified separate writer keys, filenames and metrics in either input order."
+  },
+  {
+    "id": "C015-018",
+    "status": "fixed",
+    "commit": "6b323d664129c0d79f46e50c9ddc5f38e5ff812a",
+    "test": "tests/test_trio_vcfs.py::test_trio_failed_inconclusive_write_preserves_prior_pairs",
+    "red": "AssertionError: trio_denovo_inconclusive.vcf.gz contained b'partial' instead of prior data",
+    "green": "passed",
+    "notes": "Each trio mode publishes its indexed primary and companions as a set, including isolated calls from alignment inputs."
+  },
+  {
+    "id": "C015-021",
+    "status": "fixed",
+    "commit": "aa328634235f1ba18cc61f2b1d0b44216845a881",
+    "test": "tests/test_verify_index.py::test_vcf_index_discards_offsets_if_source_changes",
+    "red": "AssertionError: assert not True (sample.vcf.gz.tbi exists)",
+    "green": "passed",
+    "notes": "Verified replacement before and during publication rolls back the staged index."
+  },
+  {
+    "id": "C015-026",
+    "status": "fixed",
+    "commit": "fb25c3629346be0917f9f76ea4af708aaf57b69f",
+    "test": "tests/test_chromosome_accessions.py::test_merge_refuses_a_lengthless_contig_beside_its_alias",
+    "red": "Failed: DID NOT RAISE UsageError [names2-248956422]",
+    "green": "passed",
+    "notes": "Conflicting canonical chromosome spellings are detected independently of length."
+  },
+  {
+    "id": "C016-012",
+    "status": "fixed",
+    "commit": "370caffd3912d1e2ff222af5c2ba5cd8b3b9894d",
+    "test": "tests/test_repair_file_mode.py::test_delly_failed_indexing_preserves_previous_vcf_and_index",
+    "red": "AssertionError: (output.read_bytes(), index.read_bytes()) != previous",
+    "green": "passed",
+    "notes": "Both unsorted rerun rollback and test_delly_repair_requires_an_indexable_destination passed. Includes the issue release note."
+  }
+]

@@ -1,0 +1,252 @@
+[
+ {
+  "id": "D008-027",
+  "file": "src/wgsextract_cli/core/imputation_panel.py",
+  "start": 350,
+  "end": 392,
+  "summary": "A single readiness check rereads the same install receipt, then require reads it yet again.",
+  "trigger": "Start non-reads imputation while installation replaces the layout-only marker with the final chunk metadata between require and installed.",
+  "impact": "The newer marker passes readiness but require indexes chunks on its old snapshot and raises KeyError.",
+  "fix_hint": "Validate and consume one marker snapshot per request."
+ },
+ {
+  "id": "D008-028",
+  "file": "src/wgsextract_cli/core/imputation_panel.py",
+  "start": 437,
+  "end": 441,
+  "summary": "The disk-space ancestor probe can loop forever on an inaccessible root.",
+  "trigger": "On supported Windows x64 with tools available, configure the reference library on an unavailable drive and request a missing imputation panel.",
+  "impact": "The disk probe reaches a nonexistent drive root whose parent is itself and loops indefinitely.",
+  "fix_hint": "Stop at a fixed-point parent and report the inaccessible location."
+ },
+ {
+  "id": "D009-010",
+  "file": "src/wgsextract_cli/core/library_cache.py",
+  "start": 43,
+  "end": 45,
+  "summary": "The Windows MAX_PATH check encodes Linux paths too",
+  "trigger": "Use a Unix microarray reference library whose directory name includes a filesystem-decoded byte 0xff.",
+  "impact": "The Windows-only depth calculation runs before the platform guard and fails with UnicodeEncodeError on the surrogate.",
+  "fix_hint": "Compute UTF-16 depth only on Windows."
+ },
+ {
+  "id": "D012-011",
+  "file": "src/wgsextract_cli/core/mini_genome.py",
+  "start": 85,
+  "end": 95,
+  "summary": "A manifest with no valid file entries can pass the installation check",
+  "trigger": "Leave genome-config.toml but remove mini-genome payloads and replace manifest files with only empty or null values.",
+  "impact": "No names survive the filter and install reports the incomplete dataset as already present.",
+  "fix_hint": "Treat a manifest with no usable required entries as incomplete."
+ },
+ {
+  "id": "D012-024",
+  "file": "src/wgsextract_cli/core/multiqc.py",
+  "start": 92,
+  "end": 93,
+  "summary": "Infinite metrics can produce invalid MultiQC JSON",
+  "trigger": "Feed the MultiQC exporter a saved alignment result with ard_mapped equal to 1e309.",
+  "impact": "The parser yields infinity, which survives the NaN-only filter and serializes as a non-JSON Infinity token.",
+  "fix_hint": "Filter nonfinite floats and disallow nonstandard JSON numeric output."
+ },
+ {
+  "id": "D013-030",
+  "file": "src/wgsextract_cli/core/output_checks.py",
+  "start": 124,
+  "end": 133,
+  "summary": "Optional output probing can wait forever or skip child cleanup on read failure.",
+  "trigger": "Run an optional alignment output check when samtools view stalls on a disconnected mount before producing its first line.",
+  "impact": "The blocking readline has no deadline and can keep the command from finishing.",
+  "fix_hint": "Bound the read and ensure termination and reaping on timeout or read error."
+ },
+ {
+  "id": "D013-034",
+  "file": "src/wgsextract_cli/core/output_location.py",
+  "start": 179,
+  "end": 188,
+  "summary": "Concurrent creation can make a run claim another run\u2019s output directory.",
+  "trigger": "Start two runs targeting the same absent default folder so one creates it between the other\u2019s exists check and mkdir.",
+  "impact": "Both runs can claim creation and the first empty cleanup can remove the directory before its peer writes.",
+  "fix_hint": "Use exclusive leaf creation and treat FileExistsError on a directory as non-ownership."
+ },
+ {
+  "id": "D014-009",
+  "file": "src/wgsextract_cli/core/panel_spec.py",
+  "start": 399,
+  "end": 400,
+  "summary": "A large JSON integer crashes panel validation instead of receiving a bound error.",
+  "trigger": "Run panel check with a JSON max_af integer of 10^400 written in decimal.",
+  "impact": "math.isfinite converts the accepted integer to double and raises OverflowError before the bounds diagnostic.",
+  "fix_hint": "Accept integer values without float conversion and compare against the bounds directly."
+ },
+ {
+  "id": "D014-010",
+  "file": "src/wgsextract_cli/core/panel_spec.py",
+  "start": 735,
+  "end": 735,
+  "summary": "Allele-name validation accepts a trailing newline.",
+  "trigger": "Load a matching custom JSON haplotype whose allele key decodes to *1 followed by a newline.",
+  "impact": "The dollar anchor matches before the newline and the resolved panel allele retains the invalid character.",
+  "fix_hint": "Validate allele keys using fullmatch."
+ },
+ {
+  "id": "D016-005",
+  "file": "src/wgsextract_cli/core/pgs.py",
+  "start": 746,
+  "end": 750,
+  "summary": "An overflowing weighted sum can bypass the non-finite-score diagnostic.",
+  "trigger": "Score two 10,000-match chunks with one dosage-one weight of 1e308 in each and all other weights zero.",
+  "impact": "Both chunk totals are finite but math.fsum raises OverflowError before the non-finite score diagnostic.",
+  "fix_hint": "Translate fsum overflow and mixed-infinity errors to the score diagnostic."
+ },
+ {
+  "id": "D016-006",
+  "file": "src/wgsextract_cli/core/pgs_inputs.py",
+  "start": 70,
+  "end": 73,
+  "summary": "A truncated BGZF index bypasses the intended invalid-index error.",
+  "trigger": "Run health PGS with a compatible BGZF reference, valid FAI and a one-byte GZI.",
+  "impact": "The count unpack raises struct.error instead of reporting the invalid reference index.",
+  "fix_hint": "Check for the eight-byte count before unpacking."
+ },
+ {
+  "id": "D016-014",
+  "file": "src/wgsextract_cli/core/pharmgkb.py",
+  "start": 114,
+  "end": 137,
+  "summary": "A source TSV schema change escapes the installer's normal failure handling.",
+  "trigger": "Install a PharmGKB archive whose clinical annotation table has a data row but a renamed Variant/Haplotypes header.",
+  "impact": "The parser raises KeyError outside the installer\u2019s handled error types rather than returning a failed install result.",
+  "fix_hint": "Validate headers and row completeness and raise ValueError on schema errors."
+ },
+ {
+  "id": "D016-015",
+  "file": "src/wgsextract_cli/core/pharmgkb.py",
+  "start": 323,
+  "end": 325,
+  "summary": "Old archive cleanup can report a failed install after successful publication.",
+  "trigger": "Install PharmGKB with an existing directory named pharmgkb_hg38.zip in a download folder.",
+  "impact": "Legacy cleanup raises IsADirectoryError after publishing the table and index, making a completed install appear to fail.",
+  "fix_hint": "Treat obsolete archive cleanup separately and warn on removal errors."
+ },
+ {
+  "id": "D017-004",
+  "file": "src/wgsextract_cli/core/quality_binning.py",
+  "start": 19,
+  "end": 26,
+  "summary": "Unrelated SAM program IDs can be reported as WGSE quality binning.",
+  "trigger": "Run bin-quality on an unbinned BAM with @PG ID:wgsextract-bin-quality-preview and PN:preview.",
+  "impact": "Prefix matching falsely marks it binned and rejects a valid rewrite.",
+  "fix_hint": "Match the exact ID or its dot-and-number collision suffix."
+ },
+ {
+  "id": "D021-029",
+  "file": "src/wgsextract_cli/core/reference_evidence.py",
+  "start": 530,
+  "end": 537,
+  "summary": "Malformed ploidy exclusions raise a raw conversion error.",
+  "trigger": "Compare a gVCF containing a recognized evidence schema and PloidyZero=\"chrY:x-20\" on a declared chromosome with requested spans.",
+  "impact": "The header parser accepts the string, but excluded() raises ValueError while building spans, aborting comparison without identifying the invalid header field.",
+  "fix_hint": "Validate exclusion intervals at parse time and raise a contextual input error."
+ },
+ {
+  "id": "D021-030",
+  "file": "src/wgsextract_cli/core/reference_evidence_companion.py",
+  "start": 76,
+  "end": 78,
+  "summary": "A malformed manifest can block companion discovery.",
+  "trigger": "Run health pgx on a VCF beside a valid companion manifest and another matching manifest file containing {\"status\":\"ok\",\"outputs\":1}.",
+  "impact": "Discovery iterates the integer and raises TypeError before it can return the valid companion, regardless of scan order.",
+  "fix_hint": "Skip documents whose outputs are not a list."
+ },
+ {
+  "id": "D022-004",
+  "file": "src/wgsextract_cli/core/regulatory_data.py",
+  "start": 226,
+  "end": 237,
+  "summary": "The source digest and compressed BED can come from different contents.",
+  "trigger": "Replace the local SCREEN BED with another valid BED between the importer's _sha256 and _compress_bed opens.",
+  "impact": "The installed intervals and index describe the replacement, while the receipt and downstream VCF header identify the original source.",
+  "fix_hint": "Hash and compress a single private snapshot of the import."
+ },
+ {
+  "id": "D022-006",
+  "file": "src/wgsextract_cli/core/regulatory_overlap.py",
+  "start": 74,
+  "end": 87,
+  "summary": "Stopping a sparse query can hide an already failed tabix process.",
+  "trigger": "Annotate a sparse chromosome where tabix emits a lookahead interval past the last variant and exits 1 on a later read before the sweep closes.",
+  "impact": "The iterator never reaches its EOF check and propagate_child_stop ignores status 1, so annotation reports success despite a failed query.",
+  "fix_hint": "Check the reaped status and exempt only deliberate early termination."
+ },
+ {
+  "id": "D022-010",
+  "file": "src/wgsextract_cli/core/remote_input.py",
+  "start": 165,
+  "end": 184,
+  "summary": "A short fixed-length index download is written as though it completed.",
+  "trigger": "During chunked remote realignment, let the index server close after 10 bytes of a declared 100-byte response.",
+  "impact": "The bounded HTTP read can return a short body without raising, and atomic_write publishes a truncated index as a successful download.",
+  "fix_hint": "Check the received length against applicable Content-Length before replacing the index."
+ },
+ {
+  "id": "D022-011",
+  "file": "src/wgsextract_cli/core/remote_input.py",
+  "start": 233,
+  "end": 239,
+  "summary": "A Content-Range with an impossible endpoint can pass the finite-range check.",
+  "trigger": "During remote chunk assembly, answer the finite header request for bytes 0-199 with 206, bytes 0-199/150 and 200 body bytes.",
+  "impact": "copy_range accepts the impossible representation and writes bytes that the server's own total excludes.",
+  "fix_hint": "Validate 0 <= first <= last < total before checking the requested endpoints."
+ },
+ {
+  "id": "D022-017",
+  "file": "src/wgsextract_cli/core/resource_releases.py",
+  "start": 51,
+  "end": 57,
+  "summary": "A numeric string can be treated as a release date even if it is not a date.",
+  "trigger": "Run an online ClinVar recheck with both clinvar_20269999.vcf.gz and clinvar_20261115.vcf.gz in the listing.",
+  "impact": "The lexical maximum becomes the impossible release 2026-99-99 and produces incorrect update advice.",
+  "fix_hint": "Validate calendar components with datetime.date before ranking dates."
+ },
+ {
+  "id": "D022-018",
+  "file": "src/wgsextract_cli/core/resource_releases.py",
+  "start": 195,
+  "end": 210,
+  "summary": "A constructor catch does not validate resource field types.",
+  "trigger": "Give data recheck a wgsextract.result/1 manifest whose clinvar resource has build set to an empty list.",
+  "impact": "The dataclass accepts the list and used_resources raises TypeError while hashing the grouping key.",
+  "fix_hint": "Validate resource field types at deserialization and reject malformed entries consistently."
+ },
+ {
+  "id": "D022-019",
+  "file": "src/wgsextract_cli/core/result_card.py",
+  "start": 182,
+  "end": 191,
+  "summary": "Failure to retire an old card is reported as failure to write the new manifest.",
+  "trigger": "Complete a --genome run with an unrelated directory occupying its previous failed-card path.",
+  "impact": "The cleanup unlink raises after publication, so dispatch skips workspace indexing and wrongly warns that writing the manifest failed.",
+  "fix_hint": "Handle stale-card cleanup errors separately and return the published manifest."
+ },
+ {
+  "id": "D022-022",
+  "file": "src/wgsextract_cli/core/result_files.py",
+  "start": 119,
+  "end": 125,
+  "summary": "Directory detection can inspect the wrong path on case-sensitive filesystems.",
+  "trigger": "Record Sample.BAM in a lowercase parent directory on a case-sensitive filesystem where sample.bam is a directory.",
+  "impact": "file_kind probes the lowercase sibling and refresh leaves the regular BAM classified as a directory, affecting manifest and index metadata.",
+  "fix_hint": "Probe only the original path and lowercase only for suffix matching."
+ },
+ {
+  "id": "D022-023",
+  "file": "src/wgsextract_cli/core/result_files.py",
+  "start": 235,
+  "end": 245,
+  "summary": "Remote file records produce fingerprints rejected by the result schema.",
+  "trigger": "Run a network-enabled command that records a HEAD-probed remote BAM as an input.",
+  "impact": "The url: digest emitted by remote_file fails the shipped result schema's wgse-fp1-only fingerprint pattern.",
+  "fix_hint": "Make the file-record contract and generated schema accept the distinct remote identity format."
+ }
+]

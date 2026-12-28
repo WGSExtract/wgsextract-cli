@@ -1,0 +1,252 @@
+[
+ {
+  "id": "H010-008",
+  "file": "scripts/ci_impact_backstop.py",
+  "start": 243,
+  "end": 245,
+  "summary": "Use the existing bounded binary GitHub artifact fetcher.",
+  "trigger": "A matching merged PR has one small unexpired shadow receipt but the artifact ZIP transfer stalls.",
+  "impact": "The size guard does not bound transfer time, so backstop attribution can time out before completing its report.",
+  "fix_hint": "Use the bounded artifact fetcher and handle its failures as missing evidence."
+ },
+ {
+  "id": "H010-011",
+  "file": "scripts/ci_impact_backstop.py",
+  "start": 687,
+  "end": 697,
+  "summary": "Return the no-failing-files report before querying GitHub.",
+  "trigger": "Run the backstop with JUnit containing no mappable failures while the GitHub nightly listing fails.",
+  "impact": "The uncaught baseline lookup aborts investigation and leaves a partial report instead of the no-identifiable-files result.",
+  "fix_hint": "Return the empty-failure report before resolving HEAD or querying runs."
+ },
+ {
+  "id": "H010-012",
+  "file": "scripts/ci_impact_shadow.py",
+  "start": 93,
+  "end": 136,
+  "summary": "Treat invalid gzip deflate data as the documented observation gap.",
+  "trigger": "Pass a gzip observation map with a valid header and invalid deflate block to an enabled pull_request impact gate.",
+  "impact": "zlib.error escapes both observation_map and main, so the command crashes instead of writing the legacy selection.",
+  "fix_hint": "Catch zlib.error alongside gzip and EOF failures."
+ },
+ {
+  "id": "H010-020",
+  "file": "scripts/ci_native_upstream_watch.py",
+  "start": 190,
+  "end": 224,
+  "summary": "Do not rank SemVer build metadata or numeric prerelease identifiers as arbitrary strings.",
+  "trigger": "For the existing v0.7.19 pin, supply a published advisory with the SemVer range >= 0.7.19+build.",
+  "impact": "The empty suffix sorts below +build despite equal precedence, so the watch drops a matching advisory.",
+  "fix_hint": "Ignore SemVer build metadata and compare prerelease identifiers numerically where applicable."
+ },
+ {
+  "id": "H011-002",
+  "file": "scripts/ci_preflight.py",
+  "start": 313,
+  "end": 327,
+  "summary": "A failed process launch aborts the remaining preflight instead of recording a failed step.",
+  "trigger": "Run GUI preflight with Node 22 and dependencies installed but no npm executable on the host PATH.",
+  "impact": "The readiness check passes, then FileNotFoundError aborts the plan before remaining checks and the summary.",
+  "fix_hint": "Record launch OSError as a step outcome with the log and continue the plan."
+ },
+ {
+  "id": "H011-004",
+  "file": "scripts/ci_release_gate.py",
+  "start": 85,
+  "end": 98,
+  "summary": "The aligners reuse key omits Python scripts that its macOS qualification actually executes.",
+  "trigger": "Tag a change only to packaging/windows/native_paths.py with a prior successful macOS aligners run available.",
+  "impact": "The gate can accept the previous input hash even though aligners.sh runs the changed BWA qualification script.",
+  "fix_hint": "Include the qualification script and its local dependencies in the aligners build inputs."
+ },
+ {
+  "id": "H011-007",
+  "file": "scripts/ci_run_tests.py",
+  "start": 121,
+  "end": 128,
+  "summary": "Cache report discovery uses the first JUnit option, not the effective one.",
+  "trigger": "Run ci_run_tests with --cache-job X --cache-record m.json -- --junit-xml=out/a.xml and passing selected tests.",
+  "impact": "Pytest honors the alias over the Pixi default, but the cache reader looks for out/pytest.xml and loses the new verified passes.",
+  "fix_hint": "Resolve the last occurrence of either pytest spelling in both assignment forms, preserving --cache-junit precedence."
+ },
+ {
+  "id": "H011-009",
+  "file": "scripts/ci_scan_cache.py",
+  "start": 115,
+  "end": 121,
+  "summary": "Windows cache locking retries permanent errors forever.",
+  "trigger": "Warm the scan cache on Windows on a writable network filesystem that consistently rejects byte-range locking.",
+  "impact": "The unconditional OSError retry never reaches the caller's uncached fallback and the scan hangs.",
+  "fix_hint": "Retry only contention with a bounded wait and propagate other lock errors."
+ },
+ {
+  "id": "H011-010",
+  "file": "scripts/ci_scan_cache.py",
+  "start": 147,
+  "end": 150,
+  "summary": "A failed cache replacement leaves its staging file behind.",
+  "trigger": "During a shared scan, let Windows deny replacement of a cache entry held open by another process after staging succeeds.",
+  "impact": "The caller suppresses the OSError and leaves the staging file consuming disk until a later sweep or reuse.",
+  "fix_hint": "Unlink staging files in a best-effort finally block."
+ },
+ {
+  "id": "H011-013",
+  "file": "scripts/ci_select_replay.py",
+  "start": 87,
+  "end": 107,
+  "summary": "One hung log download stops the entire replay.",
+  "trigger": "Run uncached selector replay for a PR with a failed run whose gh log download stops making progress.",
+  "impact": "The serial replay never records that log as unavailable or processes subsequent runs.",
+  "fix_hint": "Time-limit each download and record timed-out runs as unavailable."
+ },
+ {
+  "id": "H011-014",
+  "file": "scripts/ci_select_replay.py",
+  "start": 137,
+  "end": 140,
+  "summary": "Replay cannot summarize an empty PR history.",
+  "trigger": "Point ci_select_replay --repo at a repository with no merged pull requests.",
+  "impact": "The empty records list reaches statistics.mean and raises StatisticsError before summary.json is written.",
+  "fix_hint": "Use a null mean when no records are available."
+ },
+ {
+  "id": "H011-029",
+  "file": "scripts/ci_test_dependencies.py",
+  "start": 819,
+  "end": 836,
+  "summary": "The input scanner ignores relative import levels.",
+  "trigger": "Add a package test using from .helper import value with both tests/helper.py and an unrelated root helper.py present, then select tests for a root helper.py edit.",
+  "impact": "The input scanner registers both files and selects the unrelated reader even though the separate import graph resolves the relative import correctly.",
+  "fix_hint": "Resolve ImportFrom.level against the reader package and handle an absent module as an empty relative prefix."
+ },
+ {
+  "id": "H012-015",
+  "file": "scripts/data_catalog.py",
+  "start": 241,
+  "end": 260,
+  "summary": "Release reuse can claim coverage from an entry the releasing app cannot use.",
+  "trigger": "Run sync-release for a 0.18.x backport against identical catalog content with minimum app version 0.19.0.",
+  "impact": "Reuse succeeds even though the releasing app filters the referenced packs and genomes out as incompatible.",
+  "fix_hint": "Check entry compatibility with the target app before reuse and when merging newer entries."
+ },
+ {
+  "id": "H012-025",
+  "file": "scripts/dev_annotate_proxy.py",
+  "start": 1167,
+  "end": 1174,
+  "summary": "Malformed custom-command quoting fails after the server starts.",
+  "trigger": "Start serve with the command sink and an unmatched quote in its command string, then open the queue.",
+  "impact": "Startup checks only for nonempty text, so shlex raises during discovery and the request ends without a response.",
+  "fix_hint": "Parse and validate the command once while constructing the sink."
+ },
+ {
+  "id": "H012-033",
+  "file": "scripts/dev_annotate_proxy.py",
+  "start": 1764,
+  "end": 1771,
+  "summary": "HEAD error responses incorrectly write a response body.",
+  "trigger": "Send a bodyless HEAD to /__dev/annotations followed by another request on the same HTTP/1.1 connection.",
+  "impact": "The 405 JSON bytes violate HEAD framing and can corrupt the next response for a client expecting headers only.",
+  "fix_hint": "Suppress all writes of response bodies for HEAD in the shared sender."
+ },
+ {
+  "id": "H012-023",
+  "file": "scripts/dev_annotate_proxy.py",
+  "start": 1941,
+  "end": 1951,
+  "summary": "Marking a concurrently deleted annotation done can report success.",
+  "trigger": "Delete an annotation in another client between a done PATCH's get_item and update_item calls.",
+  "impact": "The PATCH returns 200 with the stale, unfinished record even though no update occurred.",
+  "fix_hint": "Return 404 when the atomic update finds no item."
+ },
+ {
+  "id": "H012-024",
+  "file": "scripts/dev_annotate_proxy.py",
+  "start": 2160,
+  "end": 2164,
+  "summary": "Large HTML is buffered in full before the injection size limit is applied.",
+  "trigger": "Proxy a large uncompressed 200 text/html page without an attachment disposition.",
+  "impact": "The proxy buffers the entire page before checking the injection limit, risking memory exhaustion on oversized responses.",
+  "fix_hint": "Bypass injection for known oversized bodies and stream the prefix and remainder when a bounded read crosses the limit."
+ },
+ {
+  "id": "H012-029",
+  "file": "scripts/dev_annotate_ui.js",
+  "start": 929,
+  "end": 971,
+  "summary": "Queue controls do not consistently handle failed requests.",
+  "trigger": "Open the annotation queue, stop the proxy and click Send.",
+  "impact": "The rejected fetch leaves Send disabled without feedback; done and delete also ignore HTTP failures.",
+  "fix_hint": "Check response status, report exceptions and restore pending controls in finally."
+ },
+ {
+  "id": "H012-030",
+  "file": "scripts/dev_annotate_ui.js",
+  "start": 929,
+  "end": 970,
+  "summary": "Completing a queue operation can reopen a dismissed panel or close a newly opened composer.",
+  "trigger": "Start a slow Send, dismiss the queue and type a note in a new composer before Send succeeds.",
+  "impact": "The stale completion unconditionally reopens the queue and closes the composer, whose draft is discarded when rebuilt.",
+  "fix_hint": "Refresh only if the original queue generation is still active."
+ },
+ {
+  "id": "H013-003",
+  "file": "scripts/fastq_archive_bench.py",
+  "start": 198,
+  "end": 200,
+  "summary": "The tiny built-in edge benchmark is refused unless 30 GiB is free.",
+  "trigger": "Run fastq_archive_bench.py --edge --csv out/x.csv with an existing output directory and 10 GiB free.",
+  "impact": "The unconditional 30 GiB preflight rejects the documented small synthetic fixture even though it fits.",
+  "fix_hint": "Use a fixture-sized disk check for --edge."
+ },
+ {
+  "id": "H013-008",
+  "file": "scripts/fuzz_parsers.py",
+  "start": 721,
+  "end": 722,
+  "summary": "Nonpositive failure limits silently turn a supposedly full run into a single-case run.",
+  "trigger": "Run fuzz_parsers --iterations 1000 --max-failures 0 with a passing first case.",
+  "impact": "The unconditional failure-count comparison ends each target after one case and can return success for a truncated run.",
+  "fix_hint": "Require a positive failure limit before starting targets."
+ },
+ {
+  "id": "H013-013",
+  "file": "scripts/gen_reference_ncounts.py",
+  "start": 44,
+  "end": 50,
+  "summary": "Misspelled requested references are silently skipped and the generator returns success.",
+  "trigger": "Request only a misspelled final reference name with gen_reference_ncounts --source D --only hg38_typo.fa.gz.",
+  "impact": "No catalog row enters the missing-input branch, so the generator rewrites the packaged table and reports success without measuring the requested reference.",
+  "fix_hint": "Reject unknown requested names before writing the table."
+ },
+ {
+  "id": "H013-015",
+  "file": "scripts/giab_qualification.py",
+  "start": 294,
+  "end": 301,
+  "summary": "Qualification rejects valid contig declarations with intervening metadata.",
+  "trigger": "Qualify a single-sample VCF whose in-scope contig header has assembly metadata between ID and length.",
+  "impact": "The adjacent-field regex misses the valid length and rejects the query as incompatible.",
+  "fix_hint": "Read contig fields by key rather than relying on header field order."
+ },
+ {
+  "id": "H013-018",
+  "file": "scripts/installlab/app_source.py",
+  "start": 37,
+  "end": 50,
+  "summary": "A null head repository bypasses the intended validation error message.",
+  "trigger": "Submit a numeric run ID for the supported repository whose GitHub run response has head_repository set to null.",
+  "impact": "The nested get raises uncaught AttributeError instead of reporting a rejected app source; it does not accept the run.",
+  "fix_hint": "Check that head_repository is a mapping before reading full_name."
+ },
+ {
+  "id": "H013-029",
+  "file": "scripts/installlab/guest/gui-linux.sh",
+  "start": 101,
+  "end": 108,
+  "summary": "Linux and macOS repeat the same setup event-to-result conversion.",
+  "trigger": "Feed the Linux or macOS event-based setup a malformed line followed by a complete event, and let the app close normally.",
+  "impact": "The grep wait succeeds and close_app masks the converter failure in setup.rc, although the GUI oracle can still reject missing setup-result.json.",
+  "fix_hint": "Preserve conversion failure through app cleanup and return it to step."
+ }
+]

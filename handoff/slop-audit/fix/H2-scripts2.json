@@ -1,0 +1,152 @@
+[
+ {
+  "id": "H005-008",
+  "file": "scripts/build_microarray_rsid_map.py",
+  "start": 45,
+  "end": 56,
+  "summary": "The history builder omits rsIDs found only in delta-coded templates.",
+  "trigger": "Include a delta insertion +rs123 in an additional template root where that withdrawn ID occurs nowhere else and is not visited from another ID.",
+  "impact": "The census ignores the leading plus field and the history subset lacks the withdrawal record.",
+  "fix_hint": "Decode delta insertions before applying the numeric rsID predicate."
+ },
+ {
+  "id": "H005-014",
+  "file": "scripts/build_panel_annotations.py",
+  "start": 236,
+  "end": 250,
+  "summary": "The T2T panel asset labels unchanged rCRS intervals as CHM13 chromosome coordinates.",
+  "trigger": "Request an unpadded MT-ND1 BED on original CHM13v2.0 using health panel bed.",
+  "impact": "The equal chrM lengths bypass the fallback, so the BED uses rCRS positions despite the different circular origin and indels.",
+  "fix_hint": "Identify the mitochondrial sequence and map the spans with the existing bridge or use the non-rCRS fallback."
+ },
+ {
+  "id": "H005-018",
+  "file": "scripts/build_prebuilt_indexes.py",
+  "start": 170,
+  "end": 174,
+  "summary": "Concurrent builds of the same output can share and truncate a staging file.",
+  "trigger": "Run two sidecar builds concurrently with the same final name and out directory but different local input revisions.",
+  "impact": "Both truncate and write the same staging inode, allowing a writer to alter the published bundle after the other renames it.",
+  "fix_hint": "Use unique staging files and serialize publication and checksum recording per destination."
+ },
+ {
+  "id": "H006-003",
+  "file": "scripts/build_theytree_tree.py",
+  "start": 128,
+  "end": 163,
+  "summary": "FASTA audit can use a non-Y sequence or concatenate recognized records",
+  "trigger": "Pass --t2t-fasta a whole assembly with chromosome 1 first and Y named NC_060948.1.",
+  "impact": "The audit falls back to chromosome 1 and can incorrectly reject or reverse valid Y alleles.",
+  "fix_hint": "Recognize supported accessions and require one unique Y record or an unambiguous single-record file."
+ },
+ {
+  "id": "H006-010",
+  "file": "scripts/build_theytree_tree.py",
+  "start": 663,
+  "end": 673,
+  "summary": "Structured insertions skip the text parser's allele validation",
+  "trigger": "Build an rCRS-rooted mtDNA snapshot with a child mutation containing pos 5 and type INS but no alt.",
+  "impact": "The builder emits invalid 5.1 notation into the tree and weights without an inserted sequence.",
+  "fix_hint": "Require a nonempty ACGT insertion as the text parser does."
+ },
+ {
+  "id": "H006-011",
+  "file": "scripts/build_theytree_tree.py",
+  "start": 685,
+  "end": 692,
+  "summary": "Reversed deletion ranges silently erase mutations",
+  "trigger": "Include 8283-8281d on a child edge of an mtDNA snapshot.",
+  "impact": "The empty ascending range silently removes the deletion from the published tree.",
+  "fix_hint": "Reject reversed deletion intervals before expanding them."
+ },
+ {
+  "id": "H006-013",
+  "file": "scripts/build_theytree_tree.py",
+  "start": 926,
+  "end": 967,
+  "summary": "Bundle construction can pair a replacement FASTA with obsolete support files",
+  "trigger": "Supply support files with an indexed FASTA and override it with --rcrs-fasta using a different header and wrapping.",
+  "impact": "The bundle contains stale sequence names and byte offsets alongside the replacement reference, which can produce incorrect indexed reads.",
+  "fix_hint": "Stage a clean bundle and regenerate or omit sidecars for an overridden reference."
+ },
+ {
+  "id": "H006-025",
+  "file": "scripts/build_ystr_panel.py",
+  "start": 632,
+  "end": 637,
+  "summary": "Combining overlapping tracts can shorten their union",
+  "trigger": "Build with a cached STRBase assembly defining two sum-marker cores whose widened intervals are [100,150) and [120,140).",
+  "impact": "The merge replaces the previous end with 140 and drops ten bases from the measured locus.",
+  "fix_hint": "Sort intervals and merge overlaps using minimum start and maximum end."
+ },
+ {
+  "id": "H006-031",
+  "file": "scripts/bwa_mem3_qualification.py",
+  "start": 358,
+  "end": 367,
+  "summary": "The full call pass and truth scoring have different default chromosome scopes",
+  "trigger": "Run full qualification without --region on a reference and truth BED/VCF covering chrX as well as the autosomes.",
+  "impact": "The assessed scope includes chrX while calling stops at chr22, falsely depressing reported recall.",
+  "fix_hint": "Derive both chunks and assessed intervals from one scope."
+ },
+ {
+  "id": "H006-034",
+  "file": "scripts/bwa_mem3_qualification.py",
+  "start": 645,
+  "end": 653,
+  "summary": "Qualification receipts do not cover indexes actually used during truth scoring",
+  "trigger": "Change a FASTA index contig length between slice and full qualification without changing the FASTA or pinned files.",
+  "impact": "The same input receipt passes while the modified index changes the scored scope and can silently omit truth sites.",
+  "fix_hint": "Pin and verify the FAI and the actual selected truth VCF index and compare shared sidecars across stages."
+ },
+ {
+  "id": "H008-018",
+  "file": "scripts/ci_cache_replay.py",
+  "start": 57,
+  "end": 71,
+  "summary": "Cache replay adopts and removes worktrees that the current invocation did not create.",
+  "trigger": "Run replay with a previously interrupted replay worktree containing uncommitted edits under scratch/cache-replay-trees.",
+  "impact": "Unconditional force removal in finally destroys edits in worktrees the invocation did not create.",
+  "fix_hint": "Allocate a per-run directory and clean up only worktrees created by that invocation."
+ },
+ {
+  "id": "H012-010",
+  "file": "scripts/clean_outputs.py",
+  "start": 55,
+  "end": 81,
+  "summary": "Explicit cleanup targets need not be ignored or scratch directories.",
+  "trigger": "Pass src as an explicit target to pixi run clean.",
+  "impact": "The repository containment check permits the source directory and rmtree removes tracked files and local edits.",
+  "fix_hint": "Restrict resolved targets to the documented scratch roots and their descendants."
+ },
+ {
+  "id": "H013-019",
+  "file": "scripts/installlab/docker_machine.py",
+  "start": 63,
+  "end": 87,
+  "summary": "A failed Docker launch can remove a container the lab did not create.",
+  "trigger": "A Linux lab run randomly picks the same eight-hex suffix as an existing live lab container and docker run refuses the name collision.",
+  "impact": "Unconditional destroy can change ownership of the other run's results and force-remove its container, losing its writable layer.",
+  "fix_hint": "Capture the created container ID and perform cleanup only against that owned ID."
+ },
+ {
+  "id": "H016-012",
+  "file": "scripts/pgs_reference/package.py",
+  "start": 240,
+  "end": 245,
+  "summary": "NaN sums pass the base-reference identity check",
+  "trigger": "Run package --base with a NaN in one training row of the shared score correction and a mismatched training sample elsewhere.",
+  "impact": "The maximum difference is NaN, so the identity check passes and rebuilt scores can be packaged against the wrong sample identities.",
+  "fix_hint": "Reject nonfinite expected and rebuilt arrays before computing the tolerance."
+ },
+ {
+  "id": "H017-032",
+  "file": "uninstall.sh",
+  "start": 354,
+  "end": 366,
+  "summary": "One environment's metadata can mark unverified sibling environments as owned.",
+  "trigger": "Uninstall with detached environments linked to a project containing one matching default environment and a sibling lacking conda-meta/pixi.",
+  "impact": "The metadata glob skips the sibling and the uninstaller deletes the entire project directory including the unverified environment.",
+  "fix_hint": "Enumerate environment directories and require matching metadata for every one before removing the project."
+ }
+]

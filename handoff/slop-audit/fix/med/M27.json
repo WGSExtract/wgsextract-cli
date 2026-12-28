@@ -1,0 +1,252 @@
+[
+ {
+  "id": "C011-025",
+  "file": "src/wgsextract_cli/commands/qc/commands.py",
+  "start": 170,
+  "end": 179,
+  "summary": "Fastp can report success when its required artifacts are missing.",
+  "trigger": "Run qc fastp with a zero-exit executable that writes no requested artifacts in a clean output folder.",
+  "impact": "The missing JSON becomes an empty summary, the zero-read guard passes, and nonexistent FASTQs and reports are registered as successful outputs.",
+  "fix_hint": "Check fresh staged FASTQs and reports and require a valid read count before publication."
+ },
+ {
+  "id": "C012-005",
+  "file": "src/wgsextract_cli/commands/qc/targets.py",
+  "start": 209,
+  "end": 233,
+  "summary": "An exception while spawning a later stage leaves the previous stdout pipe without explicit cleanup.",
+  "trigger": "Run indexed QC targets when the second process launch fails from process exhaustion after samtools view starts.",
+  "impact": "The failure traceback retains the first stdout pipe because termination and waiting do not close it.",
+  "fix_hint": "Register each new stdout for cleanup immediately in an ExitStack."
+ },
+ {
+  "id": "C012-009",
+  "file": "src/wgsextract_cli/commands/qc/vcf_tools.py",
+  "start": 254,
+  "end": 262,
+  "summary": "Invalid Granite JSON still gets registered as a successful report.",
+  "trigger": "Run qc vcf with a configured Granite executable that exits zero after writing truncated JSON.",
+  "impact": "The summary suppresses the parse error and the command registers an unreadable report as successful.",
+  "fix_hint": "Require a readable JSON object before registering the report."
+ },
+ {
+  "id": "C012-008",
+  "file": "src/wgsextract_cli/commands/qc/vcf_tools.py",
+  "start": 360,
+  "end": 369,
+  "summary": "The haploid retry reads every remaining VCF record into RAM and ignores a failed probe.",
+  "trigger": "After Granite rejects haploid GTs, let the filtered VCF become unreadable before bcftools view -H.",
+  "impact": "An empty failed probe is reported as all haploid; on large successful probes the entire decoded VCF is buffered.",
+  "fix_hint": "Use a checked streaming existence probe and distinguish intentional early termination from read failure."
+ },
+ {
+  "id": "F035-024",
+  "file": "daemon/internal/viewer/cfasta.go",
+  "start": 385,
+  "end": 398,
+  "summary": "The BFA footer parser allocates from unvalidated file lengths and contig counts.",
+  "trigger": "The viewer opens a damaged BFA whose footer count greatly exceeds the available records.",
+  "impact": "ReadCfastaSlice allocates the map before checking record bounds and can exhaust memory instead of returning a format error.",
+  "fix_hint": "Bound footer reads and validate count against available bytes before allocating."
+ },
+ {
+  "id": "F036-006",
+  "file": "daemon/internal/viewer/paths.go",
+  "start": 573,
+  "end": 591,
+  "summary": "The opened parent directory leaks if restoring the I/O policy fails.",
+  "trigger": "On Darwin, opening a viewer file can succeed inside WithoutRecall before restoring the previous thread policy fails.",
+  "impact": "The returned scope error bypasses the parent descriptor close and leaves cleanup to GC.",
+  "fix_hint": "Register cleanup whenever parentFD is non-nil before testing scopeErr."
+ },
+ {
+  "id": "F036-025",
+  "file": "daemon/internal/viewer/rsids.go",
+  "start": 128,
+  "end": 142,
+  "summary": "Validation can admit an rsID table the lookup reader cannot search.",
+  "trigger": "Place a build-matching database with valid metadata, a matching chroms row and a WITHOUT ROWID rsids table in the reference library.",
+  "impact": "Discovery scans index pages successfully and advertises availability, but lookupRowID rejects them and rs1 reports rsidIndexInvalid.",
+  "fix_hint": "Require rowid-compatible roots and verify the sample through the actual lookup path."
+ },
+ {
+  "id": "F037-017",
+  "file": "daemon/internal/viewer/viewer_test.go",
+  "start": 853,
+  "end": 880,
+  "summary": "The first streaming response body is only closed on the success path.",
+  "trigger": "Interrupt the first large transfer after client headers so Body.Read returns a non-EOF error.",
+  "impact": "Fatalf exits before the sole Close call, leaving the response unclosed on that path.",
+  "fix_hint": "Defer Close immediately after successful Do inside a scoped helper."
+ },
+ {
+  "id": "F037-018",
+  "file": "daemon/internal/viewer/viewer_test.go",
+  "start": 885,
+  "end": 894,
+  "summary": "ETag-change test can pass without ever opening the second response.",
+  "trigger": "A transient connection reset on the second range request can occur before the upstream fixture changes the ETag.",
+  "impact": "The test accepts the transport error without checking that any replacement occurred or that a second range was requested.",
+  "fix_hint": "Verify first-chunk receipt, the replacement and the next upstream range before accepting an abort."
+ },
+ {
+  "id": "F000-029",
+  "file": "daemon/cmd/wgsextractd/desktop_lifecycle_test.go",
+  "start": 245,
+  "end": 248,
+  "summary": "The main shutdown wait is unbounded despite the cleanup having a deadline.",
+  "trigger": "After the asynchronous shutdown acknowledgement, stall a filesystem operation in desktop cleanup, such as removal of the temporary MCP directory.",
+  "impact": "The test blocks on done until the suite timeout because the HTTP timeout ends with the acknowledgement and the cleanup deadline has not started.",
+  "fix_hint": "Use one bounded shutdown wait for both the main path and cleanup."
+ },
+ {
+  "id": "F000-007",
+  "file": "daemon/cmd/wgsextractd/main.go",
+  "start": 185,
+  "end": 194,
+  "summary": "JSON-producing subcommands can succeed without delivering JSON.",
+  "trigger": "Redirect wgsextractd sniff output for a valid file to /dev/full on Linux.",
+  "impact": "The encoder fails but the process exits zero, so a caller sees success without the requested JSON.",
+  "fix_hint": "Report Encode failures on stderr and return nonzero in both commands."
+ },
+ {
+  "id": "F000-012",
+  "file": "daemon/cmd/wgsextractd/main.go",
+  "start": 971,
+  "end": 1019,
+  "summary": "Port and discovery publication duplicate temporary-file cleanup and leak the temp file on rename failure.",
+  "trigger": "Set GFC_PORT_FILE or an enabled --mcp-discovery-file to an existing directory inside a writable parent.",
+  "impact": "Rename fails after close and leaves a sibling temporary file, including the private discovery payload in the MCP case.",
+  "fix_hint": "Defer removal of each temporary pathname immediately after creation."
+ },
+ {
+  "id": "F000-015",
+  "file": "daemon/cmd/wgsextractd/main_test.go",
+  "start": 474,
+  "end": 478,
+  "summary": "A failed HTTP request causes the test to panic instead of reporting the error.",
+  "trigger": "Let the bad-origin request time out before the local server sends headers, for example on a stalled runner.",
+  "impact": "Client.Do returns a nil response and the test panics at Body instead of reporting the transport error.",
+  "fix_hint": "Check the request error before reading the body."
+ },
+ {
+  "id": "F000-021",
+  "file": "daemon/cmd/wgsextractd/serve_profiles_settings_test.go",
+  "start": 63,
+  "end": 70,
+  "summary": "The restart test hand-parses a port twice and discards an unnecessary health check.",
+  "trigger": "Run the settings restart test when its discarded health GET succeeds with a response body.",
+  "impact": "The default client retains an unread, unclosed response and cannot reuse that connection normally.",
+  "fix_hint": "Remove the unused health GET."
+ },
+ {
+  "id": "E003-002",
+  "file": "src/wgsextract_cli/cli/argv.py",
+  "start": 47,
+  "end": 57,
+  "summary": "Argparse can accept a config override the bootstrap pass silently ignores.",
+  "trigger": "Use --conf=alternate.toml before inspect with a malformed per-user config.",
+  "impact": "Argparse accepts the unique prefix, but startup loads the per-user file first and aborts despite a valid alternate config.",
+  "fix_hint": "Disallow abbreviated config options or recognize the same spelling during bootstrap."
+ },
+ {
+  "id": "E003-015",
+  "file": "src/wgsextract_cli/cli/argv.py",
+  "start": 125,
+  "end": 147,
+  "summary": "Next-step hints use a separate and incorrect Windows quoting implementation.",
+  "trigger": "Inspect a VCF named C:\\Data\\$sample.vcf on a Windows terminal and paste the suggested annotation command into PowerShell.",
+  "impact": "The double-quoted path expands $sample and selects a different filename.",
+  "fix_hint": "Use the shell-aware argv formatter for hints."
+ },
+ {
+  "id": "E003-005",
+  "file": "src/wgsextract_cli/cli/bootstrap.py",
+  "start": 108,
+  "end": 126,
+  "summary": "Parent monitor outlives an in-process CLI invocation.",
+  "trigger": "Invoke main(argv) in a long-lived host with a live --parent-pid and let that monitored process exit after the command returns.",
+  "impact": "The daemon monitor remains active and terminates the embedding process with os._exit(1).",
+  "fix_hint": "Register monitor cancellation and joining on the command shutdown stack."
+ },
+ {
+  "id": "E003-006",
+  "file": "src/wgsextract_cli/cli/dispatch.py",
+  "start": 116,
+  "end": 160,
+  "summary": "The root log collector leaks when dispatch context setup fails.",
+  "trigger": "Invoke JSON CLI dispatch in a persistent Python process with stdout whose flush raises OSError.",
+  "impact": "stdout_reserved fails before the removal finally is entered and the root logger retains the collector on subsequent calls.",
+  "fix_hint": "Register cleanup immediately after addHandler or attach only inside the contexts."
+ },
+ {
+  "id": "C001-015",
+  "file": "src/wgsextract_cli/commands/_next_steps.py",
+  "start": 19,
+  "end": 26,
+  "summary": "Windows hints do not reliably preserve legal argument characters.",
+  "trigger": "Paste an inspect next-step hint for a Windows input named sample $HOME.cram into PowerShell.",
+  "impact": "Double quotes expand the variable and pass a different path to the next command.",
+  "fix_hint": "Target a documented shell and use its literal argument quoting, including embedded quotes."
+ },
+ {
+  "id": "C001-017",
+  "file": "src/wgsextract_cli/commands/_repair_common.py",
+  "start": 73,
+  "end": 75,
+  "summary": "Error reporting reads all subprocess stderr to display its last 2,000 characters.",
+  "trigger": "Run reads bin-quality with a failing reader producing a stderr spool larger than available memory.",
+  "impact": "Reading and decoding the entire spool before slicing can raise MemoryError while reporting the original failure.",
+  "fix_hint": "Seek near EOF and decode a bounded suffix before trimming characters."
+ },
+ {
+  "id": "C006-001",
+  "file": "src/wgsextract_cli/commands/cohort_qc.py",
+  "start": 68,
+  "end": 75,
+  "summary": "A short relatedness TSV row escapes the intended validation error.",
+  "trigger": "Load cohort QC with matching fingerprints and a pairs TSV row containing only two distinct joined sample names.",
+  "impact": "DictReader supplies None for relationship and startswith raises AttributeError outside the intended UsageError conversion.",
+  "fix_hint": "Reject missing required row fields in _records before yielding them."
+ },
+ {
+  "id": "C014-026",
+  "file": "src/wgsextract_cli/commands/serve.py",
+  "start": 576,
+  "end": 580,
+  "summary": "A valid non-object discovery file crashes shutdown cleanup.",
+  "trigger": "Replace a running server\u2019s owned discovery file with JSON null before shutdown.",
+  "impact": "Cleanup calls get on None and raises AttributeError instead of leaving the replacement alone and exiting normally.",
+  "fix_hint": "Check for an object before comparing the PID."
+ },
+ {
+  "id": "F001-017",
+  "file": "daemon/internal/auth/sessions.go",
+  "start": 330,
+  "end": 350,
+  "summary": "Session IDs removed by another instance leave unbounded stale timestamp-cache entries.",
+  "trigger": "A long-lived instance caches activity for successive sessions removed elsewhere from the shared file.",
+  "impact": "Reload forgets file associations but not lastPersistedSeen entries, retaining an unbounded history of IDs.",
+  "fix_hint": "Prune timestamps for absent IDs no longer tracked by any store."
+ },
+ {
+  "id": "F001-015",
+  "file": "daemon/internal/auth/sessions.go",
+  "start": 689,
+  "end": 689,
+  "summary": "RFC3339Nano string ordering can invert the actual order within one second.",
+  "trigger": "Session timestamps in the same second include both a whole second and a later fractional value.",
+  "impact": "RFC3339Nano lexical comparison ranks the whole second newer, reversing list order and potentially evicting the newer session.",
+  "fix_hint": "Compare parsed instants in listing and both eviction paths."
+ },
+ {
+  "id": "F001-016",
+  "file": "daemon/internal/auth/sessions.go",
+  "start": 849,
+  "end": 864,
+  "summary": "An older delayed update can overwrite a newer on-disk last-seen timestamp.",
+  "trigger": "Two instances persist activity for one session and the earlier timestamp acquires the file lock last.",
+  "impact": "Reload checks existence but not recency, so the older value wins and distorts eviction order.",
+  "fix_hint": "Keep the later of the persisted and incoming instants."
+ }
+]

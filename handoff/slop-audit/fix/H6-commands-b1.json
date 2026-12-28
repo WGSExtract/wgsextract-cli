@@ -1,0 +1,112 @@
+[
+ {
+  "id": "C000-003",
+  "file": "src/wgsextract_cli/commands/_help_catalog/lookup.py",
+  "start": 10,
+  "end": 10,
+  "summary": "Copy-pasting the allele-specific lookup example redirects stdout instead of passing the allele.",
+  "trigger": "Paste the unquoted T>C lookup example into a POSIX shell in a directory with an existing writable file named C.",
+  "impact": "Shell redirection truncates C and passes a locus missing its ALT.",
+  "fix_hint": "Quote the complete locus in the example."
+ },
+ {
+  "id": "C002-009",
+  "file": "src/wgsextract_cli/commands/ancestry/_cfasta.py",
+  "start": 211,
+  "end": 228,
+  "summary": "Painting cache ignores which gVCF sample was selected",
+  "trigger": "Paint sample A then sample B from the same multisample gVCF into the same folder with the same reference.",
+  "impact": "The file and provenance checks omit the sample, allowing B's painting to use A's consensus before sample selection runs.",
+  "fix_hint": "Validate the requested sample before reuse and require a matching sample identity in the cache provenance."
+ },
+ {
+  "id": "C002-016",
+  "file": "src/wgsextract_cli/commands/ancestry/_relate_vcf.py",
+  "start": 230,
+  "end": 249,
+  "summary": "A present incompatible allele record can become a fabricated hom-ref call",
+  "trigger": "Run ancestry relate with a variants-only VCF passing the WGS fill gates and an A>C homozygote at a panel A>G site.",
+  "impact": "The incompatible record leaves the site absent from calls, so the output reports a fabricated A/A genotype and reference depth.",
+  "fix_hint": "Mark occupied positions without a compatible record as unknown before filling truly absent sites."
+ },
+ {
+  "id": "C002-026",
+  "file": "src/wgsextract_cli/commands/ancestry/roh.py",
+  "start": 545,
+  "end": 552,
+  "summary": "A no-marker failure publishes a header-only marker output",
+  "trigger": "Rerun ancestry roh over an existing report with no shared markers and successful header-only bcftools output.",
+  "impact": "The marker gzip replaces the previous table before run_roh raises roh_no_markers.",
+  "fix_hint": "Check used inside the atomic output scope before committing the marker table."
+ },
+ {
+  "id": "C004-010",
+  "file": "src/wgsextract_cli/commands/call/clair3.py",
+  "start": 367,
+  "end": 374,
+  "summary": "An ambiguous multi-reference CRAM index can be treated as proof there are no reads.",
+  "trigger": "Request Clair3 gVCF evidence for a CRAM whose supplied CRAI lists only -2 slices when Clair3 returns a merged VCF but no gVCF.",
+  "impact": "The index parser drops the ambiguous IDs and the caller publishes header-only evidence as though the requested contigs had no reads.",
+  "fix_hint": "Treat ambiguous or invalid CRAI IDs as unknown coverage, as contig_calling does, and require the evidence file."
+ },
+ {
+  "id": "C005-003",
+  "file": "src/wgsextract_cli/commands/call/extract.py",
+  "start": 102,
+  "end": 114,
+  "summary": "Mitochondrial calls write and delete a predictable temporary BAM alongside user files.",
+  "trigger": "Call mitochondrial variants for sample.bam in a folder already containing an unrelated sample_MT_temp.bam.",
+  "impact": "The temporary extraction overwrites the existing BAM and cleanup removes it and its index.",
+  "fix_hint": "Use a per-run scratch directory as the Y extraction does."
+ },
+ {
+  "id": "C005-015",
+  "file": "src/wgsextract_cli/commands/call/phasing.py",
+  "start": 505,
+  "end": 520,
+  "summary": "Rephasing can overwrite the input VCF without warning.",
+  "trigger": "Run call phase on out/phased.vcf.gz with out as the destination and select one region of a larger VCF.",
+  "impact": "The scratch copy allows phasing to succeed and publication replaces the original VCF with only the selected region.",
+  "fix_hint": "Reject aliases between the phased output and inputs before staging."
+ },
+ {
+  "id": "C006-009",
+  "file": "src/wgsextract_cli/commands/consensus/cfasta.py",
+  "start": 709,
+  "end": 716,
+  "summary": "Female-sample check parses a complete header as a single evidence line.",
+  "trigger": "Generate whole-genome cFASTA from a VCF with a normal fileformat line followed by reference evidence declaring female sex and a reference containing chrY.",
+  "impact": "The line parser rejects the full header, so the sequence includes chrY despite the recorded sex.",
+  "fix_hint": "Parse individual header lines as the existing evidence reader does."
+ },
+ {
+  "id": "C007-026",
+  "file": "src/wgsextract_cli/commands/dev/benchmark/runner.py",
+  "start": 150,
+  "end": 152,
+  "summary": "Two runs started in the same second share one directory.",
+  "trigger": "Launch two benchmarks under the same output root in one second and cancel one after both start writing steps.",
+  "impact": "Both reuse the timestamp directory and cancellation removes the other run's logs and results.",
+  "fix_hint": "Allocate each run directory exclusively with a unique suffix."
+ },
+ {
+  "id": "C007-039",
+  "file": "src/wgsextract_cli/commands/dev/fake_data.py",
+  "start": 393,
+  "end": 398,
+  "summary": "Streaming BAM generation can delete an existing fake.sam it never created.",
+  "trigger": "Generate a streaming fake BAM in a directory containing a pre-existing fake.sam.",
+  "impact": "The unconditional cleanup deletes that SAM although the streaming branch never created it.",
+  "fix_hint": "Restrict cleanup to an owned temporary SAM in the legacy branch."
+ },
+ {
+  "id": "C009-023",
+  "file": "src/wgsextract_cli/commands/inspect/render.py",
+  "start": 383,
+  "end": 428,
+  "summary": "Concurrent exact coverage runs share one staging file.",
+  "trigger": "Start two exact coverage runs for one uncached destination and let one rename the shared temporary file while the other still writes it.",
+  "impact": "The second writer can modify a published report and then fail to rename the vanished temporary path.",
+  "fix_hint": "Use an independent sibling temporary path for each samtools invocation."
+ }
+]

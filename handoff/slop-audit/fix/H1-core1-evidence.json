@@ -1,0 +1,128 @@
+[
+  {
+    "id": "D000-010",
+    "status": "fixed",
+    "commit": "5a5932031d35db452b6f98a8709f0f48cf672088",
+    "test": "tests/test_ref_acmg_data.py::test_gnomad_resume_rejects_an_earlier_range",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "Checks the returned range against the requested remaining bytes before streaming."
+  },
+  {
+    "id": "D001-024",
+    "status": "fixed",
+    "commit": "b10b42e0737d0874cbb12d7c9dfeda757fd529c3",
+    "test": "tests/test_ystr_ftdna_csv.py::test_extra_copy_without_expected_family_members_is_reported",
+    "red": "AssertionError: assert {} == {'DYS385a': '...YS385b': '15'}",
+    "green": "passed",
+    "notes": "Reports the lone DYS385c value as a family mismatch."
+  },
+  {
+    "id": "D001-033",
+    "status": "fixed",
+    "commit": "0f73134d3b673ec3b60913a2752af83ed99eadc4",
+    "test": "tests/test_ref_acmg_data.py::test_site_data_update_preserves_a_non_object_manifest",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "Site-data updates leave non-object manifests untouched."
+  },
+  {
+    "id": "D004-006",
+    "status": "fixed",
+    "commit": "f18a8e6bfdb6d96e7a6f36ffcddf91c73ebb0ca0",
+    "test": "tests/test_atomic_safety.py::test_failed_index_publication_restores_the_previous_pair[True]",
+    "red": "AssertionError: assert b'new BAM' == b'previous BAM'",
+    "green": "passed",
+    "notes": "Keeps a restorable copy as well as the crash-recovery identity marker."
+  },
+  {
+    "id": "D004-008",
+    "status": "fixed",
+    "commit": "c37e90416b75a16d9086318ab5f240d7f812e93a",
+    "test": "tests/test_atomic_safety.py::test_new_variant_index_inherits_restricted_output_mode[.csi]",
+    "red": "AssertionError: assert 420 == 384",
+    "green": "passed",
+    "notes": "Both fresh CSI and TBI companions inherit restricted source read permissions."
+  },
+  {
+    "id": "D004-024",
+    "status": "fixed",
+    "commit": "64ed43a6a1b805d9a0330816b008410d4b976d50",
+    "test": "tests/test_calling_reference.py::test_chry_only_alignment_conflicts_with_requested_build",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "Uses unambiguous chrY length evidence when comparing an explicit assembly."
+  },
+  {
+    "id": "D005-003",
+    "status": "fixed",
+    "commit": "39f431a24c8ac2f3f4ec7a29ae458fbf203ecfd2",
+    "test": "tests/test_clinvar_review_regressions.py::test_mnv_only_subtracts_components_in_the_same_phase_set[20-10-True]",
+    "red": "AssertionError: assert ({'chrom': '1', 'pos': 11, 'ref': 'C', 'alt': 'A', ...} in [{'chrom': '1', 'pos': 11, 'ref': 'CC', 'alt': 'AA', ...}]) is True",
+    "green": "passed",
+    "notes": "Keeps calls when phase sets differ, are missing or have inconsistent component metadata."
+  },
+  {
+    "id": "D005-024",
+    "status": "fixed",
+    "commit": "95115927f458ea1eff5f57f6abfab004586a64c0",
+    "test": "tests/test_report_issue.py::test_working_copy_folder_name_is_redacted_from_logs",
+    "red": "AssertionError: assert 'FamilyGenomesCache' not in 'https://git...ge = <set>\\n'",
+    "green": "passed",
+    "notes": "Collects configured storage path components for issue report redaction."
+  },
+  {
+    "id": "D006-011",
+    "status": "fixed",
+    "commit": "ede9cf53f5ac9f7c21281c6e38c069c750837d9f",
+    "test": "tests/test_data_catalog.py::test_refresh_redacts_signed_urls_from_fetch_failures",
+    "red": "AssertionError: assert 'example-signature' not in 'Timed out f...e-signature)'",
+    "green": "passed",
+    "notes": "Removes signed URL data from both the log and returned error."
+  },
+  {
+    "id": "D006-026",
+    "status": "fixed",
+    "commit": "99b675f3f20da840069631f496b87cf05e316888",
+    "test": "tests/test_dev_download_cache_items.py::test_cache_publication_never_relaxes_the_process_umask",
+    "red": "AssertionError: assert 420 == 384",
+    "green": "passed",
+    "notes": "A separate-process interleaving test confirms the unrelated file stays private."
+  },
+  {
+    "id": "D007-003",
+    "status": "fixed",
+    "commit": "f50b0da7cb0c9b0f9ac310c0fc864b4a692cb526",
+    "test": "tests/test_exon_callability.py::test_exon_model_rejects_invalid_limitation_bounds[4670-4650]",
+    "red": "Failed: DID NOT RAISE UsageError",
+    "green": "passed",
+    "notes": "Rejects reversed, zero and out-of-contig limitation bounds."
+  },
+  {
+    "id": "D007-004",
+    "status": "fixed",
+    "commit": "65bae681a16afc3471e747702c0118582bbc41c0",
+    "test": "tests/test_exon_callability.py::test_exon_flank_stops_at_the_contig_end",
+    "red": "AssertionError: assert '6002' == '6000'",
+    "green": "passed",
+    "notes": "Clips only the right flank; out-of-contig exons are rejected rather than marked callable."
+  },
+  {
+    "id": "D007-029",
+    "status": "fixed",
+    "commit": "8664c33152ab80bcc8275e4da0f59bc7bda2bcaa",
+    "test": "tests/test_personal_report_clinvar.py::test_named_gene_keeps_intervals_across_symbol_case_variants",
+    "red": "AssertionError: assert [Gene(symbol=...ritance='AD')] == [Gene(symbol=...ritance='AR')]",
+    "green": "passed",
+    "notes": "Combines intervals by uppercase key and retains first-row metadata."
+  },
+  {
+    "id": "D007-036",
+    "status": "fixed",
+    "commit": "b89661510ffcbd65fc8f7f19f37819fdbd2c7305",
+    "test": "tests/test_info_gene.py::test_one_low_depth_base_in_a_long_exon_still_counts_as_below",
+    "red": "assert False is True",
+    "green": "passed",
+    "notes": "Compares the exact callable count with exon size before rounding for display."
+  }
+]

@@ -1,0 +1,101 @@
+[
+  {
+    "id": "F001-018",
+    "status": "fixed",
+    "commit": "8d074a2acd9d3e828ac77c56baec39992ed7da94",
+    "test": "daemon/internal/auth/auth_test.go::TestListSessionsCancelsStreamsOnReloadError",
+    "red": "failed reload did not clear sessions and cancel active streams",
+    "green": "passed",
+    "notes": "Both the malformed store and unreadable sign-out marker now return stream cancellations."
+  },
+  {
+    "id": "F004-033",
+    "status": "fixed",
+    "commit": "468d9c7c383921605cde115f109beec23ff1dd3f",
+    "test": "daemon/internal/jobs/manager_lifecycle_history_test.go::TestCloseRetriesUnsavedTerminalRecords",
+    "red": "Close reported success while the terminal record was still unwritable",
+    "green": "passed",
+    "notes": "Shutdown retries pending writes after all workers stop. The transient case verifies the saved result; persistent errors propagate from Close."
+  },
+  {
+    "id": "F008-009",
+    "status": "fixed",
+    "commit": "030d5ea3cdbc8a58a84467cb315373f2e3dd4ab1",
+    "test": "daemon/internal/jobs/manager_lifecycle_history_test.go::TestRemoteDirectoryOutputNames",
+    "red": "remote name for \"C:\\\\private\\\\reports\\\\\" = \"C:\\\\private\\\\reports\\\\\", want \"reports\"",
+    "green": "passed",
+    "notes": "Remote directory names strip both types of separator and omit drive and POSIX roots."
+  },
+  {
+    "id": "F012-010",
+    "status": "fixed",
+    "commit": "143fef769215a214d269d90fc4e2609913042a29",
+    "test": "daemon/internal/library/visibility_cache_identity_test.go::TestRegistryUnreadableOnThreadPolicyFailure",
+    "red": "expected unreadable registry with thread policy failure, got {Status:0 File:<nil> Stamp:<nil> Err:<nil>}",
+    "green": "passed",
+    "notes": "ReadRegistryFile returns RegistryUnreadable and the scope error instead of a zero result."
+  },
+  {
+    "id": "F012-017",
+    "status": "fixed",
+    "commit": "98ca71e5acdc2d11a3a4a4d9302911d1add4a365",
+    "test": "daemon/internal/library/mutations_provenance_registry_test.go::TestOverrideDoesNotReactivateSchemalessDetections",
+    "red": "override reactivated stale detections: sample.bam build hg19, version 4",
+    "green": "passed",
+    "notes": "Schema upgrades discard incompatible detected facts, including a file with no schema."
+  },
+  {
+    "id": "F012-021",
+    "status": "fixed",
+    "commit": "4ff09154c5384b3eaf68f1dde77401eb34c6d69e",
+    "test": "daemon/internal/library/mutations_provenance_registry_test.go::TestLegacyMigrationRetainsRemovalUntilCatalogSaved",
+    "red": "migration discarded removal or assignment after failed catalog write",
+    "green": "passed",
+    "notes": "The removal and its assignments stay in the registry through a failed catalog save and migrate together on retry."
+  },
+  {
+    "id": "F014-012",
+    "status": "fixed",
+    "commit": "3264e77fecd535ed7a0371a34eb43bee1cc34f22",
+    "test": "daemon/internal/library/resolve_file_location_test.go::TestResolveFileLocationRechecksRegistryAlias",
+    "red": "excluded file still visible after removing registry alias: sample.bam, status ready",
+    "green": "passed",
+    "notes": "The resolver uses full validation for alias-dependent snapshots, including links in unscanned browse siblings."
+  },
+  {
+    "id": "F020-022",
+    "status": "fixed",
+    "commit": "7c15d2ea0195b7eadc16a6f3e968ce45cce8e265",
+    "test": "daemon/internal/runner/test_bundle_test.go::TestBundleTestCLIRejectsSharedReportAndLog",
+    "red": "shared report/log not rejected before truncation: exit=0, err=<nil>, stderr=",
+    "green": "passed",
+    "notes": "Identical paths and hard-link aliases fail before truncation; the original contents survive."
+  },
+  {
+    "id": "F020-024",
+    "status": "fixed",
+    "commit": "102bbbdf33409f00925d41c36159d59d91d614fc",
+    "test": "daemon/internal/runner/bundle_cli_p5s3_test.go::TestUninstallKeepsLegacySettingsOnFailedMigration",
+    "red": "lost legacy settings after failed migration: no such file or directory",
+    "green": "passed",
+    "notes": "Cleanup requires a saved copy and successful checks. Regression covers failed destination creation and a successful retry."
+  },
+  {
+    "id": "F021-017",
+    "status": "fixed",
+    "commit": "9080fdc8739b0bb6a3bad509c850c38f9a311f22",
+    "test": "daemon/internal/runner/workspace_test.go::TestPrepareDesktopWorkspaceDoesNotChmodLinkedScripts",
+    "red": "mode for outside = 755, want 600",
+    "green": "passed",
+    "notes": "Only regular files opened without following links are marked executable through the file handle."
+  },
+  {
+    "id": "F021-023",
+    "status": "fixed",
+    "commit": "1484fe2b416fdd99869879cc35215706454f44d5",
+    "test": "daemon/internal/server/saved_file_identity_test.go::TestBrowserSaveWithoutHardLinks",
+    "red": "save without hard links failed: Choose a folder that allows hard links.",
+    "green": "passed",
+    "notes": "7540e4f94 removed the replacing rename. Review follow-up restores saves by exclusive creation and copy. Simulated unsupported links, a competing creator, cancellation and failed-copy cleanup with and without a replacement (TestFailedBrowserCopyOnlyRemovesItsOwnFile). Vet and server race tests passed; see out/3146/review-*.log."
+  }
+]

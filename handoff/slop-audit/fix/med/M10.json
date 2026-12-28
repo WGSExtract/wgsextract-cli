@@ -1,0 +1,252 @@
+[
+ {
+  "id": "D004-018",
+  "file": "src/wgsextract_cli/core/builds.py",
+  "start": 404,
+  "end": 410,
+  "summary": "Conflicting chr1 evidence is mistaken for no chr1 evidence.",
+  "trigger": "Run Poz extraction on an alignment with chr1=248956422, 1=249250621 and chrY=57227415.",
+  "impact": "The conflicting chr1 alias set collapses to None, so the Y-only decision accepts hg38 rather than refusing inconsistent evidence.",
+  "fix_hint": "Check for conflicting build evidence before treating missing chr1 consensus as absence."
+ },
+ {
+  "id": "D004-023",
+  "file": "src/wgsextract_cli/core/cache_records.py",
+  "start": 73,
+  "end": 82,
+  "summary": "Record lock timeouts escape the best-effort cache bookkeeping handlers.",
+  "trigger": "Basecalling records use of a model in the managed cache while another process holds records.guard past the timeout.",
+  "impact": "LockTimeoutError has no OSError cause and escapes the best-effort handlers, aborting the operation for bookkeeping contention.",
+  "fix_hint": "Handle LockTimeoutError explicitly at best-effort record operations without swallowing unrelated validation errors."
+ },
+ {
+  "id": "D004-025",
+  "file": "src/wgsextract_cli/core/cancellable_http.py",
+  "start": 481,
+  "end": 496,
+  "summary": "Proxy CONNECT reads are not bounded by the connection setup deadline.",
+  "trigger": "Open an HTTPS download through a proxy that sends CONNECT headers incrementally for longer than the setup timeout but never stalls a single read.",
+  "impact": "Without an overall deadline the tunnel read can exceed the connection budget before TLS checks the elapsed time.",
+  "fix_hint": "Bound tunnel reads by the same monotonic connection deadline used for DNS, TCP and TLS."
+ },
+ {
+  "id": "D004-028",
+  "file": "src/wgsextract_cli/core/chunked_alignment.py",
+  "start": 744,
+  "end": 760,
+  "summary": "A malformed current-format checkpoint raises instead of following the recovery path.",
+  "trigger": "Resume a chunked alignment whose valid JSON /4 checkpoint matches the plan key but lacks merged.",
+  "impact": "The reader accepts the dictionary and _intact raises KeyError instead of invoking checkpoint recovery.",
+  "fix_hint": "Validate required checkpoint fields and types before _intact and route invalid state through existing recovery."
+ },
+ {
+  "id": "D005-001",
+  "file": "src/wgsextract_cli/core/clair3_onnx_worker.py",
+  "start": 124,
+  "end": 137,
+  "summary": "Infer accepts a missing tensor path and sends None to NumPy.",
+  "trigger": "Invoke the worker module\u2019s infer action with valid model and digest, installed dependencies and no --tensors.",
+  "impact": "Argument parsing accepts the omission and NumPy raises an uncaught TypeError instead of a usage error.",
+  "fix_hint": "Require --tensors for infer before loading the model."
+ },
+ {
+  "id": "D005-010",
+  "file": "src/wgsextract_cli/core/command_migration.py",
+  "start": 610,
+  "end": 613,
+  "summary": "Isolated migration silently drops config roots from a UTF-8 BOM file.",
+  "trigger": "Run command_migration --isolated with an explicit state directory and a BOM-prefixed --config naming a separate output_directory.",
+  "impact": "Unlike config.py, the isolated reader passes the BOM to TOML, catches the parse error and omits the results tree.",
+  "fix_hint": "Decode with utf-8-sig as the normal reader does."
+ },
+ {
+  "id": "D005-013",
+  "file": "src/wgsextract_cli/core/command_migration.py",
+  "start": 1153,
+  "end": 1166,
+  "summary": "Invalid UTF-8 in the migration journal bypasses its malformed-line recovery.",
+  "trigger": "Run migration with a valid digest transition followed by a damaged line containing an invalid UTF-8 byte.",
+  "impact": "Whole-file decoding fails outside the JSON handler and aborts recovery before even the valid transition is read.",
+  "fix_hint": "Read binary lines and reject malformed entries individually."
+ },
+ {
+  "id": "D005-017",
+  "file": "src/wgsextract_cli/core/command_migration.py",
+  "start": 1706,
+  "end": 1710,
+  "summary": "Rewrites continue if creating the interruption marker fails.",
+  "trigger": "Force a rescan of previously completed roots when the in-progress write fails and interrupt after a sample workspace rewrite.",
+  "impact": "Workspace rewrites bypass the digest callback, so startup can trust the old completion marker and skip the unfinished root.",
+  "fix_hint": "Require successful in-progress publication before rewriting."
+ },
+ {
+  "id": "D005-019",
+  "file": "src/wgsextract_cli/core/conda_packages.py",
+  "start": 78,
+  "end": 85,
+  "summary": "One malformed package file list can abort an environment metadata lookup.",
+  "trigger": "Run readiness for a tool in a prefix containing a named conda-meta record with files set to 42.",
+  "impact": "Building the ownership map raises TypeError and prevents lookup even for unrelated intact packages.",
+  "fix_hint": "Skip records without a list of string file names."
+ },
+ {
+  "id": "D005-027",
+  "file": "src/wgsextract_cli/core/containers.py",
+  "start": 66,
+  "end": 114,
+  "summary": "Container readiness can block indefinitely on a stalled daemon.",
+  "trigger": "Run DeepVariant readiness with a Docker client that stalls waiting for its daemon.",
+  "impact": "The short communicate timeouts only poll for cancellation, so the readiness command can wait indefinitely.",
+  "fix_hint": "Bound probe runtime and terminate and reap stalled clients."
+ },
+ {
+  "id": "D005-028",
+  "file": "src/wgsextract_cli/core/containers.py",
+  "start": 115,
+  "end": 121,
+  "summary": "A successful inspect with non-array JSON can crash readiness.",
+  "trigger": "Run container readiness with a Docker-compatible shim returning exit zero and {} for image inspect.",
+  "impact": "Indexing the object with integer zero raises uncaught KeyError and aborts readiness.",
+  "fix_hint": "Require a nonempty list before reading its first element."
+ },
+ {
+  "id": "D005-030",
+  "file": "src/wgsextract_cli/core/contamination.py",
+  "start": 54,
+  "end": 59,
+  "summary": "A bad numeric fact can escape the conversion guard or count as infinite contamination.",
+  "trigger": "Change a current fingerprint-matched detected contamination fact to the string inf with a positive threshold; overrides themselves are disallowed.",
+  "impact": "The unchecked detected value converts to infinity and triggers a spurious contamination warning and confidence cap.",
+  "fix_hint": "Catch conversion overflow and reject nonfinite or out-of-range fractions."
+ },
+ {
+  "id": "D006-004",
+  "file": "src/wgsextract_cli/core/csq_alleles.py",
+  "start": 238,
+  "end": 241,
+  "summary": "Malformed VCF origin indexes can raise rather than return None",
+  "trigger": "Read a variant table from a VCF with an OLD_MULTIALLELIC tag ending in a 4,500-digit index under Python\u2019s default conversion limit.",
+  "impact": "isdigit passes but int raises ValueError instead of returning no usable provenance.",
+  "fix_hint": "Validate a bounded ASCII index and handle conversion failure."
+ },
+ {
+  "id": "D006-016",
+  "file": "src/wgsextract_cli/core/dbsnp.py",
+  "start": 407,
+  "end": 419,
+  "summary": "Lookup constructs a SQLite URI without encoding filesystem path characters",
+  "trigger": "Call the dbSNP lookup API on a validated index in a directory named Reference #1, as can also occur with a pytest base directory containing #.",
+  "impact": "SQLite treats the raw hash as a fragment delimiter and opens the wrong path or fails although validation succeeded.",
+  "fix_hint": "Build the URI with resolve().as_uri() as validation already does."
+ },
+ {
+  "id": "D006-017",
+  "file": "src/wgsextract_cli/core/dbsnp.py",
+  "start": 688,
+  "end": 701,
+  "summary": "Receipt verification errors escape the readiness predicate and prevent repair",
+  "trigger": "Rerun dbSNP installation after the managed TBI changes but the VCF release header and both files remain.",
+  "impact": "verify_indexed_download raises before the readiness recovery handler, so the installer aborts rather than downloading a replacement.",
+  "fix_hint": "Treat confirmed digest mismatches as requiring a verified replacement while preserving access errors."
+ },
+ {
+  "id": "D006-031",
+  "file": "src/wgsextract_cli/core/drive_speed.py",
+  "start": 124,
+  "end": 125,
+  "summary": "Non-UTF-8 lsblk output escapes best-effort drive classification",
+  "trigger": "On Linux, run a slow_source check for admixture with a local device and an lsblk wrapper returning non-UTF-8 output.",
+  "impact": "Strict decoding raises UnicodeDecodeError outside slow_source\u2019s resolution guard instead of returning unknown.",
+  "fix_hint": "Treat invalid topology encoding as unknown."
+ },
+ {
+  "id": "D007-005",
+  "file": "src/wgsextract_cli/core/exon_callability.py",
+  "start": 186,
+  "end": 198,
+  "summary": "Malformed model metadata bypasses the row error handling.",
+  "trigger": "Supply --exons with a #contig line whose length is oops, or a truncated gzip model.",
+  "impact": "The model loader raises a raw conversion or decompression exception instead of a contextual usage error.",
+  "fix_hint": "Wrap decoding and decompression, and validate contig fields with line numbers."
+ },
+ {
+  "id": "D007-009",
+  "file": "src/wgsextract_cli/core/fastq_reads.py",
+  "start": 67,
+  "end": 72,
+  "summary": "Header parsing can prefer a later space to the real tab separator.",
+  "trigger": "Inspect a FASTQ with first header @A:1:FC:2:1101:1:2\t1:N:0:ACGT extra and no mate in its filename.",
+  "impact": "The later space wins over the tab, so the CASAVA mate is lost and pairing metadata is incomplete.",
+  "fix_hint": "Split at the earliest space or tab."
+ },
+ {
+  "id": "D007-021",
+  "file": "src/wgsextract_cli/core/folder_scope.py",
+  "start": 376,
+  "end": 383,
+  "summary": "Setup can lose the anchored root descriptor on error.",
+  "trigger": "During POSIX library browsing, another thread takes the descriptor freed by the final root-walk close just before os.dup.",
+  "impact": "EMFILE occurs before the cleanup block and leaks the already-open root descriptor.",
+  "fix_hint": "Protect root_fd immediately after opening it, separately from cur_fd."
+ },
+ {
+  "id": "D007-034",
+  "file": "src/wgsextract_cli/core/gene_summary.py",
+  "start": 378,
+  "end": 395,
+  "summary": "Serial draining of subprocess pipes can hang coverage calculation.",
+  "trigger": "Run lookup gene coverage on an alignment that makes samtools depth emit enough warnings to fill stderr while stdout remains open.",
+  "impact": "The parent drains stdout first and the child cannot finish writing stderr, deadlocking coverage.",
+  "fix_hint": "Drain stderr concurrently or redirect it to a file."
+ },
+ {
+  "id": "D008-003",
+  "file": "src/wgsextract_cli/core/genome_library.py",
+  "start": 270,
+  "end": 290,
+  "summary": "An fstat failure leaks the raw configuration descriptor.",
+  "trigger": "Scan a genome folder on a filesystem that returns an I/O error on fstat after opening its config.",
+  "impact": "The OSError handler raises WGSExtractError without closing the raw descriptor, leaking it in the scanning process.",
+  "fix_hint": "Take ownership with fdopen before fstat or guard the raw descriptor until ownership transfers."
+ },
+ {
+  "id": "D008-006",
+  "file": "src/wgsextract_cli/core/genome_library.py",
+  "start": 799,
+  "end": 810,
+  "summary": "R2-only files disappear when there is no R1 anywhere in the input.",
+  "trigger": "Use --genome discovery in a directory containing only sample_R2.fastq.gz, or that file plus one unlabelled FASTQ.",
+  "impact": "The no-R1 branch drops the orphan mate and can silently select the unlabelled file instead of reporting multiple sets.",
+  "fix_hint": "Handle unmatched R2 files consistently regardless of whether an R1 exists."
+ },
+ {
+  "id": "D008-016",
+  "file": "src/wgsextract_cli/core/gnomad_sv.py",
+  "start": 339,
+  "end": 362,
+  "summary": "Errors outside the happy path leave the bcftools and bgzip children unmanaged.",
+  "trigger": "During a gnomAD SV install, launch bcftools successfully but fail to spawn bgzip, for example on resource exhaustion.",
+  "impact": "No cleanup covers the second launch, leaving the query child and its output pipe unmanaged.",
+  "fix_hint": "Register cleanup immediately after each launch and reap both children on errors."
+ },
+ {
+  "id": "D008-025",
+  "file": "src/wgsextract_cli/core/hla_calls.py",
+  "start": 47,
+  "end": 52,
+  "summary": "Empty allele names cause an IndexError during two-field reporting.",
+  "trigger": "Generate a personal report after an HLA evidence TSV is replaced with an eight-column HLA-A record containing HLA-A*02:01, at positive quality.",
+  "impact": "Parsing accepts the empty tied name, but reported_diplotype calls two_field outside the parse guard and raises IndexError.",
+  "fix_hint": "Reject empty names at TSV parsing with a contextual ValueError."
+ },
+ {
+  "id": "D008-026",
+  "file": "src/wgsextract_cli/core/imputation_panel.py",
+  "start": 312,
+  "end": 320,
+  "summary": "Panel readiness ignores the index and Beagle map required by later consumers.",
+  "trigger": "Remove map.plink from a prepared chromosome and rerun the same-version imputation installation.",
+  "impact": "Readiness ignores the missing map and index, so installation skips regeneration and Beagle can receive a nonexistent map.",
+  "fix_hint": "Check all required artifacts and regenerate missing map or index files."
+ }
+]

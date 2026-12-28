@@ -1,0 +1,137 @@
+[
+  {
+    "id": "D008-017",
+    "status": "fixed",
+    "commit": "a3a74d7988d616fd171021a45368cd328164e535",
+    "test": "tests/test_sv_frequency.py::test_resume_rebuilds_a_shortened_gnomad_sv_part",
+    "red": "AssertionError: assert ['chr1\\t10000...0.03\\tgINV\\n'] == ['chr1\\t10000...4\\t.\\tgCNV\\n']",
+    "green": "passed",
+    "notes": "Check the pinned source and retained BGZF digest. Rebuild legacy or changed parts."
+  },
+  {
+    "id": "D012-018",
+    "status": "fixed",
+    "commit": "f8cdb3d3ffaa2bb302c21ed84e5b438edf7dc826",
+    "test": "tests/test_mt_closest_vcf.py::test_genotypes_and_read_shares_decide_each_site",
+    "red": "AssertionError: assert True is (0.5 == 'event')",
+    "green": "passed",
+    "notes": "Discard out-of-range AF and VAF values and use allele depths."
+  },
+  {
+    "id": "D012-021",
+    "status": "fixed",
+    "commit": "d6e3e047ed0985c106969670cade7e9cd72892c6",
+    "test": "tests/test_mt_heteroplasmy_report.py::test_partial_mutserve_genotype_is_unassessed_and_uncounted",
+    "red": "AssertionError: assert 'homoplasmic' == 'not_assessed'",
+    "green": "passed",
+    "notes": "Partial phased and unphased calls are unassessed and excluded from both counts."
+  },
+  {
+    "id": "D023-005",
+    "status": "fixed",
+    "commit": "d7940a05ec0dee9fa6bd8a6fc7d5d367caf1f7a9",
+    "test": "tests/test_qc_roh.py::test_declared_af_build_cannot_override_inconsistent_autosomes",
+    "red": "Failed: DID NOT RAISE CodedError",
+    "green": "passed",
+    "notes": "Population AF headers with mixed-build or inconsistent autosome lengths cannot be overridden."
+  },
+  {
+    "id": "D023-009",
+    "status": "fixed",
+    "commit": "4182b2a3b2e10264585fd8eb349c1d9593cb5d04",
+    "test": "tests/test_qc_roh.py::test_imprinted_regions_check_every_track_build",
+    "red": "Failed: DID NOT RAISE CodedError",
+    "green": "passed",
+    "notes": "Check all imprinted BED build declarations against the sample."
+  },
+  {
+    "id": "D023-011",
+    "status": "fixed",
+    "commit": "239b58d469da3ee7449748f90cda96a882cf6b43",
+    "test": "tests/test_run_delta.py::test_repeated_overview_builds_cannot_hide_a_conflict",
+    "red": "Failed: DID NOT RAISE CodedError",
+    "green": "passed",
+    "notes": "Preserve repeated build labels and compare all canonical values."
+  },
+  {
+    "id": "D023-015",
+    "status": "fixed",
+    "commit": "6aa990a0e01789eef683609a9e1ac45625fd3c55",
+    "test": "tests/test_run_delta.py::test_gene_status_changes_without_findings",
+    "red": "AssertionError: assert {'area': 'gene', 'key': 'clinvar BRCA1', 'before': 'status negative', 'after': 'status uncertain'} in []",
+    "green": "passed",
+    "notes": "Include gene status differences when both findings lists are empty."
+  },
+  {
+    "id": "D023-024",
+    "status": "fixed",
+    "commit": "fec866e11dedec07ba17bb461fa1a6fba69a21b4",
+    "test": "tests/test_sample_ploidy.py::test_female_only_chry_rule_requires_known_sex",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "Female-only chrY rules now trigger the existing unknown-sex refusal."
+  },
+  {
+    "id": "D023-023",
+    "status": "fixed",
+    "commit": "f8b10ecbf41a11104bd12529a7632911dbc4959d",
+    "test": "tests/test_sample_ploidy.py::test_female_chry_exclusion_is_independent_of_table_order",
+    "red": "AssertionError: assert [('chrY', '10...C', 'A', '1')] == []",
+    "green": "passed",
+    "notes": "Assign female ploidy in custom tables, including a default for sample names with spaces."
+  },
+  {
+    "id": "D024-011",
+    "status": "fixed",
+    "commit": "27e1c9ccc87a2f99f2d5a7f8aba3a4ead345cb8f",
+    "test": "tests/test_step_resume.py::test_cleanup_treats_output_name_literally",
+    "red": "AssertionError: assert False",
+    "green": "passed",
+    "notes": "Match both the base and suffix literally, preserving other samples’ partial files."
+  },
+  {
+    "id": "D025-002",
+    "status": "fixed",
+    "commit": "35e63b4a65f5f2fd5a9447f2d4e0b1426a041523",
+    "test": "tests/test_tabix_sites.py::test_damaged_block_diagnostic_omits_redirect_query",
+    "red": "AssertionError: assert 'signature=example' not in 'http://127.... is damaged.'",
+    "green": "passed",
+    "notes": "Redact signed queries from damaged blocks after redirects and from missing-index diagnostics."
+  },
+  {
+    "id": "D025-023",
+    "status": "fixed",
+    "commit": "569bd2b35f7392d9b37550426d2aa85c575385d2",
+    "test": "tests/test_variant_confidence.py::test_clinvar_findings_use_only_the_carried_alts_annotations",
+    "red": "AssertionError: assert 1 == 0",
+    "green": "passed",
+    "notes": "Project Number=A and Number=R fields to the carried ALT before clinical counting."
+  },
+  {
+    "id": "D025-034",
+    "status": "fixed",
+    "commit": "806fc5486073714d27a63495382d191e070712fb",
+    "test": "tests/test_vcf_table_score_columns.py::test_nonfinite_conservation_score_falls_back_to_fastvep",
+    "red": "assert nan == 3.1",
+    "green": "passed",
+    "notes": "Fall back to finite fastVEP scores for NaN or infinite INFO values."
+  },
+  {
+    "id": "D027-003",
+    "status": "fixed",
+    "commit": "c5f8ca2f770bebc7d7c10150bfb2493cd82c0df1",
+    "test": "tests/test_wes_yfull.py::test_wes_screen_does_not_round_up_to_a_threshold",
+    "red": "AssertionError: assert 'WES' == 'WGS'",
+    "green": "passed",
+    "notes": "Use raw depth at both classification thresholds and round only the displayed metric."
+  },
+  {
+    "id": "D027-018",
+    "status": "fixed",
+    "commit": "c82aff3232240b727d624b75c7ad6c192e6fb07f",
+    "test": "tests/test_ybrowse.py::test_replaced_local_snapshot_cannot_change_installed_identity",
+    "red": "AssertionError: assert 'b6b71f2e7340...2a92ad4adfd04' == 'ade38edb411e...853d97fa627a4'",
+    "green": "passed",
+    "notes": "Stage a private local copy for both parsing and hashing; replacing the original no longer mislabels the installation."
+  }
+]

@@ -1,0 +1,252 @@
+[
+ {
+  "id": "G037-013",
+  "file": "gui/tools/localization/locale_linter/discovery.py",
+  "start": 42,
+  "end": 59,
+  "summary": "An explicit invalid input can produce a passing lint verdict",
+  "trigger": "Pass one clean strings directory and one nonexistent path to the locale linter.",
+  "impact": "Discovery prints an error but keeps the valid bundle, so lint and hash-update modes can return success despite skipping an explicit input.",
+  "fix_hint": "Return discovery errors alongside bundles and include them in the exit status and JSON verdict."
+ },
+ {
+  "id": "G037-014",
+  "file": "gui/tools/localization/locale_linter/discovery.py",
+  "start": 47,
+  "end": 57,
+  "summary": "Explicit locale file arguments lint the whole folder, even if they are unrelated files",
+  "trigger": "Run lint_locales.py --update-source-hashes with only strings.fr.toml in a bundle with stale German translations.",
+  "impact": "Discovery selects every sibling and refreshes German hashes too, hiding stale translations the operator did not review.",
+  "fix_hint": "Validate explicit catalogue filenames and restrict translation targets to the requested locales."
+ },
+ {
+  "id": "G037-015",
+  "file": "gui/tools/localization/locale_linter/discovery.py",
+  "start": 99,
+  "end": 109,
+  "summary": "Unreadable or malformed manifests fall back to English without a diagnostic",
+  "trigger": "Lint a bundle with manifest.json containing [] and an English catalogue.",
+  "impact": "Discovery calls get on a list and crashes; malformed JSON instead silently falls back to English.",
+  "fix_hint": "Report unreadable, malformed and non-object manifests before selecting a source locale."
+ },
+ {
+  "id": "G037-018",
+  "file": "gui/tools/localization/locale_linter/parser.py",
+  "start": 86,
+  "end": 100,
+  "summary": "The TOML linter accepts invalid adjacent quoted values",
+  "trigger": "Lint an otherwise clean catalogue with title = \"first\" \"second\".",
+  "impact": "The parser checks only the outer quotes and reports a valid entry for a value a TOML reader rejects.",
+  "fix_hint": "Validate the entire quoted literal with a TOML decoder or reject trailing tokens after the closing quote."
+ },
+ {
+  "id": "G037-023",
+  "file": "gui/tools/localization/locale_linter/rules.py",
+  "start": 237,
+  "end": 247,
+  "summary": "Hash refresh treats an unreadable catalogue the same as a current catalogue",
+  "trigger": "Run --update-source-hashes on a discovered locale file containing invalid UTF-8.",
+  "impact": "The updater returns zero as if the file were current and the CLI exits successfully without updating it.",
+  "fix_hint": "Propagate read and parse failures to the CLI and skip writes to malformed files."
+ },
+ {
+  "id": "G037-036",
+  "file": "gui/tools/packaging/posix/package_release.py",
+  "start": 131,
+  "end": 134,
+  "summary": "The macOS stage accepts a build missing its DMG",
+  "trigger": "Stage a default macOS release after a successful build whose DMG is missing from the bundle directory while the app remains.",
+  "impact": "The app satisfies the combined copy check and notarization accepts an empty list, so staging succeeds without the requested disk image.",
+  "fix_hint": "Require each requested bundle type separately while respecting explicit bundle overrides."
+ },
+ {
+  "id": "G037-038",
+  "file": "gui/tools/packaging/posix/package_tauri_windows_cross.py",
+  "start": 60,
+  "end": 70,
+  "summary": "A missing rustup breaks consolidated prerequisite reporting",
+  "trigger": "Run tauri-windows-cross on Linux or macOS with no rustup after the PATH additions.",
+  "impact": "The target probe raises FileNotFoundError before the accumulated missing-tool and package instructions are displayed.",
+  "fix_hint": "Check for rustup first and include it in the missing prerequisites."
+ },
+ {
+  "id": "G037-040",
+  "file": "gui/tools/packaging/windows/package_tauri.ps1",
+  "start": 294,
+  "end": 322,
+  "summary": "An optional signature or unrelated executable satisfies the installer guard",
+  "trigger": "Run Windows packaging with valid branding and only a leftover setup signature in the NSIS output after the executable is removed.",
+  "impact": "The optional signature satisfies the copied-count check and the empty installer loop permits a success manifest without an installer.",
+  "fix_hint": "Require at least one regular matching setup executable before processing optional signatures or writing the manifest."
+ },
+ {
+  "id": "G037-043",
+  "file": "gui/tools/precheck.py",
+  "start": 204,
+  "end": 217,
+  "summary": "A cleanup error escapes the precheck failure reporting",
+  "trigger": "Run precheck in a config directory where creating the probe succeeds but deleting it is denied.",
+  "impact": "The second unlink raises the same error and aborts the check list instead of returning a failed CheckResult.",
+  "fix_hint": "Make cleanup best effort and report the original failure."
+ },
+ {
+  "id": "G037-044",
+  "file": "gui/tools/precheck.py",
+  "start": 230,
+  "end": 254,
+  "summary": "Precheck's duplicated app-data path calculation can validate the wrong folder",
+  "trigger": "Run precheck with a whitespace-only app data name, a writable bundle directory and an unwritable WGSExtract-gui-dev directory.",
+  "impact": "Python checks bundle and reports success although the launcher and daemon select the unwritable default directory.",
+  "fix_hint": "Match the launcher's whitespace handling, default name and ASCII normalization in precheck."
+ },
+ {
+  "id": "G038-007",
+  "file": "gui/tools/tests/test_dev_setup.py",
+  "start": 271,
+  "end": 284,
+  "summary": "An in-process test leaks the working directory and executes live npm diagnostics.",
+  "trigger": "Run the desktop prerequisite unittest in-process from the repository root with npm available.",
+  "impact": "The test leaves later tests in gui and invokes real npm cache and log probes because only run is mocked.",
+  "fix_hint": "Scope the cwd change and mock npm_log_directories or run_npm_ci."
+ },
+ {
+  "id": "G038-014",
+  "file": "gui/tools/tests/test_precheck.py",
+  "start": 110,
+  "end": 112,
+  "summary": "The test's synchronous Node platform probe has no timeout.",
+  "trigger": "Run GUI unittest discovery with a node shim that blocks during startup.",
+  "impact": "The compiler fixture passes skipUnless and waits indefinitely in check_output before reaching the bounded precheck.",
+  "fix_hint": "Bound the fixture probe and report TimeoutExpired."
+ },
+ {
+  "id": "G038-016",
+  "file": "gui/tools/tests/test_setup_notice.py",
+  "start": 63,
+  "end": 74,
+  "summary": "Setup notice child processes can stall the entire test suite.",
+  "trigger": "Run the POSIX setup notice unittest with BASH_ENV pointing to a blocking initialization file.",
+  "impact": "The noninteractive Bash probe inherits that file even with --noprofile --norc and can stall unittest discovery indefinitely.",
+  "fix_hint": "Remove BASH_ENV from the fixture and bound the child processes."
+ },
+ {
+  "id": "D019-023",
+  "file": "src/wgsextract_cli/core/ref_library/annotation_resolver.py",
+  "start": 51,
+  "end": 64,
+  "summary": "An annotation filename can resolve to a directory.",
+  "trigger": "Set clinvar_vcf_path to a local directory while a valid ClinVar file is available in the reference library.",
+  "impact": "The runtime resolver accepts the directory via Path.exists and skips the usable file.",
+  "fix_hint": "Require regular files for configured and discovered runtime candidates."
+ },
+ {
+  "id": "D019-029",
+  "file": "src/wgsextract_cli/core/ref_library/assets.py",
+  "start": 519,
+  "end": 525,
+  "summary": "Build inference treats a supported .bgz FASTA as uncompressed.",
+  "trigger": "Resolve the build of local.fa.bgz with a GRCh38 description and no identifying indexes or filename.",
+  "impact": "The description probe reads compressed bytes as plaintext and misses the build that the same .gz input identifies.",
+  "fix_hint": "Open both .gz and .bgz descriptions through gzip."
+ },
+ {
+  "id": "D019-030",
+  "file": "src/wgsextract_cli/core/ref_library/assets.py",
+  "start": 585,
+  "end": 590,
+  "summary": "A damaged dictionary aborts alternate-name CHM13 discovery.",
+  "trigger": "Resolve CHM13 by signature and known chrY M5 with a renamed matching candidate and invalid UTF-8 dictionary before a canonical match.",
+  "impact": "Strict dictionary decoding raises UnicodeDecodeError and stops discovery before the valid candidate.",
+  "fix_hint": "Treat decoding errors as failure to confirm this candidate and continue."
+ },
+ {
+  "id": "D019-036",
+  "file": "src/wgsextract_cli/core/ref_library/catalog.py",
+  "start": 525,
+  "end": 539,
+  "summary": "Genome ID lookup can consult a different catalog from the library it reports.",
+  "trigger": "Configure only reference_fasta in library B and inspect using an installed ID unique to B\u2019s validated cache.",
+  "impact": "The ID lookup checks the app-state catalog before deriving B, rejecting a genome that ref list shows.",
+  "fix_hint": "Derive the library first and pass it to available_genomes_for."
+ },
+ {
+  "id": "D020-004",
+  "file": "src/wgsextract_cli/core/ref_library/downloads.py",
+  "start": 147,
+  "end": 155,
+  "summary": "FTP connection timeout and cancellation do not bound DNS resolution.",
+  "trigger": "Cancel an FTP reference transfer while the OS resolver blocks beyond the connect deadline.",
+  "impact": "No socket exists for the cancellation callback and the synchronous lookup prevents timely cancellation or timeout.",
+  "fix_hint": "Bound the wait for resolution with the same deadline and cancellation signal."
+ },
+ {
+  "id": "D020-005",
+  "file": "src/wgsextract_cli/core/ref_library/downloads.py",
+  "start": 268,
+  "end": 282,
+  "summary": "An exception immediately after connect leaves socket cleanup to object destruction.",
+  "trigger": "Cancel an FTP download after TCP connection succeeds but before the final cancellation check returns the socket.",
+  "impact": "The socket has not transferred to the caller and clearing the watch does not close it, so a retained exception traceback can keep it open.",
+  "fix_hint": "Clear the watch and close the socket on any post-connect setup exception."
+ },
+ {
+  "id": "D020-012",
+  "file": "src/wgsextract_cli/core/ref_library/index_paths.py",
+  "start": 10,
+  "end": 23,
+  "summary": "A supported .bgz FASTA keeps its entire extension when deriving the dictionary path.",
+  "trigger": "Resolve a supported ref.fa.bgz with an existing sibling ref.dict.",
+  "impact": "The suffix expression leaves .fa.bgz intact, so dictionary lookup misses ref.dict and instead seeks ref.fa.bgz.dict.",
+  "fix_hint": "Include .bgz in FASTA suffix stripping."
+ },
+ {
+  "id": "D020-016",
+  "file": "src/wgsextract_cli/core/ref_library/mitochondrial.py",
+  "start": 31,
+  "end": 41,
+  "summary": "The mitochondrial metadata helper duplicates the existing SAM and structured VCF parsers.",
+  "trigger": "Compare matching VCFs where one chrM contig header has md5=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa and a quoted Description containing source,md5=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, note.",
+  "impact": "Naive comma splitting overwrites the real digest and causes a spurious reference mismatch.",
+  "fix_hint": "Parse the structured contig line with a quote-aware parser."
+ },
+ {
+  "id": "D020-027",
+  "file": "src/wgsextract_cli/core/ref_library/needs.py",
+  "start": 476,
+  "end": 482,
+  "summary": "A partial VCF header can select a FASTA that lacks a known record contig.",
+  "trigger": "Resolve an indexed VCF with chr1 and chr2 records but only chr1 length declared, searching a matching chr1-only FASTA before a complete FASTA.",
+  "impact": "The header-length branch ignores known record contigs and reports the incomplete reference as compatible.",
+  "fix_hint": "Require coverage of indexed contigs in the header-match branch as well."
+ },
+ {
+  "id": "D021-006",
+  "file": "src/wgsextract_cli/core/ref_library/processing.py",
+  "start": 1064,
+  "end": 1098,
+  "summary": "The microarray installer can mark a pack complete after skipping required members.",
+  "trigger": "Run the microarray installer with a dangling in-library symlink at all_sites/All_SNPs_hg38_ref.tab.gz.",
+  "impact": "Extraction skips the linked member but writes .pack-complete, so subsequent installation checks accept a pack missing the hg38 target.",
+  "fix_hint": "Verify required regular files independently of the marker before publishing it."
+ },
+ {
+  "id": "D021-004",
+  "file": "src/wgsextract_cli/core/ref_library/processing.py",
+  "start": 1280,
+  "end": 1288,
+  "summary": "Malformed bootstrap manifest entries crash the repair check.",
+  "trigger": "Run the current-install repair check with bootstrap_manifest.json containing {\"files\":[1]}.",
+  "impact": "Calling removeprefix on an integer raises AttributeError outside the malformed-manifest fallback.",
+  "fix_hint": "Validate that files is a list of strings before iteration."
+ },
+ {
+  "id": "D021-009",
+  "file": "src/wgsextract_cli/core/ref_library/remote_sizes.py",
+  "start": 89,
+  "end": 97,
+  "summary": "Malformed Content-Length can terminate a size-probe worker.",
+  "trigger": "Refresh reference sizes when a HEAD response returns a 4,301-digit Content-Length under the default Python integer limit.",
+  "impact": "Conversion outside the guard raises ValueError and ends that worker before it can process more queued URLs.",
+  "fix_hint": "Convert inside the guarded block and return unknown on invalid lengths."
+ }
+]

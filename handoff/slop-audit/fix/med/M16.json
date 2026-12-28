@@ -1,0 +1,252 @@
+[
+ {
+  "id": "G020-005",
+  "file": "gui/next/tests/ancestry.browser.mjs",
+  "start": 245,
+  "end": 252,
+  "summary": "The mock-server deadline does not bound its I/O",
+  "trigger": "During the ancestry poll, let the mock server stall after returning job headers.",
+  "impact": "The five-second deadline cannot interrupt response.json(), so the test can fail at its outer timeout instead.",
+  "fix_hint": "Pass an abort signal for the remaining deadline through fetch and body consumption."
+ },
+ {
+  "id": "G020-029",
+  "file": "gui/next/tests/classic-tasks.browser.mjs",
+  "start": 49,
+  "end": 58,
+  "summary": "Pause retries have no internal deadline",
+  "trigger": "Run the classic task estimate helper with sustained browser round-trip latency above the capped 50 ms lead.",
+  "impact": "Every pause target can already be in the past, repeatedly retrying until the 60-second test timeout.",
+  "fix_hint": "Bound retries by elapsed wall time and adapt the lead to observed latency."
+ },
+ {
+  "id": "G022-003",
+  "file": "gui/next/tests/dna-test.browser.mjs",
+  "start": 44,
+  "end": 58,
+  "summary": "A jobs wait can reject before the helper attaches its handler",
+  "trigger": "Let a DNA-test jobs response time out while page.evaluate or fastForward is still pending for over five seconds.",
+  "impact": "The wait rejects without a handler, so Node can report an unhandled rejection before the helper reaches await response.",
+  "fix_hint": "Attach a rejection handler immediately and retain the original promise for the later await."
+ },
+ {
+  "id": "G022-006",
+  "file": "gui/next/tests/dna-test.browser.mjs",
+  "start": 363,
+  "end": 366,
+  "summary": "Installed-panel test waits for existence rather than readiness",
+  "trigger": "Delay the installed references reply across reload and the Made from field edit.",
+  "impact": "The checkbox is visible but still disabled until the asynchronous resource refresh completes, so the test can reject a correct UI.",
+  "fix_hint": "Wait for an enabled panel or installation indicator before checking the three controls."
+ },
+ {
+  "id": "G023-006",
+  "file": "gui/next/tests/home.browser.mjs",
+  "start": 94,
+  "end": 95,
+  "summary": "An unbounded timer loop waits for server receipt after seeing the browser request.",
+  "trigger": "Let the browser emit the first /poll request but lose the connection before the local handler receives it.",
+  "impact": "The reads counter stays zero and the five-millisecond timer loop survives test timeout and server teardown, keeping the worker alive.",
+  "fix_hint": "Bound the wait and cancel it on test abort or request failure."
+ },
+ {
+  "id": "G024-004",
+  "file": "gui/next/tests/installed-coverage.mjs",
+  "start": 74,
+  "end": 86,
+  "summary": "The coverage qualification script can hang past its 30-second job deadline.",
+  "trigger": "Run installed-coverage against a loopback daemon that starts a job-detail JSON response and stalls mid-body.",
+  "impact": "The browser evaluation remains pending past 30 seconds and the script cannot reach browser cleanup.",
+  "fix_hint": "Pass the remaining deadline into the evaluated fetch via AbortSignal.timeout."
+ },
+ {
+  "id": "G026-030",
+  "file": "gui/next/tests/person-ancestry-loading.browser.mjs",
+  "start": 337,
+  "end": 352,
+  "summary": "A startup rejection can leave a late-starting preview/browser unclosed.",
+  "trigger": "Fail preview preparation in the ancestry suite while the non-pooled browser launch is still pending.",
+  "impact": "Promise.all rejects and teardown drains the cleanup list before launchBrowser adds its close callback, leaving Chromium running.",
+  "fix_hint": "Settle both startup operations before draining cleanup, aborting the sibling on failure."
+ },
+ {
+  "id": "G029-011",
+  "file": "gui/next/tests/preview.mjs",
+  "start": 152,
+  "end": 174,
+  "summary": "Readiness retry limit does not bound a stuck HTTP attempt",
+  "trigger": "Start a preview that announces its port over IPC but stalls before returning headers for /v1/library.",
+  "impact": "The listening timer has already been cleared and the retry count cannot end the pending fetch, so startup can stall until transport timeout or external abort.",
+  "fix_hint": "Combine the caller signal with a readiness deadline covering the in-flight fetch."
+ },
+ {
+  "id": "G029-013",
+  "file": "gui/next/tests/preview.mjs",
+  "start": 491,
+  "end": 501,
+  "summary": "Removing a pool entry by its old index races other removals",
+  "trigger": "In a concurrent pooled suite, reset idle B in [A,B,C] while C is busy, abort A and then fail B's reset.",
+  "impact": "The stale index removes C instead of B, leaving a stopped entry in the pool and a live preview outside pooled teardown.",
+  "fix_hint": "Remove by current candidate identity after the await and iterate a stable candidate snapshot."
+ },
+ {
+  "id": "G029-017",
+  "file": "gui/next/tests/preview.test.mjs",
+  "start": 604,
+  "end": 606,
+  "summary": "150 ms sleep guesses when the preview exit has been observed",
+  "trigger": "After abort, a refused HTTP connection can precede child exit notification by more than 150 ms under load.",
+  "impact": "The zero-wait diagnostic still says running and fails a correct shutdown.",
+  "fix_hint": "Use the bounded closed wait already supported by describePreviewForUrl."
+ },
+ {
+  "id": "G029-019",
+  "file": "gui/next/tests/preview.test.mjs",
+  "start": 670,
+  "end": 674,
+  "summary": "Successful Promise.race leaves a referenced three-second timer",
+  "trigger": "Run only the reset test with a warm preview and let both requests settle immediately.",
+  "impact": "The losing referenced timer keeps the worker alive until its three-second deadline.",
+  "fix_hint": "Clear the timer in finally or unref it."
+ },
+ {
+  "id": "G029-020",
+  "file": "gui/next/tests/preview.test.mjs",
+  "start": 805,
+  "end": 809,
+  "summary": "Teardown subscribes to exit after the child might already have exited",
+  "trigger": "If the sleeper cannot spawn, for example due to process exhaustion, Node emits error and close but no exit.",
+  "impact": "The teardown waits for an exit event that never comes, obscuring the spawn failure.",
+  "fix_hint": "Register completion at spawn, handle error and close, and skip waiting for an already exited child."
+ },
+ {
+  "id": "G031-005",
+  "file": "gui/next/tests/runtime-repair.browser.mjs",
+  "start": 50,
+  "end": 55,
+  "summary": "A rejected page close prevents the test's Vite server from closing.",
+  "trigger": "When Playwright rejects page.close during teardown, the hook skips server.close.",
+  "impact": "The browser cleanup closes contexts but leaves the Vite listener alive and can stall the worker.",
+  "fix_hint": "Close the Vite server in finally."
+ },
+ {
+  "id": "G031-015",
+  "file": "gui/next/tests/server-events.test.ts",
+  "start": 25,
+  "end": 33,
+  "summary": "Stacked fixture installs restore an old mock over the original test globals.",
+  "trigger": "Run the readSavedResults partial-failure test, which installs the global mock twice on the same Node test context.",
+  "impact": "FIFO after hooks restore the original globals and then overwrite them with the first mock, contaminating subsequent tests in the worker.",
+  "fix_hint": "Install once with a replaceable handler or restore one original snapshot per test."
+ },
+ {
+  "id": "G033-008",
+  "file": "gui/next/tests/task-source-picker.browser.mjs",
+  "start": 399,
+  "end": 404,
+  "summary": "Assertions race the intercepted POST after clicking Run.",
+  "trigger": "Let the Run click complete before the Playwright route callback records the POST.",
+  "impact": "The immediate length assertion can see zero and fail a correct submission.",
+  "fix_hint": "Await a deferred resolved by the matching POST handler before inspecting each submission."
+ },
+ {
+  "id": "G033-023",
+  "file": "gui/next/tests/test-plan-failure-report.test.ts",
+  "start": 393,
+  "end": 404,
+  "summary": "The cancellation test can leave an assertion rejection unobserved before its listener connects.",
+  "trigger": "If the loopback fetch fails before connection, for example on socket exhaustion, startRealServer throws a reachability error rather than AbortError.",
+  "impact": "The assertion rejects unobserved while the test waits for a connection that never arrives.",
+  "fix_hint": "Race connection against the observed assertion and fail promptly on early settlement."
+ },
+ {
+  "id": "G034-004",
+  "file": "gui/next/tests/test-plan-runner.test.ts",
+  "start": 511,
+  "end": 534,
+  "summary": "The timeout regression test can leave its fixture child running on failure.",
+  "trigger": "Run the real startup-timeout regression on Windows with taskkill failing while the interval child is alive.",
+  "impact": "terminateChildGracefully drops the child from liveChildren even on a stop exception, and the test has no independent cleanup to prevent a worker hang.",
+  "fix_hint": "Register a fixture cleanup at spawn that directly kills and awaits any surviving child and closes its pipes."
+ },
+ {
+  "id": "G034-019",
+  "file": "gui/next/tests/tool-recipes-live.mjs",
+  "start": 248,
+  "end": 259,
+  "summary": "Live recipe test has no deadline for its Python child or optional desktop HTTP requests.",
+  "trigger": "Run test:tools with a Python interpreter that blocks during startup or a desktop server that keeps a response body open by trickling data.",
+  "impact": "Neither execFileSync nor the desktop reads have an overall deadline, so the standalone recipe check can hang indefinitely.",
+  "fix_hint": "Set a child timeout and apply deadline signals through HTTP body consumption."
+ },
+ {
+  "id": "G035-004",
+  "file": "gui/next/tests/tools.browser.mjs",
+  "start": 58,
+  "end": 69,
+  "summary": "Clock setup has no retry limit on a slow runner.",
+  "trigger": "On a slow browser connection, every pauseAt can arrive more than 50 ms after reading the clock.",
+  "impact": "The capped lead never catches up and setup consumes the enclosing test timeout before the trigger runs.",
+  "fix_hint": "Bound stale-target retries and report the last clock error."
+ },
+ {
+  "id": "G035-015",
+  "file": "gui/next/tests/use-catalogues.mjs",
+  "start": 48,
+  "end": 61,
+  "summary": "Cleanup can make an optional cache failure fail test startup.",
+  "trigger": "On a cache directory permitting creation but denying deletion, both rename and cleanup of the temporary catalogue can fail.",
+  "impact": "The uncaught cleanup error rejects the module import despite successful catalogue parsing.",
+  "fix_hint": "Treat temporary-file removal as best effort inside the cache failure handler."
+ },
+ {
+  "id": "G035-023",
+  "file": "gui/next/tests/vite-cache.mjs",
+  "start": 283,
+  "end": 290,
+  "summary": "A transient restore failure can delete a freshly published valid cache.",
+  "trigger": "A concurrent publisher replaces a broken seed before quarantine, and Windows denies restoration of the now-valid seed while allowing quarantine deletion.",
+  "impact": "The healer deletes the valid seed without confirming a replacement; if publication also stays busy past its retry budget, no published seed remains.",
+  "fix_hint": "Retry restoration and discard a valid quarantine only after verifying another valid seed at the destination."
+ },
+ {
+  "id": "G000-005",
+  "file": "gui/app/scripts/capture-docs-screenshot.mjs",
+  "start": 115,
+  "end": 119,
+  "summary": "Sequential cleanup can leave the daemon and scratch state behind",
+  "trigger": "Run the screenshot script and have Playwright reject browser.close() after the daemon has started.",
+  "impact": "The rejection skips both daemon.close() and scratch removal, leaving the child and its workspace behind.",
+  "fix_hint": "Nest cleanup in finally blocks so each release is attempted."
+ },
+ {
+  "id": "G000-008",
+  "file": "gui/app/scripts/dev.mjs",
+  "start": 311,
+  "end": 347,
+  "summary": "Classic development no longer connects the bundle watcher",
+  "trigger": "Edit an ordinary bundle file while running just gui-web in Classic.",
+  "impact": "The documented live reload does not happen: runClassic starts only style and compiler watchers, and no runner calls watchBundle.",
+  "fix_hint": "Connect watchBundle to a browser reload signal and close it with the runner."
+ },
+ {
+  "id": "G000-024",
+  "file": "gui/app/scripts/run-tauri.mjs",
+  "start": 496,
+  "end": 531,
+  "summary": "Git-quoted filenames silently disappear from packaged bundles",
+  "trigger": "Package a repository bundle containing manifest.json and caf\u00e9.txt with default Git path quoting.",
+  "impact": "The quoted asset path fails the containment or existence check and the successful filtered copy suppresses the fallback, shipping an incomplete bundle.",
+  "fix_hint": "Use git ls-files -z and split on NUL without trimming."
+ },
+ {
+  "id": "G000-027",
+  "file": "gui/app/scripts/verify-viewer-jobs.mjs",
+  "start": 63,
+  "end": 72,
+  "summary": "Proof writes success and non-cancellation as literals instead of checking the job outcome",
+  "trigger": "Terminate the viewer verification child after its fiftieth tick is written but before normal exit, allowing the action to become enabled again.",
+  "impact": "The verifier checks output and button availability, not the completion result, and writes a false successful, uncancelled proof.",
+  "fix_hint": "Capture the matching stream's terminal event and assert its result before writing evidence."
+ }
+]

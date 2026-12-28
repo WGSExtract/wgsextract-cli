@@ -1,0 +1,252 @@
+[
+ {
+  "id": "F007-019",
+  "file": "daemon/internal/jobs/python_launcher_test.go",
+  "start": 110,
+  "end": 112,
+  "summary": "Launcher test error formatting panics on a start failure.",
+  "trigger": "Remove the selected interpreter after discovery or exhaust process slots before StartHardenedPython runs.",
+  "impact": "RunHardenedPython returns nil and an error, and the test panics while evaluating res.WaitErr for Fatalf.",
+  "fix_hint": "Check the start error separately before accessing the result."
+ },
+ {
+  "id": "F008-006",
+  "file": "daemon/internal/jobs/record.go",
+  "start": 1006,
+  "end": 1014,
+  "summary": "Lineage download review flags do not match the backend that can provide a review.",
+  "trigger": "A saved lineage/mt job uses a custom tree file with no closest request and no tree ID.",
+  "impact": "The job projection advertises download review although Python can_review rejects that combination.",
+  "fix_hint": "Match Python's custom-tree, closest and known-tree conditions in the native projection."
+ },
+ {
+  "id": "F008-020",
+  "file": "daemon/internal/jobs/record.go",
+  "start": 2700,
+  "end": 2704,
+  "summary": "A premature EOF is treated as delivery of the full advertised log range.",
+  "trigger": "Truncate an active log in place after the preview route sends the generation and end offset but before the body finishes.",
+  "impact": "The reader returns success for a short body and the client accepts an offset beyond the delivered bytes, even if a later poll can reset it.",
+  "fix_hint": "Return unexpected EOF while bytes remain and abort the partial HTTP stream."
+ },
+ {
+  "id": "F009-002",
+  "file": "daemon/internal/jobs/worker_isolation_store_confinement_unix_test.go",
+  "start": 208,
+  "end": 220,
+  "summary": "The lock interoperability test can hang and fails to reap its helper on failure.",
+  "trigger": "Let the Python lock holder exit before HELD because its nonblocking flock fails.",
+  "impact": "The Unix test calls Kill without Wait on EOF, leaving an unreaped helper; a startup stall also has no readiness deadline.",
+  "fix_hint": "Bound the readiness read and guarantee a single Wait on every post-Start path."
+ },
+ {
+  "id": "F009-014",
+  "file": "daemon/internal/jobs/workspace_lease_windows.go",
+  "start": 15,
+  "end": 22,
+  "summary": "Windows narrows a parsed PID without checking representability.",
+  "trigger": "On 64-bit Windows leave a damaged move marker whose numeric field equals 2^32 plus a live PID, then acquire a workspace lease.",
+  "impact": "The wrapped PID appears live and the daemon rejects work as workspace_moving even though no valid mover owns that marker.",
+  "fix_hint": "Ignore out-of-range marker IDs before checking liveness or deleting markers."
+ },
+ {
+  "id": "F018-004",
+  "file": "daemon/internal/runner/action_runner.go",
+  "start": 625,
+  "end": 632,
+  "summary": "An accepted data-source duration can disable its timeout.",
+  "trigger": "Run a Classic data source with timeoutSeconds=1e-10 and no positive options override.",
+  "impact": "Validation accepts the duration but conversion yields zero nanoseconds, disabling the process timer entirely.",
+  "fix_hint": "Validate representable duration bounds and reject positive values converting to zero or overflowing."
+ },
+ {
+  "id": "F018-003",
+  "file": "daemon/internal/runner/action_runner.go",
+  "start": 634,
+  "end": 646,
+  "summary": "An output tail can be accepted as the complete data-source response.",
+  "trigger": "Run a successful Classic data source printing a diagnostic, over 16 MiB of whitespace and a final JSON object.",
+  "impact": "The process manager retains a parseable tail and the runner ignores StdoutTruncated, accepting incomplete output as the response.",
+  "fix_hint": "Reject truncated stdout before decoding or transforming it, including fallback execution."
+ },
+ {
+  "id": "F018-005",
+  "file": "daemon/internal/runner/action_status.go",
+  "start": 15,
+  "end": 18,
+  "summary": "Row actions with the same ID share one status key.",
+  "trigger": "Submit a desktop status batch for two different row controls in one section sharing an action ID but having different contig requirements.",
+  "impact": "Resolution distinguishes ControlID but the response key does not, so the last status overwrites the other.",
+  "fix_hint": "Include control identity in row status keys and update the client key builder."
+ },
+ {
+  "id": "F018-012",
+  "file": "daemon/internal/runner/contigs.go",
+  "start": 327,
+  "end": 344,
+  "summary": "A missing final BAI linear-index segment is treated as valid.",
+  "trigger": "Open a BAM with a two-reference header and a BAI reporting mapped reads only for the first reference, ending immediately after a positive final linear-interval count.",
+  "impact": "bytes.Reader.Seek succeeds beyond EOF, so contig discovery uses the incomplete index instead of falling back to header names and can disable an action.",
+  "fix_hint": "Check each skip against the remaining reader length before seeking."
+ },
+ {
+  "id": "F018-020",
+  "file": "daemon/internal/runner/existing_output.go",
+  "start": 567,
+  "end": 573,
+  "summary": "Valid in-directory filenames beginning with two dots are excluded.",
+  "trigger": "Run existing-output detection with a matching fresh result whose file is ..results.tsv directly inside the output directory.",
+  "impact": "The prefix check discards a valid result and also rejects enumerated top-level manifests starting with two dots.",
+  "fix_hint": "Reject only an exact parent component or a parent followed by a separator in both checks."
+ },
+ {
+  "id": "F018-030",
+  "file": "daemon/internal/runner/manifest.go",
+  "start": 272,
+  "end": 283,
+  "summary": "Block comment removal can silently change JSON token values.",
+  "trigger": "Load a JSONC bundle with a data source containing \"timeoutSeconds\":1/* note */2.",
+  "impact": "Comment removal merges the separate numeric tokens into 12 and the positive-timeout check accepts the unintended value.",
+  "fix_hint": "Replace block comments with whitespace while preserving newlines."
+ },
+ {
+  "id": "F018-028",
+  "file": "daemon/internal/runner/manifest.go",
+  "start": 310,
+  "end": 351,
+  "summary": "A null manifest panics rather than returning a parse error.",
+  "trigger": "Run bundle validation on a local manifest.json containing only null.",
+  "impact": "JSON decoding succeeds with a nil map and writing the localization default panics before schema validation can report an error.",
+  "fix_hint": "Reject a nil top-level document immediately after decoding."
+ },
+ {
+  "id": "F019-013",
+  "file": "daemon/internal/runner/process_manager.go",
+  "start": 420,
+  "end": 439,
+  "summary": "A failed termination attempt can return a subsequent retry's error or nil.",
+  "trigger": "A bundle transition waits on a failed termination while shutdown retries the still-live child before the first waiter reads its result.",
+  "impact": "The retry clears the shared error, so TerminateAll can report success for a failed attempt.",
+  "fix_hint": "Keep the completion channel and error together in a per-attempt object."
+ },
+ {
+  "id": "F019-014",
+  "file": "daemon/internal/runner/process_manager.go",
+  "start": 652,
+  "end": 657,
+  "summary": "Output draining can cause a process that already exited to be reported as timed out.",
+  "trigger": "A timed bundle command exits just before its deadline while a descendant keeps stdout open during the 200 ms drain.",
+  "impact": "The timer still sets stopReason to timeout and Wait discards the successful exit.",
+  "fix_hint": "Stop the timer at reap and check exited under the state mutex in the timeout callback."
+ },
+ {
+  "id": "F019-026",
+  "file": "daemon/internal/runner/runtime_discovery.go",
+  "start": 79,
+  "end": 89,
+  "summary": "The probe TTL does not reclaim expired entries.",
+  "trigger": "Repeatedly resolve an interpreter in a long-running daemon after changing its modification time between successful probes.",
+  "impact": "Each distinct key retains its environment string indefinitely because expiry only affects lookups and never removes entries.",
+  "fix_hint": "Bound the cache and evict expired or superseded keys."
+ },
+ {
+  "id": "F019-041",
+  "file": "daemon/internal/runner/template.go",
+  "start": 846,
+  "end": 849,
+  "summary": "Integer output sizes may change when round-tripped through float64.",
+  "trigger": "Read an otherwise valid result document containing an output with size_bytes 9007199254740993.",
+  "impact": "Float decoding changes the reported size to 9007199254740992 and fractional sizes are silently truncated too.",
+  "fix_hint": "Decode numeric tokens with UseNumber and parse sizes as checked exact integers."
+ },
+ {
+  "id": "F020-035",
+  "file": "daemon/internal/runner/test_bundle.go",
+  "start": 659,
+  "end": 669,
+  "summary": "A failed log write does not affect a successful command result",
+  "trigger": "Run a passing Linux test-bundle plan with --log /dev/full and a writable report.",
+  "impact": "The flush fails but the command ignores write, flush and close errors and reports success without a log.",
+  "fix_hint": "Retain the first logging error and return failure if writing or closing failed."
+ },
+ {
+  "id": "F020-021",
+  "file": "daemon/internal/runner/test_bundle.go",
+  "start": 1450,
+  "end": 1475,
+  "summary": "Rendered setup does not advance setupReady for later dry-run steps",
+  "trigger": "Use --dry-run on the setup then say-hello plan in test_bundle_test.go with sample set.",
+  "impact": "The rendered setup leaves setupReady false, so DisabledReason fails the plan before rendering the action.",
+  "fix_hint": "Advance only the simulated setup state after successful rendering."
+ },
+ {
+  "id": "F020-020",
+  "file": "daemon/internal/runner/test_bundle.go",
+  "start": 1839,
+  "end": 1842,
+  "summary": "Bundle test plans cannot address section-level data sources",
+  "trigger": "Give test-bundle a dataSource step with pageID and sectionID pointing to a section source and no controlID.",
+  "impact": "The test rejects it before ResolveDataSource can take the section branch used by the live route.",
+  "fix_hint": "Require page and section only and let the resolver validate the location."
+ },
+ {
+  "id": "F020-019",
+  "file": "daemon/internal/runner/test_bundle.go",
+  "start": 1867,
+  "end": 1870,
+  "summary": "Bundle tests shadow data-source timeouts from the manifest",
+  "trigger": "Run test-bundle on Linux with a one-second source timeout, a two-second valid response and no step override.",
+  "impact": "The test passes a positive 15-second override, so it accepts a run the ordinary data-source route times out.",
+  "fix_hint": "Leave the override zero unless the step specifies one."
+ },
+ {
+  "id": "F020-031",
+  "file": "daemon/internal/runner/validate_bundle.go",
+  "start": 847,
+  "end": 857,
+  "summary": "Missing transform module passes validation but fails execution",
+  "trigger": "Validate a control data source with a valid path and a transform containing only export.",
+  "impact": "validateRelPath permits nil, so validation passes although ValidateDataSourceSpec rejects the missing module at execution.",
+  "fix_hint": "Require a nonempty module before relative-path validation."
+ },
+ {
+  "id": "F021-013",
+  "file": "daemon/internal/runner/windows_admin_test.go",
+  "start": 263,
+  "end": 309,
+  "summary": "A failed assertion leaks the staged launcher directory.",
+  "trigger": "After successful staging, a filesystem error reading launch.ps1 or writing the cancel file calls Fatalf before Cleanup.",
+  "impact": "The launcher lives in an independent os.MkdirTemp directory, not either t.TempDir, so it survives the failed run.",
+  "fix_hint": "Register artifacts.Cleanup immediately after staging succeeds, retaining the explicit cleanup assertion."
+ },
+ {
+  "id": "F021-018",
+  "file": "daemon/internal/runner/workspace.go",
+  "start": 289,
+  "end": 326,
+  "summary": "Nonregular source files reach the ordinary file copy path.",
+  "trigger": "Prepare a test workspace from a local bundle directory containing an unrelated FIFO with no writer.",
+  "impact": "The recursive copy treats it as a file and blocks opening it before the plan starts.",
+  "fix_hint": "Reject nonregular entries before file copying."
+ },
+ {
+  "id": "G037-010",
+  "file": "gui/tools/json_comments.py",
+  "start": 60,
+  "end": 68,
+  "summary": "An unterminated trailing block comment is accepted as valid JSON with comments",
+  "trigger": "Point embedded branding at a manifest ending in a complete object followed by an unterminated /* comment.",
+  "impact": "The comment stripper reaches EOF in block mode and the packaging loader accepts the malformed manifest.",
+  "fix_hint": "Raise JSONDecodeError for an unclosed block comment."
+ },
+ {
+  "id": "G037-011",
+  "file": "gui/tools/localization/lint_next_locales.py",
+  "start": 13,
+  "end": 18,
+  "summary": "Next catalogue scan ignores static template-literal keys",
+  "trigger": "Use message(`next.test`) as the only reference to a key in Next source and run the catalogue linter.",
+  "impact": "REFERENCE misses the key, so absent translations pass or a defined key is flagged unused.",
+  "fix_hint": "Match paired backticks for static keys while excluding interpolations and prefixes."
+ }
+]

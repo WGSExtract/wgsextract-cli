@@ -1,0 +1,122 @@
+[
+ {
+  "id": "C000-018",
+  "file": "src/wgsextract_cli/commands/_lineage/cfasta_yprivate.py",
+  "start": 50,
+  "end": 98,
+  "summary": "A same-length but different chrY reference silently changes reported private SNVs.",
+  "trigger": "Run lineage y-private on a cFASTA declaring a chrY M5 with an unmanaged same-length reference differing at an unlisted callable site.",
+  "impact": "The length and managed-file checks do not compare M5, so the original reference base can be reported as a private SNV.",
+  "fix_hint": "Validate the matching reference sequence against the cFASTA M5 when present before comparing bases."
+ },
+ {
+  "id": "C000-020",
+  "file": "src/wgsextract_cli/commands/_lineage/chm13.py",
+  "start": 36,
+  "end": 38,
+  "summary": "A partially missing genotype is remapped as a confident call.",
+  "trigger": "Run lineage mt on a CHM13 all-sites VCF with a reference-only call elsewhere and GT 0/. at 9631 C>T.",
+  "impact": "Dropping the missing allele creates a definite reference call and emits rCRS 10208 T>C without a complete genotype.",
+  "fix_hint": "Treat partially missing genotypes as unresolved, especially where the references differ."
+ },
+ {
+  "id": "C000-023",
+  "file": "src/wgsextract_cli/commands/_lineage/chm13.py",
+  "start": 152,
+  "end": 160,
+  "summary": "A no-call record incorrectly satisfies the reference-evidence gate.",
+  "trigger": "Run lineage mt on a CHM13 variant-only VCF missing 9631 with one extra <NON_REF> row carrying GT ./..",
+  "impact": "The ALT-only gate admits it as reference evidence and the mapped variants can omit 10208C for a CHM13-matching sample.",
+  "fix_hint": "Require a complete reference genotype on a reference-only record and verify evidence at differing sites."
+ },
+ {
+  "id": "C001-002",
+  "file": "src/wgsextract_cli/commands/_lineage/yprivate.py",
+  "start": 438,
+  "end": 448,
+  "summary": "VCF filtering can keep a split allele that did not pass the candidate gates.",
+  "trigger": "Run lineage y-private --min-af 0.7 --min-alt-reads 5 with overlapping high-quality unknown A>C,G (GT 1/2, AD 5,20,1) and A>G (GT 1/1, AD 5,20) at a masked site.",
+  "impact": "The second row admits G globally by position and ALT, so the VCF also contains the first row\u2019s failed one-read G, unlike the TSV.",
+  "fix_hint": "Retain source-record identity and accepted ALT indices through splitting."
+ },
+ {
+  "id": "C001-003",
+  "file": "src/wgsextract_cli/commands/_lineage/yprivate.py",
+  "start": 449,
+  "end": 453,
+  "summary": "A failed recompression or index step can destroy the previous candidate VCF.",
+  "trigger": "Rerun lineage y-private over an existing indexed result and have bgzip fail after the destination is opened.",
+  "impact": "The previous candidate VCF is truncated and both possible index paths have already been removed.",
+  "fix_hint": "Stage compression and indexing together and publish only after both succeed."
+ },
+ {
+  "id": "C003-003",
+  "file": "src/wgsextract_cli/commands/annotate/annotation_helpers.py",
+  "start": 132,
+  "end": 142,
+  "summary": "A fixed partial filename lets concurrent filters interfere.",
+  "trigger": "Start two annotation filters with the same destination and let the second open the shared partial before the first publishes.",
+  "impact": "The second writer can truncate the first result or remove its staging path during cleanup.",
+  "fix_hint": "Use a unique sibling staging file per filter and publish the VCF and index together."
+ },
+ {
+  "id": "C003-004",
+  "file": "src/wgsextract_cli/commands/annotate/chain_publish.py",
+  "start": 97,
+  "end": 129,
+  "summary": "Publishing a replacement chain VCF can leave an obsolete short-name index beside it.",
+  "trigger": "Publish a GTEx-only chain over chain_annotated.vcf.gz with an existing chain_annotated.vcf.csi.",
+  "impact": "Publication retires only appended index names, leaving a discoverable alternate CSI with offsets for the old VCF.",
+  "fix_hint": "Include alternate compressed index names from chain_scope.vcf_indexes in the retirement set."
+ },
+ {
+  "id": "C003-014",
+  "file": "src/wgsextract_cli/commands/annotate/custom.py",
+  "start": 110,
+  "end": 130,
+  "summary": "Custom annotation writes directly to a name that can be an input.",
+  "trigger": "Run custom annotation on an indexed annotated.vcf.gz with its parent as the output folder.",
+  "impact": "The prepared input and bcftools output are the same live path, so writing the output can destroy the source VCF.",
+  "fix_hint": "Reject output aliases of either source and stage the new VCF and index separately."
+ },
+ {
+  "id": "C003-022",
+  "file": "src/wgsextract_cli/commands/annotate/resource_cache.py",
+  "start": 28,
+  "end": 51,
+  "summary": "Replacing an input with the same length and mtime can reuse the old normalized resource.",
+  "trigger": "Replace a cached annotation source with a different same-size file at the same path, preserving its modification time and other normalization inputs.",
+  "impact": "The cache key collides and the ready check verifies only cached outputs, so subsequent matching uses obsolete annotations.",
+  "fix_hint": "Include source and reference generation identities or content digests in the cache key."
+ },
+ {
+  "id": "C008-023",
+  "file": "src/wgsextract_cli/commands/health/common.py",
+  "start": 223,
+  "end": 229,
+  "summary": "An empty typing result deletes any existing file at its default outside-call path.",
+  "trigger": "Place a manually curated s.hla.pharmcat.tsv in the output directory and run HLA typing for s.bam with no confident HLA-A or HLA-B calls.",
+  "impact": "Empty-call cleanup unlinks the curated file without establishing that it is an unchanged output of a previous run.",
+  "fix_hint": "Retire only previously generated unchanged outside-call files, preserving the tested stale-output cleanup."
+ },
+ {
+  "id": "C008-011",
+  "file": "src/wgsextract_cli/commands/health/cyp2d6.py",
+  "start": 260,
+  "end": 270,
+  "summary": "A failed Cyrius run can replace one half of a previous report pair.",
+  "trigger": "Rerun CYP2D6 over a valid report pair when Cyrius exits zero with only a new TSV.",
+  "impact": "The previous TSV is replaced before the missing JSON is detected, leaving mismatched reports after failure.",
+  "fix_hint": "Validate both staged files and parse the JSON before publishing the pair transactionally."
+ },
+ {
+  "id": "C008-013",
+  "file": "src/wgsextract_cli/commands/health/hla.py",
+  "start": 207,
+  "end": 220,
+  "summary": "A T1K run can pass and reuse stale genotype or allele outputs.",
+  "trigger": "Reuse a folder for another same-stem alignment when T1K exits successfully but omits the genotype file.",
+  "impact": "The destination check accepts the old genotype and can publish the preceding sample's HLA calls for PharmCAT.",
+  "fix_hint": "Validate and parse the current scratch genotype before moving files and register only files produced this run."
+ }
+]

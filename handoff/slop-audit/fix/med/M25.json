@@ -1,0 +1,252 @@
+[
+ {
+  "id": "D018-010",
+  "file": "src/wgsextract_cli/core/raw/cfasta_info.py",
+  "start": 374,
+  "end": 394,
+  "summary": "Default inspection tries to parse an unindexed binary FASTA as text.",
+  "trigger": "Default-inspect an unindexed gzip BFA with a single chr1 A record.",
+  "impact": "The fast path looks for text deflines in binary data and rejects the valid file as having no sequences.",
+  "fix_hint": "Stream binary records for unindexed BFA length discovery."
+ },
+ {
+  "id": "D018-043",
+  "file": "src/wgsextract_cli/core/raw/fasta_to_gvcf.py",
+  "start": 962,
+  "end": 975,
+  "summary": "Legacy offset-only FASTA slice headers fetch the full reference contig.",
+  "trigger": "Convert an unindexed legacy >chr1:500 three-base consensus slice against a 1000-base chr1.",
+  "impact": "Parsing preserves start 500 but leaves the end unset, causing a whole-contig fetch and length error.",
+  "fix_hint": "Infer the missing slice end from start plus sequence length minus one."
+ },
+ {
+  "id": "D019-017",
+  "file": "src/wgsextract_cli/core/raw/segment_match.py",
+  "start": 198,
+  "end": 213,
+  "summary": "An unusable optional recombination map can abort comparison instead of falling back.",
+  "trigger": "Compare matching hg38 chr1 calls with a local recombination map containing a nonnumeric position or truncated gzip trailer.",
+  "impact": "ValueError or EOFError escapes the optional-map handler and aborts comparison rather than using chromosome rates.",
+  "fix_hint": "Handle malformed map and decompression errors and discard partial data."
+ },
+ {
+  "id": "G010-025",
+  "file": "gui/mockups/hosting/backup.py",
+  "start": 15,
+  "end": 26,
+  "summary": "Manual and scheduled backups on the same day share a staging file",
+  "trigger": "Overlap a scheduled backup and manual backup on the same date so both open the same partial file.",
+  "impact": "The first rename removes the shared staging pathname and the second backup cannot publish its result.",
+  "fix_hint": "Use a unique same-directory staging file per invocation or serialize backup and retention."
+ },
+ {
+  "id": "G010-026",
+  "file": "gui/mockups/hosting/update.py",
+  "start": 34,
+  "end": 88,
+  "summary": "Reusing a merged branch name can switch away before its new tip lands",
+  "trigger": "Deploy an unmerged new tip of a branch previously squash-merged into main and run the hosting updater.",
+  "impact": "The branch-only closed PR lookup matches the earlier merge and switches the service to main despite the new tip not being merged.",
+  "fix_hint": "Match the merged PR head to the deployed revision and require the intended base branch."
+ },
+ {
+  "id": "G010-027",
+  "file": "gui/mockups/hosting/watchdog.sh",
+  "start": 85,
+  "end": 88,
+  "summary": "Health check ignores a failed transfer if its body matches",
+  "trigger": "Let the watchdog receive an ok:true marker before a health response ends short of its Content-Length.",
+  "impact": "The pipeline returns grep success despite curl failing, suppressing recovery for a broken transfer.",
+  "fix_hint": "Require a successful curl capture before checking its body."
+ },
+ {
+  "id": "G010-031",
+  "file": "gui/mockups/review_repo.py",
+  "start": 230,
+  "end": 247,
+  "summary": "Preview index is overwritten in place during HTTP reads",
+  "trigger": "Request /preview/ while the repository refresh truncates preview-index.html and rewrites it.",
+  "impact": "The unlocked HTML read can serve a partial index with HTTP 200.",
+  "fix_hint": "Stage the index beside the destination and atomically replace it like the manifest."
+ },
+ {
+  "id": "G011-001",
+  "file": "gui/mockups/serve.py",
+  "start": 132,
+  "end": 135,
+  "summary": "Failed feedback writes leave scratch files behind.",
+  "trigger": "In file-backed serve.py, save feedback where writing the temporary file succeeds but replacing the target fails, for example a locked destination on Windows.",
+  "impact": "Each failed save leaves a hidden temporary file containing the feedback on disk.",
+  "fix_hint": "Remove the temporary path in a finally block if still present."
+ },
+ {
+  "id": "G011-004",
+  "file": "gui/mockups/shared/annotate/all-notes.js",
+  "start": 56,
+  "end": 64,
+  "summary": "All-notes import can persist unusable note documents.",
+  "trigger": "Import a local all-notes document with an open note lacking replies and open the corresponding Notes panel.",
+  "impact": "saveLocalDoc stores the unvalidated note and panel.js calls map on undefined, breaking the panel.",
+  "fix_hint": "Validate all notes before saving and normalize absent replies to an empty array."
+ },
+ {
+  "id": "G011-008",
+  "file": "gui/mockups/shared/annotate/annotate.js",
+  "start": 46,
+  "end": 55,
+  "summary": "Leaving annotate mode does not cancel its active gesture.",
+  "trigger": "Hold the primary pointer on a mockup in annotate mode, press Escape, then release.",
+  "impact": "The stale start survives setMode(false), so pointer-up opens a note composer despite cancellation.",
+  "fix_hint": "Clear start on mode exit and pointer cancellation."
+ },
+ {
+  "id": "G011-015",
+  "file": "gui/mockups/shared/annotate/store.js",
+  "start": 347,
+  "end": 354,
+  "summary": "Per-page and all-notes exports duplicate the browser download sequence.",
+  "trigger": "Repeatedly use Export JSON from the per-page Notes panel.",
+  "impact": "Each new object URL keeps the exported blob alive until document teardown; removing the anchor does not revoke it.",
+  "fix_hint": "Revoke the object URL after initiating the download as in all-notes.js."
+ },
+ {
+  "id": "G036-006",
+  "file": "gui/scripts/bump-wgsextract-cli.py",
+  "start": 50,
+  "end": 65,
+  "summary": "The documented failure guarantee does not cover write errors.",
+  "trigger": "Run the bump script with a writable distribution document but read-only manifest.",
+  "impact": "The document is changed before the write failure and the unchanged tag makes retry reject the already-updated document.",
+  "fix_hint": "Stage all replacements and roll back completed writes if publication fails."
+ },
+ {
+  "id": "G036-013",
+  "file": "gui/scripts/dev_setup.py",
+  "start": 565,
+  "end": 595,
+  "summary": "Smoke cleanup can treat a connection timeout as proof the listener stopped.",
+  "trigger": "After the launcher exits, a surviving listener with a full accept queue can time out the first one-second loopback handshake.",
+  "impact": "Cleanup reports success even if the listener accepts connections again within five seconds; the Windows regression models only a genuinely closed port.",
+  "fix_hint": "Retry ambiguous timeouts through the deadline while allowing Windows closed-port behavior."
+ },
+ {
+  "id": "G036-011",
+  "file": "gui/scripts/dev_setup.py",
+  "start": 734,
+  "end": 746,
+  "summary": "Daemon preflight accepts default paths that the smoke launcher does not use.",
+  "trigger": "Run dev setup without Go, WGSEXTRACTD_BIN or a fresh dist binary, with a prebuilt daemon only in repository out/.",
+  "impact": "Preflight accepts the file but smoke starts run-daemon.mjs without its path, causing the launcher to attempt a build and fail.",
+  "fix_hint": "Pass the selected prebuilt path into the smoke environment or share the launcher's lookup rules."
+ },
+ {
+  "id": "G036-022",
+  "file": "gui/scripts/validate-windows-clean-install.ps1",
+  "start": 410,
+  "end": 421,
+  "summary": "The clean-install wrapper drops its custom broker settings for lifecycle runs.",
+  "trigger": "Run CurrentUser clean-install as a standard user with only the specified nondefault broker task and queue installed.",
+  "impact": "Cleanup uses the custom broker but Invoke-Lifecycle omits both parameters, so the lifecycle fails looking for the default broker.",
+  "fix_hint": "Forward AdminTaskName and AdminQueueDirectory in lifecycleArgs."
+ },
+ {
+  "id": "G036-023",
+  "file": "gui/scripts/validate-windows-clean-install.ps1",
+  "start": 467,
+  "end": 495,
+  "summary": "The validator exits successfully when asked to run zero or negative cycles.",
+  "trigger": "Run the elevated clean-install validator with -Cycles 0 and valid prerequisites.",
+  "impact": "No validation runs, but summary.json contains an empty cycle list and the validator exits successfully.",
+  "fix_hint": "Validate Cycles as a positive integer at parameter binding."
+ },
+ {
+  "id": "G036-032",
+  "file": "gui/scripts/validate-windows-tauri-lifecycle.ps1",
+  "start": 899,
+  "end": 921,
+  "summary": "The uninstall stream deadline does not apply when lines keep arriving.",
+  "trigger": "Run lifecycle validation with uninstall output lines arriving every 100 ms beyond SetupTimeoutSeconds.",
+  "impact": "Every ReadLineAsync finishes before Wait(250) expires, so the loop never checks cancellation and keeps collecting output past the deadline.",
+  "fix_hint": "Check the token on every outer iteration or use a cancellable line read."
+ },
+ {
+  "id": "G036-033",
+  "file": "gui/scripts/validate-windows-tauri-update.ps1",
+  "start": 304,
+  "end": 318,
+  "summary": "Update cleanup filters out only its own PID, not the invoking process tree.",
+  "trigger": "Invoke the update validator from a separate PowerShell harness whose command line includes a WGSExtract checkout path.",
+  "impact": "The default app name matches the parent command line and cleanup can force-stop the harness because only the current PID is excluded.",
+  "fix_hint": "Exclude the invoking ancestor chain and match actual application executables rather than arbitrary command-line substrings."
+ },
+ {
+  "id": "G037-001",
+  "file": "gui/scripts/windows-arm64-lifecycle.ps1",
+  "start": 48,
+  "end": 51,
+  "summary": "ARM64 qualification does not verify that the expected x86 uninstaller exists",
+  "trigger": "Run the native ARM64 lifecycle with a working AMD64 uninstall.exe under emulation.",
+  "impact": "Install checks existence, but the native stage removes its failure by path regardless of machine and passes despite the stated x86 exception.",
+  "fix_hint": "Require one matching 014C report row before exempting it and computing the count."
+ },
+ {
+  "id": "C003-006",
+  "file": "src/wgsextract_cli/commands/annotate/bigwig_scores.py",
+  "start": 97,
+  "end": 103,
+  "summary": "The symbolic-SV exclusion misses breakend ALT notation.",
+  "trigger": "Annotate a VCF containing A]chr2:20] or A. at a covered bigWig position.",
+  "impact": "Both breakends pass the ALT test and the prevalidated annotation path excludes only reference records, so structural alleles receive scores.",
+  "fix_hint": "Exclude paired and single breakend notation when constructing score rows."
+ },
+ {
+  "id": "C003-015",
+  "file": "src/wgsextract_cli/commands/annotate/custom.py",
+  "start": 39,
+  "end": 67,
+  "summary": "Column inference fails for recognized uppercase gzip suffixes and .vcf.bgz.",
+  "trigger": "Run annotate custom without --cols using an indexed scores.vcf.bgz declaring INFO/HG.",
+  "impact": "The VCF probe ignores .vcf.bgz and infers only ID, silently omitting HG; uppercase .TAB.GZ also misses gzip decoding.",
+  "fix_hint": "Use shared VCF suffix detection and case-insensitive compression detection."
+ },
+ {
+  "id": "C003-023",
+  "file": "src/wgsextract_cli/commands/annotate/resource_ref_check.py",
+  "start": 118,
+  "end": 122,
+  "summary": "The supposed empty-FAI-row guard never filters an empty row.",
+  "trigger": "Annotate a VCF against a FASTA whose .fai has a valid contig row followed by an extra blank line.",
+  "impact": "The build check splits the blank line into a truthy one-element list and raises IndexError instead of a reference diagnostic.",
+  "fix_hint": "Skip empty lines and validate field count and length before indexing."
+ },
+ {
+  "id": "C004-001",
+  "file": "src/wgsextract_cli/commands/annotate/vep.py",
+  "start": 121,
+  "end": 125,
+  "summary": "Batch enumeration treats directories with genomic suffixes as input files.",
+  "trigger": "Run batch VEP on a directory containing sample.vcf and a subdirectory named sample.bam.",
+  "impact": "Both names enter the stem check and the valid single-file batch is rejected as a collision.",
+  "fix_hint": "Exclude nonfiles before checking stems while retaining read-scope checks for links."
+ },
+ {
+  "id": "C004-003",
+  "file": "src/wgsextract_cli/commands/annotate/vep.py",
+  "start": 407,
+  "end": 420,
+  "summary": "Optional gap reporting can crash on syntactically valid but malformed cache metadata.",
+  "trigger": "Select one installed vep-rs cache directory whose info.json contains JSON null.",
+  "impact": "The gap warning calls get on None and AttributeError escapes the per-input handler, aborting the batch.",
+  "fix_hint": "Check the decoded mapping and variation_cols sequence before using them."
+ },
+ {
+  "id": "C004-004",
+  "file": "src/wgsextract_cli/commands/annotate/vep.py",
+  "start": 542,
+  "end": 546,
+  "summary": "Auto mode infers VEP options from a BAM/CRAM filename rather than the type of the calls it just made.",
+  "trigger": "Run VEP in auto mode on sample_sv.bam with an available calling reference.",
+  "impact": "The generated small-variant calls receive structural overlap and buffer options solely from the alignment name.",
+  "fix_hint": "Use snp-indel for auto mode after alignment calling and infer from names only for supplied callsets."
+ }
+]

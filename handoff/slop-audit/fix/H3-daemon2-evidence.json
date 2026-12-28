@@ -1,0 +1,101 @@
+[
+  {
+    "id": "F023-013",
+    "status": "fixed",
+    "commit": "0f0cbc407f5ec5ab2f62aac15bcbde656be82f85",
+    "test": "daemon/internal/server/interleaving_test.go::TestSubmissionDeadlineDoesNotRetryLocally",
+    "red": "handled=false, err=<nil>; want unknown status for submitted job",
+    "green": "passed",
+    "notes": "Ambiguous transport failures return unknown status with the client job ID instead of executing locally. Dial failures still permit fallback."
+  },
+  {
+    "id": "F027-002",
+    "status": "fixed",
+    "commit": "4f8b1bc9a77cb825f1267ba05fbaf871db1f8330",
+    "test": "daemon/internal/server/routes_data_catalog_test.go::TestDataCatalogRefreshChecksPreferenceAfterRuntimeProbe",
+    "red": "wanted disabled after runtime probe, got {\"status\":\"updated\"}",
+    "green": "passed",
+    "notes": "Reapplies existing startup update permission after probing and computes the mode from that same snapshot."
+  },
+  {
+    "id": "F027-019",
+    "status": "fixed",
+    "commit": "04de48b658aa1eebaea8a334b951b0dbe4e543f8",
+    "test": "daemon/internal/server/config_layering_test.go::TestWorkingCopySettingsRejectIntegerOverflow",
+    "red": "accepted working_copy_idle_hours=1e+20, which cannot be stored as an int64",
+    "green": "passed",
+    "notes": "Both working-copy settings require numbers below 2^63. Representable fractional values remain supported."
+  },
+  {
+    "id": "F030-013",
+    "status": "fixed",
+    "commit": "596e4edf16f7b4267259ad1ab4c1ed9c2364d467",
+    "test": "daemon/internal/server/routes_p5s3_desktop_refs_test.go::TestReferenceFolderCreationUsesValidatedWorkspace",
+    "red": "created a folder in the replacement workspace",
+    "green": "passed",
+    "notes": "Extracted the existing creation loop to exercise the validation/creation boundary. Relative creation now uses the same open workspace root as validation."
+  },
+  {
+    "id": "F034-014",
+    "status": "fixed",
+    "commit": "c474a3f55d07bb422b428031a651d5c286ed7048",
+    "test": "daemon/internal/server/interleaving_test.go::TestBundleSwitchCannotOvertakeManagedWorkspacePublication",
+    "red": "published an old managed address after the bundle switch began",
+    "green": "passed",
+    "notes": "Extracted the post-start publication step and held the bundle read lock across the generation and manager check and the workspace swap."
+  },
+  {
+    "id": "F034-018",
+    "status": "fixed",
+    "commit": "687e0ca1783c08e768696112ab672b2956eae924",
+    "test": "daemon/internal/server/interleaving_test.go::TestOlderRootPublicationCannotRestoreRemovedRoots",
+    "red": "old publication restored removed roots",
+    "green": "passed",
+    "notes": "Serialize no-restart applies and settings refreshes with restarts. Resolve configuration before pinning the workspace generation through native manager publication."
+  },
+  {
+    "id": "F035-015",
+    "status": "fixed",
+    "commit": "d1f01725de9e04cd454cc84630a26c175b78ae8b",
+    "test": "daemon/internal/server/interleaving_test.go::TestWorkspaceMoveRelocatesConcurrentFinishedJob",
+    "red": "lost concurrently finished job during move: []",
+    "green": "passed",
+    "notes": "Relocate paths in the latest locked state, including jobs saved since the move began."
+  },
+  {
+    "id": "F035-016",
+    "status": "fixed",
+    "commit": "b201a6c882eed1a289064bd122ccc662d042a8a1",
+    "test": "daemon/internal/server/interleaving_test.go::TestSettingFolderMoveHoldsLockAndRecoversAfterWriteFailure",
+    "red": "another writer acquired the config lock during the transfer",
+    "green": "passed",
+    "notes": "Hold the canonical settings lock across validation, transfer and save. The write failure subtest also confirmed that the original folder was not restored before the fix."
+  },
+  {
+    "id": "F035-025",
+    "status": "fixed",
+    "commit": "28225529d9fd4ca3ee54e64ae8bb11db4c34fba7",
+    "test": "daemon/internal/viewer/cfasta_test.go::TestReadCfastaSliceRejectsTruncatedSequence",
+    "red": "truncated sequence returned a successful window: &{Chr:chr1 Start:0 End:8 ContigLen:8 Mode:bases Symbols:ACGT Insertions:[] Bins:[]}",
+    "green": "passed",
+    "notes": "Require exact sequence lengths for FASTA and BFA. Also reproduced and fixed TestReadCfastaSliceBfaFooter/short_sequence."
+  },
+  {
+    "id": "F035-026",
+    "status": "fixed",
+    "commit": "47a4917519da2d9c030c56d72c28e4865a046c40",
+    "test": "daemon/internal/viewer/cfasta_test.go::TestReadCfastaSliceRejectsDamagedInsertionBlock",
+    "red": "unreadable insertion returned a successful slice: &{Chr:chr1 Start:0 End:1 ContigLen:1 Mode:bases Symbols:a Insertions:[] Bins:[]}",
+    "green": "passed",
+    "notes": "Propagate indexed insertion read errors and length mismatches. Also reproduced and fixed TestReadCfastaSliceBfaFooter/missing_insertion."
+  },
+  {
+    "id": "F036-012",
+    "status": "fixed",
+    "commit": "5d9884811ac4ca15773765b864c94f096781af37",
+    "test": "daemon/internal/viewer/remote_files_reference_indexes_test.go::TestRemoteForgetPreservesCommittedReplacement",
+    "red": "replacement lost after restart: got \"\" (), want \"https://replacement.example.test/v1\"",
+    "green": "passed",
+    "notes": "Keep immediate in-memory revocation, but skip deleting a replacement committed before Forget acquires the disk lock."
+  }
+]

@@ -1,0 +1,12 @@
+[
+ {
+  "id": "F016-041",
+  "file": "daemon/internal/opener/opener_unix_test.go",
+  "start": 53,
+  "end": 57,
+  "summary": "The process test's PID file path is not preserved when the temporary directory contains spaces.",
+  "trigger": "Run the Unix opener test with a temporary directory containing a space.",
+  "impact": "The unquoted shell redirection splits the path and the test times out looking for the expected PID file.",
+  "fix_hint": "Pass the path as a positional argument and redirect to quoted \"$1\"."
+ }
+]

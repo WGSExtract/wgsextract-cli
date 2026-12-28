@@ -1,0 +1,152 @@
+[
+ {
+  "id": "G007-013",
+  "file": "gui/app/web/src/client/gene-page.ts",
+  "start": 260,
+  "end": 280,
+  "summary": "An old gene fix response can write into a replacement bundle's client state.",
+  "trigger": "Close the gene pane while a successful fix response is delayed, switch bundles, then deliver the old response.",
+  "impact": "The detached form still has its VCF input and the callback writes the previous sample path into the new bundle before any reload generation check.",
+  "fix_hint": "Check pane identity and the captured bundle token before updating fields, and cancel outstanding fixes on close."
+ },
+ {
+  "id": "G010-010",
+  "file": "gui/examples/WGSExtract/scripts/windows/wgsextract-msys2.ps1",
+  "start": 31,
+  "end": 37,
+  "summary": "Failed ACL application is not retried on an owned folder",
+  "trigger": "Run legacy Windows setup in the SID-based folder, fail icacls after directory creation, then retry.",
+  "impact": "The existing-directory return skips access restriction on retry, allowing setup to proceed under inherited permissions.",
+  "fix_hint": "Verify ownership and enforce the required ACL on retries before installing."
+ },
+ {
+  "id": "G036-009",
+  "file": "gui/scripts/dev.py",
+  "start": 179,
+  "end": 217,
+  "summary": "Signing autosetup silently drops recognized packaging configuration.",
+  "trigger": "Run signing autosetup on a developer config containing packaging.app_version with no version environment override.",
+  "impact": "The rewrite permanently drops the saved setting and embedded branding loses the configured version.",
+  "fix_hint": "Preserve existing packaging keys when updating the signing section."
+ },
+ {
+  "id": "G036-026",
+  "file": "gui/scripts/validate-windows-tauri-lifecycle.ps1",
+  "start": 155,
+  "end": 170,
+  "summary": "Task access reconciliation can discard an intended access removal.",
+  "trigger": "Run elevated broker maintenance on a matching existing task with both the legacy Users and desired individual access entries.",
+  "impact": "The early return discards the in-memory removal and leaves broader task run access than intended.",
+  "fix_hint": "Compare the final descriptor with the original and save any change, including a removal alone."
+ },
+ {
+  "id": "G037-024",
+  "file": "gui/tools/localization/locale_linter/rules.py",
+  "start": 249,
+  "end": 282,
+  "summary": "Hash refresh can rewrite a line inside a target-only multiline string",
+  "trigger": "Run hash refresh with a source title and a target-only triple-quoted description containing a literal title = \"Bonjour\" # i18n-source-hash:deadbeef line.",
+  "impact": "The updater skips the unknown opening key before tracking multiline state and overwrites literal translation content as if it were metadata.",
+  "fix_hint": "Rewrite only lines corresponding to parsed single-line entries, even when a hash already exists."
+ },
+ {
+  "id": "H001-027",
+  "file": "packaging/wgse-clair3/test_streaming.py",
+  "start": 24,
+  "end": 26,
+  "summary": "Fixture preparation recursively deletes a caller-supplied path",
+  "trigger": "Run test_streaming.py --prepare-only with a populated directory in the Clair3 test environment.",
+  "impact": "prepare resolves the path and recursively removes all existing contents before creating the fixture.",
+  "fix_hint": "Require a new directory or create a unique child under the supplied directory."
+ },
+ {
+  "id": "H003-025",
+  "file": "scripts/ancestry_reference/dense.py",
+  "start": 136,
+  "end": 180,
+  "summary": "An existing dense-counts cache overrides changed scientific inputs.",
+  "trigger": "Rebuild regions with populations reassigned between unchanged region names and run dense again in the same work directory.",
+  "impact": "The old allele counts are paired with new sample counts and a new regions digest, misrepresenting the regional frequencies.",
+  "fix_hint": "Key the cache on the site and phased inputs, ordered samples, group assignments and extraction version."
+ },
+ {
+  "id": "H003-027",
+  "file": "scripts/ancestry_reference/package.py",
+  "start": 204,
+  "end": 211,
+  "summary": "Python optimization silently disables scientific input validation.",
+  "trigger": "Run package under Python -O with a train BIM carrying an incorrect reference allele at a covered GRCh38 site.",
+  "impact": "The reference comparison disappears and the mismatched BIM allele is published as the reference in the panel.",
+  "fix_hint": "Replace order and allele assertions with explicit exceptions."
+ },
+ {
+  "id": "H003-031",
+  "file": "scripts/ancestry_reference/regions.py",
+  "start": 557,
+  "end": 568,
+  "summary": "The validator ignores the panel's pinned base digest.",
+  "trigger": "Validate a regions-v2 panel against a base with ref and alt exchanged on a subset of the same shared rows.",
+  "impact": "The unordered allele check preserves indices but flips dosages against unchanged competing frequency columns, invalidating validation metrics.",
+  "fix_hint": "Check info.base_sha256 against the supplied base before deriving dosages."
+ },
+ {
+  "id": "H004-012",
+  "file": "scripts/benchmark_microarray_coverage.py",
+  "start": 386,
+  "end": 400,
+  "summary": "Replacing an input in place with a same-size file silently reuses old scores.",
+  "trigger": "Resume coverage after replacing a same-length config path with one pointing to a different target table, leaving the config file size unchanged.",
+  "impact": "The old run identity still matches and completed depths report stale accuracy measurements for the new configuration.",
+  "fix_hint": "Include content identities for inputs and configuration in the resume marker."
+ },
+ {
+  "id": "H004-013",
+  "file": "scripts/benchmark_microarray_coverage.py",
+  "start": 503,
+  "end": 511,
+  "summary": "The aggregate summary includes the sample identifier.",
+  "trigger": "Run coverage using an identifiable truth sample name and share summary.json as the documented aggregate-only result.",
+  "impact": "The JSON exposes the sample name alongside its measurements even though the Markdown omits it.",
+  "fix_hint": "Keep the sample identifier in the local resume record only."
+ },
+ {
+  "id": "H004-020",
+  "file": "scripts/build_23andme_b36_template.py",
+  "start": 89,
+  "end": 98,
+  "summary": "The minimum independent-file threshold is actually a row count.",
+  "trigger": "Supply an otherwise qualifying build-36 v2 file containing five rows for one novel ID with --min-files 5.",
+  "impact": "The row total admits an unsupported marker into the generated template and duplicate votes can skew placement.",
+  "fix_hint": "Count distinct source files and deduplicate votes per ID per file."
+ },
+ {
+  "id": "H004-025",
+  "file": "scripts/build_benchmark_dataset.py",
+  "start": 196,
+  "end": 215,
+  "summary": "Reads crossing the right edge can extend beyond the mini-reference.",
+  "trigger": "The dataset builder selects overlapping alignments such as a 100M record on 20 starting at 10999950.",
+  "impact": "The rebased alignment ends at 1000050 beyond the mini-contig length of 1000001, leaving invalid alignment coordinates.",
+  "fix_hint": "Check reference-consuming CIGAR span against both boundaries and reconcile mates."
+ },
+ {
+  "id": "H004-029",
+  "file": "scripts/build_dbsnp_common.py",
+  "start": 213,
+  "end": 224,
+  "summary": "COMMON detection does not check the same INFO tokens as output generation.",
+  "trigger": "Run filter on a locally indexed input with INFO `COMMON;RS=9999;VC=SNV` for an ID outside the old bitmap.",
+  "impact": "The substring test requires a preceding semicolon and silently drops this common variant from the subset.",
+  "fix_hint": "Test for exact COMMON membership among the same tokens used for output."
+ },
+ {
+  "id": "H005-004",
+  "file": "scripts/build_microarray_ref_bases.py",
+  "start": 96,
+  "end": 113,
+  "summary": "A broad fallback silently generates incomplete or uncorrected reference-base tables.",
+  "trigger": "Pass a recognized delta body with a bad operation and a unique insertion requiring a position correction via --templates.",
+  "impact": "The fallback discards the decoder error and uses raw insertion coordinates without corrections, so the round-trip count can validate the wrong loci.",
+  "fix_hint": "Propagate known-format decoder failures rather than interpreting broken deltas as insertions alone."
+ }
+]

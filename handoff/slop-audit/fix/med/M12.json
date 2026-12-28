@@ -1,0 +1,252 @@
+[
+ {
+  "id": "D023-002",
+  "file": "src/wgsextract_cli/core/results.py",
+  "start": 777,
+  "end": 796,
+  "summary": "A stream error can leave stdout redirected.",
+  "trigger": "Run --json in process with stdout piped to a reader that closes before the buffered JSON flush.",
+  "impact": "BrokenPipeError bypasses dup2 restoration and the saved descriptor is closed, leaving later stdout writes routed to stderr.",
+  "fix_hint": "Restore fd in a finally independent of both flushes before closing saved."
+ },
+ {
+  "id": "D023-007",
+  "file": "src/wgsextract_cli/core/roh_af.py",
+  "start": 239,
+  "end": 267,
+  "summary": "Malformed later AF rows escape the input diagnostic.",
+  "trigger": "Run ancestry roh with a matching --af-build and an uncached frequency table whose first row is valid but whose next requested chromosome row lacks AF.",
+  "impact": "Inspection checks only the first row, so preparation aborts with an unpacking ValueError instead of roh_af_unreadable.",
+  "fix_hint": "Check row width during streaming and report the source and line number."
+ },
+ {
+  "id": "D023-006",
+  "file": "src/wgsextract_cli/core/roh_af.py",
+  "start": 338,
+  "end": 354,
+  "summary": "Valid JSON with missing cache metadata crashes instead of rebuilding.",
+  "trigger": "Run ancestry roh again with an existing prepared af.tab.gz and source.json containing {}.",
+  "impact": "The cache lookup raises KeyError on source rather than rebuilding the unusable entry.",
+  "fix_hint": "Validate both identity records and row count before reuse; treat malformed metadata as a cache miss."
+ },
+ {
+  "id": "D023-012",
+  "file": "src/wgsextract_cli/core/run_delta.py",
+  "start": 278,
+  "end": 288,
+  "summary": "PharmCAT alternatives are compared as a multiset, not a set.",
+  "trigger": "Compare compatible reports with ambiguous PharmCAT candidates A and B, where the second run also contains A with a different lookup key but the same diplotype and phenotype.",
+  "impact": "PharmCAT retains the distinct source dictionaries, but report generation drops lookup keys, so report diff flags result_changed for identical candidate sets.",
+  "fix_hint": "Compare sets of diplotype/phenotype pairs alongside the consistency flag."
+ },
+ {
+  "id": "D023-013",
+  "file": "src/wgsextract_cli/core/run_delta.py",
+  "start": 337,
+  "end": 348,
+  "summary": "Reordering findings that share an identity creates false changes.",
+  "trigger": "Compare two successful ClinVar reports containing the same two findings at one allele with distinct evidence details in reverse order.",
+  "impact": "Order-based duplicate suffixes cross-pair the evidence and report two result_changed findings for an unchanged set.",
+  "fix_hint": "Match identical findings within each identity group before pairing remaining changes."
+ },
+ {
+  "id": "D023-017",
+  "file": "src/wgsextract_cli/core/run_log.py",
+  "start": 220,
+  "end": 233,
+  "summary": "Log directory listing failure bypasses cleanup of a newly opened run log.",
+  "trigger": "Run a logged command as a nonprivileged user with --log-dir pointing to a writable and searchable but non-readable directory.",
+  "impact": "Creating both files succeeds, but pruning raises PermissionError before the cleanup scope, aborting the command and leaving empty files.",
+  "fix_hint": "Treat pruning failure as a warning and ensure session cleanup covers initialization."
+ },
+ {
+  "id": "D023-020",
+  "file": "src/wgsextract_cli/core/sample_context.py",
+  "start": 101,
+  "end": 118,
+  "summary": "Per-run sample diagnostics are deduplicated for the life of the process.",
+  "trigger": "Run two commands in one Python process with independent results and the same detected sex contradicting the same file override.",
+  "impact": "The process-global _checked suppresses the second manifest warning, while _reported can also suppress same-named files in different workspaces.",
+  "fix_hint": "Scope both sets to a command result and key facts by full workspace/file identity."
+ },
+ {
+  "id": "D023-026",
+  "file": "src/wgsextract_cli/core/sample_workspace.py",
+  "start": 366,
+  "end": 395,
+  "summary": "Transient lock failure disables future best-effort writes to that folder.",
+  "trigger": "Hold the workspace lock through a best-effort recording timeout, then release it and record another fact in the same process.",
+  "impact": "The folder remains in _unwritable and later best-effort writes are discarded without retrying the free lock.",
+  "fix_hint": "Do not cache LockTimeoutError as permanent unwritability; clear stale state after successful writes."
+ },
+ {
+  "id": "D024-004",
+  "file": "src/wgsextract_cli/core/sex_inference.py",
+  "start": 185,
+  "end": 187,
+  "summary": "Low-pass sex inference ignores the selected temporary workspace.",
+  "trigger": "Inspect an indexed low-pass alignment with a writable --tmp-dir while the system temporary volume runs out of space writing windows.bed.",
+  "impact": "The sampling helper bypasses the selected workspace and the caught OSError produces an unavailable Unknown sex call.",
+  "fix_hint": "Use the configured temporary workspace for the sampling directory."
+ },
+ {
+  "id": "D024-008",
+  "file": "src/wgsextract_cli/core/somalier_resources.py",
+  "start": 198,
+  "end": 232,
+  "summary": "Concurrent installs share and delete each other's staging tree.",
+  "trigger": "Start two data get somalier installations in the same library before either publishes the sketches.",
+  "impact": "Both unpack into the same partial tree and the second can delete the first's files during extraction or hashing, failing installation.",
+  "fix_hint": "Serialize installation through archive cleanup and publication using a per-library lock."
+ },
+ {
+  "id": "D024-015",
+  "file": "src/wgsextract_cli/core/steps.py",
+  "start": 271,
+  "end": 288,
+  "summary": "Dry-run can rewrite an existing step journal.",
+  "trigger": "Run workflow run --dry-run against an unmigrated journal containing the retired ref status command.",
+  "impact": "StepJournal.__enter__ migrates the persisted journal before checking dry_run, changing existing state during a preview.",
+  "fix_hint": "Skip directory creation and on-disk migration in previews; migrate a loaded copy if needed."
+ },
+ {
+  "id": "D024-017",
+  "file": "src/wgsextract_cli/core/steps.py",
+  "start": 543,
+  "end": 550,
+  "summary": "Interrupted steps can keep partial work after a declared input is removed.",
+  "trigger": "Interrupt workflow annotation with both CADD datasets installed, remove only the optional indel dataset and resume with the same primary dataset and command.",
+  "impact": "The missing dataset:cadd_indel role is not compared, so run_step preserves the earlier work directory instead of cleaning it for changed inputs.",
+  "fix_hint": "Reject removed declared roles in _same_inputs as _changed_input already does."
+ },
+ {
+  "id": "D024-021",
+  "file": "src/wgsextract_cli/core/sv_frequency.py",
+  "start": 98,
+  "end": 102,
+  "summary": "An infinite END or SVLEN escapes the forgiving parser.",
+  "trigger": "Run annotate gnomad-sv on a symbolic DEL with a valid SVLEN and END=inf declared as a string so bcftools view preserves the text.",
+  "impact": "The conversion int(float('inf')) raises uncaught OverflowError and aborts annotation instead of falling back to SVLEN.",
+  "fix_hint": "Reject nonfinite values before integer conversion or catch OverflowError."
+ },
+ {
+  "id": "D024-023",
+  "file": "src/wgsextract_cli/core/sv_frequency.py",
+  "start": 196,
+  "end": 209,
+  "summary": "A parse failure can leave tabix blocked on its output pipe.",
+  "trigger": "Annotate with a custom position-indexed SV table containing a nonnumeric END on an early positive-AF row and enough following rows to fill a pipe.",
+  "impact": "Parsing raises before wait or pipe closure, and the background waiter retains a tabix process blocked writing unread output.",
+  "fix_hint": "On parsing failure terminate and reap the child and close its streams before propagating the error."
+ },
+ {
+  "id": "D024-024",
+  "file": "src/wgsextract_cli/core/sv_frequency.py",
+  "start": 205,
+  "end": 211,
+  "summary": "Catalogue rows with tied coordinates can fail sorting on optional numeric fields.",
+  "trigger": "Query a custom SV catalog with two positive-AF INS records sharing POS and END but with SVLEN values . and 300.",
+  "impact": "Default tuple sorting compares None with an integer and aborts annotation before matching.",
+  "fix_hint": "Use a coordinate-based sort key that avoids nullable fields."
+ },
+ {
+  "id": "D025-016",
+  "file": "src/wgsextract_cli/core/utils.py",
+  "start": 392,
+  "end": 414,
+  "summary": "Launch exceptions outside the narrow handlers leak raw pipes",
+  "trigger": "Interrupt an in-process command during subprocess launch after run_command has allocated its checked stderr pipe but before spawn returns.",
+  "impact": "KeyboardInterrupt bypasses the narrow cleanup handler, leaking the parent's raw descriptors even if the registry cleans up its child.",
+  "fix_hint": "Ensure all unsuccessful launches release pipe and relay descriptors in finally while preserving exception translation."
+ },
+ {
+  "id": "D025-028",
+  "file": "src/wgsextract_cli/core/variant_files.py",
+  "start": 596,
+  "end": 605,
+  "summary": "Contig regex can mistake quoted text for the ID attribute",
+  "trigger": "Compare VCFs with a contig header containing Description=\"text ID=other, etc\" before the actual ID=chr1 attribute.",
+  "impact": "The regex returns other instead of chr1, sending an incorrect declared contig list to comparison input handling.",
+  "fix_hint": "Parse the structured contig body with header_attributes and read its ID key."
+ },
+ {
+  "id": "D025-030",
+  "file": "src/wgsextract_cli/core/variant_files.py",
+  "start": 738,
+  "end": 745,
+  "summary": "Empty embedded signature crashes reference-signature selection",
+  "trigger": "Inspect an alignment with valid @SQ entries and a free-text @CO comment ending in MD5:.",
+  "impact": "The empty token list raises IndexError before the sequence-dictionary fallback can identify the reference.",
+  "fix_hint": "Check for a token before indexing and ignore malformed signatures."
+ },
+ {
+  "id": "D026-011",
+  "file": "src/wgsextract_cli/core/vcf_reference.py",
+  "start": 158,
+  "end": 186,
+  "summary": "Malformed records can bypass the advertised scan bound.",
+  "trigger": "Run reference identification on a plain VCF with an inconclusive header, 10,000 malformed body rows followed by a valid SNP.",
+  "impact": "Both malformed-row continues bypass the limit, so detection samples beyond its budget and can scan an entire malformed file.",
+  "fix_hint": "Limit the non-header row iterator before parsing each record."
+ },
+ {
+  "id": "D027-019",
+  "file": "src/wgsextract_cli/core/ybrowse.py",
+  "start": 354,
+  "end": 365,
+  "summary": "Simultaneous installations of the same snapshot are not idempotent.",
+  "trigger": "Launch two data get ybrowse installs for the same new snapshot and library so both pass the destination existence check before either rename.",
+  "impact": "The losing rename fails against the newly populated directory instead of reusing the valid snapshot, causing one install to fail.",
+  "fix_hint": "Serialize publication or validate and reuse a concurrently published destination after a rename collision."
+ },
+ {
+  "id": "F021-024",
+  "file": "daemon/internal/server/artifact_save.go",
+  "start": 312,
+  "end": 362,
+  "summary": "A native save can publish after its context was cancelled.",
+  "trigger": "Cancel a native artifact save during the final Sync after the stream reaches EOF.",
+  "impact": "Unlike browser publication the native branch still renames the partial into place after cancellation.",
+  "fix_hint": "Check cancellation immediately before native publication and clean up the partial."
+ },
+ {
+  "id": "F022-003",
+  "file": "daemon/internal/server/classic_localization.go",
+  "start": 293,
+  "end": 301,
+  "summary": "The locale sort is not a strict ordering and leaves display-name ties in random map order.",
+  "trigger": "Use an English default, no saved preference, and only pt-BR and pt-PT with identical display names for Accept-Language: pt on /api/manifest.",
+  "impact": "Map iteration determines which tied option comes first, so otherwise identical requests can select different catalogs.",
+  "fix_hint": "Compare default membership symmetrically and break equal display names by code."
+ },
+ {
+  "id": "F022-008",
+  "file": "daemon/internal/server/classic_tools_list_cache.go",
+  "start": 241,
+  "end": 267,
+  "summary": "Concurrent tools-list sources with different manifest timeouts inherit whichever timeout starts first.",
+  "trigger": "Start matching Classic items and toolStatus sources with one- and ten-second timeouts in that order while tools list needs two seconds.",
+  "impact": "Both join the one-second command because its hash omits timeout, so the longer request incorrectly fails.",
+  "fix_hint": "Include the effective timeout in the in-flight command key."
+ },
+ {
+  "id": "F023-003",
+  "file": "daemon/internal/server/gene_suggest.go",
+  "start": 411,
+  "end": 424,
+  "summary": "A workspace-specific fallback becomes the catalog for every subsequent workspace.",
+  "trigger": "Without a shipped catalog, request suggestions from workspace A and then switch to B with a different valid reference table.",
+  "impact": "The process-wide cache returns A before considering B and omits symbols exclusive to B.",
+  "fix_hint": "Key catalog reuse by candidate source and workspace or invalidate on changes."
+ },
+ {
+  "id": "F023-014",
+  "file": "daemon/internal/server/job_server_action.go",
+  "start": 186,
+  "end": 195,
+  "summary": "A Classic server job monopolizes the single workspace admission slot until it finishes.",
+  "trigger": "While a Classic upstream job is following events, submit another operation in the same workspace with spare worker capacity.",
+  "impact": "The deferred release holds the single admission slot through job completion, so the second submission can expire before admission.",
+  "fix_hint": "Release the gate after submission is resolved, before following events."
+ }
+]

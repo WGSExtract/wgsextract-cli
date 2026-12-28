@@ -1,0 +1,252 @@
+[
+ {
+  "id": "C004-005",
+  "file": "src/wgsextract_cli/commands/annotate/vep.py",
+  "start": 585,
+  "end": 594,
+  "summary": "A successful forced rerun can leave an obsolete VEP report attached to the new result.",
+  "trigger": "Force a VEP rerun without warnings after a run that produced a warnings report.",
+  "impact": "The stale warnings file survives and is registered as an output of the new run.",
+  "fix_hint": "Track the reports actually staged and retire obsolete owned reports when publishing."
+ },
+ {
+  "id": "D012-027",
+  "file": "src/wgsextract_cli/core/mygenomes/catalog.py",
+  "start": 411,
+  "end": 417,
+  "summary": "Creating a missing library root leaks ancestor directory handles",
+  "trigger": "Use the server confined scan import to create an entry under a missing nested library root.",
+  "impact": "Discarding every ExitStack callback leaves the ancestor and intermediate pins open after the final pin closes.",
+  "fix_hint": "Transfer only the final pin and close all ancestor contexts."
+ },
+ {
+  "id": "D012-029",
+  "file": "src/wgsextract_cli/core/mygenomes/facts.py",
+  "start": 69,
+  "end": 74,
+  "summary": "Malformed gzip data can escape quick FASTA detection as zlib.error",
+  "trigger": "Scan a small .fa.gz with a valid gzip header and invalid deflate block in My Genomes.",
+  "impact": "The cFASTA peek tolerates the error but the subsequent mtDNA build probe lets zlib.error escape instead of returning no build.",
+  "fix_hint": "Handle zlib.error with the other gzip failures."
+ },
+ {
+  "id": "D012-032",
+  "file": "src/wgsextract_cli/core/mygenomes/files.py",
+  "start": 44,
+  "end": 45,
+  "summary": "Repeated gVCF filename rules omit a supported BGZF suffix",
+  "trigger": "Scan sample.gvcf.bgz in My Genomes or select it explicitly in the VCF slot.",
+  "impact": "The genome_library suffix set misses this spelling and the primary VCF filter also fails to exclude it as a gVCF.",
+  "fix_hint": "Share the complete gVCF suffix list across detection, subtype and primary selection."
+ },
+ {
+  "id": "D012-031",
+  "file": "src/wgsextract_cli/core/mygenomes/files.py",
+  "start": 192,
+  "end": 249,
+  "summary": "A complete last marker row is discarded even when the file fits in the sniff window",
+  "trigger": "Scan a 23andMe text export with a vendor comment and three complete newline-terminated marker rows.",
+  "impact": "Dropping the last complete row leaves only two markers and classifies the file as other instead of microarray.",
+  "fix_hint": "Discard only an incomplete trailing line when the read was truncated."
+ },
+ {
+  "id": "D012-033",
+  "file": "src/wgsextract_cli/core/mygenomes/library.py",
+  "start": 100,
+  "end": 113,
+  "summary": "Descriptor ownership is wrong on two error paths",
+  "trigger": "During a confined server scan, let fstat fail with an I/O error after opening a candidate on a failing filesystem.",
+  "impact": "The OSError branch continues without closing the descriptor, and exceptions after fdopen can instead trigger a second close.",
+  "fix_hint": "Establish one descriptor owner immediately and run fstat and classification under its context."
+ },
+ {
+  "id": "D012-036",
+  "file": "src/wgsextract_cli/core/mygenomes/library.py",
+  "start": 418,
+  "end": 422,
+  "summary": "A disappearing index can make the library summary fail",
+  "trigger": "Remove a BAM index between My Genomes entry_files enumeration and summary size calculation.",
+  "impact": "An unguarded stat raises FileNotFoundError and prevents the library row from being returned even though the BAM remains present.",
+  "fix_hint": "Handle vanished optional sidecars individually."
+ },
+ {
+  "id": "D015-002",
+  "file": "src/wgsextract_cli/core/personal_report/callability.py",
+  "start": 186,
+  "end": 215,
+  "summary": "Missing or unreadable callability evidence leaves the section marked successful.",
+  "trigger": "Generate a personal report from successful callability output with the correct schema and sample but no gene_list.",
+  "impact": "The schema tag check passes and direct indexing raises KeyError; a missing file instead leaves the successful source status with a warning.",
+  "fix_hint": "Validate required nested fields and mark unavailable evidence explicitly before returning."
+ },
+ {
+  "id": "D015-009",
+  "file": "src/wgsextract_cli/core/personal_report/context.py",
+  "start": 709,
+  "end": 718,
+  "summary": "An invalid UTF-8 confidence table prevents manifest fallback.",
+  "trigger": "Generate a report with intact ClinVar manifest findings but invalid UTF-8 in the confidence TSV.",
+  "impact": "UnicodeDecodeError escapes the OSError/csv.Error handler and aborts reporting instead of using manifest findings.",
+  "fix_hint": "Handle UnicodeError in the table fallback."
+ },
+ {
+  "id": "D015-010",
+  "file": "src/wgsextract_cli/core/personal_report/context.py",
+  "start": 731,
+  "end": 735,
+  "summary": "Non-finite numbers can escape the report's optional integer parser.",
+  "trigger": "Generate a report with pos=inf in a carried PASS rare SV row among the first 100 findings.",
+  "impact": "The optional integer conversion raises OverflowError and stops the report.",
+  "fix_hint": "Reject nonfinite numbers or catch OverflowError in _int."
+ },
+ {
+  "id": "D015-014",
+  "file": "src/wgsextract_cli/core/personal_report/medication_review.py",
+  "start": 150,
+  "end": 153,
+  "summary": "Medication-recommendation evidence can come from a different run than its calls.",
+  "trigger": "Report a listed medication with an older health pgx run and a newer successful same-sample manifest carrying pharmcat_phenotypes under another command label.",
+  "impact": "Genotyping accepts the role but medication review selects by command alone and cites the older evidence for newer recommendations.",
+  "fix_hint": "Carry the selected phenotype source alongside pgx_genes."
+ },
+ {
+  "id": "D015-017",
+  "file": "src/wgsextract_cli/core/personal_report/overview.py",
+  "start": 101,
+  "end": 104,
+  "summary": "A failed alignment inspect blocks fallback to successful cFASTA inspect evidence.",
+  "trigger": "Report a linked failed alignment inspect and successful cFASTA inspect with build information but no workspace build fact.",
+  "impact": "The truthy failed source prevents the cFASTA lookup and the subsequent status check omits the available build.",
+  "fix_hint": "Prefer successful alignment then successful cFASTA before falling back to failures."
+ },
+ {
+  "id": "D015-019",
+  "file": "src/wgsextract_cli/core/personal_report/panel_audit.py",
+  "start": 83,
+  "end": 92,
+  "summary": "A failure from another panel can be attributed to the selected panel.",
+  "trigger": "Report successful panel A followed by failed panel B for the same sample with no later A attempt.",
+  "impact": "The broad lookup caches B against A and the narrowed lookup does not clear it, so A cites B as its latest attempt.",
+  "fix_hint": "Filter latest_attempt by panel key when constructing the section."
+ },
+ {
+  "id": "G009-022",
+  "file": "gui/examples/WGSExtract/scripts/posix/bootstrap-wgsextract-config.sh",
+  "start": 16,
+  "end": 19,
+  "summary": "Bootstrap ignores valid alternate spellings of existing TOML path settings.",
+  "trigger": "Bootstrap on POSIX with a populated relative legacy/genomes directory and reference_library set to legacy using single quotes instead of spaced double quotes.",
+  "impact": "The shell misses the literal and the daemon probes only absolute roots, so it persists the users default instead of the existing nested library.",
+  "fix_hint": "Resolve relative library settings against the bootstrap working directory in the TOML-aware daemon before selecting defaults."
+ },
+ {
+  "id": "G009-018",
+  "file": "gui/examples/WGSExtract/scripts/viewer_region.py",
+  "start": 487,
+  "end": 501,
+  "summary": "A failed or short FASTA read is scored as gap-free.",
+  "trigger": "Open a viewer alignment whose first probes have good read depth but failed faidx slices, followed by a probe with verified gap-free sequence.",
+  "impact": "Empty sequence is scored as gap-free, so the early-return heuristic can select an unverified locus before examining the verified one.",
+  "fix_hint": "Require complete reference coverage to award the no-gap and well-mapped scores."
+ },
+ {
+  "id": "G009-024",
+  "file": "gui/examples/WGSExtract/scripts/windows/run-wgsextract-env.ps1",
+  "start": 3,
+  "end": 6,
+  "summary": "Terminating Write-Error prevents the advertised explicit exit codes.",
+  "trigger": "Invoke the environment script via powershell.exe -File without a command or with an invalid PIXI executable.",
+  "impact": "Stop makes Write-Error terminate with status 1 before the intended 64 or 127 reaches the caller.",
+  "fix_hint": "Write to stderr directly before each explicit exit."
+ },
+ {
+  "id": "G009-025",
+  "file": "gui/examples/WGSExtract/scripts/windows/run-wgsextract.ps1",
+  "start": 27,
+  "end": 47,
+  "summary": "An empty input bypasses normal validation on Windows by failing in the wrapper.",
+  "trigger": "Invoke run-wgsextract.ps1 with --input= as one argument.",
+  "impact": "The mandatory string parameter rejects the empty substring, so PowerShell terminates instead of forwarding it to CLI validation.",
+  "fix_hint": "Skip the index helper for empty strings."
+ },
+ {
+  "id": "G010-003",
+  "file": "gui/examples/WGSExtract/scripts/windows/setup-wgsextract-pixi.ps1",
+  "start": 315,
+  "end": 319,
+  "summary": "Desktop archive downloads skip the redirect policy tested for them",
+  "trigger": "Have a Windows setup archive URL return a valid HTTP 206 response containing only part of the ZIP.",
+  "impact": "The live Invoke-WebRequest loop treats it as downloaded and proceeds to failed extraction without trying another download or fallback URL.",
+  "fix_hint": "Require a full HTTP 200 response inside the retry loop using the existing download helper."
+ },
+ {
+  "id": "G010-009",
+  "file": "gui/examples/WGSExtract/scripts/windows/uninstall-wgsextract.ps1",
+  "start": 314,
+  "end": 340,
+  "summary": "MSYS2 shortcut cleanup cannot be retried after root cleanup succeeds",
+  "trigger": "Remove the owned MSYS2 root while a locked shortcut prevents Start Menu cleanup, then retry uninstall after unlocking it.",
+  "impact": "The missing root bypasses the only shortcut cleanup path, leaving owned shortcuts behind.",
+  "fix_hint": "Retry marker-verified Start Menu cleanup independently of root existence."
+ },
+ {
+  "id": "C004-015",
+  "file": "src/wgsextract_cli/commands/call/contig_calling.py",
+  "start": 273,
+  "end": 324,
+  "summary": "Partial pipe/thread setup can leak file descriptors and leave workers blocked.",
+  "trigger": "Run a piped small-variant call near the file descriptor limit so a sink pipe allocation fails after the source pipe opens.",
+  "impact": "The raw source descriptors leak because setup precedes cleanup; partial thread startup can also strand a producer.",
+  "fix_hint": "Track descriptor ownership from the first allocation and cancel and join started workers on setup failure."
+ },
+ {
+  "id": "C004-019",
+  "file": "src/wgsextract_cli/commands/call/deepvariant.py",
+  "start": 599,
+  "end": 607,
+  "summary": "DeepVariant can refuse for RAM before honoring --no-preflight or checking whether the heavy stage is already finished.",
+  "trigger": "Repeat a completed non-native WGS DeepVariant call with an indexed reference when available RAM cannot fit one postprocess worker.",
+  "impact": "The mandatory plan raises before the journal can keep the completed result, even on a dry run.",
+  "fix_hint": "Defer the hard memory check until the journal establishes that postprocessing must run."
+ },
+ {
+  "id": "C004-021",
+  "file": "src/wgsextract_cli/commands/call/deepvariant_pipeline/stages.py",
+  "start": 491,
+  "end": 497,
+  "summary": "An unlocked dry run deletes the shared native region directory used by real runs.",
+  "trigger": "Start a DeepVariant dry run in an output folder while a native regional run still needs its BED.",
+  "impact": "The dry journal skips locking but removes the entire shared regions directory, causing the active call to fail.",
+  "fix_hint": "Use a private region directory for dry-run planning and clean up only that directory."
+ },
+ {
+  "id": "C005-008",
+  "file": "src/wgsextract_cli/commands/call/gatk.py",
+  "start": 509,
+  "end": 514,
+  "summary": "GATK creates a regional interval list before registering cleanup.",
+  "trigger": "Run regional GATK calling with a literal region and exhaust the temporary volume when creating the GATK directory.",
+  "impact": "The interval file already exists outside the cleanup try and remains in scratch after failure.",
+  "fix_hint": "Register interval cleanup at creation and cover both writing and temp directory allocation."
+ },
+ {
+  "id": "C005-020",
+  "file": "src/wgsextract_cli/commands/call/structural.py",
+  "start": 362,
+  "end": 402,
+  "summary": "Delly's private path staging duplicates the shared space-free helper, with weaker path handling.",
+  "trigger": "Run Delly CNV without a region using a relative input such as data set/sample.bam.",
+  "impact": "The scratch symlink resolves its relative target from the scratch directory, so Delly cannot open the alignment or its index.",
+  "fix_hint": "Make input and companion link targets absolute before creating symlinks."
+ },
+ {
+  "id": "C011-024",
+  "file": "src/wgsextract_cli/commands/qc/bins.py",
+  "start": 285,
+  "end": 292,
+  "summary": "The cache hit parses the same on-disk report twice.",
+  "trigger": "Remove the reusable whole-file bins TSV between the freshness parse and the second open during coverage reuse.",
+  "impact": "The second read raises FileNotFoundError outside the fallback handler instead of reusing the parsed rows or rescanning.",
+  "fix_hint": "Return parsed rows from a guarded cache loader and reuse that result."
+ }
+]

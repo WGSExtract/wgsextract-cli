@@ -1,0 +1,101 @@
+[
+  {
+    "id": "C010-008",
+    "status": "fixed",
+    "commit": "37cee285f34cc3a4f042162684ad12d52ba96a63",
+    "test": "tests/test_lineage_haplogroups.py::test_mt_haplogroup_requires_a_new_report",
+    "red": "Failed: DID NOT RAISE CommandFailed",
+    "green": "passed",
+    "notes": "Classify into fresh scratch and validate the primary row before publishing; a missing report leaves the previous result untouched."
+  },
+  {
+    "id": "C010-014",
+    "status": "fixed",
+    "commit": "a7608e6270a96dfda26b7bc769e6838711b49b3b",
+    "test": "tests/test_info_gene.py::test_gene_filter_counts_include_rows_beyond_the_page",
+    "red": "AssertionError: expected 'clinvar plp: 1', got 'clinvar plp: 0' for 3 carried variants",
+    "green": "passed",
+    "notes": "Count filter matches beyond the capped page without changing the JSON page size. The test reduces the cap to one row."
+  },
+  {
+    "id": "C010-020",
+    "status": "fixed",
+    "commit": "24ecc66b05564c8ca141fd5d309d586911b80ead",
+    "test": "tests/test_methylation.py::test_atomic_pileup_rolls_back_companions_if_bed_replace_fails",
+    "red": "AssertionError: assert b'modificatio...6.67\\t33.33\\n' == b'previous'",
+    "green": "passed",
+    "notes": "Stage all outputs on the destination volume and publish the index, summary, optional Parquet and BED as one rollback-capable set."
+  },
+  {
+    "id": "C010-024",
+    "status": "fixed",
+    "commit": "6951315527b11eb2eb08e425ca269c6076dd85ee",
+    "test": "tests/test_microarray_chm13_integration.py::test_native_imputed_vcf_leaves_low_confidence_and_absent_sites_uncalled",
+    "red": "AssertionError: assert ['TT', 'AG', 'AG', 'AA', 'AA'] == ['--', '--', 'AG', '--', '--']",
+    "green": "passed",
+    "notes": "Use existing imputed-call masking and disable reference fill for tagged CHM13 inputs, retaining high-confidence calls."
+  },
+  {
+    "id": "C011-029",
+    "status": "fixed",
+    "commit": "36d0222f8f9bcd0cd92b9d13f1b606b2210f2816",
+    "test": "tests/test_contamination.py::test_contamination_retires_ancestry_missing_from_new_run",
+    "red": "AssertionError: assert 'contamination_ancestry' not in {'contamination_ancestry', 'contamination_report'}",
+    "green": "passed",
+    "notes": "Register ancestry only from current staging and retire the old companion when publishing a selfSM-only result."
+  },
+  {
+    "id": "C012-010",
+    "status": "fixed",
+    "commit": "736e8688d97ce2f2041e37801734a63dbfcf8061",
+    "test": "tests/test_vcf_info.py::test_vcf_qc_requires_new_report_on_rerun",
+    "red": "Failed: DID NOT RAISE CommandFailed (both Granite and VariantQC)",
+    "green": "passed",
+    "notes": "Both wrappers must produce fresh nonempty reports before replacement. Parse Granite JSON before publication and discard a failed first attempt before retrying."
+  },
+  {
+    "id": "C014-020",
+    "status": "fixed",
+    "commit": "34c4d1b162163827d049e2d4bbeacc962d3c2419",
+    "test": "tests/test_extract_hirisplex.py::test_vcf_ignores_stale_index_without_panel_contigs",
+    "red": "AssertionError: At index 0 diff: 'NA' != '1'",
+    "green": "passed",
+    "notes": "If any candidate index predates the VCF, ignore its contig list and stream the panel sites. All 41 planted dosages match."
+  },
+  {
+    "id": "C016-021",
+    "status": "fixed",
+    "commit": "97cb2a870562d0fbdb48d9609d94e63fc231d168",
+    "test": "tests/test_analyze_workflows.py::test_discovery_recognizes_info_id_after_other_attributes",
+    "red": "AssertionError: assert ['rare', 'common'] == ['rare']",
+    "green": "passed",
+    "notes": "The shared VCF header parser identifies exact INFO IDs independently of attribute order for discovery and confidence tables."
+  },
+  {
+    "id": "C016-027",
+    "status": "fixed",
+    "commit": "337a16d9300e02f8031065805c6ddc2bf88324a2",
+    "test": "tests/test_analyze_workflows.py::test_batch_rejects_colliding_folders_before_running_any_sample",
+    "red": "assert (0 != 0) for generated, repeated and case-equivalent sample names",
+    "green": "passed",
+    "notes": "Resolve generated names and check normalized folder names before running the first sample."
+  },
+  {
+    "id": "E005-027",
+    "status": "fixed",
+    "commit": "d29311e579f1eb58cce70cc4aa90791a2595e632",
+    "test": "tests/test_plan_helper.py::test_library_suggestion_refreshes_when_only_unsampled_calls_change",
+    "red": "AssertionError: assert 'match' == 'no_match'",
+    "green": "passed",
+    "notes": "Key evidence on the full bounded source and candidate bytes being parsed. The regression simulates Windows creation time and edits genotypes outside all three sampled blocks."
+  },
+  {
+    "id": "B015-024",
+    "status": "fixed",
+    "commit": "2cc3e7de35eee9f657ee59590ae75efe514bee92",
+    "test": "tests/test_ref_library_contig_selection.py::test_2789_drops_wrong_build_default_when_md5_or_header_given_without_input_path",
+    "red": "AssertionError: assert 'hg38' == 'hg19' (header only and all-zero signature)",
+    "green": "passed",
+    "notes": "Infer build from pathless headers without treating the library default as input evidence. Preserve known signature precedence and pass headers through Y/MT selection. Probe and worker agreement verified."
+  }
+]

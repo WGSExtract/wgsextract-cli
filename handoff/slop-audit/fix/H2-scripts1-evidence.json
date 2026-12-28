@@ -1,0 +1,137 @@
+[
+  {
+    "id": "G007-013",
+    "status": "fixed",
+    "commit": "203f5aaaaa12f3867fe5eab53a4c3e8c59188071",
+    "test": "gui/app/tests/interleaving.test.mjs::#3144: a delayed gene fix cannot replace the next bundle's VCF",
+    "red": "AssertionError: 'old.vcf' !== 'other.vcf'",
+    "green": "passed",
+    "notes": "The pane aborts fixes on close and checks both pane identity and bundle before handling a late response. Gene and interleaving suites: 21 passed."
+  },
+  {
+    "id": "G010-010",
+    "status": "fixed",
+    "commit": "ef06887757ac972ed65d3a9d72892350d0a3bfd2",
+    "test": "gui/app/tests/wgsextract-uninstall.test.mjs::#3144: Setup retries the user folder ACL only for its own directory",
+    "red": "AssertionError: ACL invocations '0' !== '1'",
+    "green": "passed",
+    "notes": "Reuses the existing New-SetupDirectory ownership check, preserves the creation result and reapplies the same ACL. PowerShell with simulated SID and icacls; 51 passed, 7 platform skips."
+  },
+  {
+    "id": "G036-009",
+    "status": "fixed",
+    "commit": "cddb2c8380c038003b1e3f6aa8550539f37129e5",
+    "test": "gui/tools/packaging/tests/test_embedded_branding.py::EmbeddedBrandingTests::test_signing_autosetup_preserves_packaging",
+    "red": "AssertionError: rendered packaging lacks 'app_version': '0.19.2'",
+    "green": "passed",
+    "notes": "Signing config round-trips the three recognized packaging settings. Branding suite: 4 passed."
+  },
+  {
+    "id": "G036-026",
+    "status": "fixed",
+    "commit": "a334079f601439826cf57765ce2b56ef0f8012b1",
+    "test": "tests/test_gui_arm64_lifecycle.py::test_broker_removes_legacy_users_even_when_current_user_has_access",
+    "red": "AssertionError: 'D:(A;;GRGX;;;BU)(A;;GRGX;;;S-1-5-21-42)S:' != 'D:(A;;GRGX;;;S-1-5-21-42)S:'",
+    "green": "passed",
+    "notes": "Compares the final descriptor with the original, persisting removal-only edits. PowerShell with a simulated task service; 9 passed."
+  },
+  {
+    "id": "G037-024",
+    "status": "fixed",
+    "commit": "812ad61f36f2d712d00c911da0e417758240d971",
+    "test": "gui/tools/localization/tests/test_locale_linter_rules.py::LocaleLinterRuleTests::test_hash_refresh_preserves_target_only_multiline_content",
+    "red": "AssertionError: body hash changed from deadbeef to f7ff9e8b under both multiline delimiters",
+    "green": "passed",
+    "notes": "Track multiline boundaries even for target-only keys and require a parsed single-line entry. Locale suites: 16 passed plus 2 subtests."
+  },
+  {
+    "id": "H001-027",
+    "status": "fixed",
+    "commit": "4362377ae2cf6c71b60cc52b6c451287e0f8c8d5",
+    "test": "tests/test_clair3_package.py::test_streaming_prepare_preserves_existing_directory",
+    "red": "FileNotFoundError: synthetic/original.txt was deleted",
+    "green": "passed",
+    "notes": "Replaced recursive removal with exclusive directory creation. 1 passed with optional model imports mocked; 4 installed-package cases skipped without the optional MPS environment."
+  },
+  {
+    "id": "H003-025",
+    "status": "fixed",
+    "commit": "461a71b3148af6edd1c875012bc489e47f35263a",
+    "test": "tests/test_ancestry_reference_build.py::test_dense_counts_follow_reassigned_samples",
+    "red": "At index 0 diff: [0, 2] != [2, 0]",
+    "green": "passed",
+    "notes": "Cache identity covers sites, phased BCFs and indexes, ordered samples, groups and extraction version. Real bcftools on 22 synthetic indexed inputs; 8 builder tests passed."
+  },
+  {
+    "id": "H003-027",
+    "status": "fixed",
+    "commit": "a3e856d217c17c49da2605523bce52d0e477d6af",
+    "test": "tests/test_ancestry_reference_build.py::test_optimized_package_rejects_inconsistent_bim",
+    "red": "AssertionError: assert 0 != 0 for both reference and order under python -O",
+    "green": "passed",
+    "notes": "Explicit exceptions keep the existing input checks active in optimized Python. 10 builder tests passed."
+  },
+  {
+    "id": "H003-031",
+    "status": "fixed",
+    "commit": "1642ce027842888c6fbf95911730d2ffbe2a5699",
+    "test": "tests/test_ancestry_reference_build.py::test_regions_v2_validation_refuses_swapped_base_alleles",
+    "red": "FileNotFoundError: sgdp.tsv was accessed instead of rejecting the mismatched base",
+    "green": "passed",
+    "notes": "Compare the v2 panel pin before loading validation inputs or deriving dosages. 11 builder tests passed."
+  },
+  {
+    "id": "H004-012",
+    "status": "fixed",
+    "commit": "73f55cfd1e481486ed36e259cec4b09896537d8f",
+    "test": "tests/test_microarray_coverage_benchmark.py::test_resume_rejects_same_size_replacement",
+    "red": "Failed: DID NOT RAISE SystemExit for input, ref, truth_vcf and config",
+    "green": "passed",
+    "notes": "Use content digests for direct inputs and explicit or layered config. 8 coverage tests passed."
+  },
+  {
+    "id": "H004-013",
+    "status": "fixed",
+    "commit": "9b8da5d1a1c92ee394d7ac9f017b2436ac9d19f5",
+    "test": "tests/test_microarray_coverage_benchmark.py::test_aggregate_reports_omit_truth_sample",
+    "red": "AssertionError: 'private-sample-identifier' found in summary.json",
+    "green": "passed",
+    "notes": "The sample remains in run.json only, not the aggregate reports. 9 coverage tests passed."
+  },
+  {
+    "id": "H004-020",
+    "status": "fixed",
+    "commit": "c8831b6374d605a45f58165cecf1057b04098261",
+    "test": "tests/test_microarray_23andme_v2.py::test_consensus_counts_each_source_once_per_marker",
+    "red": "AssertionError: known position 30 != 31 and unsupported novel marker present",
+    "green": "passed",
+    "notes": "One valid vote per marker per distinct resolved file. 6 tests passed including the shipped 579,070-row template."
+  },
+  {
+    "id": "H004-025",
+    "status": "fixed",
+    "commit": "ff5ab2aaff36add0b8aa401d9e76d97da9daf6f9",
+    "test": "tests/test_benchmark_modules.py::test_mini_alignment_rebases_only_complete_spans_and_retained_mates",
+    "red": "AssertionError: at index 1 'pair' != 'exact'; left contains 2 more items",
+    "green": "passed",
+    "notes": "Only full reference-consuming CIGAR spans fit; retained primary mates determine mate coordinates, flags and tags. 77 benchmark tests passed."
+  },
+  {
+    "id": "H004-029",
+    "status": "fixed",
+    "commit": "1120738c09acbb1688f2399104a548e4d25a131b",
+    "test": "tests/test_build_dbsnp_common.py::test_filter_recognizes_common_as_an_exact_info_token",
+    "red": "AssertionError: rs9998 with COMMON_ALT was emitted instead of rs9999 with leading COMMON",
+    "green": "passed",
+    "notes": "Match the exact token list used for output. 10 dbSNP tests passed."
+  },
+  {
+    "id": "H005-004",
+    "status": "fixed",
+    "commit": "751c25b03c2de7947b4fbfd28c29e20184640059",
+    "test": "tests/test_microarray_revisions.py::test_ref_base_builder_rejects_broken_known_delta",
+    "red": "Failed: DID NOT RAISE WGSExtractError",
+    "green": "passed",
+    "notes": "Propagate recognized decoder failures; keep legacy handling for unknown formats. 40 revision and reference-base tests passed."
+  }
+]

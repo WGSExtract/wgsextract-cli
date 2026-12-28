@@ -1,0 +1,252 @@
+[
+ {
+  "id": "G000-031",
+  "file": "gui/app/scripts/verify-viewer-offline.mjs",
+  "start": 29,
+  "end": 36,
+  "summary": "A clean --cytobands output has no directory for its table",
+  "trigger": "Run verify-viewer-offline.mjs --cytobands with a fresh output directory and working tools.",
+  "impact": "Fixture setup creates reference/genomes and reference/downloads, so writing reference/ref/cytobands_hg38.tsv fails with ENOENT.",
+  "fix_hint": "Write and forward the table in the prepared resource directory."
+ },
+ {
+  "id": "G000-032",
+  "file": "gui/app/scripts/verify-viewer-offline.mjs",
+  "start": 99,
+  "end": 99,
+  "summary": "Gene verification points the verifier at a file it did not create",
+  "trigger": "Run verify-viewer-offline.mjs --genes in clean output and reach the missing-map check.",
+  "impact": "The verifier renames reference/ref/genes_hg38.tsv although the fixture exists only under reference/downloads, aborting verification.",
+  "fix_hint": "Return the generated gene-map path from fixture preparation and forward it directly."
+ },
+ {
+  "id": "G000-034",
+  "file": "gui/app/scripts/viewer-verification-process.mjs",
+  "start": 20,
+  "end": 39,
+  "summary": "Windows shutdown ignores taskkill failure and can lose its timeout",
+  "trigger": "On Windows let taskkill exit nonzero without terminating a hung verifier when the timer fires.",
+  "impact": "The close event resolves shutdown regardless of status, so no fallback runs and the caller still awaits the live child.",
+  "fix_hint": "Reject unsuccessful taskkill exits and bound the fallback wait for closure."
+ },
+ {
+  "id": "G000-038",
+  "file": "gui/app/scripts/wgsextractd-bin.mjs",
+  "start": 1018,
+  "end": 1023,
+  "summary": "Spawn errors can crash the caller before startup cleanup",
+  "trigger": "Remove the discovered daemon executable just before an offline verifier spawns it.",
+  "impact": "The unhandled child error terminates Node without cleaning the newly created port directory; synchronous spawn errors also precede the cleanup guard.",
+  "fix_hint": "Guard spawn and handle child errors in the startup wait, always removing the port directory."
+ },
+ {
+  "id": "G000-039",
+  "file": "gui/app/scripts/wgsextractd-bin.mjs",
+  "start": 1027,
+  "end": 1035,
+  "summary": "Successful daemon shutdown leaves a referenced five-second timer",
+  "trigger": "Finish a verifier using startWgsextractd and let the daemon exit promptly on SIGTERM.",
+  "impact": "The losing five-second timer keeps Node alive; on escalation close can instead return before the child exits.",
+  "fix_hint": "Clear the escalation timer on exit and await exit after SIGKILL."
+ },
+ {
+  "id": "G001-015",
+  "file": "gui/app/shared/icon-map.ts",
+  "start": 126,
+  "end": 155,
+  "summary": "The icon TOML parser mishandles standard basic-string escapes.",
+  "trigger": "Run update-bootstrap-icons.mjs with a valid basic string containing a form-feed escape in an example icon map, even in a non-Bootstrap table.",
+  "impact": "The parser processes every table and throws before the script can collect Bootstrap names.",
+  "fix_hint": "Decode the remaining standard escapes and validate Unicode scalar values before conversion."
+ },
+ {
+  "id": "G001-018",
+  "file": "gui/app/shared/json-comments.ts",
+  "start": 56,
+  "end": 65,
+  "summary": "Unterminated block comments can hide a truncated JSONC file.",
+  "trigger": "Run the Tauri metadata loader on a manifest with a complete object followed by an unfinished block comment.",
+  "impact": "The comment stripper reaches EOF in block mode and the loader returns metadata for malformed JSONC.",
+  "fix_hint": "Report an unterminated block comment at EOF."
+ },
+ {
+  "id": "G001-027",
+  "file": "gui/app/shared/policy.ts",
+  "start": 1307,
+  "end": 1333,
+  "summary": "Canonical JSON does not retain lexicographic member ordering for numeric property names.",
+  "trigger": "Call the exported canonicalPolicyJson API with resolved_texts containing keys 2 and 10.",
+  "impact": "JSON.stringify enumerates the index keys numerically despite the sort, producing noncanonical bytes and a different digest from lexicographic implementations.",
+  "fix_hint": "Serialize sorted member pairs directly instead of rebuilding an object for JSON.stringify."
+ },
+ {
+  "id": "G003-010",
+  "file": "gui/app/tests/manifest-fixture.mjs",
+  "start": 7,
+  "end": 13,
+  "summary": "TypeScript fixture invents defaults that differ from the actual daemon's defaults.",
+  "trigger": "Load the existing basic conformance bundle through loadLocalizedBundleFixture and compare the default exit references with effectiveExitCodeReference.",
+  "impact": "The fixture supplies 0 instead of 1 and different descriptions and titles, so the TypeScript conformance run exercises a different manifest from the daemon even without deleting 127.",
+  "fix_hint": "Use daemon-produced defaults or compare the full fixture against the localized daemon result."
+ },
+ {
+  "id": "G003-013",
+  "file": "gui/app/tests/native-picker-canonical.test.mjs",
+  "start": 20,
+  "end": 37,
+  "summary": "Startup waiter does not handle spawn failure or retire its stdout collector.",
+  "trigger": "Run the native picker test when the resolved binary becomes unavailable or execution is denied at spawn.",
+  "impact": "The child emits an unhandled error rather than the awaited exit, bypassing normal startup rejection and leaving the timeout armed.",
+  "fix_hint": "Handle error and exit, clearing the timer and detaching readiness listeners on settlement."
+ },
+ {
+  "id": "G003-014",
+  "file": "gui/app/tests/native-picker-canonical.test.mjs",
+  "start": 62,
+  "end": 93,
+  "summary": "Picker test does not bound its request or wait for child shutdown before deleting its workspace.",
+  "trigger": "Suspend the ready test daemon while its picker POST is outstanding.",
+  "impact": "The 90-second test timeout does not abort fetch, so the test can remain blocked before finally until the outer watchdog kills it, leaving resources behind.",
+  "fix_hint": "Use a shorter request deadline, await bounded child exit and server closure, then remove the work directory."
+ },
+ {
+  "id": "G004-020",
+  "file": "gui/app/tests/setup-visibility.test.mjs",
+  "start": 135,
+  "end": 139,
+  "summary": "Missing saves pass the refresh-failure persistence check",
+  "trigger": "Run the refresh-failed setup case with the current sendStatePatch envelope.",
+  "impact": "Every recorded request nests setupRun under state, so the test reads undefined on actual saves and reports the persistence check passed without examining a single status.",
+  "fix_hint": "Assert a nonempty list of state.setupRun writes and check the final status is ok with no failed write."
+ },
+ {
+  "id": "G005-005",
+  "file": "gui/app/tests/terminal.test.mjs",
+  "start": 100,
+  "end": 102,
+  "summary": "The locale test assumes the machine's time zone.",
+  "trigger": "Run the terminal locale test with TZ=Pacific/Auckland on the inherited Node test environment.",
+  "impact": "The local date is 13 November for the noon UTC fixture, so the hardcoded 12 November matcher rejects correct formatting.",
+  "fix_hint": "Construct a local-noon fixture and derive its ISO timestamp or compute the expected local date."
+ },
+ {
+  "id": "G005-006",
+  "file": "gui/app/tests/test-workers.test.mjs",
+  "start": 89,
+  "end": 95,
+  "summary": "The production fallback swallows every vm_stat assertion failure.",
+  "trigger": "Run the worker test with a regressed vm_stat timeout or a skipped query.",
+  "impact": "testResources catches assertions thrown by the injected query and the test ignores the result, so CI reports a false pass.",
+  "fix_hint": "Record the call and assert its count and options outside testResources."
+ },
+ {
+  "id": "G005-029",
+  "file": "gui/app/web/packagers/tauri/src/app_uninstall.rs",
+  "start": 213,
+  "end": 245,
+  "summary": "A hard uninstall failure leaves the macOS app in Trash instead of restoring it for retry.",
+  "trigger": "Start a macOS uninstall and let the relocated daemon fail to launch or exit with code 1 after trashing the app.",
+  "impact": "The error returns before restore_for_retry, leaving the app in Trash without a completed uninstall.",
+  "fix_hint": "Handle errors as well as Partial outcomes in the restoration path."
+ },
+ {
+  "id": "G006-008",
+  "file": "gui/app/web/packagers/tauri/src/backend.rs",
+  "start": 598,
+  "end": 612,
+  "summary": "The advertised shutdown wait does not bound the shutdown request.",
+  "trigger": "Quit the desktop app when the loopback daemon has stopped accepting and its accept queue is full.",
+  "impact": "A blocking connect can outlast the shutdown budget before the grace deadline is even created; the read timeout starts too late.",
+  "fix_hint": "Use connect_timeout and budget the request and wait against one deadline."
+ },
+ {
+  "id": "G006-013",
+  "file": "gui/app/web/packagers/tauri/src/main.rs",
+  "start": 501,
+  "end": 507,
+  "summary": "Windows UNC paths lose their root when handed to the daemon.",
+  "trigger": "Launch the Windows desktop app with --daemon-path pointing to an accessible UNC share.",
+  "impact": "Canonicalization gives a verbatim UNC path, but stripping only the verbatim prefix turns it into a relative UNC path and daemon startup fails.",
+  "fix_hint": "Preserve the native executable path or translate verbatim UNC to normal UNC explicitly."
+ },
+ {
+  "id": "G006-032",
+  "file": "gui/app/web/src/client/bundle-loading.ts",
+  "start": 62,
+  "end": 65,
+  "summary": "Failure to save picker history can interrupt an already committed bundle switch.",
+  "trigger": "Choose a new bundle when localStorage reads work but saving the picker directory exceeds quota.",
+  "impact": "After server commit, the exception interrupts reset and bootstrap, leaving the old display with its save context invalidated.",
+  "fix_hint": "Make picker history writes best effort and always bootstrap a committed switch."
+ },
+ {
+  "id": "G007-023",
+  "file": "gui/app/web/src/client/genome-viewer.ts",
+  "start": 268,
+  "end": 296,
+  "summary": "Scoped resource bars display clickable Install pills without a handler.",
+  "trigger": "Expand annotation notices in a Next scoped library viewer lacking dbSNP and click its missing-resource button.",
+  "impact": "The scoped path renders the button but skips bindManualForms, the only install click handler, so the promised install never starts.",
+  "fix_hint": "Bind resource handling independently with a scoped broker and refresh path, or show noninteractive guidance."
+ },
+ {
+  "id": "G007-024",
+  "file": "gui/app/web/src/client/genome-viewer.ts",
+  "start": 325,
+  "end": 338,
+  "summary": "A missing install reply leaves the viewer waiting and the pills disabled indefinitely.",
+  "trigger": "Click an install pill in the embedded Classic library viewer while the parent install request remains pending indefinitely.",
+  "impact": "Only a matching reply removes the listener and resolves the promise, leaving all pills disabled and loading indefinitely.",
+  "fix_hint": "Add timeout and disposal cleanup that restores the controls and ignores late replies."
+ },
+ {
+  "id": "G008-002",
+  "file": "gui/app/web/src/client/operations-actions.ts",
+  "start": 166,
+  "end": 169,
+  "summary": "Quiet actions drop Force Run Again before reaching the daemon",
+  "trigger": "In a result-document bundle with an eligible quiet qc multiqc command and fresh output, select Force Run Again.",
+  "impact": "The existing-output check permits the action, but runQuietly drops force so the daemon skips ActionWithForce and the requested rerun may reuse existing output.",
+  "fix_hint": "Forward forceRerun to runQuietly and include force in its request."
+ },
+ {
+  "id": "G008-004",
+  "file": "gui/app/web/src/client/operations-actions.ts",
+  "start": 279,
+  "end": 296,
+  "summary": "A failed post-run save is retried on the stream error path",
+  "trigger": "Complete a nonquiet streamed command with afterSuccessSetFields and return HTTP 500 on the ensuing state save.",
+  "impact": "The completed tab is no longer a command, so the stream catch runs the same field updates a second time and can hide the original error or overwrite intervening edits.",
+  "fix_hint": "Separate stream recovery from one post-success field update and report save failures."
+ },
+ {
+  "id": "G008-013",
+  "file": "gui/app/web/src/client/operations-data.ts",
+  "start": 300,
+  "end": 302,
+  "summary": "Status keys omit the control owner of a row action",
+  "trigger": "Load two library controls in one section with identical row values and action IDs but different eligible commands.",
+  "impact": "The daemon resolves by control, but the client omits controlID from batch and cache keys, so both buttons can show the second command\u2019s status.",
+  "fix_hint": "Include controlID in the status identity and use consistent response keys."
+ },
+ {
+  "id": "G008-026",
+  "file": "gui/app/web/src/client/terminal-output.ts",
+  "start": 133,
+  "end": 167,
+  "summary": "The live terminal DOM can grow without limit for output without line breaks",
+  "trigger": "Keep the active terminal visible while streaming over a million characters of progress with carriage returns but no newline.",
+  "impact": "The model truncates but the DOM trimmer removes only completed chunks, allowing the partial-line span to grow without bound.",
+  "fix_hint": "Trim the tail to the retained model suffix when chunk removal cannot satisfy the cap."
+ },
+ {
+  "id": "G008-028",
+  "file": "gui/app/web/src/client/terminal.ts",
+  "start": 17,
+  "end": 19,
+  "summary": "Terminal restore keys ignore bundle and workspace paths",
+  "trigger": "Save a session log for bundle ID X, then restore a fresh Classic page in the same tab with ID X at another root.",
+  "impact": "The key reads unset bundlePath and usersWorkspace rather than the populated Path fields, restoring unrelated job logs in the new context.",
+  "fix_hint": "Use bundleRootPath and usersWorkspacePath in a versioned session key."
+ }
+]

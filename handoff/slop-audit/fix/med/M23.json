@@ -1,0 +1,252 @@
+[
+ {
+  "id": "H001-024",
+  "file": "packaging/arm64/gkl/tests/compare_vectors.py",
+  "start": 25,
+  "end": 32,
+  "summary": "Vector parity qualifies row counts without verifying case identities",
+  "trigger": "Run compare_vectors.py with matching nonempty PairHMM results and two header-only sw.tsv files.",
+  "impact": "Zero Smith-Waterman comparisons produce no differences and the parity command exits successfully.",
+  "fix_hint": "Require nonempty expected case sets and compare unique case identities before values."
+ },
+ {
+  "id": "H001-026",
+  "file": "packaging/vep-rs/check_vcf.py",
+  "start": 5,
+  "end": 8,
+  "summary": "Counts an empty or non-INFO CSQ marker as an annotation",
+  "trigger": "Run the recipe check on golden output containing 990 data lines with only CSQ= in INFO.",
+  "impact": "It counts empty annotations as successful and passes a broken package.",
+  "fix_hint": "Check the exact CSQ field in INFO for a nonempty, nonmissing value."
+ },
+ {
+  "id": "H001-035",
+  "file": "packaging/windows-arm64/recipes/python-source/build.ps1",
+  "start": 63,
+  "end": 70,
+  "summary": "CPython live audit can run before extension modules are loaded",
+  "trigger": "Start the CPython qualification on a host where extension imports are delayed beyond the prefix PE scan.",
+  "impact": "The live audit can record only startup modules and pass without observing dependencies loaded later by the extensions.",
+  "fix_hint": "Wait for a bounded post-import readiness signal and require the expected modules in the snapshot."
+ },
+ {
+  "id": "H001-039",
+  "file": "packaging/windows-arm64/tests/bwa_smoke.py",
+  "start": 178,
+  "end": 190,
+  "summary": "Truth gate accepts duplicated reads when another read is missing",
+  "trigger": "Run the standalone bwa_smoke.py CLI without its optional --expected-sha256 against an aligner duplicating one valid mate and omitting another identically at both thread counts.",
+  "impact": "Count and per-row checks pass despite missing reads; the two packaging recipes separately prevent this with pinned digests.",
+  "fix_hint": "Compare the observed read-name and mate multiset with the generated truth."
+ },
+ {
+  "id": "H001-040",
+  "file": "packaging/windows-arm64/tests/curl_smoke.py",
+  "start": 40,
+  "end": 42,
+  "summary": "curl smoke can use the user\u2019s proxy for loopback",
+  "trigger": "Run the ARM64 curl recipe with http_proxy configured and loopback absent from no_proxy.",
+  "impact": "The local transfer can go to the proxy instead of the ephemeral test server and fail qualification of a working curl.",
+  "fix_hint": "Pass --noproxy 127.0.0.1 to curl."
+ },
+ {
+  "id": "H001-041",
+  "file": "packaging/windows-arm64/tests/fastqc_smoke.py",
+  "start": 16,
+  "end": 47,
+  "summary": "Old smoke outputs can satisfy a repeated qualification run",
+  "trigger": "Reuse a prior FastQC smoke directory when the normal launcher path exits zero without writing a report and the FAST5 rejection still works.",
+  "impact": "The prior report has the same expected statistics, so the rerun falsely passes.",
+  "fix_hint": "Use a fresh output directory for each run or clear only the prior fixture report before launching."
+ },
+ {
+  "id": "H002-001",
+  "file": "packaging/windows-arm64/tests/samblaster_smoke.ps1",
+  "start": 26,
+  "end": 32,
+  "summary": "The smoke test can hang before reaching its timeout",
+  "trigger": "Run the samblaster smoke test with a child that hangs while holding stdout open.",
+  "impact": "Synchronous ReadToEnd blocks before the timed wait and prevents the cleanup block from terminating the child.",
+  "fix_hint": "Drain both streams asynchronously and enforce the process deadline before awaiting the captured text."
+ },
+ {
+  "id": "H002-004",
+  "file": "packaging/windows/native_paths.py",
+  "start": 312,
+  "end": 324,
+  "summary": "The AVX512BW qualification check tests only AVX512F",
+  "trigger": "Qualify bwa-mem2.avx512bw.exe on a Windows CPU exposing AVX512F but not AVX512BW.",
+  "impact": "Feature 41 checks only AVX512F, so qualification can execute unsupported instructions instead of skipping this variant.",
+  "fix_hint": "Check the BW capability as well as operating-system AVX512 support before running that binary."
+ },
+ {
+  "id": "C007-005",
+  "file": "src/wgsextract_cli/commands/dev/bam_writer.py",
+  "start": 341,
+  "end": 346,
+  "summary": "An interrupted writer does not deterministically close its child stdin.",
+  "trigger": "Run streaming fake BAM generation when samtools exits early and the next buffered stdin write raises BrokenPipeError.",
+  "impact": "The raised error chain retains the open parent pipe until released; killing and waiting do not close stdin.",
+  "fix_hint": "Close stdin on every path without masking the original write failure."
+ },
+ {
+  "id": "C007-012",
+  "file": "src/wgsextract_cli/commands/dev/benchmark/datasets.py",
+  "start": 292,
+  "end": 293,
+  "summary": "An R2-only manifest is accepted and can mix mates from different sources.",
+  "trigger": "Benchmark a local dataset manifest that provides only fastq_r2 alongside the required reference and alignment.",
+  "impact": "Validation accepts the archive and reads align pairs the generated R1 with the unrelated archived R2.",
+  "fix_hint": "Require both mate paths or neither before running setup."
+ },
+ {
+  "id": "C007-013",
+  "file": "src/wgsextract_cli/commands/dev/benchmark/datasets.py",
+  "start": 306,
+  "end": 313,
+  "summary": "A JSON manifest with a non-object root produces an incidental AttributeError.",
+  "trigger": "Select a ZIP-backed real benchmark dataset with --dataset-zip containing manifest.json equal to [].",
+  "impact": "The loader raises AttributeError at manifest.get before its files-object diagnostic.",
+  "fix_hint": "Check the manifest root type before accessing files."
+ },
+ {
+  "id": "C007-016",
+  "file": "src/wgsextract_cli/commands/dev/benchmark/environment.py",
+  "start": 158,
+  "end": 169,
+  "summary": "A 40-line excerpt reads and splits the entire stderr log in memory.",
+  "trigger": "Let a benchmark step fail without --keep-going after writing a stderr log larger than available memory.",
+  "impact": "Reading and splitting the entire log for its final 40 lines can exhaust memory before finish_report runs.",
+  "fix_hint": "Read a bounded tail, limiting bytes as well as lines."
+ },
+ {
+  "id": "C007-019",
+  "file": "src/wgsextract_cli/commands/dev/benchmark/fixtures.py",
+  "start": 140,
+  "end": 152,
+  "summary": "A single-base target interval never receives a SNP.",
+  "trigger": "Run a synthetic benchmark with --region chrM:10-10 and a positive target count.",
+  "impact": "The inclusive interval is accepted but range(1, 1, 1) generates a header-only target table for the microarray step.",
+  "fix_hint": "Emit offset zero for length-one ranges."
+ },
+ {
+  "id": "C007-027",
+  "file": "src/wgsextract_cli/commands/dev/benchmark/runner.py",
+  "start": 284,
+  "end": 297,
+  "summary": "Heavy benchmark gets a region even for a dataset declared unsafe for region restriction.",
+  "trigger": "Use the heavy suite and smoke profile with a region-unsafe real dataset lacking chrM and no default region.",
+  "impact": "Core setup omits the restriction but heavy steps still receive chrM and can fail or measure a different scope.",
+  "fix_hint": "Pass no profile region to heavy processing when region_allowed is false."
+ },
+ {
+  "id": "C007-034",
+  "file": "src/wgsextract_cli/commands/dev/fake_data.py",
+  "start": 135,
+  "end": 220,
+  "summary": "Full-size fake generation copies assembly lengths and has drifted for CHM13.",
+  "trigger": "Generate full-size fake T2T VCF or BAM data.",
+  "impact": "The chr17 and chr22 lengths differ from core.chromosomes, allowing synthetic chr22 coordinates beyond 51,324,926.",
+  "fix_hint": "Build the full-size contig dictionary from the canonical assembly lengths."
+ },
+ {
+  "id": "C007-036",
+  "file": "src/wgsextract_cli/commands/dev/fake_data.py",
+  "start": 224,
+  "end": 236,
+  "summary": "VCF-only generation requires disk space for a BAM it never writes.",
+  "trigger": "Request 1x full-size VCF-only fake data with 2 GiB free and no explicit or installed reference.",
+  "impact": "The 4.5 GiB BAM space check rejects the request even though neither BAM nor reference is generated.",
+  "fix_hint": "Compute output needs before estimating space and budget only required files."
+ },
+ {
+  "id": "C007-040",
+  "file": "src/wgsextract_cli/commands/dev/fake_data.py",
+  "start": 457,
+  "end": 502,
+  "summary": "FASTQ conversion failure leaves the collated BAM on disk.",
+  "trigger": "Request only FASTQ fake data and let samtools fastq fail after collate succeeds, for example on a full disk.",
+  "impact": "The exception skips deletion of fake.collated.bam and the intermediate BAM and index.",
+  "fix_hint": "Use finally cleanup for intermediates created by this invocation."
+ },
+ {
+  "id": "C007-041",
+  "file": "src/wgsextract_cli/commands/dev/fake_data_cmd.py",
+  "start": 23,
+  "end": 24,
+  "summary": "Fake data requires and logs an unused tool.",
+  "trigger": "Run dev fake-data for BAM alone with samtools, bgzip and tabix available but bcftools absent.",
+  "impact": "Dependency verification rejects a generation path that never calls bcftools.",
+  "fix_hint": "Select and log dependencies after parsing output types."
+ },
+ {
+  "id": "C012-014",
+  "file": "src/wgsextract_cli/commands/reads/_ubam.py",
+  "start": 89,
+  "end": 98,
+  "summary": "A FASTQ header containing only @ raises IndexError rather than a bad-input error.",
+  "trigger": "Convert a plain FASTQ beginning with a bare @ line to uBAM.",
+  "impact": "The prefix check succeeds but indexing the empty split raises IndexError instead of the FASTQ input error.",
+  "fix_hint": "Require a nonempty name token after the marker."
+ },
+ {
+  "id": "C012-017",
+  "file": "src/wgsextract_cli/commands/reads/_ybrowse.py",
+  "start": 48,
+  "end": 66,
+  "summary": "The FASTA scan does not close stdout or reap the process on an exceptional read.",
+  "trigger": "Interrupt a yBrowse run while reading chrY from faidx before it has finished writing, for example with a MemoryError while processing a chunk.",
+  "impact": "The reader skips close and wait, so the background waiter can retain the process and its unread pipe while the child blocks writing.",
+  "fix_hint": "Close stdout and terminate and reap an unfinished child on exceptional exit."
+ },
+ {
+  "id": "C012-019",
+  "file": "src/wgsextract_cli/commands/reads/_yfull.py",
+  "start": 199,
+  "end": 216,
+  "summary": "Unindexed cFASTA with an LN-tagged chr1 can hide valid Y and MT contigs.",
+  "trigger": "Run Y/MT extraction on an unindexed cFASTA with LN on the first chr1 header and later chrY and chrM records.",
+  "impact": "The first-header length is treated as a complete contig list and the command mistakenly rejects the file.",
+  "fix_hint": "Use main_contigs to identify a complete dictionary; otherwise discover contigs while streaming."
+ },
+ {
+  "id": "C012-031",
+  "file": "src/wgsextract_cli/commands/reads/bin_quality.py",
+  "start": 462,
+  "end": 468,
+  "summary": "The binner has a separate streaming file hash that also misses input changes.",
+  "trigger": "Replace a FASTQ with another valid file between bin-quality hashing and the full rewrite.",
+  "impact": "The output derives from the replacement but the recorded input SHA-256 identifies the original, since staging checks aliases rather than source stability.",
+  "fix_hint": "Pin a single generation for sampling, hashing and rewriting or reject identity and timestamp changes before publication."
+ },
+ {
+  "id": "C013-001",
+  "file": "src/wgsextract_cli/commands/reads/fastq_sets.py",
+  "start": 41,
+  "end": 66,
+  "summary": "A failed BGZF write or launch bypasses subprocess and file cleanup.",
+  "trigger": "On Windows, run reads split with buffered data when bgzip exits early and closing its stdin raises BrokenPipeError.",
+  "impact": "The destination remains open during staging cleanup, so deletion can fail and obscure the compressor error even though a background waiter reaps the child.",
+  "fix_hint": "Ensure destination closure on launch failure and in a finally block on flush errors; collect the compressor diagnostic."
+ },
+ {
+  "id": "C013-002",
+  "file": "src/wgsextract_cli/commands/reads/fastq_sets.py",
+  "start": 82,
+  "end": 87,
+  "summary": "A failed downstream write leaves the decompressor without local cleanup.",
+  "trigger": "Use the reads merge API with a large compressed lane and a failing output compressor during the copy.",
+  "impact": "The exception abandons the decompressor with a full stdout pipe; the registry waiter retains it and ordinary API errors do not cancel it.",
+  "fix_hint": "Close the read pipe and terminate and reap the decompressor on exceptional exit."
+ },
+ {
+  "id": "C013-004",
+  "file": "src/wgsextract_cli/commands/reads/fastq_sets.py",
+  "start": 90,
+  "end": 93,
+  "summary": "A bare FASTQ header marker raises IndexError during interleave.",
+  "trigger": "Interleave paired R1/R2 FASTQs with a complete four-line left record whose header is just @ and a present right record.",
+  "impact": "fastq_records accepts the marker but _pair_name indexes an empty token list and raises IndexError.",
+  "fix_hint": "Reject empty read names in the record parser before comparing mates."
+ }
+]

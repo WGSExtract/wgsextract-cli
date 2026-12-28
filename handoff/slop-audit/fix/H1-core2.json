@@ -1,0 +1,152 @@
+[
+ {
+  "id": "D008-017",
+  "file": "src/wgsextract_cli/core/gnomad_sv.py",
+  "start": 428,
+  "end": 452,
+  "summary": "A completion stamp authenticates the source identifier, not the derived part accepted on resume.",
+  "trigger": "Resume gnomAD SV installation after a completed part loses data but remains valid BGZF with its original source stamp.",
+  "impact": "The source-only check accepts the shortened part and the final receipt can certify a table missing variants.",
+  "fix_hint": "Store and verify part digests alongside source identities before reuse."
+ },
+ {
+  "id": "D012-018",
+  "file": "src/wgsextract_cli/core/mt_closest_vcf.py",
+  "start": 104,
+  "end": 118,
+  "summary": "Out-of-range AF/VAF values are accepted as homoplasmic evidence",
+  "trigger": "Run mtDNA closest matching on a passing 0/1 record with AF 1.2, AD 50,50 and DP 100.",
+  "impact": "The out-of-range fraction supersedes read counts and becomes a homoplasmic event instead of mixed evidence.",
+  "fix_hint": "Reject fractions outside [0,1] before considering read-count fallback."
+ },
+ {
+  "id": "D012-021",
+  "file": "src/wgsextract_cli/core/mt_heteroplasmy.py",
+  "start": 184,
+  "end": 194,
+  "summary": "A partially missing genotype is treated as an ALT call",
+  "trigger": "Load saved mutserve evidence with a PASS ./1 genotype, AF 0.99, DP 100 and matching read evidence at a reviewed site.",
+  "impact": "The parser skips the missing allele and the report can accept a homoplasmic call while the count logic treats the dot as a distinct allele.",
+  "fix_hint": "Represent partially missing genotypes as unassessed consistently in calls and counts."
+ },
+ {
+  "id": "D023-005",
+  "file": "src/wgsextract_cli/core/roh_af.py",
+  "start": 155,
+  "end": 181,
+  "summary": "A declared population build can mask contradictory contig lengths.",
+  "trigger": "Run ancestry roh on hg38 with --af-build hg38 and an INFO/AF VCF declaring hg19 chr1 and hg38 chr2 lengths.",
+  "impact": "Only the sample gets the mixed-autosome checks, so the declared AF build can admit incompatible frequency coordinates into ROH inference.",
+  "fix_hint": "Apply the sample's conflict and inconsistency checks to AF headers before accepting a declaration."
+ },
+ {
+  "id": "D023-009",
+  "file": "src/wgsextract_cli/core/roh_regions.py",
+  "start": 123,
+  "end": 127,
+  "summary": "Later build declarations can silently replace conflicting earlier ones.",
+  "trigger": "Give ancestry roh an imprinted-regions BED with an hg19 track and interval followed by an hg38 track and interval for an hg38 sample.",
+  "impact": "Only the final declaration is checked, allowing hg19 coordinates to influence hg38 imprinted-region overlap results.",
+  "fix_hint": "Canonicalize and validate every build declaration, rejecting disagreements."
+ },
+ {
+  "id": "D023-011",
+  "file": "src/wgsextract_cli/core/run_delta.py",
+  "start": 119,
+  "end": 131,
+  "summary": "Repeated evidence labels can hide conflicting builds.",
+  "trigger": "Use report diff on an hg38 report and a saved report with hg19 followed by hg38 overview build facts and no other contradictory labels.",
+  "impact": "The dictionary overwrites the first overview build and permits a positional comparison despite mixed-build evidence.",
+  "fix_hint": "Check all canonical build values before grouping diagnostics by label."
+ },
+ {
+  "id": "D023-015",
+  "file": "src/wgsextract_cli/core/run_delta.py",
+  "start": 488,
+  "end": 493,
+  "summary": "A section with gene statuses but no findings skips gene interpretation comparison.",
+  "trigger": "Compare two saved report make manifests with matching ok ClinVar source statuses, empty findings and different statuses for the same gene.",
+  "impact": "The empty-findings shortcut runs before _genes and silently omits the changed gene interpretation.",
+  "fix_hint": "Compare genes before the shortcut or include gene evidence in its condition."
+ },
+ {
+  "id": "D023-024",
+  "file": "src/wgsextract_cli/core/sample_ploidy.py",
+  "start": 169,
+  "end": 170,
+  "summary": "Female-only ploidy rules are declared sex-independent.",
+  "trigger": "Call chrY for an unknown-sex BAM with a custom chrY 1 100 F 0 rule and a general * * * * 2 default.",
+  "impact": "The no-M shortcut bypasses sex detection and refusal even though the female rule differs from the default, permitting an unsupported ploidy choice.",
+  "fix_hint": "Evaluate applicable F and M rules against opposite-sex and default rules before skipping sex detection."
+ },
+ {
+  "id": "D023-023",
+  "file": "src/wgsextract_cli/core/sample_ploidy.py",
+  "start": 359,
+  "end": 361,
+  "summary": "Detected female samples inherit the wrong default from some custom ploidy tables.",
+  "trigger": "Call chrY for a female BAM with a custom ploidy file introducing F 0 before M 1 on the same interval.",
+  "impact": "The female branch supplies no assignment, letting bcftools use the last distinct sex and potentially call a haploid allele instead of excluding the region.",
+  "fix_hint": "Assign F explicitly when supported, including a female-default fallback for unrepresentable sample names."
+ },
+ {
+  "id": "D024-011",
+  "file": "src/wgsextract_cli/core/step_hygiene.py",
+  "start": 16,
+  "end": 24,
+  "summary": "Output names with glob metacharacters are not matched literally during cleanup.",
+  "trigger": "Start workflow discovery for sample[1].vcf with a staged significant_snp-indel_sample1.vcf.gz output beside the intended bracketed output.",
+  "impact": "The unescaped glob matches and deletes another output's staged data while missing the literal bracketed partial.",
+  "fix_hint": "Escape both filename components or use literal prefix and suffix comparisons."
+ },
+ {
+  "id": "D025-002",
+  "file": "src/wgsextract_cli/core/tabix_sites.py",
+  "start": 414,
+  "end": 418,
+  "summary": "Invalid BGZF diagnostic includes the unredacted source URL",
+  "trigger": "During remote ACMG site retrieval, let a public source redirect HEAD to a signed URL and return a damaged BGZF block at an indexed offset.",
+  "impact": "ByteSource retains the final response URL and _Blocks.at interpolates its private query into the error instead of redacting it.",
+  "fix_hint": "Use redact_url for the effective URL and both index diagnostic locations."
+ },
+ {
+  "id": "D025-023",
+  "file": "src/wgsextract_cli/core/variant_confidence.py",
+  "start": 423,
+  "end": 424,
+  "summary": "Per-ALT findings copy unsliced ClinVar significance",
+  "trigger": "Run workflow discovery on a multiallelic record retaining Number=A CLNSIG=Benign,Pathogenic, ALT=C,G and GT=0/1 through an annotation chain without ClinVar splitting.",
+  "impact": "The record-level filter passes and clinical_count treats the carried C finding as pathogenic because it includes G's significance.",
+  "fix_hint": "Use header cardinality to select the carried ALT's annotations before creating each finding."
+ },
+ {
+  "id": "D025-034",
+  "file": "src/wgsextract_cli/core/variant_scores.py",
+  "start": 211,
+  "end": 217,
+  "summary": "Non-finite score input blocks valid fallback annotations",
+  "trigger": "Export a VCF allele carrying INFO/GERP=NaN and a matching FV_GERP score of 3.1.",
+  "impact": "float accepts NaN and the None-only fallback skips the valid score, leaving a non-finite conservation value in the exported result.",
+  "fix_hint": "Treat non-finite parsed scores as missing before selecting fallbacks."
+ },
+ {
+  "id": "D027-003",
+  "file": "src/wgsextract_cli/core/wes_regions.py",
+  "start": 213,
+  "end": 213,
+  "summary": "Display rounding changes the WES classification at the thresholds.",
+  "trigger": "Inspect an uncached indexed short-read alignment at 1x genome-wide depth with 9.999x measured over the exome targets.",
+  "impact": "Rounding to 10 before applying the depth threshold incorrectly labels the alignment WES instead of WGS.",
+  "fix_hint": "Classify using unrounded target depth and round only the reported metric."
+ },
+ {
+  "id": "D027-018",
+  "file": "src/wgsextract_cli/core/ybrowse.py",
+  "start": 254,
+  "end": 267,
+  "summary": "A changed user-supplied snapshot can be recorded under the wrong source identity.",
+  "trigger": "Replace a local --snapshot A with B during compress_resource, before prepare_snapshot reopens the path for hashing.",
+  "impact": "The installer publishes A under B's digest, and a later install of B can keep A because publish validates only the installed resource.",
+  "fix_hint": "Stage a private copy first and parse and hash that same copy."
+ }
+]

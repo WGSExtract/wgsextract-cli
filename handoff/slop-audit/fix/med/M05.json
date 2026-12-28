@@ -1,0 +1,252 @@
+[
+ {
+  "id": "H017-007",
+  "file": "scripts/test_install_sh.sh",
+  "start": 292,
+  "end": 304,
+  "summary": "Bootstrap scenarios inherit an explicit caller-supplied Pixi executable.",
+  "trigger": "Run test_install_sh.sh with PIXI exported as an executable absolute path.",
+  "impact": "The embedded case inherits the override despite its isolated PATH, skips bootstrap and fails its embedded binary check.",
+  "fix_hint": "Unset PIXI before bootstrap scenarios."
+ },
+ {
+  "id": "H017-009",
+  "file": "scripts/test_smells.py",
+  "start": 400,
+  "end": 416,
+  "summary": "Loop else blocks start without taint produced by completed loop iterations.",
+  "trigger": "Scan a new test that sets elapsed = time.time() - start in a nonempty for loop and asserts elapsed < 5 in its else.",
+  "impact": "TS003 misses the assertion because else inherits only pre-loop variables.",
+  "fix_hint": "Merge pre-loop and completed iteration states before visiting loop else blocks."
+ },
+ {
+  "id": "H017-010",
+  "file": "scripts/test_smells.py",
+  "start": 444,
+  "end": 456,
+  "summary": "A match can incorrectly clear outer timer taint even when no case runs.",
+  "trigger": "Scan a test setting elapsed from time.time(), resetting it only in case 0 of a match and then asserting elapsed < 5.",
+  "impact": "TS003 loses the timing dependency on every unmatched path and reports nothing.",
+  "fix_hint": "Preserve incoming taint unless an unguarded irrefutable case covers the fallthrough."
+ },
+ {
+  "id": "H017-011",
+  "file": "scripts/test_smells.py",
+  "start": 474,
+  "end": 477,
+  "summary": "String literals are mistaken for exemption comments.",
+  "trigger": "Scan assert time.time() - start < 5, \"# contract: x\" in a changed test.",
+  "impact": "The assertion message is treated as an exemption comment and TS003 is suppressed.",
+  "fix_hint": "Check comment tokens instead of searching raw lines."
+ },
+ {
+  "id": "H017-016",
+  "file": "scripts/v4_differential_corpus.py",
+  "start": 183,
+  "end": 193,
+  "summary": "Public-corpus downloads can wait indefinitely and leave partial files after interrupted reads.",
+  "trigger": "Run fetch --download when a remote endpoint stops transmitting mid-response while keeping the connection open.",
+  "impact": "The blocking read has no default deadline and an interrupted copy leaves the partial file behind.",
+  "fix_hint": "Set an explicit network timeout and unlink failed partial downloads."
+ },
+ {
+  "id": "H017-019",
+  "file": "scripts/validate_github_actions.py",
+  "start": 268,
+  "end": 274,
+  "summary": "Malformed update-list entries get no validation error.",
+  "trigger": "Run the Actions validator with updates: [pip] in dependabot.yml.",
+  "impact": "The nonmapping update is skipped and the validator reports success without any required cooldown.",
+  "fix_hint": "Report the index of each nonmapping update as invalid."
+ },
+ {
+  "id": "H017-020",
+  "file": "scripts/verify_tools.sh",
+  "start": 28,
+  "end": 39,
+  "summary": "The functional probe reports success even when a required binary exits with an error.",
+  "trigger": "Run verify_tools.sh with all required executables on PATH but samtools unable to load a shared library.",
+  "impact": "The pipeline returns the status of head, so the script exits successfully despite the unusable required tool.",
+  "fix_hint": "Check the actual probe status with tool-specific accepted exits before truncating output."
+ },
+ {
+  "id": "H017-024",
+  "file": "scripts/verify_ystr_convention.py",
+  "start": 270,
+  "end": 286,
+  "summary": "A header-only manifest produces empty evidence and a success exit.",
+  "trigger": "Run verify_ystr_convention.py on a header-only manifest.",
+  "impact": "It emits empty comparisons and no-evidence verdicts with a successful exit because no individual run failed.",
+  "fix_hint": "Require at least one manifest row before writing evidence."
+ },
+ {
+  "id": "A000-004",
+  "file": "tests/ancestry_helpers.py",
+  "start": 173,
+  "end": 195,
+  "summary": "Fast BAM writes bypass resolved samtools executables and can prevent the fallback.",
+  "trigger": "Run ancestry painting with pysam available and samtools resolvable only via its managed environment.",
+  "impact": "The tool marker succeeds and pysam indexes the reference, but bare samtools raises FileNotFoundError before the BAM fallback.",
+  "fix_hint": "Use the resolved tool through the command wrapper or fall back on launch failure."
+ },
+ {
+  "id": "A000-007",
+  "file": "tests/ci_supervisor_trace.py",
+  "start": 103,
+  "end": 107,
+  "summary": "The timeout path kills its diagnostic child without reaping it.",
+  "trigger": "A remote supervisor test times out on POSIX and the diagnostic ps process exceeds its own deadline.",
+  "impact": "The worker kills ps without waiting, so it can leave a zombie until another Popen cleanup or interpreter exit.",
+  "fix_hint": "Reap in the daemon worker after killing, keeping the caller\u2019s timed join."
+ },
+ {
+  "id": "A000-017",
+  "file": "tests/e2e_base.py",
+  "start": 178,
+  "end": 196,
+  "summary": "E2E suites no longer select inputs from the developer config as documented.",
+  "trigger": "Set valid reference_fasta and input_path in developer config and run pixi run test-e2e without --fake-data.",
+  "impact": "Session isolation reloads empty settings before the E2E class fixture, so the purported real-data suites exercise synthetic inputs instead.",
+  "fix_hint": "Read the two input settings from the saved real config layers for real E2E selection while retaining isolated writes."
+ },
+ {
+  "id": "A000-023",
+  "file": "tests/fakes/clair3.py",
+  "start": 78,
+  "end": 84,
+  "summary": "Clair3's executable fake can report success when its mpileup producer fails.",
+  "trigger": "Run the Clair3 tests with --real-stand-ins and interrupt mpileup after it has produced complete records while leaving the caller running.",
+  "impact": "If call accepts the shortened stream and the original indexed BAM remains readable, the fake publishes partial results and returns success.",
+  "fix_hint": "Close the parent pipe copy, reap the producer and require both stages to succeed."
+ },
+ {
+  "id": "A000-029",
+  "file": "tests/fakes/docker.py",
+  "start": 146,
+  "end": 150,
+  "summary": "Normal fake-container cleanup raises when a parallel kill removed the running record.",
+  "trigger": "During an executable fake Docker run, cancellation or OOM cleanup kills the container while the run supervisor is waiting.",
+  "impact": "Kill removes the record first, so the supervisor\u2019s final unlink raises FileNotFoundError and obscures the child status.",
+  "fix_hint": "Tolerate a missing running record in the supervisor cleanup."
+ },
+ {
+  "id": "A001-015",
+  "file": "tests/fakes/in_process_callers.py",
+  "start": 857,
+  "end": 872,
+  "summary": "The fake alignment pipeline keeps unused pipe readers open and may hang on downstream failure.",
+  "trigger": "Run a fake Parabricks alignment with enough output to fill the pipe and a sort stage that exits before consuming it.",
+  "impact": "The parent retains upstream readers, so a producer blocks instead of receiving a broken pipe and the fake hangs waiting for it.",
+  "fix_hint": "Close each parent reader after handoff and terminate and reap all stages on failure."
+ },
+ {
+  "id": "A001-021",
+  "file": "tests/fakes/in_process_callers.py",
+  "start": 1612,
+  "end": 1630,
+  "summary": "Header cache replays the wrong @PG command line across identical inputs.",
+  "trigger": "With caller fakes installed, capture samtools view -H without --no-PG for byte-identical BAM copies at different paths.",
+  "impact": "The digest-only cache returns the first invocation's @PG CL field for the second path, producing incorrect header provenance in tests.",
+  "fix_hint": "Cache only --no-PG requests or include the full invocation in the cache key."
+ },
+ {
+  "id": "A001-029",
+  "file": "tests/fakes/in_process_dv_tools.py",
+  "start": 242,
+  "end": 252,
+  "summary": "A failed mpileup can be treated as a successful call and cached.",
+  "trigger": "Run the in-process DeepVariant stand-in when mpileup fails after delivering a complete record prefix that call accepts at EOF.",
+  "impact": "Only call's exit code is checked, so a partial fixture result can be returned and cached as successful.",
+  "fix_hint": "Require both child exit statuses to succeed before postprocessing or caching and report the failing stage's stderr."
+ },
+ {
+  "id": "A001-042",
+  "file": "tests/fat_volume.py",
+  "start": 64,
+  "end": 68,
+  "summary": "Failed disk-image detaches are ignored.",
+  "trigger": "Finish a macOS exFAT fixture session while hdiutil detach -force returns a nonzero busy status.",
+  "impact": "The fixture ignores the status and captured diagnostic, leaving the image mounted without reporting a teardown failure.",
+  "fix_hint": "Check detach status and report the mount and diagnostic if a bounded retry fails."
+ },
+ {
+  "id": "A002-009",
+  "file": "tests/http_server.py",
+  "start": 359,
+  "end": 362,
+  "summary": "Resetting request history after setup leaves two logs polluted.",
+  "trigger": "Call leave_partial in a resume test and inspect the recorded requests after it returns.",
+  "impact": "The setup download remains in raw_requests and client_ports even though the other three logs are reset, so histories disagree.",
+  "fix_hint": "Clear both lists after drain alongside the other histories."
+ },
+ {
+  "id": "A002-015",
+  "file": "tests/interleaving_harness.py",
+  "start": 236,
+  "end": 240,
+  "summary": "A replay that ends before consuming its required prefix is accepted.",
+  "trigger": "Use explore_schedules with two operations that both reach an extra hold on the first run but return immediately after their starts on replay of a longer branch.",
+  "impact": "The empty choices branch exits before checking the remaining prefix, so completed outcomes are counted as an ordering that never ran.",
+  "fix_hint": "Reject quiescence when the trace is shorter than the forced prefix."
+ },
+ {
+  "id": "A002-024",
+  "file": "tests/real_smoke_data.py",
+  "start": 88,
+  "end": 95,
+  "summary": "FASTQ discovery can pair two R1 files or mates from different samples.",
+  "trigger": "Run real smoke discovery on a benchmark cache with valid required files and a_R1.fastq.gz, b_R1.fastq.gz and b_R2.fastq.gz.",
+  "impact": "The first two sorted files are both R1 and pass individual format checks before the alignment test submits them as mates.",
+  "fix_hint": "Group by directory and sample basename and choose a complete matching R1/R2 pair in both discovery paths."
+ },
+ {
+  "id": "A003-003",
+  "file": "tests/server_helpers.py",
+  "start": 189,
+  "end": 225,
+  "summary": "Daemon launch failures bypass explicit stderr cleanup.",
+  "trigger": "Launch the real daemon fixture when Popen fails, for example after execute permission is lost on the selected binary.",
+  "impact": "The stderr handle is opened outside the protected region and remains open while pytest retains the failure traceback.",
+  "fix_hint": "Enclose launch and termination in the stderr file context manager."
+ },
+ {
+  "id": "A003-004",
+  "file": "tests/server_helpers.py",
+  "start": 266,
+  "end": 305,
+  "summary": "MCP startup can hang or leave the child alive on failed setup.",
+  "trigger": "If the MCP initialize HTTP call fails after readiness, Mcp construction raises before the lookup fixture enters its try/finally.",
+  "impact": "The running wrapper is never explicitly stopped or reaped, and pytest can retain its pipes through the exception traceback.",
+  "fix_hint": "Protect all post-spawn setup with failure cleanup independent of session initialization."
+ },
+ {
+  "id": "A003-021",
+  "file": "tests/sex_fixtures.py",
+  "start": 74,
+  "end": 93,
+  "summary": "Streaming stderr is only drained after all stdin writes.",
+  "trigger": "Generate a streamed fixture when samtools closes stdin early and a buffered final batch still needs flushing.",
+  "impact": "BrokenPipeError from close skips stderr collection and wait, hiding the tool error and leaving cleanup incomplete.",
+  "fix_hint": "Drain stderr independently or to a file and guarantee wait even after a broken pipe."
+ },
+ {
+  "id": "A003-023",
+  "file": "tests/smoke_utils.py",
+  "start": 131,
+  "end": 158,
+  "summary": "The validator uses bare PATH tools after availability was checked in a different environment.",
+  "trigger": "Run a smoke VCF check with bcftools discoverable only by the CLI Pixi resolver, not on the parent PATH.",
+  "impact": "The probe succeeds but verify_vcf launches the bare name and raises FileNotFoundError; verify_bam has the same mismatch.",
+  "fix_hint": "Run validation through the same resolved tool command as the probe."
+ },
+ {
+  "id": "A003-024",
+  "file": "tests/smoke_utils.py",
+  "start": 181,
+  "end": 197,
+  "summary": "Four arbitrary lines pass a FASTQ validity check.",
+  "trigger": "Give the extraction smoke test a gzipped output with four text lines a, b, c, d.",
+  "impact": "verify_fastq returns true without checking even the first record\u2019s identifier, separator or sequence and quality lengths.",
+  "fix_hint": "Check the first record\u2019s structure and length agreement."
+ }
+]
