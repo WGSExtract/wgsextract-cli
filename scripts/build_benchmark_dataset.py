@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import zipfile
@@ -181,37 +182,42 @@ def build_alignment_files(dataset_dir: Path) -> None:
 
 
 def write_rebased_sam(raw_bam: Path, header_path: Path, output_sam: Path) -> None:
-    allowed = set(CONTIG_LENGTHS)
     records = run(["samtools", "view", str(raw_bam)], capture_output=True).stdout
     if not isinstance(records, str):
         raise SystemExit("samtools view returned binary output unexpectedly")
+    retained = []
+    primaries = set()
+    for line in records.splitlines():
+        fields = line.split("\t")
+        if len(fields) < 11 or fields[2] not in REGIONS:
+            continue
+        start, end = REGIONS[fields[2]]
+        pos = int(fields[3])
+        span = sum(int(n) for n in re.findall(r"(\d+)[MDN=X]", fields[5]))
+        if pos < start or pos + max(1, span) - 1 > end:
+            continue
+        retained.append(fields)
+        flag = int(fields[1])
+        if flag & 0x1 and not flag & (0x4 | 0x100 | 0x800):
+            primaries.add((fields[0], fields[2], pos, bool(flag & 0x40)))
+
     with open(output_sam, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(header_path.read_text(encoding="utf-8"))
-        for line in records.splitlines():
-            if not line:
-                continue
-            fields = line.split("\t")
-            if len(fields) < 11:
-                continue
-            if fields[2] not in allowed:
-                continue
-            start, _end = REGIONS[fields[2]]
-            fields[3] = str(int(fields[3]) - start + 1)
-            if int(fields[3]) < 1:
-                continue
-            if fields[6] == "=":
-                fields[7] = str(int(fields[7]) - start + 1)
-            elif fields[6] in allowed:
-                mate_start, _mate_end = REGIONS[fields[6]]
-                fields[7] = str(int(fields[7]) - mate_start + 1)
-            elif fields[6] != "*":
-                fields[6] = "*"
-                fields[7] = "0"
-                fields[8] = "0"
-            if int(fields[7]) < 1:
-                fields[6] = "*"
-                fields[7] = "0"
-                fields[8] = "0"
+        for fields in retained:
+            fields[3] = str(int(fields[3]) - REGIONS[fields[2]][0] + 1)
+            flag = int(fields[1])
+            mate_chrom = fields[2] if fields[6] == "=" else fields[6]
+            mate_pos = int(fields[7])
+            # PNEXT alone can be inside the slice even when the mate extends past it.
+            if (fields[0], mate_chrom, mate_pos, bool(flag & 0x80)) in primaries:
+                fields[7] = str(mate_pos - REGIONS[mate_chrom][0] + 1)
+            else:
+                if flag & 0x1:
+                    fields[1] = str((flag | 0x8) & ~(0x2 | 0x20))
+                fields[6:9] = ["*", "0", "0"]
+                fields[11:] = [
+                    tag for tag in fields[11:] if not tag.startswith(("MC:", "MQ:"))
+                ]
             handle.write("\t".join(fields) + "\n")
 
 
