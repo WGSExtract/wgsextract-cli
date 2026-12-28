@@ -71,7 +71,7 @@ class Trees:
             git("worktree", "remove", "--force", str(tree))
 
 
-def ready_runs(repository: str, branch: str) -> list[tuple[str, str]]:
+def ready_runs(repository: str, branch: str, pr_number: int) -> list[tuple[str, str]]:
     pages = gh_json(
         "api",
         "--paginate",
@@ -86,12 +86,20 @@ def ready_runs(repository: str, branch: str) -> list[tuple[str, str]]:
             if run["path"] == ".github/workflows/pr_ci.yml"
             and run["display_title"].endswith("/ ready")
             and "labeled" not in run["display_title"]
+            and any(pr["number"] == pr_number for pr in run["pull_requests"])
         ),
         key=lambda run: run["created_at"],
     )
     # Ready runs in order; a re-run of an unchanged head (ready -> draft ->
     # ready) is a pair too, whose hashes are all unchanged.
     return [(run["head_sha"], run["conclusion"] or "") for run in runs]
+
+
+def changed_paths(base: str, head: str) -> list[str]:
+    raw = git_text(
+        "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}", cwd=ROOT
+    )
+    return [path for path in raw.split("\0") if path]
 
 
 def replay(
@@ -114,7 +122,7 @@ def replay(
     records = []
     try:
         for pr in sorted(prs, key=lambda pr: pr["mergedAt"]):
-            heads = ready_runs(repository, pr["headRefName"])
+            heads = ready_runs(repository, pr["headRefName"], pr["number"])
             for (previous, conclusion), (head, _) in itertools.pairwise(heads):
                 if conclusion != "success":
                     continue
@@ -124,9 +132,7 @@ def replay(
                     base = git("merge-base", f"{pr['mergeCommit']['oid']}^1", head)
                 except subprocess.CalledProcessError:
                     continue
-                paths = git(
-                    "diff", "--no-renames", "--name-only", f"{base}...{head}"
-                ).split()
+                paths = changed_paths(base, head)
                 all_tests = set(selection_context(tree.resolve()).tests)
                 selection = select_tests(paths, repository=tree)
                 selected = all_tests if selection == "all" else set(selection)
