@@ -574,7 +574,8 @@ def _remove_discovery(discovery: Path, *, expected_pid: int | None = None) -> No
     """Remove the discovery file unless a newer server has replaced it."""
     target_pid = os.getpid() if expected_pid is None else expected_pid
     try:
-        if json.loads(discovery.read_text(encoding="utf-8")).get("pid") == target_pid:
+        data = json.loads(discovery.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("pid") == target_pid:
             discovery.unlink()
     except (OSError, ValueError):
         pass

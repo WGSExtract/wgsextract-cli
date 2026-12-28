@@ -1273,3 +1273,13 @@ def test_terminate_process_waits_for_stdin_eof_before_terminate() -> None:
     proc: Any = _FakeProc()
     serve_cmd._terminate_process(proc)
     assert events == ["stdin.close", "wait:3.0"]
+
+
+@pytest.mark.parametrize("replacement", ["null", "[]", '"replacement"', "42"])
+def test_remove_discovery_preserves_non_object_replacement(tmp_path, replacement):
+    from wgsextract_cli.commands.serve import _remove_discovery
+
+    path = tmp_path / "discovery.json"
+    path.write_text(replacement)
+    _remove_discovery(path)
+    assert path.read_text() == replacement
