@@ -200,6 +200,7 @@ type Service struct {
 
 	readDir      func(*os.File, int) ([]os.DirEntry, error)
 	openChildDir func(*os.File, string) (*os.File, error)
+	unlinkPhoto  func(*os.File, string) error
 
 	inflightMu sync.Mutex
 	inflight   *inflightScan
@@ -262,6 +263,7 @@ func NewService(opts Options) *Service {
 		cache:          newScanCache(),
 		readDir:        (*os.File).ReadDir,
 		openChildDir:   confined.OpenChildDirNoFollow,
+		unlinkPhoto:    confined.UnlinkChildNoFollow,
 		bgCtx:          bgCtx,
 		bgCancel:       bgCancel,
 		ownershipProbe: make(chan struct{}, 1),
