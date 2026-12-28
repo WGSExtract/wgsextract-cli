@@ -183,6 +183,8 @@ def make_output_folder(folder: str | PathLike[str]) -> Path | None:
             return None
         raise
     except PermissionError as error:
+        if path.is_dir():
+            return None
         raise CodedError(
             "output_not_writable",
             f"The output folder {path} isn't writable. "

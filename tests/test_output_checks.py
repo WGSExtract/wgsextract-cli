@@ -280,3 +280,32 @@ def test_3157_first_line_decode_error_reaps_child():
         if proc.poll() is None:
             proc.kill()
         proc.wait()
+
+
+@pytest.mark.parametrize("expires", [False, True])
+def test_3157_annotation_scan_has_separate_deadline(monkeypatch, caplog, expires):
+    import sys
+
+    children = []
+
+    def slow_scan(*args, **kwargs):
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(0.3)"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(output_checks, "popen", slow_scan)
+    monkeypatch.setattr(output_checks, "PROBE_TIMEOUT", 0.01)
+    monkeypatch.setattr(
+        output_checks, "ANNOTATION_SCAN_TIMEOUT", 0.05 if expires else 10, raising=False
+    )
+    with caplog.at_level(logging.WARNING):
+        assert output_checks.vcf_has_info("sample.vcf.gz", "SCORE") is (
+            None if expires else False
+        )
+    assert ("timed out" in caplog.text) is expires
+    assert children[0].returncode is not None
+    assert children[0].stdout.closed

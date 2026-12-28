@@ -221,10 +221,12 @@ A fingerprint identifies a file cheaply ("is this the same BAM as last time?").
 It is not an integrity check: an edit outside the sampled blocks that keeps the
 size goes unnoticed. Use `wgsextract sign` for full-file digests.
 
-Remote input file records instead use `url:<sha256 hex>`: a digest of the URL,
+Remote file records have `fingerprint: null` and an optional
+`remote_identity` field containing `url:<sha256 hex>`: a digest of the URL,
 size and server validator (ETag or Last-Modified). Without a validator, the
 identity is unique to the request so it cannot authorize reuse. This is a
-remote identity, not a digest of downloaded content.
+remote identity, not a digest of downloaded content. The field is omitted for
+local files and remote files that were not probed.
 
 ### Run lineage and artifacts (pilot)
 

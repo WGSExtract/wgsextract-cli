@@ -1275,6 +1275,8 @@ def test_3157_remote_fingerprint_matches_result_schema():
 
     with serving(b"alignment") as server:
         record = FileRecord.describe(server.url_for("sample.bam"), "input")
+    assert record.fingerprint is None
+    assert record.remote_identity.startswith("url:")
     schema = result_schema()
     Draft202012Validator({"$ref": "#/$defs/file", "$defs": schema["$defs"]}).validate(
         asdict(record)
