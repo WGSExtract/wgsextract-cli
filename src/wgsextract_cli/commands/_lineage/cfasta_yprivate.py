@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
@@ -64,6 +65,7 @@ def select_cfasta_y_calls(
             if cfa_y is None:
                 raise WGSExtractError(f"{cfa_path} has no contig matching {chr_y}.")
             cfa_entry = cfa_reader.main_contigs[cfa_y]
+            header = cfa_reader.fetch_header_for_entry(cfa_entry)
             contig_len = cfa_entry.length
         else:
             for header, seq, _ins in cfa_reader.iter_contigs():
@@ -74,6 +76,19 @@ def select_cfasta_y_calls(
                 raise WGSExtractError(f"{cfa_path} has no contig matching {chr_y}.")
             cfa_entry = None
             contig_len = len(cfa_seq_full)
+
+        if declared := header.modifiers.get("M5"):
+            digest = hashlib.md5()
+            chunk = 1 << 20
+            for start in range(0, ref_entry.length, chunk):
+                end = min(start + chunk, ref_entry.length)
+                bases = ref_reader.fetch_raw_slice(ref_entry, start, end)
+                digest.update(bases.upper().encode("ascii"))
+            if digest.hexdigest() != declared.lower():
+                raise WGSExtractError(
+                    f"The reference sequence for {ref_y} does not match the cFASTA "
+                    f"M5={declared}. Pass the matching reference with --ref."
+                )
 
         with out.open("w", encoding="utf-8", newline="\n") as stream:
             stream.write("##fileformat=VCFv4.2\n")
