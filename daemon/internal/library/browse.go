@@ -759,7 +759,7 @@ func (s *Service) resolveGenomeSelectionWith(
 
 	var sel *GenomeSelection
 	var selErr error
-	_ = dataless.WithoutMaterialization(func() error {
+	scopeErr := dataless.WithoutMaterialization(func() error {
 		targetParentFD, closeFDs, targetBase, fullPath, meta, serr := resolveBrowseChild(
 			root, rootFD, parentFD, resolvedParentParts, base, visited,
 		)
@@ -843,6 +843,9 @@ func (s *Service) resolveGenomeSelectionWith(
 		}
 		return nil
 	})
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	if selErr != nil {
 		return nil, selErr
 	}
