@@ -314,10 +314,6 @@ foreach ($pattern in $optionalPatterns) {
     }
 }
 
-if ($copied.Count -eq 0) {
-    throw "No Tauri distribution artifacts were found under $bundleRoot"
-}
-
 if (-not (Test-Path -LiteralPath $brandingPath -PathType Leaf)) {
     throw "Tauri branding metadata was not found: $brandingPath"
 }

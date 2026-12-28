@@ -218,29 +218,33 @@ class ConfigDirectoryTests(unittest.TestCase):
                 )
 
 
-def test_app_data_name_matches_launcher(monkeypatch):
-    for name, expected in [
-        ("   ", "WGSExtract-gui-dev"),
-        (" é ", "bundle"),
-        ("a😀b", "a--b"),
-    ]:
-        monkeypatch.setenv("WGSEXTRACT_GUI_APP_DATA_NAME", name)
-        assert precheck.app_support_dir().name == expected
+class ConfigProbeTests(unittest.TestCase):
+    def test_app_data_name_matches_launcher(self):
+        for name, expected in [
+            ("   ", "WGSExtract-gui-dev"),
+            (" é ", "bundle"),
+            ("a😀b", "a--b"),
+        ]:
+            with (
+                self.subTest(name=name),
+                patch.dict(os.environ, {"WGSEXTRACT_GUI_APP_DATA_NAME": name}),
+            ):
+                self.assertEqual(precheck.app_support_dir().name, expected)
 
-
-def test_config_probe_cleanup_failure_is_reported(tmp_path, monkeypatch):
-    import pytest
-
-    if os.name == "nt":
-        pytest.skip("POSIX directory permissions")
-    probe = tmp_path / ".write-test-fixed"
-    probe.touch()
-    monkeypatch.setattr(precheck, "app_support_dir", lambda: tmp_path)
-    monkeypatch.setattr(precheck.uuid, "uuid4", lambda: "fixed")
-    tmp_path.chmod(0o555)
-    try:
-        result = precheck.check_config_directory()
-        assert not result.passed
-        assert result.detail
-    finally:
-        tmp_path.chmod(0o755)
+    @unittest.skipIf(os.name == "nt", "POSIX directory permissions")
+    def test_config_probe_cleanup_failure_is_reported(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            tmp_path = Path(temporary)
+            probe = tmp_path / ".write-test-fixed"
+            probe.touch()
+            with (
+                patch.object(precheck, "app_support_dir", return_value=tmp_path),
+                patch.object(precheck.uuid, "uuid4", return_value="fixed"),
+            ):
+                tmp_path.chmod(0o555)
+                try:
+                    result = precheck.check_config_directory()
+                    self.assertFalse(result.passed)
+                    self.assertTrue(result.detail)
+                finally:
+                    tmp_path.chmod(0o755)

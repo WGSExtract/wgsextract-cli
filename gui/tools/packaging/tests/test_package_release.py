@@ -35,39 +35,44 @@ class MacOSUpdaterArchiveTests(unittest.TestCase):
             )
 
 
+class ReleaseStagingTests(unittest.TestCase):
+    def test_macos_stage_requires_requested_dmg(self):
+        from unittest.mock import patch
+        import os
+
+        with tempfile.TemporaryDirectory() as temporary:
+            tmp_path = Path(temporary)
+            bundle = tmp_path / "bundle"
+            (bundle / "macos" / "Test.app").mkdir(parents=True)
+            with (
+                patch.object(package_release.sys, "platform", "darwin"),
+                patch.object(package_release, "run"),
+                patch.object(
+                    package_release, "release_path", return_value=tmp_path / "dest"
+                ),
+                patch.object(package_release, "TAURI_BUNDLE_DIR", bundle),
+                patch.object(package_release, "notarize_dmgs"),
+                patch.object(package_release, "stage_macos_updater_archives"),
+                patch.dict(os.environ, {"TAURI_DIST_BUNDLES": "", "TAURI_BUNDLES": ""}),
+            ):
+                with self.assertRaises(FileNotFoundError):
+                    package_release.stage_tauri_release()
+                with patch.dict(os.environ, {"TAURI_DIST_BUNDLES": "app"}):
+                    package_release.stage_tauri_release()
+
+    def test_cross_prerequisites_report_missing_rustup(self):
+        from unittest.mock import patch
+        import package_tauri_windows_cross as cross
+        import os
+
+        with (
+            patch.object(cross, "_add_tool_dirs_to_path"),
+            patch.object(cross.shutil, "which", return_value=None),
+            patch.dict(os.environ, {"PATH": ""}),
+        ):
+            with self.assertRaisesRegex(SystemExit, "rustup"):
+                cross.check_prerequisites()
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_macos_stage_requires_requested_dmg(tmp_path, monkeypatch):
-    import pytest
-
-    bundle = tmp_path / "bundle"
-    (bundle / "macos" / "Test.app").mkdir(parents=True)
-    monkeypatch.setattr(package_release.sys, "platform", "darwin")
-    monkeypatch.setattr(package_release, "run", lambda *args: None)
-    monkeypatch.setattr(
-        package_release, "release_path", lambda *args: tmp_path / "dest"
-    )
-    monkeypatch.setattr(package_release, "TAURI_BUNDLE_DIR", bundle)
-    monkeypatch.setattr(package_release, "notarize_dmgs", lambda *args: None)
-    monkeypatch.setattr(
-        package_release, "stage_macos_updater_archives", lambda *args: None
-    )
-    monkeypatch.delenv("TAURI_DIST_BUNDLES", raising=False)
-    monkeypatch.delenv("TAURI_BUNDLES", raising=False)
-    with pytest.raises(FileNotFoundError):
-        package_release.stage_tauri_release()
-    monkeypatch.setenv("TAURI_DIST_BUNDLES", "app")
-    package_release.stage_tauri_release()
-
-
-def test_cross_prerequisites_report_missing_rustup(monkeypatch):
-    import pytest
-    import package_tauri_windows_cross as cross
-
-    monkeypatch.setattr(cross, "_add_tool_dirs_to_path", lambda: None)
-    monkeypatch.setattr(cross.shutil, "which", lambda name: None)
-    monkeypatch.setenv("PATH", "")
-    with pytest.raises(SystemExit, match="rustup"):
-        cross.check_prerequisites()

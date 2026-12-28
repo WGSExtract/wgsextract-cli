@@ -66,6 +66,12 @@ def parse_toml_file(path: Path) -> ParsedFile:
                         (line_number, f"Unterminated multiline string for key {key}")
                     )
                     continue
+            literal = "\n".join([raw_value_and_comment, *lines[line_number:i]])
+            try:
+                tomllib.loads("value = " + literal)
+            except tomllib.TOMLDecodeError as error:
+                parsed.parse_errors.append((line_number, str(error)))
+                continue
             if collected and collected[0] == "":
                 collected.pop(0)
             if collected and collected[-1] == "":
@@ -194,29 +200,3 @@ def unquote_key(key: str) -> str:
     if len(key) >= 2 and key.startswith('"') and key.endswith('"'):
         return key[1:-1]
     return key
-
-
-_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
-
-
-def unescape(value: str) -> str:
-    result: list[str] = []
-    i = 0
-    while i < len(value):
-        ch = value[i]
-        if ch != "\\":
-            result.append(ch)
-            i += 1
-            continue
-        if i + 1 >= len(value):
-            result.append("\\")
-            break
-        nxt = value[i + 1]
-        replacement = _ESCAPES.get(nxt)
-        if replacement is not None:
-            result.append(replacement)
-        else:
-            result.append("\\")
-            result.append(nxt)
-        i += 2
-    return "".join(result)
