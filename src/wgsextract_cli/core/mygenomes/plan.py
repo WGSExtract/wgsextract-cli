@@ -39,6 +39,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
 from wgsextract_cli.core.mygenomes.facts import file_facts, file_facts_from_stream
 from wgsextract_cli.core.mygenomes.files import (
     BOOKKEEPING,
+    OS_METADATA,
     ROLES,
     Origin,
     Role,
@@ -60,6 +61,7 @@ from wgsextract_cli.core.paths import (
     is_reparse_link,
 )
 from wgsextract_cli.core.pinned_folder import pin_folder
+from wgsextract_cli.core.result_files import OUTSIDE_CALL_SOURCE_SUFFIX
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -615,10 +617,13 @@ def _refuse_unlisted_contents(target: Entry, listed: set[Path]) -> None:
             )
         for name in filenames:
             path = folder / name
-            if path in listed or (folder == target.folder and name in BOOKKEEPING):
+            if path in listed or name in OS_METADATA:
                 continue
-            if folder.name.lower() in RECORD_FOLDERS and name.lower().endswith(
-                RECORD_SUFFIXES
+            if folder == target.folder and name in BOOKKEEPING:
+                continue
+            if folder.name.lower() in RECORD_FOLDERS and (
+                name.lower().endswith(RECORD_SUFFIXES)
+                or path.match(f".?*{OUTSIDE_CALL_SOURCE_SUFFIX}")
             ):
                 continue
             if re.fullmatch(r"\.wgse_publish-[0-9a-f]{32}\.guard", name):

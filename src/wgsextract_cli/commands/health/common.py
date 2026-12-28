@@ -23,7 +23,11 @@ from wgsextract_cli.core.pixi_tools import pixi_env_tool
 from wgsextract_cli.core.read_scope import may_follow
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
-from wgsextract_cli.core.result_files import fingerprint, manifest_dir_for
+from wgsextract_cli.core.result_files import (
+    OUTSIDE_CALL_SOURCE_SUFFIX,
+    fingerprint,
+    manifest_dir_for,
+)
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import (
@@ -232,7 +236,9 @@ def _outside_call_receipt(path: Path) -> bytes | None:
 def write_outside_calls(path: str, calls: list[tuple[str, str]]) -> str | None:
     """A PharmCAT outside-call file (gene, diplotype), or None without calls."""
     output = Path(path)
-    receipt = manifest_dir_for(output.parent) / f".{output.name}.source"
+    receipt = (
+        manifest_dir_for(output.parent) / f".{output.name}{OUTSIDE_CALL_SOURCE_SUFFIX}"
+    )
     if not calls and (not may_follow(receipt) or not receipt.is_file()):
         return None
     receipt.parent.mkdir(exist_ok=True)

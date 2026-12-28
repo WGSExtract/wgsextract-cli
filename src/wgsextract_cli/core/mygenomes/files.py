@@ -64,6 +64,7 @@ _MICROARRAY_CANDIDATES = (".txt", ".csv", ".tsv", ".zip", ".txt.gz", ".csv.gz", 
 INDEX_SUFFIXES = (".bai", ".crai", ".csi", ".tbi", ".fai", ".gzi")
 # Files this program keeps in a folder: never catalogued as results.
 BOOKKEEPING = frozenset({GENOME_CONFIG_NAME, "wgsextract.sample.toml"})
+OS_METADATA = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
 
 # Folders WGS Extract writes its outputs to: wgse/, WGSEv6/, WGSEv4_MacOS/, WGSE_Ubuntu/, Stats/.
 _GENERATED_DIR = re.compile(r"^(?:wgse(?:[_v][\w.-]*)?|stats)$", re.IGNORECASE)
@@ -105,7 +106,7 @@ def is_index(path: Path) -> bool:
 
 
 def is_hidden(path: Path) -> bool:
-    return path.name.startswith(".") or path.name.startswith("~$")
+    return path.name.startswith((".", "~$")) or path.name in OS_METADATA
 
 
 def suffix_role(name: str) -> Role | None:

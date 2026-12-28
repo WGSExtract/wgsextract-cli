@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_mygenomes import _cli, _data, _mg
+from wgsextract_cli.commands.health.common import write_outside_calls
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
 from wgsextract_cli.core.mygenomes.plan import (
@@ -65,7 +66,17 @@ def test_remove_keeps_a_file_removed_from_the_entry(library: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "relative", [".archive/lab.pdf", "manifests/lab.pdf", ".report"]
+    "relative",
+    [
+        ".archive/lab.pdf",
+        "manifests/lab.pdf",
+        ".report",
+        "manifests/.report.source",
+        "manifests/report.outside-call-source",
+        "manifests/..outside-call-source",
+        ".s.hla.pharmcat.tsv.outside-call-source",
+        ".DS_Store.backup",
+    ],
 )
 @pytest.mark.parametrize("remove_outputs", [False, True])
 def test_remove_keeps_unlisted_files_outside_the_display_walk(
@@ -77,6 +88,25 @@ def test_remove_keeps_unlisted_files_outside_the_display_walk(
         remove_entry(jane, remove_outputs=remove_outputs)
     assert report.exists()
     assert jane.config_path.exists()
+
+
+def test_remove_recognises_outside_call_receipt(library: Path) -> None:
+    jane = create_entry("Jane", "genome", library)
+    output = jane.folder / "s.hla.pharmcat.tsv"
+    write_outside_calls(str(output), [("HLA-A", "*01:01/*02:01")])
+    with pytest.raises(WGSExtractError, match="--remove-outputs"):
+        remove_entry(jane, remove_outputs=False)
+    assert remove_entry(jane, remove_outputs=True) == [str(output)]
+    assert not jane.folder.exists()
+
+
+@pytest.mark.parametrize("name", [".DS_Store", "Thumbs.db", "desktop.ini"])
+def test_remove_ignores_os_metadata(library: Path, name: str) -> None:
+    jane = create_entry("Jane", "genome", library)
+    _data(jane.folder / name)
+    _data(jane.folder / "subfolder" / name)
+    assert remove_entry(jane, remove_outputs=False) == []
+    assert not jane.folder.exists()
 
 
 def test_remove_recognises_run_records_and_output_indexes(library: Path) -> None:
