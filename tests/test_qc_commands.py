@@ -17,6 +17,7 @@ from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+from wgsextract_cli.commands.qc import commands
 from wgsextract_cli.core import dependency_checks, windows_arm64
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
@@ -60,6 +61,36 @@ def test_fastp_filters_a_pair_and_reports(tmp_path):
     assert report["summary"]["before_filtering"]["total_reads"] == 20
     assert report["filtering_result"]["passed_filter_reads"] == 20
     assert (outdir / "sample_fastp.html").stat().st_size > 0
+
+
+@pytest.mark.parametrize("missing", ["all", "-O", "-h", "count"])
+def test_fastp_requires_fresh_outputs(tmp_path, monkeypatch, missing):
+    r1 = _fastq(tmp_path / "sample_R1.fq", NAMES, 1)
+    r2 = _fastq(tmp_path / "sample_R2.fq", NAMES, 2)
+    stale = tmp_path / "sample_fp_2.fastq.gz"
+    stale.write_bytes(b"prior run")
+
+    def incomplete(cmd):
+        if missing == "all":
+            return
+        for flag in ("-o", "-O", "-h"):
+            if flag != missing:
+                Path(cmd[cmd.index(flag) + 1]).write_bytes(b"output")
+        summary = {
+            "before_filtering": {} if missing == "count" else {"total_reads": 20},
+            "after_filtering": {"total_reads": 20, "q30_rate": 1},
+        }
+        Path(cmd[cmd.index("-j") + 1]).write_text(
+            json.dumps({"summary": summary}), encoding="utf-8"
+        )
+
+    monkeypatch.setattr(commands, "verify_dependencies", lambda tools: None)
+    monkeypatch.setattr(commands, "log_dependency_info", lambda tools: None)
+    monkeypatch.setattr(commands, "run_command", incomplete)
+    with pytest.raises(WGSExtractError, match="fastp"):
+        run_wgsextract("qc", "fastp", "--r1", r1, "--r2", r2, "--outdir", str(tmp_path))
+    assert stale.read_bytes() == b"prior run"
+    assert not (tmp_path / "sample_fp_1.fastq.gz").exists()
 
 
 @needs_tools("fastp")
