@@ -101,16 +101,7 @@ if [ "$#" -lt 3 ] || [ "$1" != "basecaller" ]; then
     echo "dorado: unexpected args: $*" >&2
     exit 2
 fi
-awk 'BEGIN {{
-    printf "["
-    for (i = 1; i < ARGC; i++) {{
-        s = ARGV[i]
-        gsub(/\\/, "\\\\", s)
-        gsub(/"/, "\\\"", s)
-        printf "%s\"%s\"", (i > 1 ? ", " : ""), s
-    }}
-    print "]"
-}}' "$@" >> {log}
+{python} -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@" >> {log}
 model="$2"
 data="$3"
 case "$model" in
@@ -317,6 +308,7 @@ class FakeDorado:
             self.path = bindir / "dorado"
             self.path.write_text(
                 _FAKE_DORADO_SH.format(
+                    python=shlex.quote(sys.executable),
                     version=shlex.quote(version),
                     log=shlex.quote(str(self.log)),
                     modified=1 if modified else 0,
