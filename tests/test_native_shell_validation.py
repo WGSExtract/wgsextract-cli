@@ -62,14 +62,16 @@ def test_3161_minimap_capability_failure_cannot_skip_gpu(tmp_path):
     assert "CONTINUED" not in result.stdout
 
 
-def test_3161_deepvariant_smoke_rejects_corrupt_gzip_trailer(tmp_path):
+@pytest.mark.parametrize("corrupt", [False, True], ids=["intact", "corrupt"])
+def test_3161_deepvariant_smoke_rejects_corrupt_gzip_trailer(tmp_path, corrupt):
     text = (ROOT / "native/deepvariant/tests/smoke.sh").read_text()
-    # Execute its gVCF row check with valid rows but an invalid gzip CRC.
-    check = text.split("# PL is Number=G:", 1)[1].split("gzip -dc calls.vcf.gz", 1)[0]
+    # The rows are valid in both cases; only the gzip CRC changes.
+    check = text.split("# PL is Number=G:", 1)[1].split("gzip -t calls.vcf.gz", 1)[0]
     check = check[check.index("gzip ") :]
     raw = b"chr1\t1\t.\tA\t<*>\t.\tPASS\t.\tGT:PL\t0/0:0,1,2\nchr1\t2\t.\tA\tC\t.\tPASS\t.\tGT:PL\t0/1:0,1,2\n"
     payload = bytearray(gzip.compress(raw, mtime=0))
-    payload[-8] ^= 1
+    if corrupt:
+        payload[-8] ^= 1
     (tmp_path / "calls.g.vcf.gz").write_bytes(payload)
     result = _run(tmp_path, check)
-    assert result.returncode != 0
+    assert (result.returncode != 0) is corrupt, result.stderr
