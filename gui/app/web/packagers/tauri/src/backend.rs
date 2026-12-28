@@ -529,8 +529,8 @@ impl BackendProcess {
         let Some(mut state) = state.take() else {
             return;
         };
-        let _ = request_backend_shutdown(state.port, &state.api_token);
         let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        let _ = request_backend_shutdown(state.port, &state.api_token);
         while Instant::now() < deadline {
             match state.process.has_exited() {
                 Ok(false) => thread::sleep(Duration::from_millis(50)),
@@ -580,7 +580,10 @@ fn wait_for_port_file(
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     while Instant::now() < deadline {
         if process.has_exited()? {
-            if let Some(refused) = process.exit_code().and_then(SavedDataRefused::from_exit_code) {
+            if let Some(refused) = process
+                .exit_code()
+                .and_then(SavedDataRefused::from_exit_code)
+            {
                 return Err(refused.into());
             }
             return Err("WebUI backend exited during startup".into());
@@ -596,16 +599,34 @@ fn wait_for_port_file(
 }
 
 fn request_backend_shutdown(port: u16, api_token: &str) -> bool {
-    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+    let budget = Duration::from_millis(750);
+    let deadline = Instant::now() + budget;
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, budget) else {
         return false;
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(750)));
     let body = "{}";
     let request = format!(
         "POST /api/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-GFC-Token: {api_token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    if stream.write_all(request.as_bytes()).is_err() {
+    let mut remaining = request.as_bytes();
+    while !remaining.is_empty() {
+        let Some(timeout) = deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        if stream.set_write_timeout(Some(timeout)).is_err() {
+            return false;
+        }
+        match stream.write(remaining) {
+            Ok(0) | Err(_) => return false,
+            Ok(count) => remaining = &remaining[count..],
+        }
+    }
+    let Some(timeout) = deadline.checked_duration_since(Instant::now()) else {
+        return false;
+    };
+    if stream.set_read_timeout(Some(timeout)).is_err() {
         return false;
     }
     let mut response = [0; 64];
@@ -1107,5 +1128,29 @@ mod job {
                 CloseHandle(self.0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shutdown_request_tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_request_bounds_a_stalled_write() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (_connection, _) = listener.accept().unwrap();
+            thread::sleep(Duration::from_secs(2));
+        });
+        let started = Instant::now();
+        let result = request_backend_shutdown(port, &"x".repeat(16 * 1024 * 1024));
+        let elapsed = started.elapsed();
+        server.join().unwrap();
+        assert!(!result);
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "shutdown request took {elapsed:?}"
+        );
     }
 }

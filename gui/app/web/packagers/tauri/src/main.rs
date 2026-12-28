@@ -501,7 +501,11 @@ fn window_title(application_name: &str, application_version: &str) -> String {
 pub(crate) fn child_process_path(path: &Path) -> String {
     let value = path.to_string_lossy();
     if cfg!(windows) {
-        value.strip_prefix(r"\\?\").unwrap_or(&value).to_string()
+        if let Some(unc) = value.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            value.strip_prefix(r"\\?\").unwrap_or(&value).to_string()
+        }
     } else {
         value.into_owned()
     }
@@ -573,6 +577,27 @@ mod launch_options_tests {
         assert_eq!(
             parse(&["--", "--daemon-path", "/x", "--ui", "next"]),
             Ok(LaunchOptions::default())
+        );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod child_process_path_tests {
+    use super::*;
+
+    #[test]
+    fn child_process_path_preserves_unc_roots() {
+        assert_eq!(
+            child_process_path(Path::new(r"\\?\UNC\server\share\wgsextractd.exe")),
+            r"\\server\share\wgsextractd.exe"
+        );
+        assert_eq!(
+            child_process_path(Path::new(r"\\server\share\wgsextractd.exe")),
+            r"\\server\share\wgsextractd.exe"
+        );
+        assert_eq!(
+            child_process_path(Path::new(r"\\?\C:\tools\wgsextractd.exe")),
+            r"C:\tools\wgsextractd.exe"
         );
     }
 }
