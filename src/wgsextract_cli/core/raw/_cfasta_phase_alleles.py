@@ -120,7 +120,7 @@ def build_contig_header(
     father_sample: str | None = None,
     build: str | None = None,
 ) -> str:
-    """Format a sanitized GenBank-style ``.hfna`` reference contig header."""
+    """Format a sanitized GenBank-style haploid ``.cfa`` reference contig header."""
     mods: dict[str, str] = {}
     if first:
         mods["format"] = format_version
@@ -139,7 +139,7 @@ def build_contig_header(
 
 
 class HaploidFastaWriter:
-    """Buffered atomic writer for ``.hfna`` / ``.hfna.gz`` staged in a temp directory."""
+    """Buffered atomic writer for haploid ``.cfa`` / ``.cfa.gz`` staged in a temp directory."""
 
     def __init__(self, target: Path, *, compress: bool, threads: int | str = 1) -> None:
         self.target = target
@@ -148,7 +148,7 @@ class HaploidFastaWriter:
         self._tmpdir = tempfile.TemporaryDirectory(
             dir=target.parent, prefix=f".wgse_{target.stem}_"
         )
-        self._plain_path = Path(self._tmpdir.name) / "out.hfna"
+        self._plain_path = Path(self._tmpdir.name) / "out.cfa"
         self._handle: IO[str] = self._plain_path.open(
             "w", encoding="utf-8", newline="\n"
         )

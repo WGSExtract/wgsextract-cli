@@ -2,7 +2,7 @@
 
 CLI_HELP = {
     "cmd_consensus-cfasta": "Convert gVCF/VCF or BAM/CRAM to consensus FASTA (.cfa.gz).",
-    "cmd_consensus-hfasta": "Build guaranteed-haploid consensus FASTA (.hfna.gz) for chrM or chrY.",
+    "cmd_consensus-hfasta": "Build guaranteed-haploid consensus FASTA (.cfa.gz) for chrM or chrY.",
     "cmd_consensus-to-gvcf": "Convert consensus FASTA (.cfa) to gVCF.",
     "cmd_consensus-compare": "Compare two .cfa files, or a .cfa against a microarray RAW file.",
     "cmd_consensus-phase": "Phase a child .cfa into maternal and paternal haploid FASTAs.",

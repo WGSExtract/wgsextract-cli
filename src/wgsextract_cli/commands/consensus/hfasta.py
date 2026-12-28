@@ -1,4 +1,4 @@
-"""``consensus hfasta``: single-contig guaranteed-haploid consensus FASTA (.hfna) for chrM and chrY."""
+"""``consensus hfasta``: single-contig guaranteed-haploid consensus FASTA (.cfa) for chrM and chrY."""
 
 from __future__ import annotations
 
@@ -320,10 +320,10 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
         out_name = os.fspath(params.output).lower()
         if out_name.endswith((".gz", ".bgz")):
             compress = True
-        elif out_name.endswith((".hfna", ".fa", ".fna", ".fasta")):
+        elif out_name.endswith((".cfa", ".hfna", ".fa", ".fna", ".fasta")):
             compress = False
     default_name = (
-        f"{stem}_{target_label}.hfna.gz" if compress else f"{stem}_{target_label}.hfna"
+        f"{stem}_{target_label}.cfa.gz" if compress else f"{stem}_{target_label}.cfa"
     )
     out_path = Path(single_output_path(input_path, params.output, outdir, default_name))
     _reject_output_input_collisions(
