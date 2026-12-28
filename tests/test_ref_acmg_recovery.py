@@ -250,10 +250,27 @@ def test_3157_spliceai_cut_reaps_producer_on_compressor_failure(
         producer.stdout.close()
 
 
+@pytest.fixture
+def gnomad_stream(tmp_path):
+    from wgsextract_cli.core.utils import run_command
+
+    plain = (
+        b"##fileformat=VCFv4.2\n##contig=<ID=chr1,length=20>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        b"chr1\t1\t.\tA\tC\t.\tPASS\t.\n"
+    )
+    source = tmp_path / "fixture.vcf"
+    source.write_bytes(plain)
+    bgzf = tmp_path / "fixture.vcf.gz"
+    with bgzf.open("wb") as output:
+        run_command(["bgzip", "-c", str(source)], stdout=output)
+    return plain, bgzf.read_bytes()
+
+
 @pytest.mark.parametrize("get_length", [False, True])
 @pytest.mark.parametrize("checksum", ["valid", "invalid", "absent"])
 def test_3157_gnomad_unknown_head_length_keeps_integrity_and_receipt(
-    tmp_path, monkeypatch, get_length, checksum
+    tmp_path, monkeypatch, get_length, checksum, gnomad_stream
 ):
     import base64
     import gzip
@@ -262,11 +279,7 @@ def test_3157_gnomad_unknown_head_length_keeps_integrity_and_receipt(
 
     from wgsextract_cli.core import _acmg_data_build as module
 
-    data = (
-        b"##fileformat=VCFv4.2\n##contig=<ID=chr1,length=20>\n"
-        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        b"chr1\t1\t.\tA\tC\t.\tPASS\t.\n"
-    )
+    plain, data = gnomad_stream
     digest = hashlib.md5(data, usedforsecurity=False).digest()
     begin = HTTPResponse.begin
 
@@ -314,7 +327,7 @@ def test_3157_gnomad_unknown_head_length_keeps_integrity_and_receipt(
                 f"MD5 {digest.hex()}" if checksum == "valid" else "none published"
             )
             with gzip.open(built[0], "rb") as stream:
-                assert stream.read().splitlines()[-1] == data.splitlines()[-1]
+                assert stream.read().splitlines()[-1] == plain.splitlines()[-1]
 
 
 @pytest.mark.parametrize("known_size", [False, True])
@@ -377,3 +390,99 @@ def test_3157_gnomad_resume_requires_exact_remaining_range(
                 stream_reduced(*args)
             assert not dest.exists()
         assert ("GET", "bytes=32-") in server.requests
+
+
+@pytest.mark.parametrize(
+    "body_kind", ["complete", "block_boundary", "mid_block", "plain"]
+)
+def test_3157_unknown_length_stream_requires_independent_completion_proof(
+    tmp_path, monkeypatch, gnomad_stream, body_kind
+):
+    plain, bgzf = gnomad_stream
+    bodies = {
+        "complete": bgzf,
+        "block_boundary": bgzf[:-28],
+        "mid_block": bgzf[: (len(bgzf) - 28) // 2],
+        "plain": plain,
+    }
+    data = bodies[body_kind]
+    begin = HTTPResponse.begin
+
+    def without_length(response):
+        begin(response)
+        del response.headers["Content-Length"]
+        response.length = None
+
+    monkeypatch.setattr(HTTPResponse, "begin", without_length)
+    dest = tmp_path / "reduced.vcf.gz"
+    with serving(files={"input.vcf.gz": data}) as server:
+        args = (server.url_for("input.vcf.gz"), None, dest, None)
+        if body_kind == "complete":
+            stream_reduced(*args, attempts=2)
+            assert dest.is_file()
+            assert server.requests == [("GET", None)]
+        else:
+            with pytest.raises(WGSExtractError):
+                stream_reduced(*args, attempts=2)
+            assert not dest.exists()
+            assert ("GET", f"bytes={len(data)}-") in server.requests
+
+
+def test_3157_unknown_length_plain_stream_accepts_matching_checksum(
+    tmp_path, monkeypatch, gnomad_stream
+):
+    import hashlib
+
+    plain, _ = gnomad_stream
+    digest = hashlib.md5(plain, usedforsecurity=False).hexdigest()
+    begin = HTTPResponse.begin
+
+    def without_length(response):
+        begin(response)
+        del response.headers["Content-Length"]
+        response.length = None
+
+    monkeypatch.setattr(HTTPResponse, "begin", without_length)
+    with serving(files={"input.vcf": plain}) as server:
+        assert stream_reduced(
+            server.url_for("input.vcf"),
+            None,
+            tmp_path / "reduced.vcf.gz",
+            None,
+            expected_md5=digest,
+        ) == (digest, len(plain))
+        assert server.requests == [("GET", None)]
+
+
+def test_3157_unknown_length_block_boundary_cut_resumes_with_strict_total(
+    tmp_path, monkeypatch, gnomad_stream
+):
+    import hashlib
+
+    _, bgzf = gnomad_stream
+    boundary = len(bgzf) - 28
+    begin, read = HTTPResponse.begin, HTTPResponse.read
+    done = 0
+
+    def without_length(response):
+        begin(response)
+        del response.headers["Content-Length"]
+        response.length = None
+
+    def cut(response, amount=None):
+        nonlocal done
+        if response.status == 200:
+            if done == boundary:
+                return b""
+            chunk = read(response, boundary - done)
+            done += len(chunk)
+            return chunk
+        return read(response, amount)
+
+    monkeypatch.setattr(HTTPResponse, "begin", without_length)
+    monkeypatch.setattr(HTTPResponse, "read", cut)
+    with serving(files={"input.vcf.gz": bgzf}) as server:
+        assert stream_reduced(
+            server.url_for("input.vcf.gz"), None, tmp_path / "reduced.vcf.gz", None
+        ) == (hashlib.md5(bgzf, usedforsecurity=False).hexdigest(), len(bgzf))
+        assert server.requests == [("GET", None), ("GET", f"bytes={boundary}-")]

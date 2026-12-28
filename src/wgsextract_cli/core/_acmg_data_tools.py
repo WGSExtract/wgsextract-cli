@@ -14,6 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request
 
 from wgsextract_cli.core.acmg_regions import flags_at_sites, region_name
+from wgsextract_cli.core.bgzf import _BGZF_EOF_MARKER
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import (
@@ -100,6 +101,8 @@ def stream_reduced(
     dest: Path,
     cancel: CancelEvent | None,
     attempts: int = 6,
+    *,
+    expected_md5: str | None = None,
 ) -> tuple[str, int]:
     """Stream a gnomAD VCF through bcftools into ``dest``, keeping only
     ``GNOMAD_KEEP``. A dropped connection resumes at the byte it stopped at, so
@@ -114,6 +117,7 @@ def stream_reduced(
     digest = hashlib.md5(usedforsecurity=False)
     done = failures = 0
     complete = False
+    tail = b""
     with tempfile.TemporaryFile() as err:
         process = popen(command, stdin=subprocess.PIPE, stderr=err)
         assert process.stdin is not None
@@ -158,11 +162,23 @@ def stream_reduced(
                                 raise WGSExtractError("Cancelled.")
                             sink.write(chunk)
                             digest.update(chunk)
+                            tail = (tail + chunk)[-len(_BGZF_EOF_MARKER) :]
                             done += len(chunk)
                     if cancel and cancel.is_set():
                         raise WGSExtractError("Cancelled.")
                     if size is not None and done < size:
                         raise ConnectionError(f"the server sent {done} of {size} bytes")
+                    if size is None and not (
+                        (
+                            expected_md5 is not None
+                            and digest.hexdigest() == expected_md5
+                        )
+                        or tail == _BGZF_EOF_MARKER
+                    ):
+                        raise ConnectionError(
+                            "stream ended without a matching published checksum "
+                            "or BGZF end-of-file block"
+                        )
                     complete = True
                     break
                 except DownloadCancelled as e:

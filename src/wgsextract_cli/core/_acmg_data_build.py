@@ -444,7 +444,9 @@ class _Build:
             step.chromosome,
             format_bytes(size) if size is not None else "unknown size",
         )
-        streamed, size = stream_reduced(url, size, reduced, self.cancel)
+        streamed, size = stream_reduced(
+            url, size, reduced, self.cancel, expected_md5=md5
+        )
         if md5 and streamed != md5:
             reduced.unlink(missing_ok=True)
             raise WGSExtractError(

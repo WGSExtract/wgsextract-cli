@@ -20,6 +20,6 @@
 
 - Existing GERP and PhyloP tracks without checksum records must be readable before installation reports success.
 
-- gnomAD data builds accept complete streams when HEAD omits the size, retain checksum verification, and record the actual byte count. Resumed streams still require an exact Content-Range.
+- gnomAD data builds accept an unknown-length stream only with a matching published checksum or a BGZF end-of-file block. Otherwise they attempt to resume and fail if completion cannot be verified. Resumed streams still require an exact Content-Range; receipts record the actual byte count.
 
 - Variant table export treats nonfinite genotype quality as missing and warns once with the source filename; finite qualities retain their existing values.
