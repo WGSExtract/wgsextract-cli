@@ -138,7 +138,10 @@ def test_ucsc_hg19_chrm_is_targeted_whole(tmp_path):
 def test_t2t_mitochondrial_targets_follow_reference_sequence(tmp_path, original):
     ref = tmp_path / "t2t.fa"
     rcrs, chm13 = pinned_sequences()
-    ref.write_text(f">chrM\n{chm13 if original else rcrs}\n", encoding="ascii")
+    # The byte offsets in the index below assume single-byte line endings.
+    ref.write_text(
+        f">chrM\n{chm13 if original else rcrs}\n", encoding="ascii", newline="\n"
+    )
     Path(f"{ref}.fai").write_text("chrM\t16569\t6\t16569\t16570\n", encoding="ascii")
     result, rows = _bed(tmp_path, genes=("MT-ND1",), pad_kb=0, ref=ref, build="t2t")
     span = (0, 16569) if original else (3306, 4262)
