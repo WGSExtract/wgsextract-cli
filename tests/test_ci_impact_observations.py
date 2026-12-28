@@ -182,6 +182,7 @@ def test_2297_impact_file_contexts_option_selects_context_mode(
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(REPO)}
     env["COVERAGE_FILE"] = str(tmp_path / ".coverage")
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     result = subprocess.run(
         [
             sys.executable,
@@ -192,9 +193,9 @@ def test_2297_impact_file_contexts_option_selects_context_mode(
             "-p",
             "scripts.ci_impact_observations",
             "-p",
-            "no:cacheprovider",
+            "pytest_cov.plugin",
             "-p",
-            "no:xdist",
+            "no:cacheprovider",
             "-s",
             "-q",
             "--cov-report=",

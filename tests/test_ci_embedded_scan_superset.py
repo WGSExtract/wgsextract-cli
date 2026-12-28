@@ -10,12 +10,19 @@ from pathlib import Path
 import pytest
 
 from scripts import _ci_select_graph, ci_select_tests
+from scripts.ci_scan_cache import digest
 from scripts.ci_select_tests import import_graph, select_tests
 from scripts.ci_test_dependencies import ROOT
 from tests.fixtures import ci_select_scan_baseline
 from tests.test_ci_selection import repository
 
 CI_POLICY = True
+
+# The frozen scanner lives outside scripts/, so its own dependency lookup
+# misses the shared AST helpers. Include their versions and the fixture itself.
+_BASELINE_SCANNER = digest(
+    ci_select_tests._SCANNER, Path(ci_select_scan_baseline.__file__).read_bytes()
+).encode()
 
 
 def _assert_selection_superset(root: Path, paths: list[str]) -> None:
@@ -24,12 +31,14 @@ def _assert_selection_superset(root: Path, paths: list[str]) -> None:
     # The fixture is the unmodified scanner from 28f49479c. Never refresh it
     # alongside scanner edits or let the two scans share cached entries.
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ci_select_scan_baseline, "_SCANNER", _BASELINE_SCANNER)
+        patch.setattr(
+            _ci_select_graph, "_scan_files", ci_select_scan_baseline._scan_files
+        )
         patch.setattr(
             _ci_select_graph, "scan_module", ci_select_scan_baseline.scan_module
         )
-        old = ci_select_tests.ImportGraph(
-            root, parse=lambda p: ast.parse(p.read_text(encoding="utf-8"))
-        )
+        old = ci_select_tests.ImportGraph(root)
         patch.setattr(ci_select_tests, "import_graph", lambda _: old)
         patch.setattr(
             ci_select_tests,

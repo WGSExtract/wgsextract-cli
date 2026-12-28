@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_cli
-from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fakes.in_process_cli import run_cli_in_process, spawn_hooks_context
 from tests.htslib_helpers import sam_to_bam, write_fasta
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
@@ -162,7 +161,8 @@ class TestAnalyzeBatch(unittest.TestCase):
             "--debug",
         ]
 
-        rc, stdout, stderr = run_cli(args)
+        with spawn_hooks_context(in_process_cli=True):
+            rc, stdout, stderr = run_cli_in_process(args)
         self.assertEqual(rc, 0, stderr)
 
         # Check logs for batch processing headers

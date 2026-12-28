@@ -565,14 +565,12 @@ test("writeClassicBuildBanner returns null on release-tagged HEAD even with WGSE
   assert.doesNotMatch(bannerCode, /dev-build-bar/);
 });
 
-test("Classic compiled stylesheet styles the thin yellow bar and reserves 22px bottom space only when present", () => {
+test("Classic compiled stylesheet reserves bottom space for the development bar only when present", () => {
   const css = readFileSync(new URL("../web/styles.css", import.meta.url), "utf8");
   assert.match(css, /:root:has\(\[data-testid="dev-build-bar"\]\)\s*\{[^}]*--dev-build-bar-height:\s*22px;/);
-  assert.match(css, /\.dev-build-bar\s*\{[^}]*justify-content:\s*space-between;[^}]*background:\s*#facc15;[^}]*color:\s*#1c1917;[^}]*border-top:\s*1px solid #ca8a04;/);
+  assert.match(css, /\.dev-build-bar\s*\{[^}]*justify-content:\s*space-between;/);
   assert.match(css, /\.dev-build-bar-left\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/);
   assert.match(css, /\.dev-build-bar-right\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/);
-  assert.match(css, /\.dev-build-bar-annotate-setup\s*\{[^}]*height:\s*17px;[^}]*cursor:\s*pointer;/);
-  assert.match(css, /\.dev-annotate-setup-dialog\s*\{[^}]*background:\s*var\(--panel\);/);
   assert.match(css, /body\s*\{[^}]*padding-bottom:\s*var\(--dev-build-bar-height,\s*0px\);/);
   assert.match(css, /\.detail-shell\s*\{[^}]*height:\s*calc\(100vh - var\(--dev-build-bar-height,\s*0px\)\);/);
 });

@@ -110,13 +110,14 @@ def _ids(vcf):
 
 
 @pytest.mark.parametrize(
-    ("selection", "expected"),
+    ("panel_inputs", "selection", "expected"),
     [
-        (("--genes", "BRCA1,BRCA2"), ["brca2", "brca1", "lowqual_brca1"]),
-        (("--gene-file", "{genes}"), ["brca2", "brca1", "lowqual_brca1"]),
-        (("--preset", "acmg-sf"), ["brca2", "tp53", "brca1", "lowqual_brca1"]),
-        (("--bed", "{bed}"), ["bed", "brca1"]),
+        ("chr", ("--genes", "BRCA1,BRCA2"), ["brca2", "brca1", "lowqual_brca1"]),
+        ("bare", ("--gene-file", "{genes}"), ["brca2", "brca1", "lowqual_brca1"]),
+        ("chr", ("--preset", "acmg-sf"), ["brca2", "tp53", "brca1", "lowqual_brca1"]),
+        ("bare", ("--bed", "{bed}"), ["bed", "brca1"]),
     ],
+    indirect=["panel_inputs"],
 )
 def test_1290_filter_reads_bundled_panels_and_bed(
     panel_inputs, tmp_path, selection, expected

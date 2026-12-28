@@ -19,7 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.fakes.spawn_hooks import (
     install_tool_spawn_hooks as install_spawn_hooks,
 )
@@ -31,12 +30,12 @@ from tests.test_chunked_realign import (
     _dying_tools,
     _realign_cli,
     _records,
-    _two_chunks,
     _view,
 )
 from tests.test_chunked_realign import ont as ont
 from tests.test_chunked_realign import whole_realign as whole_realign
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import fast_run_wgsextract as run_wgsextract
 from wgsextract_cli.api import Cancelled, CancelToken
 from wgsextract_cli.core import execution_context, paths, step_identity
 from wgsextract_cli.core.alignment._chunk_groups import binary_group_splitter_available
@@ -1015,6 +1014,24 @@ def _replace_with_same_size_bam(path: Path) -> None:
         output.write(BGZF_EOF)
 
 
+@pytest.fixture(scope="module")
+def publication_input(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    root = tmp_path_factory.mktemp("publication-input")
+    genome = _two_contig_genome()
+    ref = write_fasta(root / "ref.fa", genome)
+    # A BAI measures compressed blocks; each contig must span a BGZF boundary.
+    bam = _two_chunk_bam(
+        root / "x.bam",
+        genome,
+        [
+            (f"{chrom}_{i}", chrom, 1 + 500 * i, 1500)
+            for chrom in genome
+            for i in range(36)
+        ],
+    )
+    return bam, str(ref)
+
+
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize(
     ("fmt", "published", "change", "restart"),
@@ -1038,7 +1055,7 @@ def _replace_with_same_size_bam(path: Path) -> None:
 )
 def test_interrupted_publication(
     tmp_path: Path,
-    ont: dict[str, str],
+    publication_input: tuple[str, str],
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     fmt: str,
@@ -1049,14 +1066,16 @@ def test_interrupted_publication(
     from wgsextract_cli.commands.alignment import backends
     from wgsextract_cli.core import chunked_alignment, tool_versions
 
+    original_bam, ref = publication_input
     source = tmp_path / "x.bam"
-    shutil.copyfile(ont["bam"], source)
-    shutil.copyfile(ont["bam"] + ".bai", f"{source}.bai")
+    shutil.copyfile(original_bam, source)
+    shutil.copyfile(f"{original_bam}.bai", f"{source}.bai")
+    # A tiny nonzero budget still forces separate chunks for the two contigs.
     argv = [
-        "reads", "realign", "--input", str(source), "--ref", ont["ref"],
+        "reads", "realign", "--input", str(source), "--ref", ref,
         "--outdir", str(tmp_path), "--platform", "ont", "--format", fmt,
         "--threads", "1", "--memory", "64M", "--native-aligners", "off",
-        "--chunk-size", _two_chunks(source),
+        "--chunk-size", "1",
     ]  # fmt: skip
     output = tmp_path / f"x_aligned.{fmt.lower()}"
     work = Path(f"{output}.chunks")
@@ -1085,7 +1104,7 @@ def test_interrupted_publication(
             lambda name: "99.0" if name == change else version(name),
         )
     elif change == "input":
-        run_command(["samtools", "view", "-b", "-o", source, ont["bam"], "chr1"])
+        run_command(["samtools", "view", "-b", "-o", source, original_bam, "chr1"])
         run_command(["samtools", "index", source])
     elif change == "output":
         data = output.read_bytes()
@@ -1103,7 +1122,7 @@ def test_interrupted_publication(
             state.pop("publication")
         checkpoint.write_text(json.dumps(state), encoding="utf-8")
         if change == "older-replaced":
-            shutil.copyfile(ont["bam"], output)
+            shutil.copyfile(original_bam, output)
         elif change == "older-same-size":
             original = _view("view", str(output))
             size = output.stat().st_size

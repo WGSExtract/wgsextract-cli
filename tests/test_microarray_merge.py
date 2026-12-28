@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import zipfile
+from itertools import islice
 
 import pytest
 
@@ -14,6 +15,11 @@ from tests.microarray_template_cache import (
     packaged_templates as packaged_templates,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.core.microarray.templates import (
+    _PACKAGED_TEMPLATES,
+    template_resource_paths,
+    template_rows,
+)
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
@@ -266,9 +272,34 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
         b"rs9999999\t2\t50000\tTT\n"
     )
 
+    templates = tmp_path / "raw_file_templates"
+    body = templates / "body"
+    body.mkdir(parents=True)
+    head = templates / "head"
+    head.mkdir()
+    # The asserted probes occur near the start of both shipped templates.
+    # Keep enough uncalled Ancestry rows to reach the HTML's <0.01% branch.
+    for name, row_count in (("23andMe_V4", 100), ("Ancestry_V2ab", 65_536)):
+        packaged_head, packaged_body, *_ = template_resource_paths(
+            _PACKAGED_TEMPLATES, name
+        )
+        (head / packaged_head.name).write_bytes(packaged_head.read_bytes())
+        rows = islice(template_rows(name, str(packaged_body), stream=True), row_count)
+        (body / packaged_head.name).write_text(
+            "".join("\t".join(row) + "\n" for row in rows), encoding="utf-8"
+        )
+
     outdir = tmp_path / "out_vendor"
     rc, stdout, stderr = merge_cli(
-        k1, k2, "--formats", "23andme_v4,ancestry_v2", "--outdir", outdir, "--json"
+        k1,
+        k2,
+        "--formats",
+        "23andme_v4,ancestry_v2",
+        "--ref",
+        tmp_path,
+        "--outdir",
+        outdir,
+        "--json",
     )
     assert rc == 0, stderr
     details = json.loads(stdout)["details"]
@@ -294,6 +325,7 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
     assert "rs3131972\t1\t752721\tA\tG" in anc_path.read_text(encoding="utf-8")
     html_text = (outdir / "k1_merged_merge.html").read_text(encoding="utf-8")
     assert "(<0.01%)" not in html_text  # escaped as (&lt;0.01%)
+    assert "(&lt;0.01%)" in html_text
 
     # Re-running with --no-html and no --formats retires stale HTML AND stale vendor files.
     rc, _, stderr = merge_cli(k1, k2, "--outdir", outdir, "--no-html")

@@ -90,7 +90,11 @@ def expected_segments(a: str, b: str) -> list[tuple[str, int, int]]:
 
 
 def write_vcf(
-    path: Path, people: list[str] | None, genotypes: dict[str, list[str]]
+    path: Path,
+    people: list[str] | None,
+    genotypes: dict[str, list[str]],
+    *,
+    blocks: int = BLOCKS,
 ) -> Path:
     """An all-sites VCF of ``people``, or the panel itself (None)."""
     lines = ["##fileformat=VCFv4.2"]
@@ -105,7 +109,7 @@ def write_vcf(
     ]
     row = 0
     for chromosome in CHROMOSOMES:
-        for pos in range(STEP // 2, BLOCKS * BLOCK, STEP):
+        for pos in range(STEP // 2, blocks * BLOCK, STEP):
             cells = [chromosome, str(pos), ".", "A", "G", ".", "PASS", "AF=0.3"]
             if people:
                 cells += ["GT", *(genotypes[p][row] for p in people)]
@@ -317,24 +321,34 @@ class TestRelateSegments:
 
 @needs_htslib
 def test_a_failed_pair_leaves_no_partial_results(
-    family: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    panel = _relate_segments.load_panel(family / "panel.vcf")
+    names = ("grandma", "aunt", "stranger")
+    # Six matching blocks reach the default 6 Mb minimum; keep reference
+    # calls so these inputs are recognized as all-sites VCFs.
+    blocks = 6
+    calls = ["0/0", "0/1"] * (blocks * len(CHROMOSOMES) * (BLOCK // STEP) // 2)
+    genotypes = dict.fromkeys(names, calls)
+    panel = _relate_segments.load_panel(
+        write_vcf(tmp_path / "panel.vcf", None, genotypes, blocks=blocks)
+    )
     work, outdir = tmp_path / "work", tmp_path / "out"
     work.mkdir()
     outdir.mkdir()
-    items = [
-        SimpleNamespace(
-            path=str(family / f"{name}.vcf"),
-            kind="vcf",
-            header=(family / f"{name}.vcf").read_text("utf-8").split("\nchr1\t")[0],
-            names=[name],
-            prefix="",
-            coverage=[],
-            prepared=None,
+    items = []
+    for name in names:
+        vcf = write_vcf(tmp_path / f"{name}.vcf", [name], genotypes, blocks=blocks)
+        items.append(
+            SimpleNamespace(
+                path=str(vcf),
+                kind="vcf",
+                header=vcf.read_text("utf-8").split("\nchr1\t")[0],
+                names=[name],
+                prefix="",
+                coverage=[],
+                prepared=None,
+            )
         )
-        for name in ("grandma", "aunt", "stranger")
-    ]
     samples = _relate_segments.read_samples(items, panel, work, reuse=False)
     params = api.QcSegmentsParams(
         input=Path("a"), input2=Path("b"), sites=panel.path, block_size=BLOCK

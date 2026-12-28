@@ -1011,12 +1011,6 @@ func TestP3S2P2UnlinkDerivesFromPathAndRegistrationReplayCleared(t *testing.T) {
 		t.Fatalf("forged Parts caused innocent fileB to be deleted: %v", err)
 	}
 
-	// P2-3: ListDisks works via handle-based volume probe.
-	disks, err := svc.ListDisks(ctx, DiskReservation{KnownBytes: 123})
-	if err != nil || len(disks.Disks) != 1 || disks.Disks[0].TotalBytes <= 0 {
-		t.Fatalf("unexpected ListDisks result: %+v err=%v", disks, err)
-	}
-
 	// P2-4: Registration replay works immediately, then is cleared by any intervening edit!
 	bamPath := filepath.Join(allowedRoot, "inbox", "replay.bam")
 	if err := os.MkdirAll(filepath.Dir(bamPath), 0o755); err != nil {

@@ -279,8 +279,19 @@ def test_1346_clair3_uses_the_validated_build_of_unindexed_gzip(
     ]
 
 
-@pytest.mark.parametrize("sex", ["Male", "Female"])
-@pytest.mark.parametrize("bounded", [False, True])
+@pytest.mark.parametrize(
+    ("sex_par", "sex", "bounded"),
+    [
+        # Both ploidy tables are evaluated regardless of selected sex. Keep
+        # every build/sex, build/scope and sex/scope pair for each caller.
+        ("hg38", "Male", True),
+        ("hg38", "Female", False),
+        ("hg19", "Male", False),
+        ("hg19", "Female", True),
+    ],
+    ids=["hg38-male-region", "hg38-female-all", "hg19-male-all", "hg19-female-region"],
+    indirect=["sex_par"],
+)
 @pytest.mark.parametrize("caller", ["gatk", "clair3", "deepvariant"])
 def test_sex_par_850_caller_genotypes_preserve_par_and_autosomes(
     sex_par, caller, sex, bounded, request

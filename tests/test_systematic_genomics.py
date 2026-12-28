@@ -463,14 +463,15 @@ def _ensure_shared_wgsextractd(tmp_path_factory: pytest.TempPathFactory) -> Path
 
 def _ensure_fake_data_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build the immutable synthetic genomics dataset once per session across workers."""
+    coverage = "0.15"
     cache_dir = shared_basetemp_cache(tmp_path_factory, "systematic-genomics")
-    root = cache_dir / "seed-hg38-0.5x"
+    root = cache_dir / f"seed-hg38-{coverage}x"
     marker = root / "complete"
     if marker.is_file() and all((root / name).is_file() for name in _SEED_FILES):
         return root
 
     cache_dir.mkdir(parents=True, exist_ok=True)
-    staging = cache_dir / f"seed-hg38-0.5x.{os.getpid()}.staging"
+    staging = cache_dir / f"{root.name}.{os.getpid()}.staging"
     with build_lock(str(root) + ".lock"):
         if marker.is_file() and all((root / name).is_file() for name in _SEED_FILES):
             return root
@@ -493,7 +494,7 @@ def _ensure_fake_data_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
                     "--build",
                     "hg38",
                     "--coverage",
-                    "0.5",
+                    coverage,
                     "--type",
                     "bam,cram,vcf",
                     "--seed",

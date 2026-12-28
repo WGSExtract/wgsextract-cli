@@ -984,20 +984,20 @@ def test_2977_xdist_environment_count_is_explicit(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     _clear_outer_xdist_env(monkeypatch)
-    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "8")
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "2")
     pytester.makeconftest(
         "from tests.conftest import pytest_xdist_auto_num_workers, pytest_configure\n"
         "from tests import worker_resources\n"
-        "worker_resources.available_test_memory = lambda: 4 * 1024**3\n"
+        "worker_resources.available_test_memory = lambda: 2 * 1024**3\n"
     )
     pytester.makepyfile(
         "def test_count(request):\n"
-        "    assert request.config.workerinput['workercount'] == 8\n"
+        "    assert request.config.workerinput['workercount'] == 2\n"
     )
     result = pytester.runpytest_subprocess("-p", "xdist", "-n", mode, "-Werror")
     result.assert_outcomes(passed=1)
-    assert "8 explicit pytest workers need about 9.00 GiB" in result.stderr.str()
-    assert result.stderr.str().count("pytest workers: 8") == 1
+    assert "2 explicit pytest workers need about 3.00 GiB" in result.stderr.str()
+    assert result.stderr.str().count("pytest workers: 2") == 1
 
 
 @pytest.mark.parametrize(

@@ -142,9 +142,17 @@ def _seed_initial_output(
     return seed
 
 
-@pytest.mark.parametrize("engine", ["vep", "parabricks"])
-@pytest.mark.parametrize("component", ["vcf", "index"])
-@pytest.mark.parametrize("interrupted", [False, True], ids=["disk-full", "interrupted"])
+@pytest.mark.parametrize(
+    ("engine", "component", "interrupted"),
+    [
+        # Both engines share the indexed publication transaction. Cover each
+        # component and failure kind with each engine, and both kinds per component.
+        pytest.param("vep", "vcf", False, id="disk-full-vcf-vep"),
+        pytest.param("vep", "index", True, id="interrupted-index-vep"),
+        pytest.param("parabricks", "vcf", True, id="interrupted-vcf-parabricks"),
+        pytest.param("parabricks", "index", False, id="disk-full-index-parabricks"),
+    ],
+)
 def test_1093_failed_cross_volume_rerun_preserves_the_previous_indexed_vcf(
     tmp_path, tmp_path_factory, monkeypatch, request, engine, component, interrupted
 ):

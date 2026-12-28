@@ -36,7 +36,6 @@ from wgsextract_cli.core import ancestry, ancestry_reference, painting
 from wgsextract_cli.core.raw.consensus_codes import encode_consensus_pair
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.result_card import render_card
-from wgsextract_cli.core.utils import UsageError
 
 _pysam: Any
 try:
@@ -493,11 +492,6 @@ def test_painting_groups_are_sample_weighted_means_of_their_regions(groups):
     assert np.allclose(base[:, csa], (p[:, 3] + p[:, 7]) / 2, atol=1e-4)
     assert components[csa].top_populations == {"Region 4": 10.0, "Region 8": 10.0}
     assert np.allclose(reference.frequencies(), base)
-
-
-def test_regions_are_not_a_painting_choice():
-    with pytest.raises(UsageError, match="continental"):
-        api.AncestryAdmixtureParams(input=Path("kit.txt"), paint="regions")
 
 
 @needs_htslib

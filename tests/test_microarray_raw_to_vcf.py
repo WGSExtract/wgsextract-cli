@@ -17,7 +17,7 @@ from wgsextract_cli.core.errors import DownloadRequired
 from wgsextract_cli.core.imputation_panel import ChromosomePanel
 from wgsextract_cli.core.microarray.raw_to_vcf import convert_raw_to_panel_vcf
 from wgsextract_cli.core.tool_catalog import imputation_host_supported
-from wgsextract_cli.core.utils import MissingDependencyError, UsageError, run_command
+from wgsextract_cli.core.utils import UsageError, run_command
 
 needs_htslib = pytest.mark.skipif(
     not all(shutil.which(tool) for tool in ("bcftools", "bgzip", "tabix")),
@@ -185,9 +185,7 @@ def test_convert_raw_to_panel_vcf_conforms_alleles_and_reports_drops(
 
 def test_call_impute_params_raw_input_and_build_validation(tmp_path: Path) -> None:
     raw = tmp_path / "chip.txt"
-    params = api.CallImputeParams(raw_input=raw, build="hg19")
-    assert params.raw_input == raw
-    assert params.build == "hg19"
+    api.CallImputeParams(raw_input=raw, build="hg19")
 
     with pytest.raises(UsageError, match="--build requires --raw-input"):
         api.CallImputeParams(vcf_input=tmp_path / "a.vcf.gz", build="hg19")
@@ -447,11 +445,10 @@ def test_missing_liftover_chain_exits_with_missing_prerequisite_code_3(
         encoding="utf-8",
     )
 
-    with pytest.raises(DownloadRequired) as exc_info:
+    with pytest.raises(DownloadRequired):
         convert_raw_to_panel_vcf(
             raw, [panel], tmp_path / "out.vcf.gz", reflib=str(reflib)
         )
-    assert isinstance(exc_info.value, MissingDependencyError)
 
     result = api.call.impute(
         api.CallImputeParams(

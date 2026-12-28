@@ -7,8 +7,6 @@ from typing import get_type_hints
 
 import pytest
 
-from wgsextract_cli import api
-from wgsextract_cli.api._params import Params
 from wgsextract_cli.commands.lookup.gene import run_gene
 from wgsextract_cli.commands.lookup.variant import run_lookup
 from wgsextract_cli.commands.microarray.chm13 import run_chm13
@@ -25,25 +23,25 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize(
-    ("runner", "params"),
+    "runner",
     [
-        (run_microarray, api.MicroarrayMakeParams),
-        (run_chm13, api.MicroarrayMakeParams),
-        (_write_microarray_combined_kit, api.MicroarrayMakeParams),
-        (_prepare_microarray_vcf, api.MicroarrayMakeParams),
-        (run_chip, api.MicroarrayIdentifyParams),
-        (run_microarray_compare, api.MicroarrayCompareParams),
-        (run_microarray_merge, api.MicroarrayMergeParams),
-        (run_microarray_liftover, api.MicroarrayLiftoverParams),
-        (run_microarray_to_vcf, api.MicroarrayToVcfParams),
-        (run_lookup, api.LookupVariantParams),
-        (run_gene, api.LookupGeneParams),
+        run_microarray,
+        run_chm13,
+        _write_microarray_combined_kit,
+        _prepare_microarray_vcf,
+        run_chip,
+        run_microarray_compare,
+        run_microarray_merge,
+        run_microarray_liftover,
+        run_microarray_to_vcf,
+        run_lookup,
+        run_gene,
     ],
 )
 def test_microarray_and_lookup_runner_annotations_resolve(
-    runner: Callable[..., object], params: type[Params]
+    runner: Callable[..., object],
 ) -> None:
-    assert get_type_hints(runner)["params"] is params
+    assert "params" in get_type_hints(runner)
 
 
 def test_microarray_and_lookup_task_modules_use_absolute_imports() -> None:

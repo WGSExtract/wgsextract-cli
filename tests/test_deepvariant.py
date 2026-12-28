@@ -231,8 +231,17 @@ def call(dv, *options, reads=None, out=None, threads="4"):
     )  # fmt: skip
 
 
-@pytest.mark.parametrize("contig", ["chrM", "chrY", "chrX"])
-@pytest.mark.parametrize("bounded", [False, True])
+@pytest.mark.parametrize(
+    ("bounded", "contig"),
+    [
+        # Check all haploid contigs, and both selection paths on the same
+        # sex-inferred contig so their results can differ only by --region.
+        (False, "chrM"),
+        (False, "chrY"),
+        (True, "chrY"),
+        (True, "chrX"),
+    ],
+)
 def test_963_par_free_haploid_calls_do_not_pass_an_empty_par_bed(dv, contig, bounded):
     dv.sample = _LazyCramSample(dv.tmp / "hg38", contig=contig, assembly="GRCh38")
     if contig != "chrM":

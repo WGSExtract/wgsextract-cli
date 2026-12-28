@@ -521,34 +521,39 @@ def test_982_baq_opt_in_records_choice_and_preserves_default_calls(
 
 
 @needs_htslib
-@pytest.mark.parametrize("kind", ["snp", "indel"])
-def test_982_cli_baq_overrides_persistent_choice(sample, tmp_path, monkeypatch, kind):
+@pytest.mark.parametrize(
+    ("kind", "configured", "flag"),
+    [("snp", True, "--no-baq"), ("indel", False, "--baq")],
+    ids=["snp", "indel"],
+)
+def test_982_cli_baq_overrides_persistent_choice(
+    sample, tmp_path, monkeypatch, kind, configured, flag
+):
     from wgsextract_cli.cli.dispatch import dispatch_command
     from wgsextract_cli.cli.parser import parse_args
 
-    for configured, flag in ((True, "--no-baq"), (False, "--baq")):
-        monkeypatch.setitem(settings, "baq", configured)
-        for extra in ((), (flag,)):
-            output = tmp_path / f"{configured}-{bool(extra)}"
-            args, explicit = parse_args(
-                *cached_lazy_parser(),
-                [
-                    "call", "small", "--variants", kind, "--input", sample["bam"], "--ref", sample["ref"],
-                    "--outdir", str(output), "--ploidy", "GRCh38",
-                    "--threads", "1", *extra,
-                ],
-            )  # fmt: skip
-            dispatch_command(args, explicit)
-            argv = _mpileup_argv(output / f"sample_{kind}.vcf.gz")
-            expected = not configured if extra else configured
-            # contract: CLI/config BAQ selection must reach the real mpileup (#982).
-            assert ("-B" not in argv) is expected
-            manifest = json.loads(
-                (output / "manifests" / f"sample_{kind}.vcf.manifest.json").read_text(
-                    encoding="utf-8"
-                )
+    monkeypatch.setitem(settings, "baq", configured)
+    for extra in ((), (flag,)):
+        output = tmp_path / f"{configured}-{bool(extra)}"
+        args, explicit = parse_args(
+            *cached_lazy_parser(),
+            [
+                "call", "small", "--variants", kind, "--input", sample["bam"], "--ref", sample["ref"],
+                "--outdir", str(output), "--ploidy", "GRCh38",
+                "--threads", "1", *extra,
+            ],
+        )  # fmt: skip
+        dispatch_command(args, explicit)
+        argv = _mpileup_argv(output / f"sample_{kind}.vcf.gz")
+        expected = not configured if extra else configured
+        # contract: CLI/config BAQ selection must reach the real mpileup (#982).
+        assert ("-B" not in argv) is expected
+        manifest = json.loads(
+            (output / "manifests" / f"sample_{kind}.vcf.manifest.json").read_text(
+                encoding="utf-8"
             )
-            assert manifest["provenance"]["params"]["baq"] is expected
+        )
+        assert manifest["provenance"]["params"]["baq"] is expected
 
 
 @pytest.fixture(scope="module")

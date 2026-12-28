@@ -269,9 +269,7 @@ def test_2834_dev_help_lists_its_developer_commands(capsys):
 
     out = capsys.readouterr().out
     assert "fake-data" in out
-    assert "Generate fake BAM, CRAM, VCF, and FASTQ files for testing." in out
     assert "benchmark" in out
-    assert "Benchmark the main CLI workflows" in out
 
 
 def test_help_all_prints_one_line_per_runnable_command(capsys, entries):

@@ -829,13 +829,13 @@ def test_mac_package_selection(tmp_path, monkeypatch, bwa_bin, tool):
 
 @pytest.mark.usefixtures("apple_silicon")
 @pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac packages are POSIX executables")
-@pytest.mark.parametrize("gib", [8, 16])
 @pytest.mark.parametrize("complete", [False, True])
 @pytest.mark.parametrize("with_mem3", [False, True])
 def test_auto_keeps_short_read_records_with_packaged_mac_aligners(
-    tmp_path, monkeypatch, mem3_bin, ram, gib, complete, with_mem3
+    tmp_path, monkeypatch, mem3_bin, ram, complete, with_mem3
 ):
-    ram(gib * GIB)
+    # The tiny reference fits both tested memory budgets; use the smaller one.
+    ram(8 * GIB)
     monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
     package = tmp_path / "libexec" / "wgse-aligners"
     _install_build(package, "bwa", real=str(mem3_bin / "bwa"))

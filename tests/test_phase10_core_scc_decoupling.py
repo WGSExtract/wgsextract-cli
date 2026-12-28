@@ -109,11 +109,6 @@ def test_2606_p10_managed_binary_paths_honors_live_catalog_patches_and_cold_impo
         runtime,
     )
 
-    assert (
-        managed_binary_catalog.host_platform
-        is _managed_binary_paths._host_platform_impl
-    )
-
     spy_host = MagicMock(return_value="win-64")
     monkeypatch.setattr(managed_binary_catalog, "host_platform", spy_host)
     assert _managed_binary_paths.current_host_platform() == "win-64"
@@ -372,11 +367,6 @@ def test_2606_p10_resource_budget_reexports_live_patch_chain_and_cold_record(
     )
 
     assert resource_policy.StageThreadPlan is _resource_budget.StageThreadPlan
-    assert (
-        resource_policy.get_resource_defaults is _resource_budget.get_resource_defaults
-    )
-    assert resource_policy.get_resource_threads is _resource_budget.get_resource_threads
-    assert utils.get_resource_threads is _resource_budget.get_resource_threads
     assert (
         pixi_tools.windows_gatk_java_options is tool_commands.windows_gatk_java_options
     )

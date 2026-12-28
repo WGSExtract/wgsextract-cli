@@ -64,8 +64,14 @@ def test_2850_gui_posix_latest_ignores_data_release(
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="PowerShell required")
-@pytest.mark.parametrize("list_result", ["releases", "failure"])
-@pytest.mark.parametrize("line_ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize(
+    ("line_ending", "list_result"),
+    [
+        # Source normalization precedes either release-list outcome.
+        pytest.param("\n", "releases", id="lf-releases"),
+        pytest.param("\r\n", "failure", id="crlf-failure"),
+    ],
+)
 def test_2850_gui_windows_latest_ignores_data_release(
     tmp_path: Path, list_result: str, line_ending: str
 ) -> None:

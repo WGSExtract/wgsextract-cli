@@ -14,11 +14,13 @@ import stat
 import subprocess
 import sys
 import textwrap
+from contextvars import Context
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
+from tests.microarray_template_cache import packaged_templates as packaged_templates
 from tests.server_contract_validation import validate
 from wgsextract_cli.core import personal_report
 from wgsextract_cli.core.result_files import fingerprint as wgse_fingerprint
@@ -1716,10 +1718,7 @@ def test_library_suggest_without_reference_or_config_path_does_not_keyerror(
 def test_library_suggest_consumes_go_library_snapshot_without_python_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wgsextract_cli.server import library as server_library
     from wgsextract_cli.server import library_suggest
-
-    assert not hasattr(server_library, "scan_library")
 
     base = tmp_path.resolve()
     root = base / "genomes"
@@ -2393,7 +2392,9 @@ def test_prepare_rerun_allocates_fresh_isolated_dir_and_preserves_explicit_and_r
     assert fresh_after_resume["data"].get("isolated_outdir") is True
 
 
-def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -> None:
+def test_prepare_info_chip_detailed_isolates_same_named_inputs(
+    tmp_path: Path, packaged_templates: Context
+) -> None:
     """Two people with identically named microarray files (genome.txt) must not overwrite
     each other's genome_raw_info.html or manifest when sharing a default output root."""
     from wgsextract_cli import api
@@ -2453,11 +2454,13 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     assert prep_b["data"].get("isolated_outdir") is True
 
     # Run both detailed microarray/identify jobs and confirm neither overwrites the other's HTML or manifest.
-    res_a = api.microarray.identify(
-        api.MicroarrayIdentifyParams(input=alice_raw, detailed=True, outdir=dir_a)
+    res_a = packaged_templates.copy().run(
+        api.microarray.identify,
+        api.MicroarrayIdentifyParams(input=alice_raw, detailed=True, outdir=dir_a),
     )
-    res_b = api.microarray.identify(
-        api.MicroarrayIdentifyParams(input=bob_raw, detailed=True, outdir=dir_b)
+    res_b = packaged_templates.copy().run(
+        api.microarray.identify,
+        api.MicroarrayIdentifyParams(input=bob_raw, detailed=True, outdir=dir_b),
     )
     assert res_a.status == "ok" and res_b.status == "ok"
     html_a = dir_a / "genome_raw_info.html"

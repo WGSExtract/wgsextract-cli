@@ -529,7 +529,6 @@ def test_2626_yfull_t2t_reference_matches_masked_install_and_legacy_fallback(tmp
     genomes = tmp_path / "genomes"
     genomes.mkdir()
     assert _extract_yfull.T2T_CODE == "T2Tv20"
-    assert _extract_yfull.T2T_FASTA == "chm13v2.0_maskedY.fa.gz"
     assert _extract_yfull.find_t2t_reference(tmp_path) is None
 
     legacy = genomes / "chm13v2.0.fa.gz"

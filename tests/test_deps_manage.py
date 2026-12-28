@@ -1049,14 +1049,15 @@ def test_2964_environment_excluding_host_is_not_offered_for_install(
     assert row["note"] == f"{tool} isn't available on Linux ARM64: {reason}."
 
 
-@pytest.mark.parametrize("tool", ["pharmcat_python", "cyrius", "sniffles"])
 def test_2966_linux_arm_optional_tools_are_offered_from_shipped_lock(
-    host, fake_pixi, capsys, monkeypatch, tool
+    host, fake_pixi, capsys, monkeypatch
 ):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(platform, "machine", lambda: "aarch64")
-    env = PIXI_TOOL_ENVS[tool]
-    fake_pixi.env(env, installed=False)
+    tools = ("pharmcat_python", "cyrius", "sniffles")
+    envs = [PIXI_TOOL_ENVS[tool] for tool in tools]
+    for env in envs:
+        fake_pixi.env(env, installed=False)
     fake_pixi.set(
         info_stdout=json.dumps(
             {
@@ -1068,19 +1069,22 @@ def test_2966_linux_arm_optional_tools_are_offered_from_shipped_lock(
                             {"name": "linux-aarch64", "subdir": "linux-aarch64"}
                         ],
                     }
+                    for env in envs
                 ],
             }
         ),
     )
-    assert pixi_tools.locked_for_platform(tool) is True
+    for tool in tools:
+        assert pixi_tools.locked_for_platform(tool) is True
     host_is_arm64.cache_clear()
     try:
         _, document = _json(capsys, "tools", "list")
     finally:
         host_is_arm64.cache_clear()
-    row = _row(document, tool)
-    assert row["status"] != "unavailable"
-    assert row["can_install"] is True
+    for tool in tools:
+        row = _row(document, tool)
+        assert row["status"] != "unavailable"
+        assert row["can_install"] is True
 
 
 @pytest.fixture
