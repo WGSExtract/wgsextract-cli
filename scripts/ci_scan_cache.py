@@ -8,6 +8,7 @@ whichever checkout stored it.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -112,13 +113,19 @@ def _exclusive(path: Path) -> Iterator[None]:
         if sys.platform == "win32":
             import msvcrt
 
+            deadline = time.monotonic() + 60
             while True:
                 try:
                     handle.seek(0)
                     msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
                     break
-                except OSError:  # LK_LOCK gives up after about 10 s; keep waiting.
-                    continue
+                except OSError as error:
+                    if (
+                        error.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
+                        or time.monotonic() >= deadline
+                    ):
+                        raise
+                    time.sleep(0.05)
             try:
                 yield
             finally:
@@ -146,8 +153,12 @@ def _read(path: Path) -> Any:
 
 def _write(path: Path, value: object) -> None:
     temporary = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
-    temporary.write_text(json.dumps(value), encoding="utf-8")
-    os.replace(temporary, path)
+    try:
+        temporary.write_text(json.dumps(value), encoding="utf-8")
+        os.replace(temporary, path)
+    finally:
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
 
 
 def shared_entries(

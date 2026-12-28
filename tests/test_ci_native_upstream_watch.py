@@ -7,6 +7,8 @@ import subprocess
 import urllib.error
 from pathlib import Path
 
+import pytest
+
 from scripts import ci_native_upstream_watch as watch
 
 CI_POLICY = True
@@ -391,3 +393,17 @@ def test_commit_pin_advisory_passes_full_sha_and_retains_version_ranged_ghsa(
     report = watch.render_report(drift, locked, advisories, errors)
     assert "`0b7b9c57ad84`" in report
     assert full_sha not in report
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        ("0.7.19", "0.7.19+build", 0),
+        ("1.0.0-rc.9", "1.0.0-rc.10", -1),
+        ("1.0.0-1", "1.0.0-alpha", -1),
+    ],
+)
+def test_semver_precedence(left, right, expected):
+    from scripts.ci_native_upstream_watch import _compare_versions
+
+    assert _compare_versions(left, right) == expected

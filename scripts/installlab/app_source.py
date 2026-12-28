@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import subprocess
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
@@ -37,7 +38,8 @@ def resolve_revision(
         run = github_json(f"repos/{repository}/actions/runs/{run_id}")
         if (
             repository != "WGSExtract/wgsextract-cli"
-            or run.get("head_repository", {}).get("full_name") != repository
+            or not isinstance(run.get("head_repository"), Mapping)
+            or run["head_repository"].get("full_name") != repository
             or run.get("path") != ".github/workflows/gui-distribution.yml"
             or run.get("event") not in {"push", "schedule", "workflow_dispatch"}
             or run.get("status") != "completed"

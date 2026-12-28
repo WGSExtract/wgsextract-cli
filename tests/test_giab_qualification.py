@@ -300,3 +300,22 @@ def test_vcfeval_tally_places_records_by_ploidy_region_and_type(tmp_path: Path) 
     assert rows["chrX_PAR", "SNP"]["METRIC.F1_Score"] == "1.000000"
     assert rows["chrX_PAR", "INDEL"]["METRIC.Precision"] == ""
     assert rows["*", "SNP"]["METRIC.Recall"] == "0.500000"
+
+
+@pytest.mark.parametrize(
+    "contig",
+    [
+        "ID=chr1,assembly=hg38,length=100",
+        'assembly="test,with,commas",length=100,ID=chr1',
+    ],
+)
+def test_query_contig_fields_are_order_independent(monkeypatch, contig):
+    from scripts import giab_qualification as giab
+
+    header = f"##contig=<{contig}>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n"
+    monkeypatch.setattr(giab.subprocess, "check_output", lambda *a, **k: header)
+    giab.check_query(Path("query.vcf"), {"chr1": [(0, 10)]}, {"chr1": 100})
+    with pytest.raises(ValueError, match="wrong reference length"):
+        giab.check_query(Path("query.vcf"), {"chr1": [(0, 10)]}, {"chr1": 101})
+    with pytest.raises(ValueError, match="absent"):
+        giab.check_query(Path("query.vcf"), {"chr2": [(0, 10)]}, {"chr2": 100})

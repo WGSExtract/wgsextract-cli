@@ -190,3 +190,18 @@ def test_uncommitted_changes_are_refused(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(ci_preflight, "git", lambda *_: " M scripts/regen.py")
     with pytest.raises(ValueError, match="CI tests commits"):
         ci_preflight.main([])
+
+
+def test_launch_failure_is_reported_and_plan_continues(tmp_path):
+    from scripts.ci_preflight import Step, run_plan
+
+    outcomes = run_plan(
+        [
+            Step("static", "missing", ["missing-M02-executable"]),
+            Step("static", "next", [sys.executable, "-c", "pass"]),
+        ],
+        tmp_path,
+        None,
+    )
+    assert [o.status for o in outcomes] == ["failed", "passed"]
+    assert "missing-M02-executable" in (tmp_path / "missing.log").read_text()

@@ -197,7 +197,7 @@ def _parse_version_key(version: str) -> tuple[tuple[int, ...], int, str] | None:
     if not match:
         return None
     nums = tuple(int(part) for part in match.group(1).split("."))
-    suffix = match.group(2).strip().lower()
+    suffix = match.group(2).split("+", 1)[0].strip().lower()
     if not suffix:
         return nums, 1, ""
     is_pre = suffix.startswith(
@@ -215,8 +215,15 @@ def _compare_versions(left: str, right: str) -> int | None:
     a_nums, a_rank, a_suf = a
     b_nums, b_rank, b_suf = b
     width = max(len(a_nums), len(b_nums))
-    a_key = (a_nums + (0,) * (width - len(a_nums)), a_rank, a_suf)
-    b_key = (b_nums + (0,) * (width - len(b_nums)), b_rank, b_suf)
+
+    def identifiers(suffix: str) -> tuple[tuple[int, int | str], ...]:
+        return tuple(
+            (0, int(part)) if part.isdigit() else (1, part)
+            for part in suffix.lstrip("-").split(".")
+        )
+
+    a_key = (a_nums + (0,) * (width - len(a_nums)), a_rank, identifiers(a_suf))
+    b_key = (b_nums + (0,) * (width - len(b_nums)), b_rank, identifiers(b_suf))
     if a_key < b_key:
         return -1
     if a_key > b_key:
