@@ -91,7 +91,7 @@ export async function advancePoll(page, getCount, match, expectedIntervalMs = 5_
             continue;
           }
           lastQuiet = advanced;
-          if (advanced >= deadline || (getCount() > before && sent.size > 0)) {
+          if (advanced >= deadline || sent.size > 0) {
             await nextReply();
           } else {
             const step = Math.min(tickMs, deadline - advanced);

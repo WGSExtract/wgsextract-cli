@@ -285,7 +285,7 @@ async function withControlledPage(
         : [];
     await route.fulfill({ json: { jobs: list } });
   });
-  await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+$/, (route) => {
+  await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events$)[^/?]+$/, (route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1);
     const job = jobsById.get(id);
     if (!job) return route.fulfill({ status: 404, json: { error: "not_found" } });

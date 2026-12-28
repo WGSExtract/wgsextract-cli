@@ -1093,8 +1093,9 @@ test(
       jobsPolls += 1;
       return route.fulfill({ json: { jobs } });
     });
-    await page.route(`${url}/v1/jobs/*`, (route) =>
-      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    await page.route(
+      (target) => target.origin === url && /^\/v1\/jobs\/(?!events$)[^/]+$/.test(target.pathname),
+      (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
     await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
     await page.route(`${url}/v1/ops/vcf/index`, (route) => {
@@ -2188,7 +2189,7 @@ test(
           })
         : route.fulfill({ json: { id: route.request().postDataJSON().dry_run ? "dry-fixture" : "run-fixture" } })
     );
-    await page.route("**/v1/jobs/*", (route) =>
+    await page.route(/\/v1\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) =>
       route.fulfill({
         json: {
           id: new URL(route.request().url()).pathname.split("/").at(-1),

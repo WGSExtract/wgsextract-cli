@@ -155,8 +155,11 @@ test(
       return route.fulfill({ json: { ready: true, diagnostics: [] } });
     });
     const submissions = [];
-    await page.route(`${url}/v1/ops/${op}`, (route) => {
+    const submissionGate = Promise.withResolvers();
+    t.after(submissionGate.resolve);
+    await page.route(`${url}/v1/ops/${op}`, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
+      await submissionGate.promise;
       submissions.push(route.request().postDataJSON());
       saved = true;
       return route.fulfill({ status: 202, json: { id, op, status: "running", created } });
@@ -193,7 +196,12 @@ test(
     await assertMainFits(page);
     await options.click();
     await minReads.waitFor({ state: "hidden" });
+    const submitted = page.waitForResponse(
+      (response) => response.url() === `${url}/v1/ops/${op}` && response.request().method() === "POST"
+    );
     await create.click();
+    submissionGate.resolve();
+    await (await submitted).finished();
 
     const payload = { input: source, network: "off", outdir: "/data/exports", build: "CHM13v2.0", min_dp: 12 };
     assert.deepEqual(submissions, [payload]);
@@ -260,13 +268,16 @@ test("HIrisPlex-S retries the original submission only after unknown_job", { tim
     return route.fulfill({ status: 409, json: { error: { code: "job_id_in_use" } } });
   });
   const lookups = [];
-  await page.route(`${url}/v1/jobs/*`, (route) => {
-    const id = new URL(route.request().url()).pathname.split("/").at(-1);
-    lookups.push(id);
-    if (lookups.length === 1) return route.fulfill({ status: 404, json: { error: { code: "not_found" } } });
-    if (lookups.length === 2) return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
-    return route.fulfill({ json: { id, op, status: "running" } });
-  });
+  await page.route(
+    (target) => target.origin === url && /^\/v1\/jobs\/(?!events$)[^/]+$/.test(target.pathname),
+    (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      lookups.push(id);
+      if (lookups.length === 1) return route.fulfill({ status: 404, json: { error: { code: "not_found" } } });
+      if (lookups.length === 2) return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+      return route.fulfill({ json: { id, op, status: "running" } });
+    }
+  );
   let releaseEvents;
   const holdEvents = new Promise((resolve) => {
     releaseEvents = resolve;

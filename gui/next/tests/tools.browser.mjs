@@ -1573,7 +1573,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) =>
     route.fulfill({ json: { jobs: [...jobs.values()] } })
   );
-  await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+  await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1);
     const job = jobs.get(id);
     return job
@@ -1723,7 +1723,7 @@ test(
       route.fulfill({ json: microarrayReferencesFixture(aadrState) })
     );
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const found = jobList.find((item) => item.id === id);
       if (found) return route.fulfill({ json: found });
@@ -1871,7 +1871,7 @@ test(
       return route.fulfill({ json: microarrayReferencesFixture(aadrState) });
     });
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) =>
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
@@ -1953,7 +1953,7 @@ test(
       return route.fulfill({ json: microarrayReferencesFixture(aadrState) });
     });
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const found = jobList.find((item) => item.id === id);
       if (found) return route.fulfill({ json: found });
@@ -2171,7 +2171,7 @@ test(
       })
     );
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const found = jobList.find((item) => item.id === id);
       if (found) return route.fulfill({ json: found });
@@ -2300,7 +2300,7 @@ test(
     const jobList = [];
     const attempts = [];
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const found = jobList.find((item) => item.id === id);
       if (found) return route.fulfill({ json: found });
@@ -2575,7 +2575,7 @@ test(
     const jobList = [];
     const attempts = [];
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const found = jobList.find((item) => item.id === new URL(route.request().url()).pathname.split("/").at(-1));
       if (found) return route.fulfill({ json: found });
       return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });

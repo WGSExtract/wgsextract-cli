@@ -99,7 +99,10 @@ test("withPausedPollClock resumes after the poll fails", async () => {
 });
 
 /** An in-memory page whose poll was sent before the call; the next one follows `intervalMs` after its answer. */
-function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, firstPauseAt, priorPoll = true } = {}) {
+function pollingPage(
+  intervalMs,
+  { answerAt = 1_000, countOldAnswer = false, firstPauseAt, priorPoll = true, delayedCount = false } = {}
+) {
   const url = "http://127.0.0.1/poll";
   const listeners = { request: new Set(), response: new Set() };
   const waiters = new Set();
@@ -132,8 +135,11 @@ function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, fir
       due = priorPoll ? Infinity : due + intervalMs;
       const next = request();
       emit("request", next);
-      state.reads += 1;
-      setImmediate(() => answer(next));
+      if (!delayedCount) state.reads += 1;
+      setImmediate(() => {
+        if (delayedCount) state.reads += 1;
+        answer(next);
+      });
     }
   };
   const page = {
@@ -159,7 +165,11 @@ function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, fir
         }
         moveTo(target);
       },
-      fastForward: async (step) => moveTo(state.now + step),
+      fastForward: async (step) => {
+        if (delayedCount && state.now >= intervalMs && state.reads === 0)
+          assert.fail("Advanced fake time while server delivery was pending");
+        moveTo(state.now + step);
+      },
       resume: async () => {},
     },
   };
@@ -211,4 +221,10 @@ test("#3032: an answer to an earlier poll never excuses an over-budget interval"
       assert.equal(state.reads, 1);
     }
   }
+});
+
+test("#2294: advancePoll waits for a sent request before its server-side counter changes", async () => {
+  const { page, state, url } = pollingPage(3_000, { priorPoll: false, delayedCount: true });
+  await advancePoll(page, () => state.reads, url, 3_000);
+  assert.deepEqual(state, { reads: 1, delivered: 1, now: 3_000 });
 });
