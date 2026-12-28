@@ -213,8 +213,8 @@ def _native_args(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(bed, encoding="utf-8", newline="\n")
         bed_path = _native_path(path)
-        if native_directory(work) and regions_directory is None:
-            bed_path = f"{_REGIONS}/{path.name}"
+        if native_directory(work):
+            bed_path = path.relative_to(work).as_posix()
         args.append(f"--regions={bed_path}")
     if batch_size is not None:
         args.append(f"--batch_size={batch_size}")
@@ -479,6 +479,7 @@ def _run_stages(
     provenance: Provenance | None = None,
     preflight: Callable[[bool], None] | None = None,
     postprocess_preflight: Callable[[], object] | None = None,
+    regions_directory: Path | None = None,
 ) -> bool:
     """Run DeepVariant stage by stage, skipping the ones an earlier run
     finished. A killed make_examples keeps its finished shards, and runs
@@ -498,6 +499,15 @@ def _run_stages(
         if journal.dry_run:
             with contextlib.suppress(OSError):
                 work.rmdir()
+    if regions_directory is not None:
+        # The planner reads a private BED, but journal identity uses the same
+        # canonical path as an executing run (including space-free relative paths).
+        private = _native_path(regions_directory)
+        canonical = _native_path(work / _REGIONS)
+        if native_directory(work):
+            private = regions_directory.relative_to(work).as_posix()
+            canonical = _REGIONS
+        plan = plan.replace(private + "/", canonical + "/")
     commands = _stage_commands(plan)
     staged_vcf = work / Path(out_vcf).name
     # The gVCF and its index are outputs too, so a missing one reruns the stage.
@@ -561,6 +571,8 @@ def _run_stages(
                 ensure_vcf_indexed(out_vcf)
             return not journal.dry_run
 
+    if not journal.dry_run and postprocess_preflight is not None:
+        postprocess_preflight()
     decisions: list[Decision] = []
     claimed: set[Path] = set()
     for current in stages:
@@ -587,8 +599,6 @@ def _run_stages(
                 stale.unlink()
             with contextlib.suppress(FileNotFoundError):
                 (work / _JOBLOG).unlink()
-        if name == "postprocess_variants" and postprocess_preflight is not None:
-            postprocess_preflight()
         run.ready()
         with journal.running(decision, keep_partial=resume) as handle:
             if name == "stage_reads":

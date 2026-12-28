@@ -739,9 +739,10 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
             check_postprocess_memory()
         regions_directory = None
         if journal.dry_run and native and region:
+            work.mkdir(parents=True, exist_ok=True)
             regions_directory = Path(
                 planning.enter_context(
-                    tempfile.TemporaryDirectory(prefix="wgse_dv_regions_")
+                    tempfile.TemporaryDirectory(prefix=".regions-plan-", dir=work)
                 )
             )
         shards = _shard_count(journal, int(threads))
@@ -865,6 +866,7 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 provenance=provenance,
                 preflight=None if journal.dry_run else preflight,
                 postprocess_preflight=check_postprocess_memory,
+                regions_directory=regions_directory,
             )  # fmt: skip
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(

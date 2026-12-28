@@ -214,6 +214,7 @@ def _prefix_from_stream(stream: BinaryIO, name: str) -> str:
         zipfile.BadZipFile,
         gzip.BadGzipFile,
         zlib.error,
+        RuntimeError,
     ) as error:
         _propagate_dataless_zip_read(error)
         return ""

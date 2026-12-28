@@ -220,32 +220,31 @@ class ViewerRegionTests(unittest.TestCase):
             ],
         )
 
+    def test_score_probe_requires_complete_reference(self):
+        samtools = find_samtools()
+        if samtools is None:
+            self.skipTest("samtools unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            tmp_path = Path(directory)
+            fasta = tmp_path / "ref.fa"
+            fasta.write_text(">chr1\n" + "A" * 400 + "\n", encoding="utf-8")
+            bam = _write_indexed_bam(
+                samtools,
+                tmp_path,
+                fasta,
+                [(f"r{i}", "chr1", 1, 60, "A" * 300) for i in range(6)],
+            )
+            verified = viewer_region._score_probe(
+                str(bam), str(fasta), "chr1", 1, 300, samtools
+            )
+            self.assertEqual(verified[0][:2], (1, 1))
+            fasta.unlink()
+            for end in (100, 300):
+                missing = viewer_region._score_probe(
+                    str(bam), str(fasta), "chr1", 1, end, samtools
+                )
+                self.assertEqual(missing[0][:2], (0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_score_probe_requires_complete_reference(tmp_path):
-    import pytest
-
-    samtools = find_samtools()
-    if samtools is None:
-        pytest.skip("samtools unavailable")
-    fasta = tmp_path / "ref.fa"
-    fasta.write_text(">chr1\n" + "A" * 400 + "\n")
-    bam = _write_indexed_bam(
-        samtools,
-        tmp_path,
-        fasta,
-        [(f"r{i}", "chr1", 1, 60, "A" * 300) for i in range(6)],
-    )
-    verified = viewer_region._score_probe(
-        str(bam), str(fasta), "chr1", 1, 300, samtools
-    )
-    assert verified[0][:2] == (1, 1)
-    fasta.unlink()
-    for end in (100, 300):
-        missing = viewer_region._score_probe(
-            str(bam), str(fasta), "chr1", 1, end, samtools
-        )
-        assert missing[0][:2] == (0, 0)

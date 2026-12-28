@@ -260,6 +260,15 @@ def _read_stretches(path: str) -> list[_Stretch]:
     return stretches
 
 
+@dataclass
+class _PumpCancellation:
+    shared: Event | None
+    local: Event = field(default_factory=Event)
+
+    def is_set(self) -> bool:
+        return self.local.is_set() or bool(self.shared and self.shared.is_set())
+
+
 def _pump(
     source: list[str],
     sinks: Sequence[list[list[str]]],
@@ -274,11 +283,13 @@ def _pump(
     outputs: list[IO[bytes]] = []
     threads = []
     errors: list[BaseException] = []
-    cancelled = cancel_event if cancel_event is not None else Event()
+    cancelled = _PumpCancellation(cancel_event)
     scope = current().process_scope
 
     def cancel() -> None:
-        cancelled.set()
+        cancelled.local.set()
+        if cancel_event is not None:
+            cancel_event.set()
         if scope is not None and stop.on_main_thread():
             proc_registry.cleanup(scope)
 
@@ -314,12 +325,14 @@ def _pump(
             )
         except BaseException as error:
             errors.append(error)
+            cancelled.local.set()
         finally:
             # Our copy of the child's end: closing it lets the reader see EOF,
             # or the writer see a broken pipe, once the child has gone.
             os.close(own)
 
     failure: BaseException | None = None
+    setup_complete = False
     try:
         source_read, source_write = allocate_pipe()
         pipes = [allocate_pipe() for _ in sinks]
@@ -338,10 +351,14 @@ def _pump(
         for _, write in pipes:
             outputs.append(pipe(write, "wb"))
         with pipe(source_read, "rb") as stream:
+            setup_complete = True
             copy(stream, outputs)
     except BaseException as error:
         failure = error
-        cancel()
+        if isinstance(error, KeyboardInterrupt):
+            cancel()
+        else:
+            cancelled.local.set()
     finally:
         for fd in descriptors:
             os.close(fd)
@@ -366,7 +383,9 @@ def _pump(
             for thread in threads:
                 thread.join(timeout=2)
             raise
-    if isinstance(failure, KeyboardInterrupt):
+    if failure is not None and (
+        not setup_complete or not isinstance(failure, BrokenPipeError)
+    ):
         raise failure
     # A sink that exits early breaks the pipe; its own error says why.
     if errors:

@@ -201,7 +201,12 @@ function Request-Once([hashtable]$Options) {
                 return $response.ResponseUri
             } elseif ($Options.OutFile) {
                 $file = [IO.File]::Create($Options.OutFile)
-                try { $response.GetResponseStream().CopyTo($file) } finally { $file.Dispose() }
+                try {
+                    $response.GetResponseStream().CopyTo($file)
+                    if ($response.ContentLength -ge 0 -and $file.Length -ne $response.ContentLength) {
+                        throw "Incomplete source download: expected $($response.ContentLength) bytes, received $($file.Length)."
+                    }
+                } finally { $file.Dispose() }
                 return
             } elseif ($Options.Json) {
                 $reader = [IO.StreamReader]::new($response.GetResponseStream())
