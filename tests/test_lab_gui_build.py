@@ -333,3 +333,11 @@ def test_3104_host_run_takes_back_owner_only_results(tmp_path, monkeypatch) -> N
     owner = f"{os.getuid()}:{os.getgid()}"
     assert calls[0] == ["sudo", "chown", "-R", owner, str(results)]
     assert len(calls) > 1
+
+
+def test_app_source_null_repository_is_rejected(monkeypatch):
+    monkeypatch.setattr(
+        app_source, "github_json", lambda endpoint: {"head_repository": None}
+    )
+    with pytest.raises(ValueError, match="successful first-party"):
+        app_source.resolve_revision("WGSExtract/wgsextract-cli", "123", "", "a" * 40)
