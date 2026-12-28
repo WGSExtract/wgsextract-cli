@@ -35,3 +35,14 @@ test("#3159: submission blocks a job that needs more RAM than the mock has", () 
   assert.equal(blocked.body.error.code, "insufficient_memory");
   assert.equal(mock.handle("POST", `/v1/ops/${op}`, params(ram)).status, 202);
 });
+
+test("#3159: adding a generated file to a seed person succeeds", () => {
+  const { mock } = createMockServer();
+  const added = mock.handle("POST", "/v1/mock/files", { whose: "reginald", template: "nebula-30x" });
+  assert.equal(added.status, 200);
+  assert.equal(added.body.files.length, 1);
+  assert.deepEqual(
+    added.body.people.map(({ id, generated }) => ({ id, generated })),
+    [{ id: "reginald", generated: false }]
+  );
+});
