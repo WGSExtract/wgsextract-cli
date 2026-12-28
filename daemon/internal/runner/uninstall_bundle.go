@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -122,35 +123,56 @@ func MigrateLegacyAppData() {
 	}
 	legacy := filepath.Join(ApplicationSupportDirectory(), LegacyAppDataName)
 	legacySettings := filepath.Join(legacy, "settings.json")
-	_, legacyStatErr := os.Stat(legacy)
-	_, settingsStatErr := os.Stat(legacySettings)
-	if legacyStatErr != nil && settingsStatErr != nil {
+	info, err := os.Lstat(legacySettings)
+	if err != nil && !os.IsNotExist(err) {
 		return
 	}
-	appData := AppSupportDirectory()
-	destSettings := filepath.Join(appData, "settings.json")
-	if settingsStatErr == nil {
-		if _, err := os.Stat(destSettings); os.IsNotExist(err) {
-			if err := os.MkdirAll(appData, 0o755); err == nil {
-				if data, rerr := os.ReadFile(legacySettings); rerr == nil {
-					_ = os.WriteFile(destSettings, data, 0o600)
-				}
-			}
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return
+		}
+		data, err := os.ReadFile(legacySettings)
+		if err != nil || !persistLegacySettings(AppSupportDirectory(), data) {
+			return
+		}
+		encodedLegacy, _ := json.Marshal(legacy)
+		if bytes.Contains(data, bytes.Trim(encodedLegacy, `"`)) {
+			return
 		}
 	}
-	settingsText := ""
-	if settingsStatErr == nil {
-		if raw, err := os.ReadFile(legacySettings); err == nil {
-			settingsText = string(raw)
-		}
-	}
-	encodedLegacy, _ := json.Marshal(legacy)
-	legacyNeedle := strings.Trim(string(encodedLegacy), `"`)
-	pointedInto := legacyNeedle != "" && strings.Contains(settingsText, legacyNeedle)
-	_, hasWorkspacesErr := os.Stat(filepath.Join(legacy, "BundleWorkspaces"))
-	if !pointedInto && hasWorkspacesErr != nil {
+	if _, err := os.Lstat(filepath.Join(legacy, "BundleWorkspaces")); os.IsNotExist(err) {
 		_ = os.RemoveAll(legacy)
 	}
+}
+
+func persistLegacySettings(appData string, data []byte) bool {
+	if err := os.MkdirAll(appData, 0o755); err != nil {
+		return false
+	}
+	if dir, err := os.Lstat(appData); err != nil || !dir.IsDir() {
+		return false
+	}
+	dest := filepath.Join(appData, "settings.json")
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if os.IsExist(err) {
+		info, err := os.Lstat(dest)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+		saved, err := os.ReadFile(dest)
+		return err == nil && bytes.Equal(saved, data)
+	}
+	if err != nil {
+		return false
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		_ = os.Remove(dest)
+		return false
+	}
+	return true
 }
 
 func isManagedWorkspaceDir(dir string) bool {

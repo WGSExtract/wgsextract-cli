@@ -274,6 +274,40 @@ func TestLeaveAppImageEnvironment(t *testing.T) {
 	}
 }
 
+func TestUninstallKeepsLegacySettingsOnFailedMigration(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_DATA_HOME", root)
+	t.Setenv("LOCALAPPDATA", root)
+	t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", DefaultAppDataName)
+	legacy := filepath.Join(ApplicationSupportDirectory(), LegacyAppDataName)
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(legacy, "settings.json")
+	const settings = `{"theme":"dark"}`
+	if err := os.WriteFile(src, []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(AppSupportDirectory(), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	MigrateLegacyAppData()
+	if got, err := os.ReadFile(src); err != nil || string(got) != settings {
+		t.Fatalf("lost legacy settings after failed migration: %q, %v", got, err)
+	}
+	if err := os.Remove(AppSupportDirectory()); err != nil {
+		t.Fatal(err)
+	}
+	MigrateLegacyAppData()
+	if got, err := os.ReadFile(filepath.Join(AppSupportDirectory(), "settings.json")); err != nil || string(got) != settings {
+		t.Fatalf("settings not migrated on retry: %q, %v", got, err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy cleanup after successful retry, got %v", err)
+	}
+}
+
 func TestRunBundleUninstall_LifecycleAndUserFolderPreservation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script fixture")

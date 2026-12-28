@@ -33,6 +33,37 @@ func testPathToolValue(t *testing.T) string {
 	return "/bin/sh"
 }
 
+func TestBundleTestCLIRejectsSharedReportAndLog(t *testing.T) {
+	t.Parallel()
+	for _, alias := range []string{"same", "hardlink"} {
+		t.Run(alias, func(t *testing.T) {
+			root := t.TempDir()
+			bundle := filepath.Join(root, "bundle")
+			createMinimalValidBundle(t, bundle)
+			report := filepath.Join(root, "report.json")
+			if err := os.WriteFile(report, []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			log := report
+			if alias == "hardlink" {
+				log = filepath.Join(root, "test.log")
+				if err := os.Link(report, log); err != nil {
+					t.Skipf("hardlinks unavailable: %v", err)
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			code := RunBundleTestCLI(context.Background(), []string{
+				"--dry-run", "--action", "run", "--workspace", filepath.Join(root, "workspace"),
+				"--report", report, "--log", log, bundle,
+			}, &stdout, &stderr, nil)
+			got, err := os.ReadFile(report)
+			if code == 0 || err != nil || string(got) != "original" {
+				t.Fatalf("shared report/log not rejected before truncation: exit=%d, err=%v, stderr=%s", code, err, stderr.String())
+			}
+		})
+	}
+}
+
 func TestRunBundleTest_SetupAndActionProgressAndUsersWorkspace(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
