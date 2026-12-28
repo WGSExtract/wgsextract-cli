@@ -19,7 +19,7 @@ from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import gene_lists, read_scope
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
@@ -345,6 +345,17 @@ def test_1177_an_exon_model_missing_an_exon_is_refused(
     )  # fmt: skip
     assert result.exit_code != 0
     assert "gene GENEA has exons [1, 2, 4]" in _error(result)
+
+
+@pytest.mark.parametrize("span", ["4670-4650", "0-4601", "4650-6001"])
+def test_exon_model_rejects_invalid_limitation_bounds(
+    tmp_path: Path, span: str
+) -> None:
+    model = _model(tmp_path / "invalid.tsv")
+    text = model.read_text(encoding="utf-8").replace(PARALOG, f"dup:{span}")
+    model.write_text(text, encoding="utf-8")
+    with pytest.raises(UsageError, match="limitation"):
+        ec.load_model(model)
 
 
 _GQ_GVCF = """##fileformat=VCFv4.2
