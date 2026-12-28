@@ -125,16 +125,8 @@ def apply_genome_selection(
         command == "reads" and getattr(args, "reads_cmd", None) == "align"
     ) or getattr(args, "qc_cmd", None) == "fastp":
         _set_fastq_inputs(args, genome_dir, config, explicit_dests)
-        selected_r1 = getattr(args, "r1", None)
-        if (
-            selected_r1
-            and not getattr(args, "r2", None)
-            and fastq_mate(Path(selected_r1)) == 2
-        ):
-            logging.info(
-                "Using R2 file %s as a single FASTQ input, without an R1 mate.",
-                selected_r1,
-            )
+        r1, r2 = getattr(args, "r1", None), getattr(args, "r2", None)
+        require_distinct_fastq_mates(Path(r1) if r1 else None, Path(r2) if r2 else None)
     else:
         _set_alignment_input(args, genome_dir, config, explicit_dests)
 
@@ -310,7 +302,12 @@ def _discover_genome_files(
 ) -> dict[str, str]:
     alignments = _alignment_candidates(genome_dir, config)
     vcfs = _find_files(genome_dir, VCF_SUFFIXES) if discover_vcf else []
-    fastq_sets = _find_fastq_sets(genome_dir)
+    configured_r2 = (
+        genome_dir / Path(config["fastq_r2"]).expanduser()
+        if config.get("fastq_r2")
+        else None
+    )
+    fastq_sets = _find_fastq_sets(genome_dir, configured_r2)
     pacbio_reads = [
         path
         for path in _find_files(genome_dir, (".bam",))
@@ -324,7 +321,12 @@ def _discover_genome_files(
         discovered["vcf"] = _relative(vcfs[0], genome_dir)
     if len(fastq_sets) == 1:
         r1, r2 = fastq_sets[0]
-        discovered["fastq_r1"] = _relative(r1, genome_dir)
+        if fastq_mate(r1) != 2 and not (
+            configured_r2 is not None
+            and configured_r2.is_file()
+            and r1.samefile(configured_r2)
+        ):
+            discovered["fastq_r1"] = _relative(r1, genome_dir)
         if r2:
             discovered["fastq_r2"] = _relative(r2, genome_dir)
     elif len(pacbio_reads) == 1:
@@ -697,7 +699,10 @@ def _set_fastq_inputs(
             args.r2 = str(r2)
         return
 
-    fastq_sets = _find_fastq_sets(genome_dir)
+    configured_r2 = (
+        _resolve_config_path(genome_dir, r2_config, "fastq_r2") if r2_config else None
+    )
+    fastq_sets = _find_fastq_sets(genome_dir, configured_r2)
     if not fastq_sets:
         pacbio_reads = [
             path
@@ -719,6 +724,11 @@ def _set_fastq_inputs(
         )
 
     r1, r2 = fastq_sets[0]
+    if fastq_mate(r1) == 2 or (
+        configured_r2 is not None and r1.samefile(configured_r2)
+    ):
+        logging.warning("Not selecting R2 file %s: its R1 is missing.", r1)
+        return
     if "r1" not in explicit_dests and hasattr(args, "r1"):
         args.r1 = str(r1)
     if r2 and "r2" not in explicit_dests and hasattr(args, "r2"):
@@ -796,8 +806,17 @@ def _find_files(folder: Path, suffixes: tuple[str, ...]) -> list[Path]:
     return candidates
 
 
-def _find_fastq_sets(folder: Path) -> list[tuple[Path, Path | None]]:
-    return fastq_pairs(_find_files(folder, FASTQ_SUFFIXES))
+def _find_fastq_sets(
+    folder: Path, configured_r2: Path | None = None
+) -> list[tuple[Path, Path | None]]:
+    paths = _find_files(folder, FASTQ_SUFFIXES)
+    if (
+        configured_r2 is not None
+        and configured_r2.is_file()
+        and not any(path.samefile(configured_r2) for path in paths)
+    ):
+        paths.append(configured_r2)
+    return fastq_pairs(paths)
 
 
 def fastq_pairs(fastqs: list[Path]) -> list[tuple[Path, Path | None]]:
@@ -822,10 +841,26 @@ def _is_pacbio_reads_bam(path: Path) -> bool:
     return path.name.lower().endswith((".ccs.bam", ".subreads.bam"))
 
 
+def require_distinct_fastq_mates(r1: Path | None, r2: Path | None) -> None:
+    """A read pair must not name the same file through links or alternate paths."""
+    if (
+        r1 is not None
+        and r2 is not None
+        and (
+            r1.resolve() == r2.resolve()
+            or (r1.is_file() and r2.is_file() and r1.samefile(r2))
+        )
+    ):
+        raise WGSExtractError(f"FASTQ R1 and R2 must be different files: {r1}, {r2}.")
+
+
 def _matching_r2(r1: Path, r2s: list[Path]) -> Path | None:
+    if fastq_mate(r1) == 2:
+        return None
     stem = _fastq_pair_key(r1)
     for r2 in r2s:
-        if r2 != r1 and _fastq_rank(r2) == 1 and _fastq_pair_key(r2) == stem:
+        if _fastq_rank(r2) == 1 and _fastq_pair_key(r2) == stem:
+            require_distinct_fastq_mates(r1, r2)
             return r2
     return None
 
@@ -834,6 +869,7 @@ def _matching_r1(r2: Path, fastqs: list[Path]) -> Path | None:
     stem = _fastq_pair_key(r2)
     for r1 in fastqs:
         if _fastq_rank(r1) == 0 and _fastq_pair_key(r1) == stem:
+            require_distinct_fastq_mates(r1, r2)
             return r1
     return None
 
@@ -912,7 +948,13 @@ def _ambiguous_error(
     rendered = []
     for candidate in candidates:
         if isinstance(candidate, tuple):
-            parts = [_relative(path, genome_dir) for path in candidate if path]
+            parts = [
+                _relative(path, genome_dir)
+                if path.is_relative_to(genome_dir)
+                else str(path)
+                for path in candidate
+                if path
+            ]
             rendered.append(" + ".join(parts))
         else:
             rendered.append(_relative(candidate, genome_dir))

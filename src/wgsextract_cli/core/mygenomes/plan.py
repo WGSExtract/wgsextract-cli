@@ -23,6 +23,7 @@ from wgsextract_cli.core.genome_library import (
     GenomeConfigChanged,
     fastq_mate,
     fastq_pairs,
+    require_distinct_fastq_mates,
 )
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
@@ -302,11 +303,15 @@ def infer_typed_defaults(
         pairs = fastq_pairs([f.path for f in reads])
         if pairs:
             r1, r2 = pairs[0]
-            if r1 is not None:
+            existing_r2 = chosen.get("fastq_r2")
+            if fastq_mate(r1) != 2 and not (
+                existing_r2 is not None and r1.samefile(existing_r2)
+            ):
                 chosen["fastq_r1"] = r1
-            if r2 is not None:
-                chosen["fastq_r2"] = r2
+                if r2 is not None:
+                    chosen["fastq_r2"] = r2
 
+    require_distinct_fastq_mates(chosen.get("fastq_r1"), chosen.get("fastq_r2"))
     return chosen
 
 
@@ -541,6 +546,9 @@ def set_primary(target: Entry, path: Path, *, library: Path | None = None) -> st
     slot = primary_slot(f.role, f.path)
     if slot is None:
         raise UsageError(f"{path.name} is {f.role}; choose an alignment, VCF or FASTQ.")
+    if slot in {"fastq_r1", "fastq_r2"}:
+        selected = {**target.primary, slot: f.path}
+        require_distinct_fastq_mates(selected.get("fastq_r1"), selected.get("fastq_r2"))
     target.set_primary(slot, f.path)
     if f.role == "vcf" and slot != "vcf":
         target.set_primary("vcf", f.path)

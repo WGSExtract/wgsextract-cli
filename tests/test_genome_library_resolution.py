@@ -409,16 +409,78 @@ def test_fastp_resolves_the_read_pair(library):
     assert args.input is None
 
 
-def test_orphan_r2_is_discovered_as_its_own_read_set(library, caplog):
-    genome = _genome(library, "ken", "ken_R2.fastq.gz")
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("r2_config", [False, True])
+def test_orphan_r2_is_not_selected_or_saved_as_r1(library, caplog, linked, r2_config):
+    if linked:
+        outside = library.parent / "external-genome"
+        outside.mkdir()
+        (outside / "ken_R2.fastq.gz").write_bytes(b"reads")
+        genome = library / "ken"
+        genome.symlink_to(outside, target_is_directory=True)
+    else:
+        genome = _genome(library, "ken", "ken_R2.fastq.gz")
+    if r2_config:
+        (genome / GENOME_CONFIG_NAME).write_text('fastq_r2 = "ken_R2.fastq.gz"\n')
 
     with caplog.at_level("INFO"):
         args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
 
-    assert (args.r1, args.r2) == (str(genome / "ken_R2.fastq.gz"), None)
+    assert (args.r1, args.r2) == (None, None)
+    assert "fastq_r1" not in read_genome_config(genome / GENOME_CONFIG_NAME)
     assert "ken_R2.fastq.gz" in caplog.text
-    assert "single FASTQ input" in caplog.text
-    assert "without an R1 mate" in caplog.text
+    assert "R1 is missing" in caplog.text
+
+
+@pytest.mark.parametrize("unlabelled", [False, True])
+def test_configured_external_r2_is_not_selected_as_r1(library, unlabelled, caplog):
+    genome = _genome(library, "ken")
+    r2 = library.parent / "external_R2.fastq"
+    r2.write_bytes(b"reads")
+    (genome / GENOME_CONFIG_NAME).write_text(f"fastq_r2 = {json.dumps(str(r2))}\n")
+    if unlabelled:
+        (genome / "unlabelled.fastq").write_bytes(b"reads")
+        with pytest.raises(WGSExtractError, match="Ambiguous FASTQ set"):
+            _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
+    else:
+        with caplog.at_level("INFO"):
+            args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
+        assert (args.r1, args.r2) == (None, None)
+        assert "R1 is missing" in caplog.text
+    assert "fastq_r1" not in read_genome_config(genome / GENOME_CONFIG_NAME)
+
+
+def test_r1_arriving_after_r2_is_discovered_as_a_pair(library):
+    genome = _genome(library, "ken", "ken_R2.fastq.gz")
+    _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
+    (genome / "ken_R1.fastq.gz").write_bytes(b"reads")
+
+    args = _select("ken", command="reads", reads_cmd="align", r1=None, r2=None)
+
+    assert (args.r1, args.r2) == (
+        str(genome / "ken_R1.fastq.gz"),
+        str(genome / "ken_R2.fastq.gz"),
+    )
+
+
+@pytest.mark.parametrize("selection", ["config", "explicit", "discovery"])
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_fastq_mates_must_be_distinct_files(library, selection, link):
+    genome = _genome(library, "ken", "ken_R1.fastq")
+    r1, r2 = genome / "ken_R1.fastq", genome / "ken_R2.fastq"
+    if link == "symlink":
+        r2.symlink_to(r1)
+    else:
+        os.link(r1, r2)
+    explicit, paths = set(), {"r1": None, "r2": None}
+    if selection == "config":
+        (genome / GENOME_CONFIG_NAME).write_text(
+            'fastq_r1 = "ken_R1.fastq"\nfastq_r2 = "ken_R2.fastq"\n'
+        )
+    elif selection == "explicit":
+        explicit, paths = {"r1", "r2"}, {"r1": str(r1), "r2": str(r2)}
+    with pytest.raises(WGSExtractError, match="R1 and R2 must be different files"):
+        _select("ken", explicit, command="reads", reads_cmd="align", **paths)
 
 
 def test_orphan_r2_and_unlabelled_reads_require_a_choice(library):
