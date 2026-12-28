@@ -371,13 +371,17 @@ func copyDirWithProgress(ctx context.Context, from, to string, emit func(map[str
 	return nil
 }
 
-func moveDirectoryTree(ctx context.Context, from, to string, emit func(map[string]any)) (remainingSource string, err error) {
+func (s *Server) moveDirectoryTree(ctx context.Context, from, to string, emit func(map[string]any)) (remainingSource string, err error) {
+	rename := os.Rename
+	if s.renameForMove != nil {
+		rename = s.renameForMove
+	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return "", err
 	}
 	// Remove an empty pre-existing target directory so os.Rename succeeds cleanly.
 	_ = os.Remove(to)
-	if err := os.Rename(from, to); err == nil {
+	if err := rename(from, to); err == nil {
 		if emit != nil {
 			emit(map[string]any{"type": "progress", "percent": 100})
 		}
@@ -389,7 +393,7 @@ func moveDirectoryTree(ctx context.Context, from, to string, emit func(map[strin
 		return "", err
 	}
 	recovery := fmt.Sprintf("%s.moved-%d", from, time.Now().UnixMilli())
-	if rerr := os.Rename(from, recovery); rerr != nil {
+	if rerr := rename(from, recovery); rerr != nil {
 		return from, nil
 	}
 	return recovery, nil
@@ -485,7 +489,7 @@ func (s *Server) defaultMoveWorkspace(
 	movedFromDisk := false
 	createdDestOnly := false
 	if _, serr := os.Stat(from); serr == nil {
-		remainingSource, err = moveDirectoryTree(ctx, from, dest, emit)
+		remainingSource, err = s.moveDirectoryTree(ctx, from, dest, emit)
 		if err != nil {
 			return "", "", err
 		}
@@ -767,7 +771,7 @@ func (s *Server) defaultMoveSettingFolder(
 					return &auth.HTTPError{Status: http.StatusConflict, Message: "Target folder must be empty.", Code: "target_not_empty"}
 				}
 				var moveErr error
-				remaining, moveErr = moveDirectoryTree(ctx, current, dest, emit)
+				remaining, moveErr = s.moveDirectoryTree(ctx, current, dest, emit)
 				if moveErr != nil {
 					return moveErr
 				}
@@ -780,7 +784,7 @@ func (s *Server) defaultMoveSettingFolder(
 		}
 		doc[target.Key] = dest
 		writeErr := writeConfigTOMLDocAtomically(lockedTarget, doc)
-		if writeErr == nil || !moved || remaining == current {
+		if writeErr == nil || !moved {
 			return writeErr
 		}
 		// Cross-volume moves retire the original beside its previous location.
@@ -788,10 +792,17 @@ func (s *Server) defaultMoveSettingFolder(
 		if remaining != "" {
 			restoreFrom = remaining
 		}
-		if restoreErr := os.Rename(restoreFrom, current); restoreErr != nil {
-			return fmt.Errorf("%w (could not restore folder from %s: %v)", writeErr, restoreFrom, restoreErr)
+		if restoreFrom != current {
+			if restoreErr := os.Rename(restoreFrom, current); restoreErr != nil {
+				return fmt.Errorf("%w (could not restore folder from %s: %v)", writeErr, restoreFrom, restoreErr)
+			}
 		}
-		remaining = ""
+		if remaining != "" {
+			remaining = ""
+			if cleanupErr := os.RemoveAll(dest); cleanupErr != nil {
+				return fmt.Errorf("%w (could not remove copied folder %s: %v)", writeErr, dest, cleanupErr)
+			}
+		}
 		return writeErr
 	})
 	return remaining, err

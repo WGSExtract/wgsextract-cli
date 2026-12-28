@@ -23,6 +23,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -2580,8 +2581,20 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestSettingFolderMoveHoldsLockAndRecoversAfterWriteFailure(t *testing.T) {
-	for _, failWrite := range []bool{false, true} {
-		t.Run(fmt.Sprintf("failWrite=%t", failWrite), func(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		failWrite    bool
+		forceCopy    bool
+		keepSource   bool
+		blockRestore bool
+	}{
+		{name: "locked transfer"},
+		{name: "failed save after rename", failWrite: true},
+		{name: "failed save after copy", failWrite: true, forceCopy: true},
+		{name: "failed save after copy with original in place", failWrite: true, forceCopy: true, keepSource: true},
+		{name: "failed restore keeps both copies", failWrite: true, forceCopy: true, blockRestore: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := realServerTempDir(t)
 			from, dest := filepath.Join(dir, "old"), filepath.Join(dir, "new")
 			cfg := filepath.Join(dir, "config.toml")
@@ -2604,9 +2617,28 @@ func TestSettingFolderMoveHoldsLockAndRecoversAfterWriteFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer srv.Close()
+			if tc.forceCopy {
+				srv.renameForMove = func(src, dst string) error {
+					if dst == dest || tc.keepSource {
+						return errors.New("cannot rename across volumes")
+					}
+					if err := os.Rename(src, dst); err != nil {
+						return err
+					}
+					if tc.blockRestore {
+						if err := os.WriteFile(src, []byte("occupied"), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return nil
+				}
+			}
 			target := WorkspaceMoveTarget{ControlID: "settings", Key: "output_directory", Folder: dest, Expected: map[string]any{"value": from}}
-			_, err = srv.defaultMoveSettingFolder(t.Context(), dir, &spec, target, func(map[string]any) {
-				if failWrite {
+			remaining, err := srv.defaultMoveSettingFolder(t.Context(), dir, &spec, target, func(progress map[string]any) {
+				if progress["percent"] != 100 {
+					return
+				}
+				if tc.failWrite {
 					if err := os.Rename(cfg, cfg+".saved"); err != nil {
 						t.Fatal(err)
 					}
@@ -2620,12 +2652,25 @@ func TestSettingFolderMoveHoldsLockAndRecoversAfterWriteFailure(t *testing.T) {
 					return writeConfigTOMLDocAtomically(path, map[string]any{target.Key: "other"})
 				})
 			})
-			if (err != nil) != failWrite {
+			if (err != nil) != tc.failWrite {
 				t.Fatalf("unexpected move result: %v", err)
 			}
 			want := dest
-			if failWrite {
+			if tc.blockRestore {
+				if remaining == "" || !strings.Contains(err.Error(), "could not restore folder") {
+					t.Fatalf("expected a recovery folder after failed restore: %q, %v", remaining, err)
+				}
+				if data, err := os.ReadFile(filepath.Join(remaining, "result")); err != nil || string(data) != "data" {
+					t.Fatalf("missing recovery data: %v", err)
+				}
+			} else if tc.failWrite {
 				want = from
+				if _, statErr := os.Stat(dest); !os.IsNotExist(statErr) {
+					t.Errorf("failed save left the destination occupied: %v", statErr)
+				}
+				if remaining != "" {
+					t.Errorf("rollback reported an unexpected recovery folder: %s", remaining)
+				}
 			}
 			if data, err := os.ReadFile(filepath.Join(want, "result")); err != nil || string(data) != "data" {
 				t.Fatalf("missing moved data at %s: %v", want, err)
@@ -2664,6 +2709,78 @@ func TestWorkspaceMoveRelocatesConcurrentFinishedJob(t *testing.T) {
 	job, _ := history[0].(map[string]any)
 	if job["id"] != "finished" || job["path"] != filepath.Join(dest, "result") {
 		t.Fatalf("expected relocated job, got %v", job)
+	}
+}
+
+func TestRootPublicationAllowsWorkspaceCheckDuringLibraryMutation(t *testing.T) {
+	lib := library.NewService(library.Options{AllowedRoots: []string{realServerTempDir(t)}})
+	defer lib.Close()
+	srv, err := New(Config{APIToken: testDesktopToken, NativeLibrary: lib})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	gen := srv.currentWorkspaceGen()
+	published := make(chan bool, 1)
+	swapped := make(chan struct{})
+	_, err = lib.RunExternalMutation(t.Context(), library.SnapshotOptions{}, func(library.ExternalMutationContext) error {
+		go func() { published <- srv.publishNativeAllowedRootsIfGen(gen, nil) }()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			srv.restartStateMu.RLock()
+			publishing := srv.hasDynamicBaseAllowed
+			srv.restartStateMu.RUnlock()
+			if publishing {
+				break
+			}
+			if time.Now().After(deadline) {
+				return errors.New("root publication did not reach the library setter")
+			}
+			runtime.Gosched()
+		}
+		go func() {
+			defer close(swapped)
+			_, _ = srv.UpdateWorkspace(nil, "", false)
+		}()
+		// Wait until a writer is queued or has already advanced the generation.
+		for srv.workspaceMu.TryRLock() {
+			changed := srv.workspace.generation != gen
+			srv.workspaceMu.RUnlock()
+			if changed {
+				break
+			}
+			if time.Now().After(deadline) {
+				return errors.New("workspace writer did not start")
+			}
+			runtime.Gosched()
+		}
+		checked := make(chan bool, 1)
+		go func() { checked <- srv.isCurrentWorkspace(gen) }()
+		select {
+		case current := <-checked:
+			if current {
+				return errors.New("mutation did not observe the workspace change")
+			}
+			return nil
+		case <-time.After(3 * time.Second):
+			return errors.New("workspace check deadlocked with root publication during library mutation")
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ok := <-published:
+		if !ok {
+			t.Fatal("root publication did not finish")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("root publication blocked after mutation")
+	}
+	select {
+	case <-swapped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("workspace swap blocked after mutation")
 	}
 }
 
