@@ -189,7 +189,7 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 	s.cliRuntimeProbeMu.Lock()
 	defer s.cliRuntimeProbeMu.Unlock()
 	if generation != s.cliRuntimeProbeGeneration {
-		return false
+		return runErr == nil
 	}
 	s.cliRuntimeProbePath = pyPath
 	s.cliRuntimeProbeOK = runErr == nil
@@ -718,8 +718,9 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		err     error
 	)
 	invalidateTools := sync.OnceFunc(s.invalidateToolsCache)
+	invalidateRuntime := sync.OnceFunc(s.invalidateCLIRuntimeProbeCache)
 	defer func() {
-		s.invalidateCLIRuntimeProbeCache()
+		invalidateRuntime()
 		invalidateTools()
 		s.invalidateReferencesCache()
 	}()
@@ -756,6 +757,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		}
 		s.setupEventLog.append(errEvent)
 		invalidateTools()
+		invalidateRuntime()
 		_ = sw.EmitTerminal(errEvent)
 		return
 	}
@@ -810,6 +812,7 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 	terminal := map[string]any{"type": "complete", "result": result}
 	s.setupEventLog.append(terminal)
 	invalidateTools()
+	invalidateRuntime()
 	_ = sw.EmitTerminal(terminal)
 }
 
@@ -1348,47 +1351,59 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		return rev, gen, nil
 	}
 
-	if err != nil {
-		var (
-			persistErr error
-			rebindErr  error
-		)
+	emitComplete := func(rev string, gen int64) {
+		complete := map[string]any{"type": "complete", "workspaceMoveRevision": rev, "bundleGeneration": gen}
+		if newWorkspaceDir != "" {
+			complete["workspacePath"] = newWorkspaceDir
+		}
+		if remaining != "" {
+			complete["remainingSource"] = remaining
+		}
+		_ = sw.EmitTerminal(complete)
+	}
+	emitMoveError := func(message string) {
+		event := map[string]any{"type": "error", "error": message}
 		if newWorkspaceDir != "" && newWorkspaceDir != oldWS {
-			// Rollback could not restore oldWS; persist the actual destination in app settings
-			// and finalize the daemon onto the directory where the moved workspace files now live
-			// before reporting the state-write error.
+			event["error"] = fmt.Sprintf("Moved workspace to %s, but %s", newWorkspaceDir, message)
+			event["workspacePath"] = newWorkspaceDir
+		}
+		if remaining != "" {
+			event["remainingSource"] = remaining
+		}
+		_ = sw.EmitTerminal(event)
+	}
+	if err != nil {
+		var persistErr, rebindErr error
+		if newWorkspaceDir != "" && newWorkspaceDir != oldWS {
+			// Recover onto the directory where the files now live, even if saving failed.
+			if s.onBeforeWorkspaceLocationRetry != nil {
+				s.onBeforeWorkspaceLocationRetry()
+			}
 			persistErr = s.persistUsersWorkspace(snap.bundleRoot, snap.manifest, newWorkspaceDir)
-			_, _, rebindErr = finalizeRelocatedWorkspace(newWorkspaceDir)
+			var rev string
+			var gen int64
+			rev, gen, rebindErr = finalizeRelocatedWorkspace(newWorkspaceDir)
+			if errors.Is(err, errWorkspaceLocationSave) && persistErr == nil && rebindErr == nil {
+				emitComplete(rev, gen)
+				return
+			}
 		} else {
 			rebindErr = rebindNative("", "")
 		}
 		errMsg := err.Error()
 		if persistErr != nil {
-			errMsg = fmt.Sprintf("%s (workspace files remain at %s, but could not persist usersWorkspaces: %v)", errMsg, newWorkspaceDir, persistErr)
+			errMsg = fmt.Sprintf("%s (could not persist usersWorkspaces: %v)", errMsg, persistErr)
 		}
 		if rebindErr != nil {
 			errMsg = fmt.Sprintf("%s (could not restart job manager: %v)", errMsg, rebindErr)
 		}
-		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": errMsg})
+		emitMoveError(errMsg)
 		return
 	}
-
 	rev, gen, rerr := finalizeRelocatedWorkspace(newWorkspaceDir)
 	if rerr != nil {
-		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": "Moved workspace, but could not restart job manager: " + rerr.Error()})
+		emitMoveError("could not restart job manager: " + rerr.Error())
 		return
 	}
-
-	complete := map[string]any{
-		"type":                  "complete",
-		"workspaceMoveRevision": rev,
-		"bundleGeneration":      gen,
-	}
-	if newWorkspaceDir != "" {
-		complete["workspacePath"] = newWorkspaceDir
-	}
-	if remaining != "" {
-		complete["remainingSource"] = remaining
-	}
-	_ = sw.EmitTerminal(complete)
+	emitComplete(rev, gen)
 }

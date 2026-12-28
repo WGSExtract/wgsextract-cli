@@ -364,14 +364,15 @@ type Server struct {
 	admittedStateWritesIdle chan struct{}
 
 	// Optional white-box test hooks (nil in production).
-	onBeforeStateWriteAdmit func()
-	onAfterStateWriteWait   func()
-	onBeforeStateWriteWait  func()
-	onBeforeNativeSubmit    func()
-	onResultReaderWait      func(gen uint64)
-	onRestartAdmissionWait  func()
-	onSettingsDiskRead      func(kind, path string)
-	renameForMove           func(from, to string) error
+	onBeforeWorkspaceLocationRetry func()
+	onBeforeStateWriteAdmit        func()
+	onAfterStateWriteWait          func()
+	onBeforeStateWriteWait         func()
+	onBeforeNativeSubmit           func()
+	onResultReaderWait             func(gen uint64)
+	onRestartAdmissionWait         func()
+	onSettingsDiskRead             func(kind, path string)
+	renameForMove                  func(from, to string) error
 
 	settingsCache settingsFileCache
 

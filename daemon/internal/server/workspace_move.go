@@ -18,6 +18,8 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
+var errWorkspaceLocationSave = errors.New("could not save moved workspace location")
+
 func isSameOrInsidePath(parent, child string) bool {
 	p := filepath.Clean(parent)
 	c := filepath.Clean(child)
@@ -681,7 +683,7 @@ func (s *Server) defaultMoveWorkspace(
 
 	// Persist the relocated workspace path in app settings.
 	if err := s.persistUsersWorkspace(bundleRoot, manifest, dest); err != nil {
-		return dest, remainingSource, err
+		return dest, remainingSource, fmt.Errorf("%w: %w", errWorkspaceLocationSave, err)
 	}
 
 	return dest, remainingSource, nil

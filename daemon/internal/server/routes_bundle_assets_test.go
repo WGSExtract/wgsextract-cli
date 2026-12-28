@@ -865,7 +865,7 @@ func TestImportProbeInvalidationRejectsInflightResult(t *testing.T) {
 	done := make(chan bool, 1)
 	go func() { done <- srv.probePythonImportsWgsextract(context.Background(), py) }()
 	defer os.WriteFile(release, nil, 0600)
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(entered); err == nil {
 			break
@@ -880,7 +880,10 @@ func TestImportProbeInvalidationRejectsInflightResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-done:
+	case ok := <-done:
+		if !ok {
+			t.Fatal("successful probe was reported as unready after invalidation")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("probe did not finish")
 	}

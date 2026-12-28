@@ -2923,3 +2923,93 @@ func TestWorkspaceMoveReportsSettingsSaveFailure(t *testing.T) {
 		t.Fatalf("settings failure must report actual destination: actual=%q err=%v", actual, err)
 	}
 }
+
+func TestWorkspaceMoveRouteReportsLocationAndSuccessfulPersistenceRetry(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("real cross-device move uses /dev/shm")
+	}
+	for _, repair := range []bool{false, true} {
+		t.Run(fmt.Sprint(repair), func(t *testing.T) {
+			base := t.TempDir()
+			bundle := filepath.Join(base, "bundle")
+			writeMinimalBundleManifest(t, bundle, "test")
+			from := filepath.Join(base, "old")
+			if err := os.Mkdir(from, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(from, "data"), []byte("saved"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			parent, err := os.MkdirTemp("/dev/shm", "wgse-move-")
+			if err != nil {
+				t.Skipf("cross-device fixture unavailable: %v", err)
+			}
+			defer os.RemoveAll(parent)
+			dest := filepath.Join(parent, "new")
+			settings := filepath.Join(base, "settings.json")
+			srv, err := New(Config{APIToken: testDesktopToken, BundleRoot: bundle, WorkspaceDir: from, AppSettingsFilePath: settings})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer srv.Close()
+			if err := os.Mkdir(settings, 0700); err != nil {
+				t.Fatal(err)
+			}
+			retries := 0
+			srv.onBeforeWorkspaceLocationRetry = func() {
+				retries++
+				if repair {
+					if err := os.Remove(settings); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			body, _ := json.Marshal(map[string]any{"folder": dest})
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, desktopJSONRequest(t.Context(), http.MethodPost, "/api/workspace-location/move", body, nil))
+			var terminal map[string]any
+			for _, line := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n") {
+				var ev map[string]any
+				if err := json.Unmarshal([]byte(line), &ev); err != nil {
+					t.Fatal(err)
+				}
+				if ev["type"] == "error" || ev["type"] == "complete" {
+					terminal = ev
+				}
+			}
+			if retries != 1 {
+				t.Fatalf("persistence retry count=%d: %s", retries, rec.Body)
+			}
+			if terminal["workspacePath"] != dest {
+				t.Errorf("missing actual workspace: %v", terminal)
+			}
+			remaining, ok := terminal["remainingSource"].(string)
+			if !ok || remaining == "" {
+				t.Fatalf("missing recovery source: %v", terminal)
+			}
+			if raw, err := os.ReadFile(filepath.Join(remaining, "data")); err != nil || string(raw) != "saved" {
+				t.Fatalf("recovery source: %q %v", raw, err)
+			}
+			if srv.activeWorkspaceDir() != dest {
+				t.Errorf("live workspace did not adopt destination: %s", srv.activeWorkspaceDir())
+			}
+			if repair {
+				doc, unreadable, err := readAppSettingsFile(settings)
+				if err != nil || unreadable {
+					t.Fatalf("saved settings unreadable: %v", err)
+				}
+				locations, ok := doc["usersWorkspaces"].(map[string]any)
+				if !ok || locations["test"] != dest {
+					t.Errorf("retry did not persist location: %v", doc)
+				}
+				if terminal["type"] != "complete" {
+					t.Errorf("successful retry reported failure: %v", terminal)
+				}
+			} else {
+				if terminal["type"] != "error" || !strings.Contains(terminal["error"].(string), "Moved workspace") {
+					t.Errorf("move error must say files moved: %v", terminal)
+				}
+			}
+		})
+	}
+}
