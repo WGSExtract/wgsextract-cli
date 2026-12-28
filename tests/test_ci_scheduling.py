@@ -9,7 +9,13 @@ import pytest
 
 from scripts.ci_impact_results import file_results
 from scripts.ci_shard_receipt import combine
-from scripts.ci_test_shards import Shard, artifact_durations, plan, suite_files
+from scripts.ci_test_shards import (
+    LANES,
+    Shard,
+    artifact_durations,
+    plan,
+    suite_files,
+)
 from scripts.ci_test_tiers import shared_fake_data
 from tests import worker_resources
 from wgsextract_cli.core.alignment.memory import WindowsCommitLimits
@@ -358,6 +364,53 @@ def test_1492_ubuntu_pr_budget_includes_selector_and_receipt(
             )
         )
         == pr_job_count
+    )
+
+
+def test_windows_duration_shards_preserve_selected_node_ids(
+    pytester: pytest.Pytester,
+) -> None:
+    lane, seconds_per_module, count = "windows", 1000, 3
+    files = []
+    Path("tests").mkdir()
+    for index in range(8):
+        path = pytester.makepyfile(
+            **{
+                f"test_selected_{index}": "import pytest\n@pytest.mark.parametrize('value', [1, 2])\n"
+                "def test_case(value): assert value > 0\n"
+            }
+        )
+        target = Path("tests") / path.name
+        path.rename(target)
+        files.append(target.as_posix())
+    pytester.makepyfile(test_unselected="def test_excluded(): pass")
+    selection = json.dumps(files)
+    durations = dict.fromkeys(files, float(seconds_per_module))
+    shards = plan(lane, selection, durations, pull_request=True)
+    assert len(shards) == count
+
+    def collect(targets: list[str]) -> list[str]:
+        result = pytester.runpytest_inprocess("--collect-only", "-q", *targets)
+        assert result.ret == pytest.ExitCode.OK
+        return [line for line in result.stdout.lines if "::test_case[" in line]
+
+    before = collect(files)
+    after = [
+        node for shard in shards for node in collect(json.loads(shard["selection"]))
+    ]
+    assert len(before) == 16
+    assert sorted(before) == sorted(after)
+    assert len(after) == len(set(after))
+    config = LANES[lane]
+    job_seconds = [
+        shard["seconds"] + (config.lead_setup if index == 0 else config.repeated_setup)
+        for index, shard in enumerate(shards)
+    ]
+    # Whole files limit exact balance; the lead must get less pytest work.
+    assert shards[0]["seconds"] < max(shard["seconds"] for shard in shards[1:])
+    assert (
+        max(job_seconds) - min(job_seconds)
+        <= seconds_per_module / config.effective_workers
     )
 
 
@@ -1027,3 +1080,28 @@ def test_2977_a_lease_count_fits_the_memory_leased_with_it(
     )
     result = pytester.runpytest_subprocess("-p", "xdist", "-n", "logical")
     result.assert_outcomes(passed=1)
+
+
+@pytest.mark.parametrize("file_count", [2, 8, 24])
+@pytest.mark.parametrize("seconds", [10, 600, 1800])
+def test_windows_rebalance_never_adds_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_count: int, seconds: int
+) -> None:
+    from scripts import ci_test_shards
+
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    paths = [f"tests/test_balance_{index}.py" for index in range(file_count)]
+    for path in paths:
+        Path(path).touch()
+    durations = {path: float(seconds + index) for index, path in enumerate(paths)}
+    selection = json.dumps(paths)
+    after = plan("windows", selection, durations, pull_request=True)
+    original_pack = ci_test_shards.pack
+    monkeypatch.setattr(
+        ci_test_shards,
+        "pack",
+        lambda groups, count, **kwargs: original_pack(groups, count),
+    )
+    before = plan("windows", selection, durations, pull_request=True)
+    assert len(before) == len(after)
