@@ -637,7 +637,9 @@ def test_3157_index_check_drains_verbose_tabix_diagnostics(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("readable", [False, True])
-def test_3157_unverified_existing_gerp_track_must_be_readable(tmp_path, readable):
+def test_3157_unverified_existing_gerp_track_must_be_readable(
+    tmp_path, readable, caplog
+):
     pybigwig = pytest.importorskip("pyBigWig")
     from wgsextract_cli.core.bigwig_resources import download_gerp
 
@@ -652,3 +654,6 @@ def test_3157_unverified_existing_gerp_track_must_be_readable(tmp_path, readable
     with network_options("off", allow_large=False):
         assert download_gerp(str(tmp_path), build="hg19") is readable
     assert target.exists()
+    if not readable:
+        assert "Move" in caplog.text and "aside and rerun" in caplog.text
+        assert str(target) in caplog.text
