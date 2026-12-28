@@ -334,15 +334,22 @@ func markBundleScriptsExecutable(workspaceRoot string) {
 	if runtime.GOOS == "windows" {
 		return
 	}
-	scriptsDir := filepath.Join(workspaceRoot, "scripts")
+	root, err := confined.CanonicalRoot(workspaceRoot)
+	if err != nil {
+		return
+	}
+	scriptsDir := filepath.Join(root, "scripts")
 	_ = filepath.WalkDir(scriptsDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || !d.Type().IsRegular() || !strings.HasSuffix(strings.ToLower(d.Name()), ".sh") {
 			return nil
 		}
-		if strings.HasSuffix(strings.ToLower(d.Name()), ".sh") {
-			if info, serr := d.Info(); serr == nil {
-				_ = os.Chmod(p, info.Mode().Perm()|0o755)
-			}
+		rel, err := filepath.Rel(scriptsDir, p)
+		if err != nil {
+			return nil
+		}
+		if f, meta, err := confined.OpenRegularInDirNoFollow(scriptsDir, filepath.ToSlash(rel), false); err == nil {
+			_ = f.Chmod(meta.Mode.Perm() | 0o755)
+			_ = f.Close()
 		}
 		return nil
 	})

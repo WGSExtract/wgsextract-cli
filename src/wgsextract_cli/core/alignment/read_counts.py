@@ -7,9 +7,11 @@ import stat
 import subprocess
 import zlib
 from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
-from typing import IO, Literal, NamedTuple, cast
+from typing import Literal, NamedTuple, cast
 
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import PathInput
 
 _COMPRESSED_SAMPLE_BYTES = 4 * 1024**2
@@ -59,15 +61,27 @@ def _bam_record_bytes(fields: list[bytes]) -> int:
 
 
 @contextlib.contextmanager
-def _sam_lines(command: list[str]) -> Iterator[IO[bytes]]:
+def _sam_lines(command: list[str], byte_limit: int = -1) -> Iterator[Iterator[bytes]]:
     """A samtools view's SAM output, stopped once the caller has read enough."""
     from wgsextract_cli.core.process_registry import proc_registry
     from wgsextract_cli.core.utils import popen
 
     process = popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    try:
+
+    def lines(remaining: int) -> Iterator[bytes]:
         assert process.stdout is not None
-        yield process.stdout
+        while remaining:
+            line = process.stdout.readline(remaining)
+            if not line:
+                if status := process.wait():
+                    raise subprocess.CalledProcessError(status, command)
+                return
+            if remaining > 0:
+                remaining -= len(line)
+            yield line
+
+    try:
+        yield lines(byte_limit)
     finally:
         if process.stdout:
             process.stdout.close()
@@ -95,14 +109,11 @@ def alignment_sample(
     mask, wanted = (0x900, 0) if single_end else (0x901, 1)
     command = ["samtools", "view", *(cram_opt or []), str(path)]
     try:
-        with _sam_lines(command) as stdout:
-            scanned = records = bases = consumed = largest = 0
-            while scanned < 4096 and consumed < _DECODED_SAMPLE_BYTES:
-                line = stdout.readline(_DECODED_SAMPLE_BYTES - consumed)
-                if not line or not line.endswith(b"\n"):
+        with _sam_lines(command, _DECODED_SAMPLE_BYTES) as stdout:
+            records = bases = largest = 0
+            for line in islice(stdout, 4096):
+                if not line.endswith(b"\n"):
                     break
-                consumed += len(line)
-                scanned += 1
                 fields = line.split(b"\t")
                 if len(fields) < 11:
                     continue
@@ -180,14 +191,16 @@ def unpaired_sample(
             break  # the first pass read the whole file
         try:
             with _sam_lines(view + region) as stdout:
-                for _, line in zip(range(limit), stdout, strict=False):
+                for line in islice(stdout, limit):
                     name, flag, _rest = line.split(b"\t", 2)
                     records += 1
                     if is_unpaired_flag(int(flag)):
                         unpaired += 1
                         example = example or name.decode(errors="replace")
-        except (OSError, subprocess.SubprocessError, ValueError):
-            logging.debug("Could not sample read pairing: %s", path, exc_info=True)
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            raise WGSExtractError(
+                f"Could not sample read pairing for {path}: {exc}"
+            ) from exc
     return UnpairedSample(records, unpaired, example)
 
 

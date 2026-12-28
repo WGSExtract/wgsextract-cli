@@ -29,6 +29,7 @@ from wgsextract_cli.commands.reads import _yfull as _extract_yfull
 from wgsextract_cli.core import process_registry, wes_regions, yfull_realign
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.ref_library.mitochondrial import RCRS_MD5
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.wes_regions import (
     WesScreen,
@@ -524,6 +525,33 @@ def test_a_shallow_genome_deep_on_its_exome_is_tagged_wes(tmp_path, library):
     assert not screen_sequencing(data, sample, header.stdout, None, str(tmp_path))
 
 
+@needs_tools("samtools")
+@pytest.mark.parametrize("reads,genome_depth", [(40, 1.0), (80, 4.0)])
+def test_wes_screen_does_not_round_up_to_a_threshold(
+    tmp_path, library, reads, genome_depth
+):
+    lines = [f"@SQ\tSN:chr1\tLN:{HG38_CHR1}", "@SQ\tSN:chrM\tLN:16569"]
+    # One base falls outside the 400 target bases: 9.9975x or 19.9975x.
+    for i in range(reads):
+        start = 1000 if i == 0 else 1001
+        lines.append(
+            f"r{i}\t0\tchr1\t{start}\t60\t100M\t*\t0\t0\t{'A' * 100}\t{'I' * 100}"
+        )
+    sample = sam_to_bam(lines, tmp_path / "borderline.bam")
+    header = run_command(["samtools", "view", "-H", sample], capture_output=True)
+    data = {"metrics": {"ard_mapped": genome_depth}, "avg_read_len": 100}
+    assert screen_sequencing(data, sample, header.stdout, None, str(tmp_path))
+    assert data["sequencing_type"] == "WGS"
+    assert data["metrics"]["ard_wes"] == reads / 4
+
+    # Before the screen version, rounded target depth was classified as WES.
+    data.pop("wes_screen_version", None)
+    data["sequencing_type"] = "WES"
+    assert screen_sequencing(data, sample, header.stdout, None, str(tmp_path))
+    assert data["sequencing_type"] == "WGS"
+    assert not screen_sequencing(data, sample, header.stdout, None, str(tmp_path))
+
+
 def test_a_deep_genome_is_wgs_without_measuring(tmp_path, monkeypatch):
     def unexpected(*_args, **_kwargs):
         raise AssertionError("a deep genome isn't screened")
@@ -534,6 +562,20 @@ def test_a_deep_genome_is_wgs_without_measuring(tmp_path, monkeypatch):
     data = {"metrics": {"ard_mapped": 31.0}}
     assert screen_sequencing(data, "x.bam", "", None, str(tmp_path))
     assert data["sequencing_type"] == "WGS"
+
+
+def test_stale_wes_classification_is_removed_without_an_index(tmp_path):
+    data = {
+        "sequencing_type": "WES",
+        "wes_regions": "old.bed",
+        "metrics": {"ard_mapped": 1.0, "ard_wes": 10.0},
+    }
+    assert screen_sequencing(
+        data, str(tmp_path / "unindexed.bam"), "", None, str(tmp_path)
+    )
+    assert "sequencing_type" not in data
+    assert "wes_regions" not in data
+    assert "ard_wes" not in data["metrics"]
 
 
 def test_wes_screen_without_a_library_bed_leaves_the_type_unknown(
@@ -563,6 +605,28 @@ def test_t2t_takes_no_y_scope(tmp_path):
         api.ReadsExtractParams(
             region="ymt", input=tmp_path, t2t=True, y_scope="associated"
         )
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize(
+    ("y_length", "mt_tag"), [(57227415, ""), (62460029, f"\tM5:{RCRS_MD5}")]
+)
+def test_mixed_t2t_input_needs_realignment(tmp_path, monkeypatch, y_length, mt_tag):
+    monkeypatch.setattr(
+        yfull_realign, "resolve_reference_library", lambda *_: str(tmp_path)
+    )
+    sample = sam_to_bam(
+        [
+            "@SQ\tSN:chr1\tLN:248387328",
+            f"@SQ\tSN:chrY\tLN:{y_length}",
+            f"@SQ\tSN:chrM\tLN:16569{mt_tag}",
+            "y\t0\tchrY\t101\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII",
+        ],
+        tmp_path / "mixed.bam",
+    )
+    run_wgsextract("library", "facts", "set", "--input", sample, "--sex", "Male")
+    with pytest.raises(UsageError, match="ref get T2Tv20"):
+        run_wgsextract("reads", "extract", "--region", "ymt", "-i", sample, "--t2t")
 
 
 @needs_tools("samtools")

@@ -82,12 +82,19 @@ def test_1225_a_weak_etag_on_a_resumed_reply_shows_the_file_changed(server, tmp_
     assert dest.read_bytes() == NEW
 
 
-def test_1225_a_last_modified_as_recent_as_the_reply_is_no_validator(server, tmp_path):
-    """Two versions written within one second share a Last-Modified, so only
-    one at least a second older than the reply's Date names a version (RFC 9110
-    8.8.2.2)."""
+@pytest.mark.parametrize("skew", [0, 2])
+def test_1225_a_last_modified_as_recent_as_the_reply_is_no_validator(
+    server, tmp_path, skew
+):
+    """Two versions share a modification second, even if a proxy is ahead."""
     _validators(server, "date")
-    server.fixed_date = "Sun, 22 Nov 2026 03:00:00 GMT"
+    server.fixed_date = f"Sun, 22 Nov 2026 03:00:{skew:02d} GMT"
+    if skew:
+        server.dates = False
+        server.headers["hs38.fa.gz"] = {
+            "Last-Modified": "Sun, 22 Nov 2026 03:00:00 GMT"
+        }
+        server.ignore_if_range = True
     dest = tmp_path / "hs38.fa.gz"
     server.leave_partial(server.url, dest, DATA[: len(DATA) // 2])
     server.data = NEW
@@ -95,6 +102,13 @@ def test_1225_a_last_modified_as_recent_as_the_reply_is_no_validator(server, tmp
     assert downloads.download_file(server.url, str(dest))
 
     assert dest.read_bytes() == NEW
+
+
+def test_legacy_modified_date_without_original_response_date_cannot_resume():
+    revision = segmented.Revision.from_json(
+        {"size": 100, "last_modified": "Sun, 22 Nov 2026 03:00:00 GMT"}
+    )
+    assert revision is None or not revision.validator
 
 
 @pytest.mark.parametrize("bare_416", [False, True])

@@ -12,6 +12,7 @@ import pytest
 
 from tests.htslib_helpers import (
     bgzip_index,
+    caller_output_names,
     needs_htslib,
     sam_to_bam,
     t2t_stand_in,
@@ -556,7 +557,7 @@ def test_trio_from_alignments_declared_sex_and_isolates_the_de_novo(
     assert _positions(out / "trio_denovo_isolated.vcf.gz") == ["1000"]
     assert _positions(out / "trio_recessive.vcf.gz") == []
     assert _positions(out / "trio_comphet.vcf.gz") == []
-    assert not [p.name for p in out.iterdir() if p.name.startswith(".wgse")]
+    assert not [name for name in caller_output_names(out) if name.startswith(".wgse")]
 
 
 @needs_htslib

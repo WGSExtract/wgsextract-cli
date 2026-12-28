@@ -1198,7 +1198,8 @@ def test_gnomad_sv_install_requires_exact_approval_of_retained_parts(
     row = b"chr1\t2\t3\tDEL\t2\t0.01\t0.02\tvariant\n"
     _bgzip_bytes(row, part)
     staged = part.read_bytes()
-    stamp.write_text(source.sha256, encoding="ascii")
+    digests = f"{source.sha256} {hashlib.sha256(staged).hexdigest()}"
+    stamp.write_text(digests, encoding="ascii")
 
     def verify() -> bytes:
         table = gnomad_sv.install(str(tmp_path), cat)
@@ -1208,7 +1209,7 @@ def test_gnomad_sv_install_requires_exact_approval_of_retained_parts(
             path.unlink()
         part.parent.mkdir()
         part.write_bytes(staged)
-        stamp.write_text(source.sha256, encoding="ascii")
+        stamp.write_text(digests, encoding="ascii")
         return last_row
 
     _verify_with_consent(

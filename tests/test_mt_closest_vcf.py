@@ -113,6 +113,8 @@ def test_only_positions_a_record_calls_are_callable(tmp_path: Path) -> None:
         # A diploid caller's heterozygous genotype with nearly every read ALT,
         # as Mutect2 writes a homoplasmy.
         ("G", "GT:AF:DP", "0/1:0.998:500", ".", "event"),
+        ("G", "GT:AF:AD:DP", "0/1:1.2:50,50:100", ".", 0.5),
+        ("G", "GT:VAF:AD:DP", "0/1:1.2:50,50:100", ".", 0.5),
         ("G", "GT:AD:DP", "1/1:1,499:500", ".", "event"),
         # Haploid callers report a mixture as one allele; its reads tell.
         ("G", "GT:AD:DP", "1:200,300:500", ".", 0.6),

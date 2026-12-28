@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -51,14 +52,17 @@ def file_seconds(junit: list[Path]) -> dict[str, float]:
 
 class Trees:
     def __init__(self, directory: Path) -> None:
-        self.directory = directory
+        self.directory = directory / uuid4().hex
+        self.directory.mkdir(parents=True)
+        self.created: set[Path] = set()
         self.fingerprints: dict[str, Fingerprint] = {}
 
     def checkout(self, sha: str) -> Path:
         tree = self.directory / sha
-        if not tree.exists():
+        if tree not in self.created:
             subprocess.run(["git", "fetch", "-q", "origin", sha], cwd=ROOT, check=True)
             git("worktree", "add", "-q", "--detach", str(tree), sha)
+            self.created.add(tree)
         return tree
 
     def fingerprint(self, sha: str) -> Fingerprint:
@@ -67,8 +71,11 @@ class Trees:
         return self.fingerprints[sha]
 
     def remove(self) -> None:
-        for tree in self.directory.iterdir():
+        for tree in self.created:
             git("worktree", "remove", "--force", str(tree))
+        self.created.clear()
+        if not any(self.directory.iterdir()):
+            self.directory.rmdir()
 
 
 def ready_runs(repository: str, branch: str) -> list[tuple[str, str]]:
@@ -110,7 +117,6 @@ def replay(
         "number,mergedAt,headRefName,baseRefOid,mergeCommit",
     )
     trees = Trees(ROOT / "scratch" / "cache-replay-trees")
-    trees.directory.mkdir(parents=True, exist_ok=True)
     records = []
     try:
         for pr in sorted(prs, key=lambda pr: pr["mergedAt"]):

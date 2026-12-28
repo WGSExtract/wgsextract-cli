@@ -1699,6 +1699,17 @@ def test_mt_haplogroup_vcf_without_mtdna_fails(tmp_path):
     assert not (tmp_path / "temp_haplogrep_input.vcf.gz").exists()
 
 
+def test_mt_haplogroup_requires_a_new_report(tmp_path):
+    vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
+    report = tmp_path / "haplogrep_results.txt"
+    previous = _HAPLOGREP + '"other"\t"1-16569"\t"H1c"\t"1"\t"0.93"\n'
+    report.write_text(previous, encoding="utf-8")
+    tool = _fake_tool(tmp_path / "empty.py", 'if not argv: print("Haplogrep 3 3.2.2")')
+    with pytest.raises(CommandFailed, match="Haplogrep did not write"):
+        _classify(vcf, tmp_path, haplogrep_path=tool)
+    assert report.read_text(encoding="utf-8") == previous
+
+
 def test_mt_haplogroup_haplogrep_failure_cleans_up(tmp_path):
     vcf = _vcf(tmp_path / "kit.vcf.gz", _HG38, _KIT_BODY)
     with pytest.raises(WGSExtractError, match="Haplogrep failed"):
@@ -1706,9 +1717,7 @@ def test_mt_haplogroup_haplogrep_failure_cleans_up(tmp_path):
             "lineage", "mt", "--input", vcf, "--outdir", str(tmp_path / "o"),
             "--haplogrep-path", _haplogrep(tmp_path, code=2),
         )  # fmt: skip
-    assert sorted(p.name for p in (tmp_path / "o").iterdir()) == [
-        "haplogrep_results.txt"
-    ]
+    assert not (tmp_path / "o" / "haplogrep_results.txt").exists()
 
 
 def _mito_bam(
@@ -1915,6 +1924,7 @@ def test_mt_haplogroup_renormalises_chm13_indels_against_rcrs_832(tmp_path, samp
         (q, f"chrM\t{q}\t.\t{chm13[q - 1]}\t.\t50\tPASS\t.\tGT\t0\n")
         for q in range(16280, 16321)
     ]
+    rows.append((9631, "chrM\t9631\t.\tC\tT\t50\tPASS\t.\tGT\t1\n"))
     if indel:  # after the reference call at its position
         gt = len(indel.split()[3].split(","))  # the last ALT
         rows.append((int(indel.split()[0]), f"chrM\t{indel}\t50\tPASS\t.\tGT\t{gt}\n"))
@@ -1930,6 +1940,7 @@ def test_mt_haplogroup_contamination_needs_the_alignment_on_chm13_832(tmp_path):
     chm13 = pinned_sequences()[1]
     meta = f"##contig=<ID=chrM,length=16569,md5={CHM13_CHRM_MD5}>\n"
     body = f"chrM\t174\t.\t{chm13[173]}\t.\t50\tPASS\t.\tGT\t0\n"
+    body += "chrM\t9631\t.\tC\t.\t50\tPASS\t.\tGT\t0\n"
     vcf = _vcf(tmp_path / "kit.vcf.gz", {}, body, meta)
     with pytest.raises(WGSExtractError, match="--contamination.*BAM or CRAM"):
         run_wgsextract(
@@ -1971,6 +1982,8 @@ def test_mt_haplogroup_refuses_a_mixed_call_at_rcrs_10208_on_chm13_832(
         f"chrM\t{site - 1}\t.\t{chm13[site - 2]}\t.\t50\tPASS\t.\tGT\t0/0\n"
         f"chrM\t{site}\t.\t{chm13[site - 1]}\t{alt}\t50\tPASS\t.\t{fmt}\t0/1{level}\n"
     )
+    if site != 9631:
+        body += "chrM\t9631\t.\tC\tT\t50\tPASS\t.\tGT\t1\n"
     meta = _CHM13_META + '##FORMAT=<ID=AF,Number=A,Type=Float,Description="l">\n'
     vcf = _vcf(tmp_path / "kit.vcf.gz", {}, body, meta)
     if expected is None:

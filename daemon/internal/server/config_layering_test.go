@@ -20,6 +20,19 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
+func TestWorkingCopySettingsRejectIntegerOverflow(t *testing.T) {
+	for _, key := range []string{"working_copy_idle_hours", "working_copy_max_size"} {
+		for _, value := range []float64{1 << 63, 1e20} {
+			if validSettingValue(key, value) {
+				t.Errorf("accepted %s=%g, which cannot be stored as an int64", key, value)
+			}
+		}
+		if !validSettingValue(key, 0.5) || !validSettingValue(key, float64(1<<63-1024)) {
+			t.Errorf("%s rejected a representable setting", key)
+		}
+	}
+}
+
 func setupIsolatedLegacyPath(t *testing.T, home string) string {
 	t.Helper()
 	t.Setenv("HOME", home)

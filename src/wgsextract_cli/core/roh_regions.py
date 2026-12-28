@@ -112,7 +112,7 @@ def from_bed(path: Path, build: str) -> RegionSet:
     """A user's BED of imprinted regions: chrom, start, end, then optional name
     and conditions (``;``-separated). Its ``track``/``browser`` line must give
     the build (``db=hg38``), which must be ``build``."""
-    declared: str | None = None
+    declarations: list[str] = []
     regions = []
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -122,8 +122,7 @@ def from_bed(path: Path, build: str) -> RegionSet:
         ) from e
     for number, line in enumerate(lines, 1):
         if line.startswith(("track", "browser", "#")):
-            if found := _DB.search(line):
-                declared = found[1]
+            declarations.extend(_DB.findall(line))
             continue
         if not line.strip():
             continue
@@ -148,19 +147,18 @@ def from_bed(path: Path, build: str) -> RegionSet:
             if text.strip()
         )
         regions.append(ImprintedRegion(name, None, chrom, start, end, (), conditions))
-    found_build = canonical_build(declared)
-    if found_build is None:
+    builds = {name: canonical_build(name) for name in declarations}
+    if not builds or None in builds.values():
         raise CodedError(
             "roh_regions_build_unknown",
             f"--imprinted-regions {path} doesn't say which build its coordinates "
             "are on; add a first line such as 'track name=imprinted db=hg38'.",
         )
-    if found_build != build:
-        raise CodedError(
-            "roh_regions_build_mismatch",
-            f"--imprinted-regions {path} is for {declared} but the sample is "
-            f"{build}; use intervals on the sample's build (or lift them over).",
-        )
-    return RegionSet(
-        found_build, f"user BED {path.name}", str(path), tuple(regions), ()
-    )
+    for declared, found_build in builds.items():
+        if found_build != build:
+            raise CodedError(
+                "roh_regions_build_mismatch",
+                f"--imprinted-regions {path} is for {declared} but the sample is "
+                f"{build}; use intervals on the sample's build (or lift them over).",
+            )
+    return RegionSet(build, f"user BED {path.name}", str(path), tuple(regions), ())

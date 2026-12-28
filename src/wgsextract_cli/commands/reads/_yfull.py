@@ -15,7 +15,6 @@ from typing import Any
 from wgsextract_cli.commands._extract_helpers import BaseArgs, derive_output_path
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import CommandResult, current_result
@@ -34,6 +33,7 @@ from wgsextract_cli.core.yfull_realign import (
 from wgsextract_cli.core.yfull_realign import (
     find_t2t_reference as find_t2t_reference,
 )
+from wgsextract_cli.core.yfull_realign import is_t2t_y_mt
 
 SUFFIX = "_Y_MT_T2T.bam"
 
@@ -86,8 +86,7 @@ def y_mt_t2t(
 
     header = get_bam_header(input_path, base.cram_opt) or ""
     out_bam = derive_output_path(input_path, base.outdir, SUFFIX)
-    build = build_from_chr1_length(sequence_lengths(header))
-    if build == "t2t":
+    if is_t2t_y_mt(sequence_lengths(header), header):
         logging.info(f"{Path(input_path).name} is already on T2T: extracting.")
         selection = y_selection(input_path, base, "primary", mt=True)
         contigs = selection.contigs
@@ -207,7 +206,6 @@ def y_mt_from_cfasta(
                 scanned.append((header, seq, dict(ins_map)))
             contigs = list(lengths)
 
-        build = build_from_chr1_length(lengths)
         y_contig = primary_y(contigs)
         mt_contig = match_chromosome_name("MT", contigs)
         wanted = [c for c in (y_contig, mt_contig) if c]
@@ -278,7 +276,8 @@ def y_mt_from_cfasta(
     has_y = y_contig in included_names
     has_mt = mt_contig in included_names
     tag = "Y_MT" if (has_y and has_mt) else "Y" if has_y else "MT"
-    t2t_tag = "_T2T" if (t2t and build == "t2t") else ""
+    md5s = {name: mods.get("M5", "") for name, mods, _, _ in selected_data}
+    t2t_tag = "_T2T" if t2t and is_t2t_y_mt(lengths, md5s=md5s) else ""
     out_cfa = out_dir / f"{_strip_raw_suffixes(input_path)}_{tag}{t2t_tag}.cfa.gz"
 
     logging.info(
@@ -409,7 +408,6 @@ def y_mt_from_gvcf(
 
         ref_lengths = reference_contig_lengths(ref_fasta)
         ref_contigs = list(ref_lengths)
-        build = build_from_chr1_length(ref_lengths or vcf_lengths)
 
         y_ref = primary_y(ref_contigs)
         mt_ref = match_chromosome_name("MT", ref_contigs)
@@ -485,7 +483,12 @@ def y_mt_from_gvcf(
         has_y = y_ref in included_names
         has_mt = mt_ref in included_names
         tag = "Y_MT" if (has_y and has_mt) else "Y" if has_y else "MT"
-        t2t_tag = "_T2T" if (t2t and build == "t2t") else ""
+        md5s = {name: md5 for name, md5, _, _ in selected_data}
+        t2t_tag = (
+            "_T2T"
+            if t2t and is_t2t_y_mt({**ref_lengths, **vcf_lengths}, header, md5s=md5s)
+            else ""
+        )
         out_cfa = out_dir / f"{_strip_raw_suffixes(input_path)}_{tag}{t2t_tag}.cfa.gz"
 
         logging.info(

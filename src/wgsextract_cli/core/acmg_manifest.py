@@ -23,7 +23,9 @@ def load_manifest(sa_dir: str | Path) -> dict[str, Any]:
         return {}
     except (OSError, ValueError) as e:
         raise WGSExtractError(f"Can't read {path}: {e}") from e
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        raise WGSExtractError(f"Can't read {path}: expected a JSON object.")
+    return data
 
 
 def site_data_of(manifest: dict[str, Any]) -> str:

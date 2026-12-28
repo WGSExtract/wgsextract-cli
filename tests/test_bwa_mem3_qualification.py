@@ -64,6 +64,36 @@ def test_missing_or_reordered_reads_are_an_error(right: list[str]) -> None:
 INDEX = [f"index.{part}" for part in "amb ann bwt bwt.2bit.64 pac sa".split()]
 
 
+@pytest.mark.parametrize("regions", [[], ["chrX:2-7"]])
+def test_truth_assessment_uses_only_called_intervals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, regions: list[str]
+) -> None:
+    from scripts import bwa_mem3_qualification as driver
+
+    chroms = [*(f"chr{i}" for i in range(1, 23)), "chrX", "chrY"]
+    (tmp_path / "ref.fai").write_text(
+        "".join(f"{chrom}\t9\n" for chrom in chroms), encoding="ascii"
+    )
+    bed = tmp_path / "truth.bed"
+    bed.write_text("chr1\t0\t9\nchrX\t0\t9\nchrY\t0\t9\n", encoding="ascii")
+    plan = {
+        "fasta": str(tmp_path / "ref"),
+        "regions": regions,
+        "truth_bed": str(bed),
+        "truth_vcf": "truth.vcf.gz",
+        "truth_index": "truth.vcf.gz.tbi",
+        "modes": [],
+    }
+    (tmp_path / "compare").mkdir()
+    (tmp_path / "compare/result.json").write_text("[]", encoding="ascii")
+    monkeypatch.setattr(driver, "normalized", lambda *_: 0)
+    driver.calls(plan, tmp_path, tmp_path)
+    assessed = (tmp_path / "assessed.bed").read_text(encoding="ascii")
+    assert assessed == ("chrX\t1\t7\n" if regions else "chr1\t0\t9\n")
+    chunks = driver.call_chunks(plan)
+    assert chunks == (regions or [f"chr{i}:1-9" for i in range(1, 23)])
+
+
 def digest_of(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -85,7 +115,16 @@ def full_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(driver.LongRun, "_alert", lambda *_: None)
     monkeypatch.setattr(driver.LongRun, "stage", lambda *_: None)
-    for name in (*INDEX, "r1", "r2", "fasta", "truth-vcf", "truth-bed"):
+    for name in (
+        *INDEX,
+        "r1",
+        "r2",
+        "fasta",
+        "fasta.fai",
+        "truth-vcf",
+        "truth-vcf.tbi",
+        "truth-bed",
+    ):
         replace_input(tmp_path, name, name)
     tool = tmp_path / "mapper"
     tool.write_text("", encoding="utf-8")
@@ -105,7 +144,9 @@ def passed_slice(root: Path, *, reads: str = "", **changes: Any) -> list[str]:
     (root / "slice/PASS").touch()
     tool = {"sha256": driver.sha256(root.parent / "mapper")}
     reads = reads or root.name
-    inputs = {name: digest_of(name) for name in (*INDEX, "fasta")}
+    inputs = {name: digest_of(name) for name in (*INDEX, "fasta", "fasta.fai")}
+    inputs["truth_vcf"] = digest_of("truth-vcf")
+    inputs["truth_vcf.index"] = digest_of("truth-vcf.tbi")
     inputs |= {name: digest_of(reads + name) for name in ("r1", "r2")}
     plan = {
         "index": str(root.parent / "index"),
@@ -223,7 +264,9 @@ def test_3052_every_selected_mode_is_compared(
         assert f"Nothing to compare with {alone}:" in error
 
 
-@pytest.mark.parametrize("name", ["index.pac", "r2", "fasta", "truth-bed"])
+@pytest.mark.parametrize(
+    "name", ["index.pac", "r2", "fasta", "truth-bed", "fasta.fai", "truth-vcf.tbi"]
+)
 def test_3052_results_are_not_reused_for_replaced_inputs(
     tmp_path: Path, full_run: list[str], capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
@@ -240,8 +283,21 @@ def test_3052_results_are_not_reused_for_replaced_inputs(
     assert "different plan" in refusal(command, capsys)
 
 
+def test_qualification_pins_csi_in_preference_to_tbi(
+    tmp_path: Path, full_run: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "truth-vcf.csi").write_bytes(b"csi")
+    assert "truth-vcf.csi" in refusal(["slice", *full_run[1:]], capsys)
+
+
 @pytest.mark.parametrize(
-    ("slice_name", "name"), [("sizing", "index.pac"), ("calling", "fasta")]
+    ("slice_name", "name"),
+    [
+        ("sizing", "index.pac"),
+        ("calling", "fasta"),
+        ("calling", "fasta.fai"),
+        ("calling", "truth_vcf.index"),
+    ],
 )
 def test_3052_slices_must_have_read_the_same_reference_files(
     tmp_path: Path,

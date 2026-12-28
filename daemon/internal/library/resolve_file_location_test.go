@@ -9,7 +9,58 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
+
+func TestResolveFileLocationRechecksRegistryAlias(t *testing.T) {
+	ctx := context.Background()
+	root := realTempDir(t)
+	scan := filepath.Join(root, "library")
+	folder := filepath.Join(scan, "Alice")
+	file := filepath.Join(folder, "sample.bam")
+	writeFile(t, file, buildTestBAM(t, "@HD\tVN:1.6\n"))
+	writeFile(t, filepath.Join(folder, GenomeConfigFileName), []byte("[entry]\nname = 'Alice'\nexcluded = ['sample.bam']\n"))
+	alias := filepath.Join(root, "links", "alias.bam")
+	if err := os.Mkdir(filepath.Dir(alias), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	id := PathID(file)
+	registry := filepath.Join(root, "library.json")
+	data, err := json.Marshal(RegistryFile{
+		Revision: "r1",
+		Assignments: map[string]RegistryAssignment{
+			id: {Person: "bob", Name: "Bob", Root: PathID(root), Path: "links/alias.bam"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, registry, data)
+	svc := NewService(Options{AllowedRoots: []string{scan}, BrowseRoots: []string{root}, RegistryPath: registry})
+	defer svc.Close()
+	useSettledObservationClock(svc)
+	opts := SnapshotOptions{RedactRemote: true}
+	got, err := svc.ResolveFileLocation(ctx, id, opts)
+	if !confined.SupportsDirFDLinks() {
+		if err != nil || got != nil {
+			t.Fatalf("unsupported alias exposed excluded file: %+v, err=%v", got, err)
+		}
+		return
+	}
+	if err != nil || got == nil || got.Location != file {
+		t.Fatalf("expected assignment through alias, got %+v, err=%v", got, err)
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.ResolveFileLocation(ctx, id, opts); err != nil || got != nil {
+		t.Fatalf("excluded file still visible after removing registry alias: %+v, err=%v", got, err)
+	}
+}
 
 func TestResolveFileLocationFastPathSkipsUnrelatedFilesAndScanLock(t *testing.T) {
 	tmp := realTempDir(t)

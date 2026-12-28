@@ -531,6 +531,27 @@ def test_unsupported_2m_build_fails_before_data_fetch_or_calling(
     assert not output.exists()
 
 
+def test_overlapping_aadr_exports_do_not_share_staging_files(tmp_path, markers):
+    first, second = tmp_path / "first.txt", tmp_path / "second.txt"
+    first.write_text("rs1\t1\t100\tAA\n", encoding="utf-8")
+    second.write_text("rs1\t1\t100\tGG\n", encoding="utf-8")
+    prefix = str(tmp_path / "kit")
+
+    class InterleavedLifter:
+        def convert_coordinate(self, chrom, position):
+            if position == 99:
+                aadr.write_aadr_outputs("ho", str(second), prefix, sample_id="second")
+                assert Path(prefix + ".geno").read_text(encoding="utf-8") == "0\n9\n9\n"
+            return [(chrom, position, "+")]
+
+    aadr.write_aadr_outputs(
+        "ho", str(first), prefix, sample_id="first", lifter=InterleavedLifter()
+    )
+    assert Path(prefix + ".geno").read_text(encoding="utf-8") == "2\n9\n9\n"
+    assert Path(prefix + ".ind").read_text(encoding="utf-8").startswith("first\t")
+    assert Path(prefix + ".fam").read_text(encoding="utf-8").startswith("0 first ")
+
+
 def test_outputs_preserve_aadr_alleles_order_and_reference_dosage(tmp_path, markers):
     calls = tmp_path / "kit.txt"
     calls.write_text(

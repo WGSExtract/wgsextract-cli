@@ -938,9 +938,10 @@ def _while_renaming(
         return wrapped
 
     if sys.platform == "win32":
-        import msvcrt
+        import _winapi
 
-        monkeypatch.setattr(msvcrt, "locking", observe_lock(msvcrt.locking))
+        # Transient publication guards contend on exclusive Windows handles.
+        monkeypatch.setattr(_winapi, "CreateFile", observe_lock(_winapi.CreateFile))
     else:
         import fcntl
 

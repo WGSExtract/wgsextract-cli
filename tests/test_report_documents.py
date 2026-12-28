@@ -254,6 +254,24 @@ def test_929_numeric_clinvar_identity_stays_a_schema_valid_identifier() -> None:
     component_validator("reportClinicalEvidence").validate(record)
 
 
+def test_missing_sv_table_does_not_report_zero_carried_variants(tmp_path: Path) -> None:
+    genes = tmp_path / "genes.tsv"
+    genes.write_text("gene\tcategory\tinheritance\nGENEA\ttest\tAD\n", encoding="utf-8")
+    source = personal_report.Source(
+        tmp_path / "sv.manifest.json",
+        {
+            "command": "annotate gnomad-sv",
+            "status": "ok",
+            "outputs": [{"path": str(tmp_path / "sv.tsv"), "role": "sv_frequencies"}],
+        },
+    )
+    report = personal_report.build_report(tmp_path, sources=[source], gene_list=genes)
+    section = report["sections"]["structural_variants"]
+    assert section["status"] == "failed"
+    assert not section.get("counts")
+    assert "0 carried" not in section["summary"]
+
+
 def test_929_missing_sv_chromosome_does_not_emit_schema_invalid_null(
     tmp_path: Path,
 ) -> None:

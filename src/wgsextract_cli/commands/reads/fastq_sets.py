@@ -72,17 +72,23 @@ class _BgzfWriter:
 
 def _copy_text(path: Path, writer: _BgzfWriter) -> None:
     """Stream a FASTQ's decompressed bytes into ``writer``."""
+
+    def copy(stream: IO[bytes]) -> None:
+        needs_lf = False
+        while chunk := stream.read(_CHUNK):
+            writer.write(chunk)
+            needs_lf = not chunk.endswith(b"\n")
+        if needs_lf:
+            writer.write(b"\n")
+
     with open(path, "rb") as stream:
-        gzipped = stream.read(2) == b"\x1f\x8b"
-    if not gzipped:
-        with open(path, "rb") as plain:
-            while chunk := plain.read(_CHUNK):
-                writer.write(chunk)
-        return
+        if stream.read(2) != b"\x1f\x8b":
+            stream.seek(0)
+            copy(stream)
+            return
     proc = popen(["bgzip", "-dc", str(path)], stdout=subprocess.PIPE)
     assert proc.stdout is not None
-    while chunk := proc.stdout.read(_CHUNK):
-        writer.write(chunk)
+    copy(proc.stdout)
     if proc.wait() != 0:
         raise WGSExtractError(f"Could not decompress {path.name}.")
 
@@ -308,15 +314,24 @@ def run_split(params: ReadsSplitParams) -> None:
                     ):
                         unknown += 1
                     key = (
-                        (origin.run or "unknown") if params.split_runs else None,
+                        origin.run if params.split_runs else None,
                         origin.lane if params.split_lanes else None,
                         (origin.mate or 1 + index % 2) if params.split_pairs else None,
                     )
                     writer = writers.get(key)
                     if writer is None:
-                        name = _part_name(family, *key)
-                        if (folder / name).resolve() == source.resolve():
-                            name = name.replace(".fastq.gz", "_split.fastq.gz")
+                        run, lane, mate = key
+                        label = (run or "unknown") if params.split_runs else None
+                        name = _part_name(family, label, lane, mate)
+                        stem = name.removesuffix(".fastq.gz")
+                        number = 1
+                        while (
+                            Path(staging, name).exists()
+                            or (folder / name).resolve() == source.resolve()
+                        ):
+                            suffix = "_split" if number == 1 else f"_split{number}"
+                            name = f"{stem}{suffix}.fastq.gz"
+                            number += 1
                         writer = writers[key] = _BgzfWriter(
                             Path(staging, name), threads
                         )

@@ -1797,6 +1797,70 @@ def test_library_suggest_consumes_go_library_snapshot_without_python_scan(
     assert result["matches"][0]["person_id"] == "person-alice"
 
 
+def test_library_suggestion_refreshes_when_only_unsampled_calls_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import library_suggest as suggest
+
+    base = tmp_path.resolve()
+    root = base / "genomes"
+    root.mkdir()
+    source = root / "incoming.vcf"
+    candidate = root / "candidate.vcf"
+    panel = {}
+    rows = [
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422>\n",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    ]
+    for pos in range(1, 801):
+        chrom = str((pos - 1) // 100 + 1)
+        panel[chrom.encode(), pos] = (chrom.encode(), pos, b"A", b"G")
+        gt = "0/1" if pos % 2 else "0/0"
+        rows.append(f"{chrom}\t{pos}\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t{gt}:30:50\n")
+    original = "".join(rows).encode()
+    source.write_bytes(original)
+    candidate.write_bytes(original)
+    info = candidate.stat()
+    monkeypatch.setattr(suggest, "load_panels", lambda *_: {"hg38": panel})
+    opened = suggest.opened_genome
+
+    @contextlib.contextmanager
+    def opened_with_creation_time(*args, **kwargs):
+        with opened(*args, **kwargs) as (selection, stream):
+            # Windows ctime is creation time and does not change on in-place edits.
+            if selection.path == candidate:
+                selection = dataclasses.replace(selection, info=info)
+            yield selection, stream
+
+    monkeypatch.setattr(suggest, "opened_genome", opened_with_creation_time)
+    item = {
+        "id": suggest._id(candidate),
+        "kind": "VCF",
+        "location": str(candidate),
+        "size_bytes": len(original),
+    }
+    request = {
+        "root": suggest._id(root),
+        "path": source.name,
+        "library_roots": [str(root)],
+        "browse_roots": [str(root)],
+        "registry_path": str(base / "library.json"),
+        "reference": str(base),
+        "panels": [],
+        "library_snapshot": {"people": [{"id": "alice", "files": [item]}]},
+    }
+    first = suggest.empty_suggestion()
+    cache = suggest._compare(request, first)
+    assert first["status"] == "match" and cache is not None
+    cache.save()
+    changed = original[5000:12000].replace(b"0/0", b"1/1")
+    candidate.write_bytes(original[:5000] + changed + original[12000:])
+    os.utime(candidate, ns=(info.st_atime_ns, info.st_mtime_ns))
+    second = suggest.empty_suggestion()
+    suggest._compare(request, second)
+    assert second["status"] == "no_match"
+
+
 def test_preflight_actions_dispatch_table_and_idempotency_complete() -> None:
     assert set(plan_helper.PREFLIGHT_ACTIONS) == set(plan_helper._ACTION_HANDLERS)
     assert plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_LIST_OPS] is True

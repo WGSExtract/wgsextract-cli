@@ -207,12 +207,13 @@ def _parse_model(name: str, data: bytes, build: str | None) -> ExonModel:
             row = dict(zip(columns, line.split("\t"), strict=False))
             try:
                 limits = tuple(
-                    (kind, int(span.split("-")[0]), int(span.split("-")[1]))
+                    (kind, int(start), int(end))
                     for kind, _, span in (
                         item.partition(":")
                         for item in row["limitations"].split(";")
                         if item
                     )
+                    for start, _, end in (span.partition("-"),)
                 )
                 exon = Exon(
                     row["gene"], row["transcript"], row["tag"], int(row["exon"]),
@@ -237,14 +238,26 @@ def _parse_model(name: str, data: bytes, build: str | None) -> ExonModel:
             genes.setdefault(exon.gene.upper(), []).append(exon)
     if not genes:
         raise UsageError(f"Exon model {name} lists no exons.")
-    for exons in genes.values():
-        _check_gene(name, exons)
     unknown = sorted({e.chrom for v in genes.values() for e in v} - set(contigs))
     if unknown:
         raise UsageError(
             f"Exon model {name} has no '#contig<TAB>name<TAB>length' line for "
             f"{', '.join(unknown)}: its build can't be checked against the gVCF."
         )
+    for exons in genes.values():
+        _check_gene(name, exons)
+        for exon in exons:
+            if exon.end > contigs[exon.chrom]:
+                raise UsageError(
+                    f"Exon model {name}: {exon.gene} exon {exon.number} ends at "
+                    f"{exon.end}, beyond {exon.chrom}:1-{contigs[exon.chrom]}."
+                )
+            for kind, start, end in exon.limitations:
+                if not 1 <= start <= end <= contigs[exon.chrom]:
+                    raise UsageError(
+                        f"Exon model {name}: invalid limitation {kind}:{start}-{end} "
+                        f"for {exon.gene} on {exon.chrom}:1-{contigs[exon.chrom]}."
+                    )
     return ExonModel(
         name,
         hashlib.sha256(data).hexdigest(),
@@ -425,16 +438,15 @@ def assess(
         if region is None:
             continue
         start, end = region
+        chrom = names.get(exon.chrom, exon.chrom)
+        if exon.chrom in names:
+            end = min(end, evidence.lengths[chrom])
         limits = tuple(
             (kind, max(s, start), min(t, end))
             for kind, s, t in exon.limitations
             if s <= end and t >= start
         )
-        results.append(
-            ExonResult(
-                exon, names.get(exon.chrom, exon.chrom), start, end, limits=limits
-            )
-        )
+        results.append(ExonResult(exon, chrom, start, end, limits=limits))
     wanted: list[Interval] = [
         (r.chrom, r.start, r.end) for r in results if r.exon.chrom in names
     ]

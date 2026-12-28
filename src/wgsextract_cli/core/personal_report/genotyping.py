@@ -46,8 +46,9 @@ def _pharmacogenomics(ctx: _Context) -> ReportSectionDocument:
             "PharmCAT diplotypes and phenotypes (GRCh38 VCF)",
             ctx.command_for("health pgx", ctx.vcf, "vcf.gz"),
         )
+    cyrius_status = None
     if cyrius is not None and cyrius.status == "ok":
-        _cyrius_finding(section, cyrius, ctx)
+        cyrius_status = _cyrius_finding(section, cyrius, ctx)
     else:
         _missing(
             section,
@@ -66,11 +67,14 @@ def _pharmacogenomics(ctx: _Context) -> ReportSectionDocument:
     gene_statuses: dict[str | None, str] = {}
     priority = {"resolved": 0, "ambiguous": 1, "no_call": 2}
     for finding in section["findings"]:
-        fallback = (
-            "no_call" if "no_call" in finding["confidence_reasons"] else "resolved"
-        )
-        pgx = finding.get("pgx")
-        status = pgx.get("status", fallback) if pgx else fallback
+        if pgx := finding.get("pgx"):
+            status = pgx["status"]
+        elif finding["gene"] == "CYP2D6" and cyrius_status is not None:
+            status = cyrius_status
+        else:
+            status = (
+                "no_call" if "no_call" in finding["confidence_reasons"] else "resolved"
+            )
         previous = gene_statuses.get(finding["gene"], "no_call")
         gene_statuses[finding["gene"]] = min(
             (previous, status), key=priority.__getitem__
@@ -251,7 +255,7 @@ def _check_outside_calls(
 
 def _cyrius_finding(
     section: ReportSectionDocument, source: Source, ctx: _Context
-) -> None:
+) -> str:
     metrics = source.metrics
     genotype = metrics.get("cyp2d6_genotype")
     status = metrics.get("cyp2d6_filter")
@@ -298,10 +302,13 @@ def _cyrius_finding(
     )
     if not genotype:
         value = "no call"
+        resolution = "no_call"
     elif call_status == "unresolved" or (call_status is None and status != "PASS"):
         value = f"unresolved (Cyrius: {genotype})"
+        resolution = "ambiguous"
     else:
         value = str(genotype)
+        resolution = "resolved"
     section["findings"].append(
         _finding(
             "pharmacogenomics",
@@ -318,6 +325,7 @@ def _cyrius_finding(
             manifest=ctx.rel(source.manifest),
         )
     )
+    return resolution
 
 
 def _carrier_screening(ctx: _Context) -> ReportSectionDocument:

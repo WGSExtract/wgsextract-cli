@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 from pathlib import Path
 
@@ -478,6 +479,30 @@ def test_consensus_hfasta_conflicting_insertions_deterministic_both_orders(
         assert s_ab.sequence[11] == "N"
         assert s_ab.insertions == {}
         assert s_ba.insertions == {}
+
+
+@needs_htslib
+def test_haploid_alt_rejects_wrong_reference_with_matching_length(
+    tmp_path: Path,
+) -> None:
+    cfa = tmp_path / "sample.cfa"
+    checksum = hashlib.md5(b"A").hexdigest().upper()
+    cfa.write_text(
+        f">chrM [format=wgse-consensus-fasta/1] [M5={checksum}]\nR\n",
+        encoding="ascii",
+    )
+    ref = _write_ref(tmp_path / "ref.fa", {"chrM": "G"})
+    result = io.StringIO()
+    with pytest.raises(WGSExtractError, match="M5 mismatch"):
+        cfasta_to_haploid_fasta(
+            cfa, result, target="mt", ref_path=str(ref), het_policy="alt"
+        )
+    assert not result.getvalue()
+    matching = _write_ref(tmp_path / "matching.fa", {"chrM": "A"})
+    cfasta_to_haploid_fasta(
+        cfa, result, target="mt", ref_path=str(matching), het_policy="alt"
+    )
+    assert result.getvalue().splitlines()[1] == "G"
 
 
 @needs_htslib

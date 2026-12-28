@@ -55,17 +55,23 @@ class LocaleLinterRuleTests(unittest.TestCase):
         path = Path(__file__).with_name("fixtures") / "strings.fr.toml"
         catalog = parse_toml_file(path)
         source = lint_source(catalog, requires_builtin=True)
-        translated = lint_locale(catalog, catalog, "BuiltinStrings", "fr", requires_builtin=True)
+        translated = lint_locale(
+            catalog, catalog, "BuiltinStrings", "fr", requires_builtin=True
+        )
 
         for findings in (source, translated.findings):
-            locations = {(finding.code, finding.line, finding.key) for finding in findings}
+            locations = {
+                (finding.code, finding.line, finding.key) for finding in findings
+            }
             self.assertIn(("builtin-key-order", 2, "alpha"), locations)
             self.assertIn(("builtin-multiline", 2, "alpha"), locations)
         self.assertFalse(lint_source(catalog, requires_builtin=False))
 
     def test_source_hash_warning_and_rewrite_helpers(self) -> None:
         source = parsed_file([entry("title", "New source", 1)])
-        target = parsed_file([entry("title", "Translated", 1, recorded_source_hash="deadbeef")])
+        target = parsed_file(
+            [entry("title", "Translated", 1, recorded_source_hash="deadbeef")]
+        )
 
         report = lint_locale(source, target, "Bundle", "fr", requires_builtin=False)
 
@@ -79,15 +85,36 @@ class LocaleLinterRuleTests(unittest.TestCase):
         source = parsed_file([entry("title", "Hello", 1)])
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "strings.fr.toml"
-            target.write_text('"title" = "Bonjour"  # i18n-source-hash:deadbeef\n', encoding="utf-8")
+            target.write_text(
+                '"title" = "Bonjour"  # i18n-source-hash:deadbeef\n', encoding="utf-8"
+            )
 
             updated = update_source_hashes(source, target)
 
             self.assertEqual(updated, 1)
-            self.assertIn(short_source_hash("Hello"), target.read_text(encoding="utf-8"))
+            self.assertIn(
+                short_source_hash("Hello"), target.read_text(encoding="utf-8")
+            )
+
+    def test_hash_refresh_preserves_target_only_multiline_content(self) -> None:
+        source = parsed_file([entry("title", "Hello", 1)])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "strings.fr.toml"
+            for delimiter in ('"""', "'''"):
+                with self.subTest(delimiter=delimiter):
+                    original = (
+                        f"description = {delimiter}\n"
+                        'title = "Bonjour" # i18n-source-hash:deadbeef\n'
+                        f"{delimiter}\n"
+                    )
+                    target.write_text(original, encoding="utf-8")
+                    update_source_hashes(source, target)
+                    self.assertEqual(target.read_text(encoding="utf-8"), original)
 
     def test_update_source_hashes_skips_multiline_bodies(self) -> None:
-        source = parsed_file([entry("description", "Line 1\nLine 2", 1), entry("title", "Hello", 2)])
+        source = parsed_file(
+            [entry("description", "Line 1\nLine 2", 1), entry("title", "Hello", 2)]
+        )
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "strings.fr.toml"
             target.write_text(
@@ -106,11 +133,13 @@ class LocaleLinterRuleTests(unittest.TestCase):
             self.assertIn(short_source_hash("Hello"), rewritten)
 
     def test_update_source_hashes_skips_literal_multiline_bodies(self) -> None:
-        source = parsed_file([entry("description", "Line 1\nLine 2", 1), entry("title", "Hello", 2)])
+        source = parsed_file(
+            [entry("description", "Line 1\nLine 2", 1), entry("title", "Hello", 2)]
+        )
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "strings.fr.toml"
             target.write_text(
-                '"description" = \'\'\'\n'
+                "\"description\" = '''\n"
                 "not_a_key = still body\n"
                 "'''\n"
                 '"title" = "Bonjour"  # i18n-source-hash:deadbeef\n',
@@ -124,7 +153,9 @@ class LocaleLinterRuleTests(unittest.TestCase):
             self.assertIn("not_a_key = still body", rewritten)
             self.assertIn(short_source_hash("Hello"), rewritten)
 
-    def test_update_source_hashes_only_rewrites_changed_translated_key_issue_641(self) -> None:
+    def test_update_source_hashes_only_rewrites_changed_translated_key_issue_641(
+        self,
+    ) -> None:
         # Regression for #641: one changed English string rewrote hundreds of
         # unrelated lines by adding hashes to i18n-ignore and TODO entries.
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -154,33 +185,51 @@ class LocaleLinterRuleTests(unittest.TestCase):
             rewritten = target.read_text(encoding="utf-8").splitlines()
 
             self.assertEqual(updated, 2)
-            changed = [i for i, (a, b) in enumerate(zip(original_lines, rewritten)) if a != b]
+            changed = [
+                i for i, (a, b) in enumerate(zip(original_lines, rewritten)) if a != b
+            ]
             self.assertEqual(changed, [0, 4])
-            self.assertIn(f"i18n-source-hash:{short_source_hash('New source')}", rewritten[0])
-            self.assertIn(f"i18n-source-hash:{short_source_hash('Fresh')}", rewritten[4])
+            self.assertIn(
+                f"i18n-source-hash:{short_source_hash('New source')}", rewritten[0]
+            )
+            self.assertIn(
+                f"i18n-source-hash:{short_source_hash('Fresh')}", rewritten[4]
+            )
 
     def test_translated_line_without_hash_is_flagged_and_stamped_once(self) -> None:
         # Review of #653: a new translation must get a first hash, or later
         # source changes are never reported.
         source = parsed_file([entry("title", "Hello", 1), entry("brand", "WGS", 2)])
         target = parsed_file(
-            [entry("title", "Bonjour", 1), entry("brand", "WGS", 2, ignore_untranslated=True)]
+            [
+                entry("title", "Bonjour", 1),
+                entry("brand", "WGS", 2, ignore_untranslated=True),
+            ]
         )
 
         report = lint_locale(source, target, "Bundle", "fr", requires_builtin=False)
 
         self.assertEqual(
-            [(f.code, f.key) for f in report.findings if f.code == "missing-source-hash"],
+            [
+                (f.code, f.key)
+                for f in report.findings
+                if f.code == "missing-source-hash"
+            ],
             [("missing-source-hash", "title")],
         )
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "strings.fr.toml"
-            path.write_text('"title" = "Bonjour"\n"brand" = "WGS"  # i18n-ignore\n', encoding="utf-8")
+            path.write_text(
+                '"title" = "Bonjour"\n"brand" = "WGS"  # i18n-ignore\n',
+                encoding="utf-8",
+            )
 
             self.assertEqual(update_source_hashes(source, path), 1)
             self.assertEqual(update_source_hashes(source, path), 0)
             restamped = parse_toml_file(path)
-            self.assertEqual(restamped.entries[0].recorded_source_hash, short_source_hash("Hello"))
+            self.assertEqual(
+                restamped.entries[0].recorded_source_hash, short_source_hash("Hello")
+            )
             self.assertIsNone(restamped.entries[1].recorded_source_hash)
 
     def test_todo_marker_is_a_standalone_word_pr_653(self) -> None:
@@ -188,7 +237,9 @@ class LocaleLinterRuleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             directory = Path(temp_dir)
             source_path = directory / "strings.en.toml"
-            source_path.write_text('"a" = "All"\n"b" = "Docs"\n"c" = "Later"\n', encoding="utf-8")
+            source_path.write_text(
+                '"a" = "All"\n"b" = "Docs"\n"c" = "Later"\n', encoding="utf-8"
+            )
             target = directory / "strings.es.toml"
             target.write_text(
                 '"a" = "Todos"  # para todos\n'
@@ -197,9 +248,13 @@ class LocaleLinterRuleTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            self.assertEqual(update_source_hashes(parse_toml_file(source_path), target), 2)
+            self.assertEqual(
+                update_source_hashes(parse_toml_file(source_path), target), 2
+            )
             hashes = [e.recorded_source_hash for e in parse_toml_file(target).entries]
-            self.assertEqual(hashes, [short_source_hash("All"), short_source_hash("Docs"), None])
+            self.assertEqual(
+                hashes, [short_source_hash("All"), short_source_hash("Docs"), None]
+            )
 
     def test_locale_metadata_is_not_hash_tracked_pr_653(self) -> None:
         # Copilot on #653: per-locale metadata got an uncleareable missing-source-hash.
@@ -223,7 +278,9 @@ class LocaleLinterRuleTests(unittest.TestCase):
             target.write_text(original, encoding="utf-8")
             source = parse_toml_file(source_path)
 
-            report = lint_locale(source, parse_toml_file(target), "B", "fr", requires_builtin=False)
+            report = lint_locale(
+                source, parse_toml_file(target), "B", "fr", requires_builtin=False
+            )
 
             self.assertNotIn("missing-source-hash", {f.code for f in report.findings})
             self.assertEqual(update_source_hashes(source, target), 0)

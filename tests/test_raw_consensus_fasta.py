@@ -1335,6 +1335,32 @@ def test_write_wrapped_sequence_non_ascii_preflight_and_str_fallback() -> None:
         assert stream.getvalue() == expected
 
 
+def test_cfasta_reads_female_evidence_after_the_fileformat_line(tmp_path: Path) -> None:
+    from wgsextract_cli.core.reference_evidence import Provenance
+
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "ACGT", "chrY": "ACGT"})
+    gvcf = _write_gvcf(
+        tmp_path / "sample.g.vcf.gz",
+        _rec(1, "A", "G,<NON_REF>", "0/1")
+        + _rec(2, "C", "T,<NON_REF>", "1/1", chrom="chrY"),
+        {"chr1": 4, "chrY": 4},
+        extra_header=Provenance("bcftools", "1.20", "GQ", sex="F").header() + "\n",
+    )
+    outdir = tmp_path / "out"
+    _run_cli(
+        "consensus",
+        "cfasta",
+        "--input",
+        str(gvcf),
+        "--ref",
+        str(ref),
+        "--outdir",
+        str(outdir),
+    )
+    _, sequences = _read_cfa(outdir / "sample.cfa.gz")
+    assert set(sequences) == {"chr1"}
+
+
 def test_cfasta_omits_missing_empty_and_female_y_contigs(tmp_path: Path) -> None:
     """Missing/empty contigs (Y, MT, alt contigs) and female Y are omitted from cFASTA."""
     from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_consensus_fasta

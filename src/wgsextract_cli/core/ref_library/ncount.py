@@ -21,6 +21,9 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, TextIO, cast
+from uuid import uuid4
+
+from wgsextract_cli.core.atomic_output import publish_output_set
 
 NUM_BUCKETS = 1000
 NRUN_SIZE = 300
@@ -61,7 +64,8 @@ def write_n_count_files(fasta: str, ncnt_path: str, nbin_path: str) -> NCountTot
     """
     name = Path(fasta).name
     totals = NCountTotals()
-    ncnt_tmp, nbin_tmp = ncnt_path + ".partial", nbin_path + ".partial"
+    suffix = f".{uuid4().hex}.partial"
+    ncnt_tmp, nbin_tmp = Path(ncnt_path + suffix), Path(nbin_path + suffix)
     try:
         with (
             _open_fasta(fasta) as fasta_file,
@@ -85,12 +89,10 @@ def write_n_count_files(fasta: str, ncnt_path: str, nbin_path: str) -> NCountTot
                 f"{totals.sequences}\t{totals.length:,}\t{totals.n_count:,}\t"
                 f"{totals.large_runs}\t\t\t{totals.small_runs}\n"
             )
-        Path(ncnt_tmp).replace(ncnt_path)
-        Path(nbin_tmp).replace(nbin_path)
+        publish_output_set({nbin_tmp: Path(nbin_path), ncnt_tmp: Path(ncnt_path)})
     finally:
         for tmp in (ncnt_tmp, nbin_tmp):
-            if Path(tmp).exists():
-                Path(tmp).unlink()
+            tmp.unlink(missing_ok=True)
     return totals
 
 
@@ -106,19 +108,18 @@ def _iter_sequences(fasta_file: BinaryIO) -> Iterator[_Sequence]:
     """Yield each FASTA record with its N runs, reading in large chunks."""
     current: _Sequence | None = None
     pending = b""
+    at_line_start = True
     while True:
         chunk = fasta_file.read(_READ_SIZE)
         data = pending + chunk
         pending = b""
-        last_header = data.rfind(b">")
-        if chunk and last_header != -1 and data.find(b"\n", last_header) == -1:
-            # Hold back a header line split across reads; sequence lines can be
-            # split anywhere because N runs are merged across feeds.
-            data, pending = data[:last_header], data[last_header:]
         pos = 0
         while pos < len(data):
-            header = data.find(b">", pos)
-            body_end = len(data) if header == -1 else header
+            if at_line_start and data.startswith(b">", pos):
+                body_end = pos
+            else:
+                marker = data.find(b"\n>", pos)
+                body_end = len(data) if marker == -1 else marker + 1
             if body_end > pos:
                 if current is None:
                     if data[pos:body_end].strip():
@@ -127,9 +128,16 @@ def _iter_sequences(fasta_file: BinaryIO) -> Iterator[_Sequence]:
                     current.feed(
                         data[pos:body_end].translate(None, _SEQUENCE_WHITESPACE)
                     )
-            if header == -1:
+            if body_end == len(data):
+                at_line_start = data.endswith(b"\n")
                 break
+            header = body_end
+            at_line_start = True
             line_end = data.find(b"\n", header)
+            if line_end == -1 and chunk:
+                # Keep the entire defline, including any '>' in its description.
+                pending = data[header:]
+                break
             line_end = len(data) if line_end == -1 else line_end
             if current is not None:
                 yield current

@@ -843,6 +843,30 @@ def test_annotate_copies_ids_and_hg_from_the_annotation_vcf(tmp_path):
 
 
 @needs_htslib
+@pytest.mark.parametrize("source", ["sample", "annotation"])
+def test_custom_annotation_preserves_inputs_named_like_output(tmp_path, source):
+    sample = _vcf(tmp_path / "sample.vcf", ["chr1\t100\t.\tA\tG\t50\tPASS\t."])
+    ann = _vcf(tmp_path / "ann.vcf", ["chr1\t100\trs1\tA\tG\t.\t.\t."])
+    output = tmp_path / "annotated.vcf.gz"
+    original = Path(sample if source == "sample" else ann)
+    original.rename(output)
+    Path(f"{original}.tbi").rename(f"{output}.tbi")
+    previous = output.read_bytes()
+    with pytest.raises(WGSExtractError, match="overwrite an input"):
+        run_wgsextract(
+            "annotate",
+            "custom",
+            "--input",
+            str(output) if source == "sample" else sample,
+            "--ann-vcf",
+            str(output) if source == "annotation" else ann,
+            "--outdir",
+            str(tmp_path),
+        )
+    assert output.read_bytes() == previous
+
+
+@needs_htslib
 def test_annotate_without_an_annotation_file_fails(tmp_path):
     sample = _vcf(tmp_path / "sample.vcf", ["chr1\t100\t.\tA\tG\t50\tPASS\t."])
     with pytest.raises(WGSExtractError, match="--ann-vcf is required"):

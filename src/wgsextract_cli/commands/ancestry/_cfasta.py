@@ -150,6 +150,7 @@ def find_existing_cfasta(
     outdir: Path,
     *,
     ref: str | Path | None = None,
+    sample: str | None = None,
     require_provenance: bool = False,
 ) -> Path | None:
     """Return an up-to-date whole-genome ``<stem>.cfa.gz`` in ``outdir`` or
@@ -158,7 +159,8 @@ def find_existing_cfasta(
     When ``require_provenance`` is True (automatic non-paint reuse), only a
     manifest-verified ``"match"`` against ``path`` and ``ref`` is accepted so
     an untracked file from another same-named alignment in a shared output
-    folder can never be misattributed.
+    folder can never be misattributed. A selected gVCF sample always needs
+    a manifest identifying the sample used to produce the consensus.
     """
     from wgsextract_cli.commands.consensus.cfasta import (
         _manifest_status_for_source,
@@ -184,12 +186,14 @@ def find_existing_cfasta(
             found,
             source,
             ref=ref_path,
+            sample=sample,
             require_whole_genome_uncalled_n=True,
         )
         if status == "match":
             return found
         if (
             not require_provenance
+            and sample is None
             and status == "untracked"
             and int(found.stat().st_mtime) >= int(source.stat().st_mtime)
         ):
@@ -207,8 +211,15 @@ def routed_cfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
         _strip_raw_suffixes,
         run_to_fasta,
     )
+    from wgsextract_cli.core.input_kinds import input_kind
+    from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
-    found = find_existing_cfasta(path, outdir, ref=params.ref)
+    sample = None
+    if input_kind(path) == "vcf":
+        names = list_samples(path)
+        sample = names[vcf_sample_index(names, params.sample, path=path)]
+        current_result().add_metrics(vcf_sample=sample, vcf_multisample=len(names) > 1)
+    found = find_existing_cfasta(path, outdir, ref=params.ref, sample=sample)
     if found is not None:
         logging.info(f"Reading from the existing consensus FASTA {found.name}.")
         current_result().add_input(found, ROLE)
@@ -224,7 +235,7 @@ def routed_cfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
         "ref": params.ref,
         "outdir": outdir,
         "threads": params.threads,
-        "sample": params.sample,
+        "sample": sample if sample is not None else params.sample,
         "uncalled": "n",
     }
     # The nested run records into this command's result, which keeps the

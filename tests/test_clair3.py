@@ -974,6 +974,19 @@ def test_gpu_refuses_before_calling_when_its_tensors_wont_fit(
 
 
 @needs_tools("samtools", "bcftools", "tabix")
+@pytest.mark.parametrize("reference_id", [-2, -3, 99])
+def test_ambiguous_cram_index_cannot_excuse_missing_clair3_evidence(
+    tmp_path, _sample_cache_dir, reference_id
+):
+    reads = _cached_snp_sample(_sample_cache_dir, tmp_path)
+    cram = reads.cram
+    Path(f"{cram}.crai").write_text(
+        f"{reference_id}\t1\t3000\t500\t20\t600\n", encoding="ascii"
+    )
+    assert clair3._calls_contigs_with_reads(cram, reads.ref, {"chr1": [(0, 3000)]})
+
+
+@needs_tools("samtools", "bcftools", "tabix")
 @pytest.mark.parametrize("index", ["bai", "plain crai"])
 def test_temp_space_is_sized_for_the_contigs_the_reads_are_on(
     tmp_path, clair3_gpu, monkeypatch, index

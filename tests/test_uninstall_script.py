@@ -549,6 +549,24 @@ def test_1246_uninstall_removes_only_its_own_envs_from_a_shared_env_dir(
     assert not install_dir.exists()
 
 
+@pytest.mark.parametrize("sibling", ["dev", ".incomplete"])
+def test_uninstall_keeps_project_with_unverified_sibling_environment(
+    tmp_path: Path, sibling: str
+) -> None:
+    install_dir = make_fake_install(tmp_path)
+    env_dir = tmp_path / "shared-envs"
+    project = link_detached_envs(install_dir, env_dir, "wgsextract-cli-123")
+    unverified = project / "envs" / sibling
+    unverified.mkdir()
+    (unverified / "local.txt").write_text("keep", encoding="ascii")
+
+    run_uninstall(install_dir / "uninstall.sh", "--yes", "--pixi-env-dir", str(env_dir))
+
+    assert not install_dir.exists()
+    assert (unverified / "local.txt").read_text(encoding="ascii") == "keep"
+    assert (project / "envs/default/keep.txt").is_file()
+
+
 def test_1246_uninstall_keeps_env_dir_without_this_installs_envs(
     tmp_path: Path,
 ) -> None:

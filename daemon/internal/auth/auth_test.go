@@ -260,6 +260,38 @@ func TestGuardRequestHostOriginCSRFAndContentType(t *testing.T) {
 	}
 }
 
+func TestListSessionsCancelsStreamsOnReloadError(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []string{"store", "marker"} {
+		t.Run(failure, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.json")
+			store := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }})
+			fp := PasswordFingerprint("hash")
+			sess, _, err := store.CreateSession(fp, "Browser")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var canceled atomic.Bool
+			release, _, ok := store.TrackStream(sess.ID, fp, func() { canceled.Store(true) })
+			if !ok {
+				t.Fatal("TrackStream failed")
+			}
+			defer release()
+			if failure == "store" {
+				err = os.WriteFile(path, []byte("{"), 0o600)
+			} else {
+				err = os.Mkdir(signOutAllMarkerPath(path), 0o700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(store.ListSessions(fp)) != 0 || !canceled.Load() {
+				t.Fatal("failed reload did not clear sessions and cancel active streams")
+			}
+		})
+	}
+}
+
 func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

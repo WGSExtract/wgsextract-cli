@@ -12,7 +12,12 @@ from typing import IO, Any
 
 import numpy as np
 
+from wgsextract_cli.core.atomic_output import (
+    output_publication_scope,
+    publish_output_set,
+)
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.raw._io import InsertionContig, write_wrapped_sequence
 from wgsextract_cli.core.raw.consensus_codes import (
     _CODE_TO_PAIR,
@@ -241,21 +246,33 @@ class HaploidFastaWriter:
             write_wrapped_sequence(self._handle, seq)
         self._trailing_insertions.clear()
 
+    def stage(self) -> dict[Path, Path]:
+        """Finish the FASTA and its indexes without replacing any results."""
+        self._handle.close()
+        staged = self._plain_path
+        if self.compress:
+            staged = append_suffix(self._plain_path, ".gz")
+            with staged.open("wb") as out_fh:
+                run_command(
+                    ["bgzip", "-@", str(self.threads), "-c", str(self._plain_path)],
+                    stdout=out_fh,
+                )
+        # Only the final output locks belong to the invocation. Windows cannot
+        # remove a staging directory while its index guard is still open.
+        with output_publication_scope():
+            build_fasta_indexes(staged, generated=True)
+        outputs = {append_suffix(staged, ".fai"): append_suffix(self.target, ".fai")}
+        if self.compress:
+            outputs[append_suffix(staged, ".gzi")] = append_suffix(self.target, ".gzi")
+        outputs[staged] = self.target
+        return outputs
+
     def close(self, *, publish: bool) -> None:
         try:
-            self._handle.close()
-            if publish and self.compress:
-                staged_gz = Path(self._tmpdir.name) / "out.hfna.gz"
-                with staged_gz.open("wb") as out_fh:
-                    run_command(
-                        ["bgzip", "-@", str(self.threads), "-c", str(self._plain_path)],
-                        stdout=out_fh,
-                    )
-                staged_gz.replace(self.target)
-            elif publish:
-                self._plain_path.replace(self.target)
             if publish:
-                build_fasta_indexes(self.target, generated=True)
+                publish_output_set(self.stage())
+            else:
+                self._handle.close()
         finally:
             self._tmpdir.cleanup()
 

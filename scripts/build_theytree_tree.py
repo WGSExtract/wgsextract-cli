@@ -126,38 +126,41 @@ def _parse_int(value: Any) -> int:
 
 
 def _read_chr_y_fasta(fasta_path: Path) -> str:
-    """Read chrY / Y / CP086569 sequence from a FASTA file (plain or .gz)."""
+    """Read a unique Y record, allowing custom names in single-record files."""
     target_chunks: list[str] = []
-    first_chunks: list[str] = []
     current_is_y = False
-    in_first_contig = False
-    seen_header = False
+    found_y = False
+    records = 0
     with _open_text(fasta_path) as handle:
         for raw in handle:
             line = raw.strip()
             if not line:
                 continue
             if line.startswith(">"):
-                contig = line[1:].split()[0]
-                if not seen_header:
-                    seen_header = True
-                    in_first_contig = True
-                else:
-                    in_first_contig = False
-                upper = contig.upper()
-                current_is_y = upper in {
+                records += 1
+                if records == 2 and not found_y:
+                    target_chunks.clear()
+                current_is_y = line[1:].split()[0].upper() in {
                     "CHRY",
                     "Y",
                     "NC_000024.9",
                     "NC_000024.10",
-                } or upper.startswith("CP086569")
+                    "NC_060948.1",
+                    "CM000686.1",
+                    "CM000686.2",
+                    "CP086569",
+                    "CP086569.1",
+                    "CP086569.2",
+                }
+                if current_is_y and found_y:
+                    raise ValueError(f"Multiple Y records in FASTA: {fasta_path}")
+                found_y |= current_is_y
                 continue
-            seq = line.upper()
-            if current_is_y:
-                target_chunks.append(seq)
-            elif in_first_contig and not target_chunks:
-                first_chunks.append(seq)
-    seq_str = "".join(target_chunks or first_chunks)
+            if current_is_y or records == 1:
+                target_chunks.append(line.upper())
+    if records > 1 and not found_y:
+        raise ValueError(f"No Y record in FASTA: {fasta_path}")
+    seq_str = "".join(target_chunks)
     if not seq_str:
         raise ValueError(f"No sequence found in FASTA: {fasta_path}")
     return seq_str
@@ -654,13 +657,15 @@ def normalize_mt_mutation(raw: str | Mapping[str, Any]) -> list[MtMutation]:
         if pos <= 0:
             raise ValueError(f"mtDNA mutation missing positive position: {raw!r}")
         suffix = "!" if back else ""
-        if mtype == "DEL" or alt in {"-", "D", "DEL"}:
+        if mtype == "DEL" or (mtype != "INS" and alt in {"-", "D", "DEL"}):
             return [
                 MtMutation(
                     f"{pos}d{suffix}", pos, ref=ref, alt="-", kind="DEL", back=back
                 )
             ]
         if mtype == "INS" or (not mtype and ref in {"-", ""}):
+            if not alt or not VALID_BASES.issuperset(alt):
+                raise ValueError(f"Invalid mtDNA insertion allele {alt!r} in {raw!r}")
             return [
                 MtMutation(
                     f"{pos}.1{alt}{suffix}",
@@ -684,6 +689,8 @@ def normalize_mt_mutation(raw: str | Mapping[str, Any]) -> list[MtMutation]:
         return []
     if match := _MT_DEL_RANGE_RE.match(text):
         start, end = int(match.group(1)), int(match.group(2))
+        if start > end:
+            raise ValueError(f"Reversed mtDNA deletion range: {text}")
         back = bool(match.group(3))
         suffix = "!" if back else ""
         return [
@@ -915,6 +922,14 @@ def build_mt_tree(
             "pass --rcrs-node to specify the rCRS haplogroup."
         )
 
+    reference = rcrs_fasta
+    if reference is None and support_dir is not None:
+        reference = support_dir / "rcrs.fasta"
+    if reference is None or not reference.is_file():
+        raise ValueError(
+            "mtDNA bundle requires rcrs.fasta: pass --rcrs-fasta or --support-dir "
+            "containing rcrs.fasta."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     xml_text = _build_phylotree_xml(xml_root, children_map, node_polys)
     (output_dir / "tree.xml").write_text(xml_text, encoding="utf-8")
@@ -923,29 +938,19 @@ def build_mt_tree(
     weights_lines = [f"{poly}\t{w}\t{w}\t{w}\t{w}\t{w}\n" for poly, w in weights]
     (output_dir / "weights.txt").write_text("".join(weights_lines), encoding="utf-8")
 
-    copied_support: list[str] = []
+    # Index offsets and sequence names belong to the exact FASTA supplied
+    # alongside them, not to an override or a previous build.
+    copied_support = ["rcrs.fasta"]
+    shutil.copy2(reference, output_dir / "rcrs.fasta")
+    for fname in ("rcrs.fasta.fai", "rcrs.dict"):
+        (output_dir / fname).unlink(missing_ok=True)
     if support_dir is not None:
-        for fname in (
-            "rcrs.fasta",
-            "rcrs.fasta.fai",
-            "rcrs.dict",
-            "mtdna.gff",
-            "mtdna.aac.txt",
-            "rules.csv",
-        ):
+        indexes = ("rcrs.fasta.fai", "rcrs.dict") if rcrs_fasta is None else ()
+        for fname in (*indexes, "mtdna.gff", "mtdna.aac.txt", "rules.csv"):
             src = support_dir / fname
             if src.is_file():
                 shutil.copy2(src, output_dir / fname)
                 copied_support.append(fname)
-    if rcrs_fasta is not None:
-        shutil.copy2(rcrs_fasta, output_dir / "rcrs.fasta")
-        if "rcrs.fasta" not in copied_support:
-            copied_support.append("rcrs.fasta")
-    if not (output_dir / "rcrs.fasta").is_file():
-        raise ValueError(
-            "mtDNA bundle requires rcrs.fasta: pass --rcrs-fasta or --support-dir "
-            "containing rcrs.fasta."
-        )
     # Haplogrep 3 requires gff and aacTable paths in tree.yaml; create empty
     # placeholders when no support directory supplied them.
     for stub in ("mtdna.gff", "mtdna.aac.txt"):

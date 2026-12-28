@@ -412,8 +412,10 @@ class _Blocks:
                 buf += self.source.read(start + len(buf), start + size)
         block = self._keep(buf, 0, start)
         if block is None:
+            url = self.source.url
+            label = redact_url(url) if self.source.remote else url
             raise WGSExtractError(
-                f"{self.source.url} has no valid BGZF block at byte {start}: "
+                f"{label} has no valid BGZF block at byte {start}: "
                 "the index doesn't match the file, or a block is damaged."
             )
         return block
@@ -628,8 +630,11 @@ class TabixFile:
             try:
                 index = ByteSource(f"{self.location}.tbi", self.cancel)
             except FileNotFoundError as e:
+                label = (
+                    redact_url(self.location) if self.source.remote else self.location
+                )
                 raise WGSExtractError(
-                    f"{self.location} has no tabix index ({self.location}.tbi)."
+                    f"{label} has no tabix index ({label}.tbi)."
                 ) from e
             raw = index.read(0, index.size)
             self.index_bytes = len(raw)

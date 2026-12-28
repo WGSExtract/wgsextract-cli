@@ -283,14 +283,15 @@ def _merged(genes: list[Gene]) -> tuple[Gene, ...]:
     row's category, note and inheritance)."""
     by_symbol: dict[str, Gene] = {}
     for gene in genes:
-        old = by_symbol.get(gene.symbol)
+        key = gene.symbol.upper()
+        old = by_symbol.get(key)
         if old is None:
-            by_symbol[gene.symbol] = gene
+            by_symbol[key] = gene
             continue
         spans = {b: tuple(old.spans.get(b, ())) for b in (*old.spans, *gene.spans)}
         for build, intervals in gene.spans.items():
             spans[build] += tuple(intervals)
-        by_symbol[gene.symbol] = replace(old, spans=spans)
+        by_symbol[key] = replace(old, spans=spans)
     return tuple(by_symbol.values())
 
 

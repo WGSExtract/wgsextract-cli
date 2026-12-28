@@ -121,6 +121,13 @@ class Call:
     passed: bool
     record: int
 
+    @property
+    def complete(self) -> bool:
+        return all(
+            a.isascii() and a.isdigit()
+            for a in self.genotype.replace("|", "/").split("/")
+        )
+
 
 @dataclass(frozen=True)
 class Reads:
@@ -304,7 +311,10 @@ def junction_depth_summary(
 def count_calls(calls: Mapping[int, Iterable[Call]]) -> dict[str, int]:
     """mutserve's PASS records: homoplasmies (one allele) and heteroplasmies."""
     records = {
-        c.record: c.genotype for found in calls.values() for c in found if c.passed
+        c.record: c.genotype
+        for found in calls.values()
+        for c in found
+        if c.passed and c.complete
     }
     mixed = sum(_mixture(genotype) for genotype in records.values())
     return {"homoplasmies": len(records) - mixed, "heteroplasmies": mixed}
@@ -399,6 +409,8 @@ def assess(
     low = ["mt_low_depth"] if reads.depth < MIN_DEPTH else []
     call = next((c for c in calls if c.alt == alt and c.passed), None)
     if call is not None:
+        if not call.complete:
+            return Assessment(NOT_ASSESSED, ["mt_evidence_conflict"], depth=reads.depth)
         # The call must be the reads': both come from the same filtered reads.
         disagrees = (
             call.level is not None and abs(call.level - overall) > LEVEL_TOLERANCE

@@ -475,6 +475,43 @@ def test_t2t_input_needs_its_own_panel(tmp_path, caplog, monkeypatch):
     assert "T2T" in result.error.message and "--svd-prefix" in result.error.message
 
 
+@needs_htslib
+def test_contamination_retires_ancestry_missing_from_new_run(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tests.fake_tool_launchers import python_tool
+    from tests.htslib_helpers import write_fasta
+    from wgsextract_cli.api import _platform_support
+    from wgsextract_cli.commands.qc import contamination as command
+
+    monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
+    tool = python_tool(
+        tmp_path,
+        "verifybamid2",
+        "import pathlib, sys\n"
+        "prefix = sys.argv[sys.argv.index('--Output') + 1]\n"
+        "pathlib.Path(prefix + '.selfSM').write_text("
+        "'FREEMIX\\t#READS\\tAVG_DP\\n0.01\\t10\\t2\\n')\n",
+    )
+    monkeypatch.setattr(command, "env_tool", lambda *_: [str(tool)])
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 100})
+    bam = _fast_sam_to_bam(["@SQ\tSN:chr1\tLN:100"], tmp_path / "s.bam")
+    for ext in command.PANEL_FILES:
+        (tmp_path / f"panel{ext}").write_text("chr1\t1\t2\n", encoding="utf-8")
+    ancestry = tmp_path / "s.contamination.Ancestry"
+    ancestry.write_text("old estimate\n", encoding="utf-8")
+    result = api.qc.contamination(
+        api.QcContaminationParams(
+            input=Path(bam),
+            ref=ref,
+            svd_prefix=str(tmp_path / "panel"),
+            outdir=tmp_path,
+        )
+    )
+    assert "contamination_ancestry" not in {o.role for o in result.outputs}
+    assert not ancestry.exists()
+
+
 # --- the real VerifyBamID2, on a synthetic population ---------------------------
 
 

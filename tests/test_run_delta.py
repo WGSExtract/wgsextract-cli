@@ -23,6 +23,7 @@ from tests.test_release_recheck_delta import (
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.run_delta import compare
 
@@ -206,6 +207,41 @@ def test_1923_polyploid_phase_delta_detects_whole_block_changes(
         if changed
     }
     assert {f["key"]: f["changes"] for f in section["findings"]} == expected
+
+
+def test_repeated_overview_builds_cannot_hide_a_conflict(
+    runs: dict[str, Path], tmp_path: Path
+) -> None:
+    def edit(sections: dict[str, Any]) -> None:
+        sections["overview"]["facts"] = [
+            {"name": "build", "value": "hg19"},
+            {"name": "build", "value": "GRCh38"},
+        ]
+
+    mixed = _edited(runs["november"], tmp_path / "mixed.json", edit)
+    with pytest.raises(CodedError) as error:
+        compare(runs["november"], mixed)
+    assert error.value.code == "delta_build_mismatch"
+
+
+def test_gene_status_changes_without_findings(
+    runs: dict[str, Path], tmp_path: Path
+) -> None:
+    def report(status: str) -> Path:
+        def edit(sections: dict[str, Any]) -> None:
+            sections["clinvar"].update(
+                findings=[], genes=[{"gene": "BRCA1", "status": status}]
+            )
+
+        return _edited(runs["november"], tmp_path / f"{status}.json", edit)
+
+    delta = _delta(report("negative"), report("uncertain"))
+    assert {
+        "area": "gene",
+        "key": "clinvar BRCA1",
+        "before": "status negative",
+        "after": "status uncertain",
+    } in delta["changes"]
 
 
 def test_1923_empty_shared_section_reports_source_failure(

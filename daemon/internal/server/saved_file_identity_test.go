@@ -3,10 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -174,6 +178,108 @@ func TestPythonArtifactIdentityIsExactOrAbsent(t *testing.T) {
 	second.Ino128 = "36893488147419103239"
 	if !fileIdentityEqual(first, first) || fileIdentityEqual(first, second) {
 		t.Error("two ReFS files sharing a 64-bit index must differ")
+	}
+}
+
+func TestBrowserSaveWithoutHardLinks(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"success", "concurrent creation", "cancelled copy"} {
+		t.Run(scenario, func(t *testing.T) {
+			folder, err := confined.CanonicalRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst := filepath.Join(folder, "result.txt")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			unsupported := func(string, string) error {
+				switch scenario {
+				case "concurrent creation":
+					if err := os.WriteFile(dst, []byte("other"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				case "cancelled copy":
+					cancel()
+				}
+				return syscall.EPERM
+			}
+			herr := saveArtifactStreamWithLink(ctx, dst, strings.NewReader("result"), true, unsupported)
+			files, err := os.ReadDir(folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "result"
+			switch scenario {
+			case "concurrent creation":
+				if herr == nil || herr.Status != http.StatusConflict || herr.Code != "save_destination_exists" {
+					t.Fatalf("expected destination conflict, got %v", herr)
+				}
+				want = "other"
+			case "cancelled copy":
+				if herr == nil || herr.Status != http.StatusRequestTimeout || len(files) != 0 {
+					t.Fatalf("cancelled save: error=%v files=%v", herr, files)
+				}
+				return
+			default:
+				if herr != nil {
+					t.Fatalf("save without hard links failed: %v", herr)
+				}
+			}
+			if data, err := os.ReadFile(dst); err != nil || string(data) != want || len(files) != 1 {
+				t.Fatalf("destination = %q, want %q, err=%v files=%v", data, want, err, files)
+			}
+		})
+	}
+}
+
+type failingSaveReader func()
+
+func (fail failingSaveReader) Read([]byte) (int, error) {
+	fail()
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestFailedBrowserCopyOnlyRemovesItsOwnFile(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"partial", "replacement"} {
+		t.Run(scenario, func(t *testing.T) {
+			if scenario == "replacement" && runtime.GOOS == "windows" {
+				t.Skip("an open Windows output denies deletion")
+			}
+			folder, err := confined.CanonicalRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir, err := confined.OpenDirNoFollow(folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			dst := filepath.Join(folder, "result.txt")
+			src := io.MultiReader(strings.NewReader("part"), failingSaveReader(func() {
+				if got, err := os.ReadFile(dst); err != nil || string(got) != "part" {
+					t.Fatalf("expected partial data before failure: %q, %v", got, err)
+				}
+				if scenario == "replacement" {
+					if err := os.Remove(dst); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(dst, []byte("replacement"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}))
+			if err := copyExclusiveBrowserFile(dir, filepath.Base(dst), src, 10); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("expected a failed copy, got %v", err)
+			}
+			if scenario == "replacement" {
+				if got, err := os.ReadFile(dst); err != nil || string(got) != "replacement" {
+					t.Fatalf("cleanup changed the replacement: %q, %v", got, err)
+				}
+			} else if _, err := os.Stat(dst); !os.IsNotExist(err) {
+				t.Fatalf("failed copy left a partial file: %v", err)
+			}
+		})
 	}
 }
 

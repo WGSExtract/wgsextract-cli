@@ -350,6 +350,21 @@ def _remove_tabix_record_counts(index: Path) -> None:
 
 
 @needs_htslib
+def test_vcf_ignores_stale_index_without_panel_contigs(tmp_path):
+    vcf = Path(bgzip_index_fast(_vcf(tmp_path / "source.vcf", "hg38")))
+    other = _small_vcf(
+        tmp_path / "other.vcf",
+        ["chrUn\t10\t.\tA\tG\t.\tPASS\t.\tGT:DP\t./.:.\t0/1:24"],
+        "##contig=<ID=chrUn>",
+    )
+    index = Path(f"{vcf}.tbi")
+    shutil.copyfile(f"{bgzip_index_fast(other)}.tbi", index)
+    old = vcf.stat().st_mtime - 60
+    os.utime(index, (old, old))
+    assert _rows(_run(vcf, tmp_path, sample="personal-name")) == DOSAGES
+
+
+@needs_htslib
 def test_vcf_accepts_legacy_tabix_index_without_record_counts(tmp_path):
     plain = _vcf(tmp_path / "source.vcf", "hg19")
     vcf = Path(bgzip_index_fast(plain))

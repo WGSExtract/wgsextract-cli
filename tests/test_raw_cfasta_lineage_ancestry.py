@@ -424,6 +424,28 @@ def test_lineage_y_cfasta_matches_vcf_and_respects_sex_gate(tmp_path: Path):
         )
 
 
+@pytest.mark.parametrize("indexed", [True, False])
+def test_y_private_checks_cfasta_y_reference_m5(tmp_path: Path, indexed: bool):
+    import hashlib
+
+    from wgsextract_cli.commands._lineage.cfasta_yprivate import select_cfasta_y_calls
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    cfa = _write_indexed_cfa(
+        tmp_path / "sample.cfa",
+        {"chrY": "ACGT"},
+        md5s={"chrY": hashlib.md5(b"ACGT").hexdigest()},
+        compress=False,
+    )
+    if not indexed:
+        Path(f"{cfa}.fai").unlink()
+    ref = write_fasta(tmp_path / "other.fa", {"Y": "ACTT"})
+    out = tmp_path / "calls.vcf"
+    with pytest.raises(WGSExtractError, match="M5"):
+        select_cfasta_y_calls(str(cfa), str(ref), "chrY", [(0, 4)], out)
+    assert not out.exists()
+
+
 def test_lineage_y_private_cfasta_finds_novel_snvs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

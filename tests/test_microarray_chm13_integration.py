@@ -468,6 +468,42 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
         )
 
 
+def test_native_imputed_vcf_leaves_low_confidence_and_absent_sites_uncalled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = _native_library(tmp_path, monkeypatch)
+    source = tmp_path / "sample.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=100>\n"
+        "##wgsextract_imputation=<Tool=GLIMPSE2>\n"
+        '##FILTER=<ID=ImpLowConf,Description="low">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "chr1\t21\t.\tA\tG\t.\tImpLowConf\t.\tGT\t0/1\n"
+        "chr1\t22\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    args = microarray_params(
+        input=str(source),
+        formats="aadr_1240k",
+        min_dp=0,
+        min_gq=0,
+        assume_hom_ref=True,
+        exclude_filtered=False,
+        resolve_rsids=False,
+    )
+    combined = command.run_chm13(
+        args,
+        SimpleNamespace(root=str(tmp_path)),
+        str(fasta),
+        str(tmp_path / "out"),
+        "1",
+    )
+    rows = combined.read_text(encoding="utf-8").splitlines()[1:]
+    assert [row.split("\t")[3] for row in rows] == ["--", "--", "AG", "--", "--"]
+
+
 def _deep_library(root: Path, length: int) -> Path:
     """A reference library under ``root`` whose absolute path is ``length``
     UTF-16 units long, as Windows counts it."""

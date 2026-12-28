@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import json
 import random
+import re
 from importlib.resources import files
 from pathlib import Path
 
@@ -275,6 +276,37 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
     [report] = [o.path for o in result.outputs if o.role == "strkit_report"]
     ploidy = json.loads(Path(report).read_text(encoding="utf-8"))["ploidy"]["overrides"]
     assert (ploidy["(chr)?X"], ploidy["(chr)?Y"]) == (2, 1)
+
+
+def test_strkit_ploidy_matches_accession_contigs(tmp_path, monkeypatch):
+    x, y = "NC_000023.11", "NC_000024.10"
+    aln = Alignment(
+        "s.bam",
+        {x: 156040895, y: 57227415},
+        "hg38",
+        False,
+        None,
+        "s",
+        str(tmp_path),
+        "1",
+    )
+    fake_tools(
+        monkeypatch,
+        tmp_path,
+        {
+            "strkit": 'pathlib.Path(opt("--json")).write_bytes(pathlib.Path(opt("--sex-chr")).read_bytes())'
+        },
+    )
+    rows = long_read_repeats.catalog_rows(aln, "strkit")
+    _, report = long_read_repeats.run_strkit(
+        aln, "ref.fa", rows, "male", str(tmp_path / "s"), None, x_copies=1
+    )
+    config = json.loads(Path(report).read_text(encoding="utf-8"))
+    for chrom in (x, y):
+        assert any(
+            re.fullmatch(pattern, chrom) and copies == 1
+            for pattern, copies in config["overrides"].items()
+        )
 
 
 def test_1888_strkit_refuses_to_replace_its_input_catalog(tmp_path, ref):

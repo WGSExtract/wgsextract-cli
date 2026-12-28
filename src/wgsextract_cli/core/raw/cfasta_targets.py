@@ -37,6 +37,7 @@ from ._io import (
 )
 from .consensus_codes import (
     CONSENSUS_FASTA_FORMAT_VERSION,
+    DELETION_CHARS,
     HET_DELETION_CODES,
     INSERTION_FLAG_LOWER,
     decode_consensus_base,
@@ -45,7 +46,6 @@ from .fasta_to_gvcf import consensus_fasta_to_gvcf
 from .reader import ConsensusFastaReader
 
 _SNV_CODES = frozenset({"A", "C", "G", "T", "U", "R", "Y", "S", "W", "K", "M"})
-_DELETION_CHARS = frozenset({"-", *HET_DELETION_CODES})
 _MERGE_GAP = 65_536
 _MAX_SPAN = 1_048_576
 
@@ -145,7 +145,7 @@ def _format_site_record(
 
     if u in _SNV_CODES:
         # Left-anchor immediately preceding a deletion signals a spanning indel.
-        if next_cfa_char is not None and next_cfa_char.upper() in _DELETION_CHARS:
+        if next_cfa_char is not None and next_cfa_char.upper() in DELETION_CHARS:
             return f"{contig}\t{pos1}\t.\t{ref_b}N\t{ref_b},<NON_REF>\t.\tPASS\t.\tGT\t0/1\n"
         a1, a2 = decode_consensus_base(u)
         if a1 == ref_b and a2 == ref_b:

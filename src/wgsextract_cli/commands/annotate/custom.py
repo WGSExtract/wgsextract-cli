@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 
 from wgsextract_cli.api._specs.annotate import AnnotateCustomParams
+from wgsextract_cli.commands.annotate.annotation_helpers import _staged_output
+from wgsextract_cli.commands.annotate.gtex import protect_output
 from wgsextract_cli.commands.call.setup import record_variants
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -28,7 +30,6 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
-    ensure_vcf_indexed,
     ensure_vcf_prepared,
     verify_paths_exist,
 )
@@ -103,6 +104,7 @@ def run_annotate(params: AnnotateCustomParams) -> None:
 
     require_annotation_access(ann_vcf)
     verify_paths_exist({"--input": input_file, "--ann-vcf": ann_vcf})
+    protect_output(Path(out_vcf), input_file, ann_vcf)
     with reference_read(ann_vcf):
         cols = params.cols or _annotation_columns(ann_vcf)
     current_result().add_input(ann_vcf, "annotation")
@@ -113,21 +115,21 @@ def run_annotate(params: AnnotateCustomParams) -> None:
 
     logging.info(LOG_MESSAGES["vcf_annotating"].format(input=input_vcf, output=out_vcf))
     try:
-        run_command(
-            [
-                "bcftools",
-                "annotate",
-                "-a",
-                ann_vcf,
-                "-c",
-                cols,
-                "-Oz",
-                "-o",
-                out_vcf,
-                input_vcf,
-            ]
-        )
-        ensure_vcf_indexed(out_vcf)
+        with _staged_output(out_vcf) as staged:
+            run_command(
+                [
+                    "bcftools",
+                    "annotate",
+                    "-a",
+                    ann_vcf,
+                    "-c",
+                    cols,
+                    "-Oz",
+                    "-o",
+                    staged,
+                    input_vcf,
+                ]
+            )
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Annotation failed: {e}") from e
     record_variants(out_vcf, "annotated", vcf_record_count(out_vcf))

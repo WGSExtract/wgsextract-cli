@@ -514,8 +514,6 @@ def site_result(
     include_split_origin: bool = False,
 ) -> dict[str, object]:
     """The sample's genotype and evidence state at ``locus``."""
-    caller = vc.detect_caller(source.header.splitlines())
-    mq_kind = vc.mapping_quality_kind(source.header.splitlines())
     chrom = local_contig(locus.chrom, source.contigs) or locus.chrom
     found = calls(records(source, chrom, locus.start, locus.end), source, "input")
     state = None if found else _evidence_state(evidence, locus, thresholds)
@@ -531,6 +529,9 @@ def site_result(
             gvcf_source,
             "reference_evidence",
         )
+    header = found[0].vcf.header.splitlines() if found else []
+    caller = vc.detect_caller(header)
+    mq_kind = vc.mapping_quality_kind(header)
     documents = [c.document(thresholds, caller, mq_kind) for c in found]
     if include_split_origin:
         for call, document in zip(found, documents, strict=True):

@@ -353,8 +353,10 @@ project_env_dir() {
 # name this install's manifest.
 owned_by_install() {
     owned=1
-    for env_meta in "$1"/envs/*/conda-meta/pixi; do
-        [ -f "$env_meta" ] || continue
+    for env_folder in "$1"/envs/* "$1"/envs/.[!.]* "$1"/envs/..?*; do
+        [ -d "$env_folder" ] || continue
+        env_meta="$env_folder/conda-meta/pixi"
+        [ -f "$env_meta" ] || return 1
         if grep -Fq "\"manifest_path\": \"$(physical_path "$INSTALL_DIR")/app/pixi.toml\"" "$env_meta" ||
             grep -Fq "\"manifest_path\": \"$(trim_trailing_slashes "$INSTALL_DIR")/app/pixi.toml\"" "$env_meta"; then
             owned=0

@@ -330,6 +330,16 @@ def test_wrong_reference_851_fails_before_calling(
     assert not (output / "snps.vcf.gz").exists()
 
 
+def test_chry_only_alignment_conflicts_with_requested_build(tmp_path):
+    bam = sam_to_bam(["@SQ\tSN:chrY\tLN:57227415"], tmp_path / "y.bam")
+    fasta = tmp_path / "y.fa"
+    Path(f"{fasta}.fai").write_text("chrY\t57227415\t6\t60\t61\n", encoding="ascii")
+    with pytest.raises(WGSExtractError, match="alignment header is hg38"):
+        validate_calling_reference(
+            bam, str(fasta), check_assembly=True, assembly="GRCh37"
+        )
+
+
 def test_wrong_reference_851_accepts_alignment_subset(tmp_path):
     fasta = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 100, "chr2": "C" * 50})
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:100"], tmp_path / "subset.bam")

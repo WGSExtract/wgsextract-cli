@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.raw._cfasta_phase_alleles import (
@@ -61,6 +62,16 @@ def _y_male_from_samples(seq_slices: list[str]) -> bool:
     return total > 0 and called > 0 and (called / total) >= 0.05
 
 
+def _y_sample_windows(length: int) -> list[tuple[int, int]]:
+    interval = nonpar_interval("Y", length)
+    if interval is None:
+        return [(1, min(length, 50_000))]
+    lo, hi = interval
+    if hi - lo + 1 < 5:
+        return [interval]
+    return coverage_windows(lo, hi, count=5, width=10_000)
+
+
 def _detect_proband_male_indexed(reader: ConsensusFastaReader) -> bool:
     y_entry: FaiEntry | None = None
     for name, entry in reader.main_contigs.items():
@@ -69,18 +80,9 @@ def _detect_proband_male_indexed(reader: ConsensusFastaReader) -> bool:
             break
     if y_entry is None or y_entry.length <= 0:
         return False
-    interval = nonpar_interval("Y", y_entry.length)
-    if interval is not None:
-        lo, hi = interval
-        span = hi - lo + 1
-        windows = (
-            coverage_windows(lo, hi, count=5, width=10_000) if span >= 5 else [(lo, hi)]
-        )
-    else:
-        windows = [(1, min(y_entry.length, 50_000))]
     slices = [
         reader.fetch_raw_slice(y_entry, w0 - 1, w1)
-        for w0, w1 in windows
+        for w0, w1 in _y_sample_windows(y_entry.length)
         if 1 <= w0 <= w1
     ]
     return _y_male_from_samples(slices)
@@ -95,18 +97,9 @@ def _detect_proband_male_unindexed(
         length = len(seq)
         if length <= 0:
             return False
-        interval = nonpar_interval("Y", length)
-        if interval is not None:
-            lo, hi = interval
-            span = hi - lo + 1
-            windows = (
-                coverage_windows(lo, hi, count=5, width=10_000)
-                if span >= 5
-                else [(lo, hi)]
-            )
-            slices = [seq[w0 - 1 : w1] for w0, w1 in windows if 1 <= w0 <= w1]
-        else:
-            slices = [seq]
+        slices = [
+            seq[w0 - 1 : w1] for w0, w1 in _y_sample_windows(length) if 1 <= w0 <= w1
+        ]
         return _y_male_from_samples(slices)
     return False
 
@@ -517,7 +510,6 @@ def phase_cfasta_trio(
         mat_writer = HaploidFastaWriter(
             maternal_out, compress=compress, threads=threads
         )
-        publish_outputs = False
         try:
             pat_writer = HaploidFastaWriter(
                 paternal_out, compress=compress, threads=threads
@@ -756,12 +748,19 @@ def phase_cfasta_trio(
 
                 mat_writer.flush_insertions()
                 pat_writer.flush_insertions()
-                publish_outputs = True
+                paternal = pat_writer.stage()
+                maternal = mat_writer.stage()
+                if maternal_out.parent == paternal_out.parent:
+                    publish_output_set(paternal | maternal)
+                else:
+                    publish_output_set(
+                        paternal, finalize=lambda: publish_output_set(maternal)
+                    )
                 return res
             finally:
-                pat_writer.close(publish=publish_outputs)
+                pat_writer.close(publish=False)
         finally:
-            mat_writer.close(publish=publish_outputs)
+            mat_writer.close(publish=False)
     finally:
         proband_reader.close()
         if mom_reader is not None:

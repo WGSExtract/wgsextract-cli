@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -20,6 +21,39 @@ func desktopWorkspaceFixture(t *testing.T) (source, appData, users string) {
 		t.Fatal(err)
 	}
 	return
+}
+
+func TestPrepareDesktopWorkspaceDoesNotChmodLinkedScripts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX execute permissions")
+	}
+	source, appData, users := desktopWorkspaceFixture(t)
+	scripts := filepath.Join(source, "scripts")
+	if err := os.Mkdir(scripts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside")
+	for _, path := range []string{target, filepath.Join(scripts, "regular.sh")} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, filepath.Join(scripts, "linked.sh")); err != nil {
+		t.Fatal(err)
+	}
+	workspace, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{target: 0o600, filepath.Join(workspace, "scripts", "regular.sh"): 0o755} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("mode for %s = %o, want %o", path, got, want)
+		}
+	}
 }
 
 func TestPrepareDesktopWorkspacePreservesSettingsStateAndRuntime(t *testing.T) {

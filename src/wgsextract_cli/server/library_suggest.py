@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sys
@@ -37,7 +38,7 @@ MAX_LEGACY_ALIASES = 8
 MAX_CACHE_ENTRIES = 128
 MAX_CACHE_BYTES = 64 << 10
 _PREVIEW_REGISTRY_LIMIT = 4 << 20
-_CACHE_VERSION = "2"
+_CACHE_VERSION = "3"
 
 
 class Assignment(TypedDict, total=False):
@@ -130,14 +131,17 @@ def empty_suggestion() -> LibrarySuggestion:
     }
 
 
-def _key(
-    source: GenomeSelection, candidate: GenomeSelection, panel_version: str
-) -> str:
-    def stamp(item: GenomeSelection) -> str:
-        info = item.info
-        return f"{_id(item.path)}:{item.fingerprint}:{info.st_ctime_ns}:{info.st_ino}:{info.st_dev}"
+def _evidence_input(stream: BinaryIO) -> tuple[str, io.BytesIO]:
+    # The browse fingerprint samples three blocks and Windows ctime is creation
+    # time. Key the comparison on the same bounded bytes we actually parse.
+    data = stream.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise InsufficientData
+    return hashlib.sha256(data).hexdigest(), io.BytesIO(data)
 
-    ordered = ":".join(sorted((stamp(source), stamp(candidate))))
+
+def _key(source: str, candidate: str, panel_version: str) -> str:
+    ordered = ":".join(sorted((source, candidate)))
     return hashlib.sha256(
         f"{_CACHE_VERSION}:{panel_version}:{ordered}".encode()
     ).hexdigest()
@@ -292,7 +296,8 @@ def _compare(
             result["reason"] = "panel_unavailable"
             return None
         try:
-            source_calls = fingerprint(stream, panels)
+            source_digest, source_data = _evidence_input(stream)
+            source_calls = fingerprint(source_data, panels)
         except (InsufficientData, EOFError, OSError, zlib.error):
             return None
 
@@ -437,10 +442,11 @@ def _compare(
                         "removed"
                     ):
                         continue
-                    key = _key(source, candidate, panel_version)
+                    candidate_digest, candidate_data = _evidence_input(candidate_stream)
+                    key = _key(source_digest, candidate_digest, panel_version)
                     cached = cache.get(key)
                     evidence = cached or compare(
-                        source_calls, fingerprint(candidate_stream, panels)
+                        source_calls, fingerprint(candidate_data, panels)
                     )
                 if evidence is None:
                     raise InsufficientData

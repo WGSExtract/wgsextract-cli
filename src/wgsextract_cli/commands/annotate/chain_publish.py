@@ -122,9 +122,12 @@ def publish_chain(
                     "The previous GTEx sidecar changed during publication."
                 )
 
+        retire = [*indexes.values(), *vcf_indexes(str(final))]
+        if generation is not None:
+            retire.append(sidecar)
         publish_output_set(
             files,
-            retire=[*indexes.values(), *([sidecar] if generation is not None else [])],
+            retire=retire,
             checkpoint=verify_retirement if generation is not None else checkpoint,
             finalize=outputs.close if table is not None else None,
         )

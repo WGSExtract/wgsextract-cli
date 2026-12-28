@@ -519,6 +519,17 @@ FASTVEP_HEADER = """##fileformat=VCFv4.2
 """
 
 
+@pytest.mark.parametrize("score", ["NaN", "Inf", "-Inf"])
+def test_nonfinite_conservation_score_falls_back_to_fastvep(score):
+    header = FASTVEP_HEADER.replace(
+        "##INFO=<ID=FV_GERP",
+        '##INFO=<ID=GERP,Number=1,Type=Float,Description="GERP">\n##INFO=<ID=FV_GERP',
+    )
+    info = f"GERP={score};FV_GERP=G|3.1"
+    record = _record("chr1", "300", ".", "C", "G", "50", "PASS", info, "GT", "0/1")
+    assert _rows(header, [record])["300", "G"]["gerp"] == 3.1
+
+
 def test_1284_fastvep_projections_give_each_alt_its_own_scores():
     info = ";".join([
         "CSQ=T|missense_variant|MODERATE|GENE%20A|Transcript|ENST1|NM_1.1||,"

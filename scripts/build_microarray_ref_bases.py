@@ -93,24 +93,19 @@ def _collect_template_sites(
             fmt = get_template_format(fmt_name)
             build = fmt.get("build") if fmt else None
             used_templates.append(f"{body_path.name} ({build or 'GRCh37'})")
-            rows: list[tuple[str, str, str]] | None = None
+            rows: list[tuple[str, str, str]]
             if fmt is not None:
-                try:
-                    rows_iter = template_rows(fmt_name, str(body_path))
-                    rows = list(rows_iter)
-                except Exception:
-                    rows = None
-            if rows is None:
-                if body_path.name.endswith(".delta.gz"):
-                    rows = []
-                    with gzip.open(body_path, "rt", encoding="utf-8") as handle:
-                        for line in handle:
-                            if line.startswith("+"):
-                                parts = line[1:].rstrip("\n").split("\t")
-                                if len(parts) >= 3:
-                                    rows.append((parts[0], parts[1], parts[2]))
-                else:
-                    rows = list(_body_rows(fmt_name, str(body_path)))
+                rows = list(template_rows(fmt_name, str(body_path)))
+            elif body_path.name.endswith(".delta.gz"):
+                rows = []
+                with gzip.open(body_path, "rt", encoding="utf-8") as handle:
+                    for line in handle:
+                        if line.startswith("+"):
+                            parts = line[1:].rstrip("\n").split("\t")
+                            if len(parts) >= 3:
+                                rows.append((parts[0], parts[1], parts[2]))
+            else:
+                rows = list(_body_rows(fmt_name, str(body_path)))
             for _rsid, raw_chrom, raw_pos in rows:
                 if not raw_pos.isdigit():
                     continue

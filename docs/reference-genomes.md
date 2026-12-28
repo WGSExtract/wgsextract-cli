@@ -230,7 +230,7 @@ redistribution mirror is introduced.
 
 Reference HTTP downloads resume only explicit `.partial` files bound to
 their source URL and to the version of the file the server named (a strong
-ETag, else a Last-Modified date at least a second older than the reply) by
+ETag, else a Last-Modified date at least a minute older than the reply) by
 a `.partial.source` sidecar. Segmented downloads record the URL hash, that
 version and per-segment progress in `.partial.segments`. A resume asks for the rest of that version only
 (`If-Range`): a file replaced at the same URL, even by one of the same size,

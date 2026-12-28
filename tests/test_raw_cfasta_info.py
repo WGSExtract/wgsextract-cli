@@ -14,6 +14,7 @@ from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.consensus import ConsensusCfastaParams
 from wgsextract_cli.api._specs.inspect import InspectParams
+from wgsextract_cli.core.raw.cfasta_info import analyze_cfasta_file
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
@@ -136,6 +137,23 @@ def test_raw_info_reads_local_index_under_parent_directory(
     assert result["status"] == "ok"
     assert result["details"]["index_state"] == "present"
     assert result["details"]["total_bases"] == 4
+
+
+def test_sex_inference_excludes_par_when_later_contig_identifies_build(
+    tmp_path: Path,
+) -> None:
+    cfa = tmp_path / "late-build.cfa"
+    # The final accession identifies GRCh38. The only heterozygote is in PAR1.
+    cfa.write_text(
+        ">chrX [format=wgse-consensus-fasta/1]\n"
+        + "A" * 1000
+        + "N" * 9000
+        + "R\n>NC_000024.10\nNNNN\n",
+        encoding="utf-8",
+    )
+    result = analyze_cfasta_file(cfa, detailed=True)
+    assert result.build == "hg38"
+    assert result.inferred_sex is None
 
 
 def test_raw_info_sex_inference_female_and_male(tmp_path: Path) -> None:

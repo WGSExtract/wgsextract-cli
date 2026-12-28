@@ -39,6 +39,7 @@ from scripts.ancestry_reference.package import _lift
 from scripts.ancestry_reference.regions import ADMIXED, REGIONS, frequency
 
 DENSE_VERSION = 1
+_EXTRACTION_VERSION = 1
 NAME = f"wgsextract-ancestry-painting-hgdp1kg-v{DENSE_VERSION}.npz"
 PHASED = "gs://gcp-public-data--gnomad/resources/hgdp_1kg/phased_haplotypes_v2/"
 MIN_MAF = 0.01
@@ -143,13 +144,27 @@ def _extract(
 ) -> tuple[np.ndarray, np.ndarray, list[str], list[str], np.ndarray, np.ndarray, int]:
     """Every chromosome's counts, kept in ``cache``: the extraction is the slow
     part, so a rerun of the rest (the liftover, say) reuses it."""
-    if not cache.is_file():
+    bcfs = [phased / f"chr{c}.bcf" for c in range(1, 23)]
+    identity = json.dumps(
+        {
+            "version": _EXTRACTION_VERSION,
+            "sites": _sha256(sites),
+            "phased": [(_sha256(bcf), _sha256(Path(f"{bcf}.csi"))) for bcf in bcfs],
+            "samples": samples,
+            "group": group.tolist(),
+        }
+    )
+    reuse = False
+    if cache.is_file():
+        with np.load(cache, allow_pickle=False) as data:
+            reuse = "identity" in data and str(data["identity"]) == identity
+    if not reuse:
         by_chrom = chip_sites(sites)
         with ProcessPoolExecutor(threads) as pool:
             parts = list(
                 pool.map(
                     chromosome,
-                    [phased / f"chr{c}.bcf" for c in range(1, 23)],
+                    bcfs,
                     range(1, 23),
                     [by_chrom[c] for c in range(1, 23)],
                     [samples] * 22,
@@ -158,6 +173,7 @@ def _extract(
             )
         np.savez(
             cache,
+            identity=np.array(identity),
             chrom=np.concatenate(
                 [np.full(len(p["pos"]), p["chrom"], np.uint8) for p in parts]
             ),

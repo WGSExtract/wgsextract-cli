@@ -30,7 +30,7 @@ from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     warn_mixed_platforms,
 )
-from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
+from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, publish_output_set
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependency_checks import (
     crash_description,
@@ -56,7 +56,7 @@ from wgsextract_cli.core.table_writer import (
     table_path,
     write_table,
 )
-from wgsextract_cli.core.temp_directory import move_file, scratch_parent
+from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -648,7 +648,8 @@ def run_pileup(params: MethylationPileupParams) -> None:
     )
     out_table = str(Path(outdir, f"{stem}.{options.context}.bedmethyl.parquet"))
     parquet = params.table_format == "parquet"
-    partial = [out_bed, f"{out_bed}.tbi", out_summary, *([out_table] * parquet)]
+    # Publish the BED last, after all its companions are in place.
+    outputs = [f"{out_bed}.tbi", out_summary, *([out_table] * parquet), out_bed]
     logging.info(f"Tabulating base modifications with modkit to {out_bed}")
     with (
         plain_reference(ref, outdir) as use_ref,
@@ -690,19 +691,18 @@ def run_pileup(params: MethylationPileupParams) -> None:
             context=options.context,
             region=region or "",
         )
-        index = Path(work, "bedmethyl.tbi")
-        # With atomic outputs, the whole set is staged and published together
-        # on success, so a failed rerun keeps the previous complete results.
         preserve = atomic_outputs_enabled()
         with (
-            cleanup_files(on_failure=partial, preserve_outputs=preserve),
-            contextlib.ExitStack() as staging,
+            cleanup_files(on_failure=outputs, preserve_outputs=preserve),
+            (
+                tempfile.TemporaryDirectory(dir=outdir, prefix=".wgse_partial_")
+                if preserve
+                else contextlib.nullcontext(outdir)
+            ) as staging,
         ):
-            staged_bed = staging.enter_context(safe_output(out_bed))
-            staged_summary = staging.enter_context(safe_output(out_summary))
-            staged_table = (
-                staging.enter_context(safe_output(out_table)) if parquet else ""
-            )
+            staged_bed = str(Path(staging, Path(out_bed).name))
+            staged_summary = str(Path(staging, Path(out_summary).name))
+            staged_table = str(Path(staging, Path(out_table).name))
             command = modkit_command(
                 input_path, staged_bed, pileup_ref, options, threads, intervals, bed
             )
@@ -713,8 +713,6 @@ def run_pileup(params: MethylationPileupParams) -> None:
                 raise WGSExtractError(modkit_failure(e, input_path)) from e
             checkpoint()
             run_command(["tabix", "-f", "-p", "bed", staged_bed])
-            if staged_bed != out_bed:
-                move_file(f"{staged_bed}.tbi", index)
             summaries = summarize_bedmethyl(staged_bed)
             write_summary(staged_summary, summaries, params.table_format, metadata)
             if parquet:
@@ -722,8 +720,12 @@ def run_pileup(params: MethylationPileupParams) -> None:
                 logging.info(f"Writing the sites as Parquet to {out_table}")
                 sites = bedmethyl_to_parquet(staged_bed, staged_table, metadata)
             checkpoint()
-        if index.exists():
-            move_file(index, f"{out_bed}.tbi")
+            if preserve:
+                publish_output_set(
+                    {Path(staging, Path(p).name): Path(p) for p in outputs},
+                    retire=[Path(f"{out_bed}.csi")],
+                    checkpoint=checkpoint,
+                )
     result = current_result()
     result.set_reference(ref, lib.build)
     result.add_output(out_bed, "bedmethyl", kind="bed")

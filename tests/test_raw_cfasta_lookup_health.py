@@ -122,6 +122,22 @@ def _write_indexed_cfa(
     return path
 
 
+@pytest.mark.parametrize("locus", ["GRCh38:chr1:2", "GRCh38:chr1:1-3"])
+@pytest.mark.parametrize(
+    ("build", "sequence", "error"),
+    [("GRCh37", "GGG", "GRCh37"), ("GRCh38", "GGGG", "length")],
+)
+def test_lookup_cfasta_rejects_incompatible_reference(
+    tmp_path: Path, locus: str, build: str, sequence: str, error: str
+) -> None:
+    cfa = _write_indexed_cfa(tmp_path / "sample.cfa.gz", {"chr1": "AAA"})
+    ref = _write_indexed_cfa(
+        tmp_path / "ref.fa", {"1": sequence}, reference=build, compress=False
+    )
+    with pytest.raises(api.CommandFailed, match=error):
+        api.lookup.variant(api.LookupVariantParams(input=cfa, locus=locus, ref=ref))
+
+
 def test_lookup_cfasta_site_insertion_and_region(tmp_path: Path):
     """lookup reads indexed .cfa.gz sites, insertions, unread N, and ranges."""
     ref_seq = "A" * 100

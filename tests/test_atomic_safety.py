@@ -2,6 +2,7 @@ import contextlib
 import errno
 import json
 import logging
+import multiprocessing
 import os
 import platform
 import shutil
@@ -21,9 +22,13 @@ from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, sam_to_
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
-from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
+from wgsextract_cli.core.atomic_output import (
+    atomic_output,
+    publication_lock,
+    publish_output_set,
+)
 from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
+from wgsextract_cli.core.file_lock import LockTimeoutError, build_lock, exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
@@ -351,6 +356,24 @@ def test_2424_rollback_removes_a_published_manifest_whose_staged_name_was_taken(
     assert staged.read_bytes() == b"download" and not dest.exists()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@pytest.mark.parametrize("suffix", [".csi", ".tbi"])
+def test_new_variant_index_inherits_restricted_output_mode(tmp_path, suffix):
+    final = tmp_path / "calls.vcf.gz"
+    final.write_bytes(b"original")
+    final.chmod(0o600)
+    index = Path(f"{final}{suffix}")
+    staged = tmp_path / "updated.vcf.gz"
+    staged.write_bytes(b"updated")
+    staged_index = Path(f"{staged}{suffix}")
+    staged_index.write_bytes(b"index")
+    staged_index.chmod(0o644)
+
+    publish_output_set({staged_index: index, staged: final})
+
+    assert stat.S_IMODE(index.stat().st_mode) == 0o600
+
+
 def test_atomic_output_publishes_the_index_its_writer_wrote(tmp_path):
     """#545: samtools --write-index indexes the staged file as it writes it."""
     output = tmp_path / "alignment.bam"
@@ -365,7 +388,10 @@ def test_atomic_output_publishes_the_index_its_writer_wrote(tmp_path):
     assert set(tmp_path.iterdir()) == {output, index}
 
 
-def test_failed_index_publication_restores_the_previous_pair(tmp_path, monkeypatch):
+@pytest.mark.parametrize("staged_without_links", [False, True])
+def test_failed_index_publication_restores_the_previous_pair(
+    tmp_path, monkeypatch, staged_without_links
+):
     """#545 review: the data and its index are published or restored together."""
     output = tmp_path / "alignment.bam"
     index = Path(str(output) + ".bai")
@@ -378,8 +404,18 @@ def test_failed_index_publication_restores_the_previous_pair(tmp_path, monkeypat
             raise OSError("disk went away")
         real_replace(src, dst)
 
+    def refused_link(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
+
+    if staged_without_links:
+        monkeypatch.setattr(os, "link", refused_link)
     monkeypatch.setattr(os, "replace", failing_index_rename)
-    with pytest.raises(OSError), atomic_output(output) as staged:
+    with (
+        pytest.raises(OSError, match="disk went away"),
+        atomic_output(
+            output, staging_directory=tmp_path if staged_without_links else None
+        ) as staged,
+    ):
         Path(staged).write_bytes(b"new BAM")
         Path(staged + ".bai").write_bytes(b"new index")
     assert output.read_bytes() == b"previous BAM"
@@ -520,6 +556,70 @@ def test_atomic_singleton_extraction_failure_preserves_previous_fastqs(
         *(p.name for p in previous),
     }
     assert (outdir / "manifests" / "in_unmapped.bam.manifest.json").is_file()
+
+
+def _hold_two_publications(final, pipe):
+    for _ in range(2):
+        with publication_lock(final):
+            pipe.send("held")
+            assert pipe.poll(30)
+            pipe.recv()
+        pipe.send("released")
+
+
+def test_publication_waiter_cannot_enter_on_a_retired_guard(tmp_path, monkeypatch):
+    final = tmp_path / "calls.vcf.gz"
+    context = multiprocessing.get_context("spawn")
+    parent, child = context.Pipe()
+    holder = context.Process(target=_hold_two_publications, args=(final, child))
+    holder.start()
+    child.close()
+    try:
+        assert parent.poll(30) and parent.recv() == "held"
+        (guard,) = tmp_path.glob(".wgse_publish-*.guard")
+        replaced = False
+
+        def hand_over():
+            nonlocal replaced
+            parent.send("release")
+            assert parent.poll(10) and parent.recv() == "released"
+            assert parent.poll(10) and parent.recv() == "held"
+            replaced = True
+
+        if os.name != "nt":
+            # Force a waiter to retain the old fd across unlink and recreation.
+            real_open = os.open
+
+            def open_before_handover(path, *args, **kwargs):
+                fd = real_open(path, *args, **kwargs)
+                if path == guard and not replaced:
+                    hand_over()
+                return fd
+
+            monkeypatch.setattr(os, "open", open_before_handover)
+
+        attempts = 0
+
+        def checkpoint():
+            nonlocal attempts
+            attempts += 1
+            # Windows waiters have no handle. Replace between open attempts.
+            if os.name == "nt" and attempts == 2:
+                hand_over()
+
+        with pytest.raises(LockTimeoutError):
+            with publication_lock(final, checkpoint=checkpoint, timeout=0.5):
+                pytest.fail("waiter entered while another publisher held the new guard")
+        assert replaced and guard.exists()
+    finally:
+        holder.terminate()
+        holder.join(10)
+        parent.close()
+    # A crash leaves an unlocked inode on POSIX. The next writer reuses it.
+    assert not holder.is_alive()
+    with publication_lock(final):
+        assert guard.exists()
+    assert not guard.exists()
 
 
 def test_live_builder_is_not_evicted_by_a_wait_timeout(tmp_path):

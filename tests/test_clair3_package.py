@@ -2,9 +2,11 @@
 
 import gzip
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -17,12 +19,35 @@ from wgsextract_cli.core.dependencies import clear_tool_caches
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = ROOT / ".pixi/envs/clair3-mps"
 LAUNCHER = PREFIX / "bin/wgse-clair3"
-pytestmark = pytest.mark.skipif(
+
+
+def test_streaming_prepare_preserves_existing_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = ROOT / "packaging/wgse-clair3/test_streaming.py"
+    work = tmp_path / "synthetic"
+    work.mkdir()
+    sentinel = work / "original.txt"
+    sentinel.write_bytes(b"keep")
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    for name in (
+        "torch",
+        "clair3.model",
+        "clair3.task.gt21",
+        "shared.param_f",
+        "shared.param_p",
+    ):
+        monkeypatch.setitem(sys.modules, name, Mock())
+    prepare = runpy.run_path(str(script))["prepare"]
+    with pytest.raises(FileExistsError):
+        prepare(work, LAUNCHER)
+    assert sentinel.read_bytes() == b"keep"
+
+
+@pytest.mark.skipif(
     sys.platform != "darwin" or not LAUNCHER.is_file(),
     reason="requires the optional osx-arm64 clair3-mps Pixi environment",
 )
-
-
 @pytest.mark.parametrize("sex", ["Male", "Female"])
 @pytest.mark.parametrize("evidence", ["none", "gvcf"])
 def test_1106_packaged_mps_handles_haploid_and_excluded_sex_chromosomes(

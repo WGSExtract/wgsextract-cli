@@ -610,7 +610,7 @@ def _finalize_pairs(
                     resolved[name] = mismatches[name] = joined
             continue
 
-        if present and extras:
+        if extras:
             joined = "-".join(
                 sorted([v for _, v in present] + extras, key=_allele_sort_key)
             )

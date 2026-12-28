@@ -6,9 +6,11 @@ from typing import Any
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools
 from wgsextract_cli import api
 from wgsextract_cli.core import panel
 from wgsextract_cli.core.panel_presets import PRESETS
+from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 from wgsextract_cli.core.utils import UsageError
 
 
@@ -129,6 +131,29 @@ def test_ucsc_hg19_chrm_is_targeted_whole(tmp_path):
     result, rows = _bed(tmp_path, genes=("MT-ND1",), pad_kb=0, ref=ref)
     assert rows == [["chrM", "0", "16571", "MT-ND1"]]
     assert [w.code for w in result.warnings] == ["panel_chrm_not_rcrs"]
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize("original", [True, False])
+def test_t2t_mitochondrial_targets_follow_reference_sequence(tmp_path, original):
+    ref = tmp_path / "t2t.fa"
+    rcrs, chm13 = pinned_sequences()
+    # The byte offsets in the index below assume single-byte line endings.
+    ref.write_text(
+        f">chrM\n{chm13 if original else rcrs}\n", encoding="ascii", newline="\n"
+    )
+    Path(f"{ref}.fai").write_text("chrM\t16569\t6\t16569\t16570\n", encoding="ascii")
+    result, rows = _bed(tmp_path, genes=("MT-ND1",), pad_kb=0, ref=ref, build="t2t")
+    span = (0, 16569) if original else (3306, 4262)
+    assert _region(rows, "MT-ND1") == ("chrM", *span)
+    assert [w.code for w in result.warnings] == (
+        ["panel_chrm_not_rcrs"] if original else []
+    )
+
+
+def test_t2t_without_reference_does_not_assume_rcrs_coordinates(tmp_path):
+    _, rows = _bed(tmp_path, genes=("MT-ND1",), pad_kb=0, build="t2t")
+    assert _region(rows, "MT-ND1") == ("chrM", 0, 16569)
 
 
 def test_ref_of_another_build_is_refused(tmp_path):
