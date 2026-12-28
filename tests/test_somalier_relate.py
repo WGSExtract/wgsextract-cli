@@ -1410,3 +1410,32 @@ def test_2639_relate_vcf_preserves_dp1_heterozygous_call(tmp_path: Path) -> None
     }
     # Both DP=1 hets plus the 1/1 hom-alt count as non-reference sites (3 / 3.0 expected = 1.0).
     assert coverage[0].ratio == pytest.approx(1.0)
+
+
+def test_concurrent_somalier_installations_share_one_library(
+    tmp_path, fake_somalier_downloads, monkeypatch
+):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    fake_somalier_downloads()
+    opening = threading.Barrier(2)
+    real_open = tarfile.open
+
+    def open_archive(*args, **kwargs):
+        archive = real_open(*args, **kwargs)
+        try:
+            opening.wait(timeout=0.5)
+        except threading.BrokenBarrierError:
+            pass  # A serialized second install reuses the first installation.
+        return archive
+
+    monkeypatch.setattr(tarfile, "open", open_archive)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [
+            pool.submit(somalier_resources.install, str(tmp_path)) for _ in range(2)
+        ]
+        installed = [job.result(timeout=10) for job in jobs]
+    assert installed[0] == installed[1]
+    _, sketches = somalier_resources.require_ancestry(str(tmp_path))
+    assert len(sketches) == 3

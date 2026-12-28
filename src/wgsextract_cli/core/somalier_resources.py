@@ -240,6 +240,15 @@ def install(
     """Download and verify every resource; returns what is installed."""
     base = folder(reflib)
     base.mkdir(parents=True, exist_ok=True)
+    from wgsextract_cli.core.file_lock import exclusive_lock
+
+    with exclusive_lock(base / ".install"):
+        return _install_locked(base, progress, cancel)
+
+
+def _install_locked(
+    base: Path, progress: ProgressCallback | None, cancel: CancelEvent | None
+) -> list[Path]:
     paths = []
     for resource in (*SITES.values(), LABELS):
         _fetch(resource, base / resource.name, progress, cancel)
