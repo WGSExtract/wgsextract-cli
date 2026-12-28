@@ -102,12 +102,7 @@ def calls_to_snp_calls(
         if not path:
             continue
         call = calls.get(marker.pos)
-        if (
-            call is None
-            or call.assumed_reference
-            or call.description
-            or call.reads < min_reads
-        ):
+        if call is None or call.assumed_reference or call.description:
             continue
 
         anc = marker.ancestral.upper()
@@ -120,10 +115,17 @@ def calls_to_snp_calls(
             derived_reads = call.allele_depths.get(der, 0)
             ancestral_reads = call.allele_depths.get(anc, 0)
             total_reads = derived_reads + ancestral_reads
-            if total_reads < min_reads:
+            effective_depth = (
+                min(total_reads, call.dp_cap)
+                if call.dp_cap is not None
+                else total_reads
+            )
+            if effective_depth < min_reads:
                 continue
             geno = der if derived_reads >= ancestral_reads else anc
         else:
+            if call.reads < min_reads:
+                continue
             geno = observed
             total_reads = call.reads
             primary_reads = int(round(total_reads * (call.percentage / 100.0)))

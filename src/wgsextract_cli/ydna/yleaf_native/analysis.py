@@ -518,6 +518,11 @@ def analyze(
     min_reads = resolved_min_reads
     is_vcf = microarray is None and is_vcf_path(input_path)
     is_cfasta = microarray is None and is_cfasta_path(input_path)
+    if is_cfasta and engine == "callysnps":
+        raise WGSExtractError(
+            "cFASTA input does not carry measured read depths needed by "
+            "--engine callysnps; use --engine yleaf or --engine clade-finder."
+        )
     if vcf_sample is not None and not is_vcf:
         raise WGSExtractError("--sample requires VCF input.")
     if assume_reference and (no_ref_inference or not is_vcf):

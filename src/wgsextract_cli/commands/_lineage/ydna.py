@@ -349,6 +349,11 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             "--ancient drops C>T and G>A sites upfront and cannot be combined with "
             "--engine callysnps (callYsnps retains those sites for its own aDNA damage heuristics)."
         )
+    if is_cfasta and engine == "callysnps":
+        raise UsageError(
+            "cFASTA input does not carry measured read depths needed by "
+            "--engine callysnps; use --engine yleaf or --engine clade-finder."
+        )
     if params.cross_check and params.assume_reference:
         raise UsageError(
             "--cross-check needs measured calls; it cannot be combined with "

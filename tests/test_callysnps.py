@@ -372,6 +372,12 @@ def test_adapter_enforces_dp_capped_reads_threshold(tmp_path: Path) -> None:
         block=False,
         quality=20,
     )
+    # DP=6 with AD=2,4 has total depth 6 >= 5 (even though winning allele is 4) -> accepted
+    dp6 = vcf_record_call(
+        ["chrY", "100", ".", "G", "A", "40", "PASS", ".", "GT:AD:DP", "1:2,4:6"],
+        block=False,
+        quality=20,
+    )
     assert (
         prediction(tree, markers, {100: dp0}, min_reads=1)["status"]
         == "no_positive_evidence"
@@ -380,3 +386,11 @@ def test_adapter_enforces_dp_capped_reads_threshold(tmp_path: Path) -> None:
         prediction(tree, markers, {200: dp1}, min_reads=5)["status"]
         == "no_positive_evidence"
     )
+    assert prediction(tree, markers, {100: dp6}, min_reads=5)["haplogroup"] == "R"
+
+
+def test_callysnps_rejects_cfasta(tmp_path: Path) -> None:
+    dummy = tmp_path / "sample.cfasta.fa.gz"
+    dummy.write_bytes(b"")
+    with pytest.raises(WGSExtractError, match="cFASTA"):
+        analyze(dummy, tmp_path / "out", build="hg38", engine="callysnps")

@@ -11,7 +11,7 @@ import csv
 import math
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .tree import Tree
@@ -53,6 +53,7 @@ class Call:
     gq: float | None = None
     assumed_reference: bool = False
     allele_depths: dict[str, int] | None = None
+    dp_cap: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
