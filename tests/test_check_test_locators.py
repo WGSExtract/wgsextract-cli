@@ -448,3 +448,15 @@ def test_repository_gui_locators_match_current_english() -> None:
         "Update stale locators; mark test data with // locator-guard: dynamic and a reason:\n"
         + "\n".join(findings)
     )
+
+
+@pytest.mark.parametrize("head", ["if (x)", "while (x)", "for (;x;)"])
+def test_regex_after_statement_head_is_not_a_locator(head):
+    from scripts.check_test_locators import literal_locators
+
+    source = (
+        head
+        + ' /a.getByText("NoSuchTranslationXYZ")/.test(y); a.getByText("Real violation");'
+    )
+    found = list(literal_locators(source, typescript=False))
+    assert [item[2] for item in found] == ["Real violation"]
