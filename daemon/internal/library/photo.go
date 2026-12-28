@@ -570,7 +570,7 @@ func (s *Service) resolvePersonPhotoTarget(
 	defer s.scanMu.Unlock()
 
 	for {
-		full, _, _, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+		full, _, _, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts, nil)
 		if err != nil {
 			return nil, err
 		}

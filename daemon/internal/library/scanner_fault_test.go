@@ -3,8 +3,10 @@ package library
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -12,18 +14,89 @@ import (
 )
 
 func TestSnapshotReadDirFailureNotPublished(t *testing.T) {
-	root := realTempDir(t)
-	writeFile(t, filepath.Join(root, "a.vcf"), []byte("##fileformat=VCFv4.2\n"))
-	svc := NewService(Options{AllowedRoots: []string{root}})
-	useSettledObservationClock(svc)
-	svc.readDir = func(*os.File, int) ([]os.DirEntry, error) { return nil, syscall.EIO }
-	if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); !errors.Is(err, syscall.EIO) {
-		t.Errorf("ReadDir fault: got %v, want EIO", err)
+	for _, workers := range []int{1, 2} {
+		for _, fault := range []error{os.ErrNotExist, syscall.EIO} {
+			t.Run(fmt.Sprintf("workers%d/%v", workers, fault), func(t *testing.T) {
+				ctx := context.Background()
+				root := realTempDir(t)
+				bad := filepath.Join(root, "Bob")
+				writeFile(t, filepath.Join(root, "Alice", "a.vcf"), []byte("##fileformat=VCFv4.2\n"))
+				writeFile(t, filepath.Join(bad, "b.vcf"), []byte("##fileformat=VCFv4.2\n"))
+				writeFile(t, filepath.Join(bad, GenomeConfigFileName), []byte("[entry]\nname = \"Bob\"\nkind = \"genome\"\n\n[[files]]\npath = \"b.vcf\"\nrole = \"vcf\"\n"))
+				svc := NewService(Options{AllowedRoots: []string{root}, MyGenomesRoot: root, Workers: workers, CacheDir: realTempDir(t)})
+				defer svc.Close()
+				useSettledObservationClock(svc)
+				svc.readDir = func(dir *os.File, size int) ([]os.DirEntry, error) {
+					if dir.Name() == bad {
+						return nil, fault
+					}
+					return dir.ReadDir(size)
+				}
+				lib, err := svc.Snapshot(ctx, SnapshotOptions{IncludeUnlisted: true})
+				if err != nil || len(lib.People) != 1 || lib.People[0].Name != "Alice" {
+					t.Fatalf("healthy folder lost after ReadDir failure: %+v, %v", lib, err)
+				}
+				if fault == os.ErrNotExist {
+					if len(lib.RootDiagnostics) != 0 {
+						t.Errorf("vanished folder generated a warning: %+v", lib.RootDiagnostics)
+					}
+				} else if len(lib.RootDiagnostics) != 1 || lib.RootDiagnostics[0].Root != bad || lib.RootDiagnostics[0].Reason != "unreadable" {
+					t.Errorf("missing unreadable folder warning: %+v", lib.RootDiagnostics)
+				}
+				if svc.cache.published != nil || svc.cache.lastSnapshot != nil || svc.cache.lastDesktopSnapshot != nil || svc.cache.dirs[bad] != nil {
+					t.Fatal("published an incomplete scan")
+				}
+				remote, err := svc.Snapshot(ctx, SnapshotOptions{RedactRemote: true})
+				if err != nil || len(remote.People) != 1 || len(remote.RootDiagnostics) != len(lib.RootDiagnostics) || (len(remote.RootDiagnostics) > 0 && remote.RootDiagnostics[0].Root != "") {
+					t.Fatalf("remote diagnostic not redacted: %+v, %v", remote, err)
+				}
+				svc.readDir = (*os.File).ReadDir
+				lib, err = svc.Snapshot(ctx, SnapshotOptions{IncludeUnlisted: true})
+				if err != nil || len(lib.People) != 2 || len(lib.RootDiagnostics) != 0 {
+					t.Fatalf("recovered scan reused incomplete directory: %+v, err=%v", lib, err)
+				}
+			})
+		}
 	}
-	svc.readDir = (*os.File).ReadDir
-	lib, err := svc.Snapshot(context.Background(), SnapshotOptions{})
-	if err != nil || len(lib.People) != 1 || len(lib.People[0].Files) != 1 {
-		t.Fatalf("recovered scan reused incomplete directory: %+v, err=%v", lib, err)
+}
+
+func TestEditPersonReadDirFailure(t *testing.T) {
+	for _, when := range []string{"persistent", "afterCommit"} {
+		t.Run(when, func(t *testing.T) {
+			ctx := context.Background()
+			svc, root, state, _ := newMutationTestFixture(t, false, false)
+			defer svc.Close()
+			folder := filepath.Join(root, "Alice")
+			bad := filepath.Join(root, "Bob")
+			writeFile(t, filepath.Join(folder, "a.vcf"), []byte("##fileformat=VCFv4.2\n"))
+			writeFile(t, filepath.Join(bad, "b.vcf"), []byte("##fileformat=VCFv4.2\n"))
+			registry := filepath.Join(state, "library.json")
+			var failedAfterCommit atomic.Bool
+			svc.readDir = func(dir *os.File, size int) ([]os.DirEntry, error) {
+				if dir.Name() == bad {
+					if _, err := os.Stat(registry); err == nil {
+						failedAfterCommit.Store(true)
+						return nil, syscall.EIO
+					}
+					if when == "persistent" {
+						return nil, syscall.EIO
+					}
+				}
+				return dir.ReadDir(size)
+			}
+			lib, err := svc.Snapshot(ctx, SnapshotOptions{IncludeUnlisted: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := svc.EditPerson(ctx, PathID(folder), EditPersonRequest{Version: lib.Version, Name: "Alicia"})
+			if err != nil || res == nil || !failedAfterCommit.Load() {
+				t.Fatalf("edit with failing rescan: %+v, %v; fault after commit=%v", res, err, failedAfterCommit.Load())
+			}
+			fresh, err := svc.Snapshot(ctx, SnapshotOptions{IncludeUnlisted: true})
+			if err != nil || len(fresh.People) != 1 || fresh.People[0].Name != "Alicia" || fresh.Version != res.Version || len(fresh.RootDiagnostics) != 1 || fresh.RootDiagnostics[0].Root != bad {
+				t.Fatalf("saved edit or warning missing: %+v, %v", fresh, err)
+			}
+		})
 	}
 }
 

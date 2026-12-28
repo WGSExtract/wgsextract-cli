@@ -610,7 +610,7 @@ func (s *Service) RunExternalMutation(
 		}
 	}
 
-	full, _, _, _, opts, _, _, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+	full, _, _, _, opts, _, _, err := s.loadFullSnapshotLocked(ctx, snapOpts, nil)
 	if err != nil {
 		return "", err
 	}
@@ -631,7 +631,7 @@ func (s *Service) RunExternalMutation(
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
 		return "", ierr
 	}
-	fresh, _, _, _, _, _, _, ferr := s.loadFullSnapshotLocked(ctx, snapOpts)
+	fresh, _, _, _, _, _, _, ferr := s.loadFullSnapshotLocked(ctx, snapOpts, nil)
 	if ferr != nil {
 		return "", ferr
 	}
@@ -794,19 +794,17 @@ func (s *Service) executeInflightScan(ctx context.Context, flight *inflightScan,
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
-	full, locs, stamps, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+	full, locs, stamps, normRoots, opts, startGen, isOnlineOnly, err := s.loadFullSnapshotLocked(ctx, snapOpts, &flight.regStatus)
 	if err != nil {
 		flight.err = err
 		return
 	}
 
 	var (
-		regStatus      RegistryReadStatus
 		cachedDesktop  *Library
 		desktopMatches bool
 	)
 	s.cache.mu.Lock()
-	regStatus = s.cache.lastScope.RegistryStatus
 	if s.cache.invalidationGen == startGen &&
 		s.cache.lastBuiltGen == startGen &&
 		s.cache.lastSnapshot == full &&
@@ -822,7 +820,6 @@ func (s *Service) executeInflightScan(ctx context.Context, flight *inflightScan,
 	flight.normRoots = normRoots
 	flight.opts = opts
 	flight.startGen = startGen
-	flight.regStatus = regStatus
 	flight.isOnlineOnly = isOnlineOnly
 
 	if snapOpts.IncludeUnlisted && !snapOpts.RedactRemote {
@@ -1026,7 +1023,7 @@ func (s *Service) ResolveFileLocation(ctx context.Context, fileID string, snapOp
 	defer s.scanMu.Unlock()
 
 	for {
-		full, locs, _, _, _, startGen, _, err := s.loadFullSnapshotLocked(ctx, snapOpts)
+		full, locs, _, _, _, startGen, _, err := s.loadFullSnapshotLocked(ctx, snapOpts, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1391,6 +1388,7 @@ func resolveVisibleFileFromFullWithFolder(full *Library, locs map[string]string,
 func (s *Service) loadFullSnapshotLocked(
 	ctx context.Context,
 	snapOpts SnapshotOptions,
+	registryStatus *RegistryReadStatus,
 ) (
 	*Library,
 	map[string]string,
@@ -1421,6 +1419,10 @@ func (s *Service) loadFullSnapshotLocked(
 
 		// Read optional library.json and distinguish absent vs unavailable policy.
 		regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
+		// Coalesced remote requests need the actual status even when no snapshot is published.
+		if registryStatus != nil {
+			*registryStatus = regRes.Status
+		}
 		if snapOpts.RedactRemote && (regRes.Status == RegistryOnlineOnly || regRes.Status == RegistryUnreadable) {
 			return nil, nil, nil, nil, Options{}, 0, nil, ErrVisibilityPolicyUnavailable
 		}
@@ -1535,6 +1537,11 @@ func (s *Service) loadFullSnapshotLocked(
 			s.cache.mu.Unlock()
 			// Configuration or cache was invalidated while this scan ran: discard obsolete result and retry.
 			continue
+		}
+		if pubDirs == nil {
+			s.cache.mu.Unlock()
+			s.cache.clearSnapshotsIfGen(startGen)
+			return full, locs, stamps, normRoots, opts, startGen, isOnlineOnly, nil
 		}
 		s.cache.publishGen++
 		s.cache.published = &publishedSnapshot{
@@ -2530,7 +2537,7 @@ func (s *Service) scanAndBuild(
 			if dirTruncated {
 				truncated = true
 			}
-			if ctx.Err() == nil {
+			if dirEntry.listingErr == nil && ctx.Err() == nil {
 				s.cache.mu.Lock()
 				if s.cache.invalidationGen == startGen {
 					s.cache.dirs[item.path] = dirEntry
@@ -2820,7 +2827,7 @@ func (s *Service) scanAndBuild(
 						s.cache.stats.DirCacheHits++
 					} else {
 						s.cache.stats.DirCacheMisses++
-						if ctx.Err() == nil && s.cache.invalidationGen == startGen {
+						if res.entry.listingErr == nil && ctx.Err() == nil && s.cache.invalidationGen == startGen {
 							s.cache.dirs[res.childPath] = res.entry
 							if dirsMutated != nil {
 								*dirsMutated = true
@@ -2987,7 +2994,20 @@ func (s *Service) scanAndBuild(
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
+	// A partial inventory is useful to this caller but must never be reused.
+	incomplete := false
+	for _, sd := range scannedDirs {
+		if err := sd.entry.listingErr; err != nil {
+			incomplete = true
+			if !errors.Is(err, os.ErrNotExist) {
+				rootDiagnostics = append(rootDiagnostics, LibraryRootDiagnostic{Root: sd.entry.Path, Reason: "unreadable"})
+			}
+		}
+	}
 	lib.RootDiagnostics = rootDiagnostics
+	if incomplete {
+		return lib, locs, stamps, meta.externalDeps, nil, nil
+	}
 	pubDirs := make(map[string]publishedDirStamp, len(scannedDirs)+len(refDirs))
 	for refPath, refStamp := range refDirs {
 		pubDirs[refPath] = publishedDirStamp{
@@ -3634,7 +3654,17 @@ func (s *Service) scanSingleDir(
 			if errors.Is(rerr, io.EOF) {
 				break
 			}
-			return nil, false, false, rerr
+			// Discard all batches, retaining separately read provenance for a folder
+			// that still exists. A vanished folder has no metadata to contribute.
+			missing := errors.Is(rerr, os.ErrNotExist)
+			if missing {
+				entry = &cachedDirEntry{Path: dirPath, Root: rootPath}
+			}
+			entry.listingErr = rerr
+			s.cache.mu.Lock()
+			delete(s.cache.dirs, dirPath)
+			s.cache.mu.Unlock()
+			return entry, false, !missing, nil
 		}
 		if len(chunk) == 0 {
 			break
@@ -4603,7 +4633,7 @@ func (s *Service) assembleLibrary(
 
 	// Ensure active My Genomes catalog entries appear even if their folder currently has 0 files.
 	for _, sd := range scannedDirs {
-		if !sd.entry.HasCatalog {
+		if !sd.entry.HasCatalog || sd.entry.listingErr != nil {
 			continue
 		}
 		ov := sd.entry.Catalog.Entry
@@ -4813,6 +4843,9 @@ func (s *Service) assembleLibrary(
 			break
 		}
 		if ov == nil || ov.Removed || len(ov.Files) == 0 {
+			continue
+		}
+		if dir := dirsByPath[PathKey(ov.Folder)]; dir != nil && dir.listingErr != nil {
 			continue
 		}
 		if normMG == "" || !isPathWithinRoot(ov.Folder, normMG) || ov.Folder == normMG || unreadableByFolder[ov.Folder] {
