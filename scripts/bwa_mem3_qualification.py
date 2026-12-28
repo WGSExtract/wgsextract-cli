@@ -620,7 +620,8 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         )
     used = {MODES[mode].tool for mode in modes}
     tools = {name: tool for name, tool in tools.items() if name in used}
-    if bool(args.truth_vcf) != bool(args.truth_bed and args.fasta):
+    calling = (args.truth_vcf, args.truth_bed, args.fasta)
+    if any(calling) and not all(calling):
         raise ValueError("Calling needs --fasta, --truth-vcf and --truth-bed together")
     return {
         "stage": args.stage,
@@ -734,6 +735,13 @@ def qualify(args: argparse.Namespace) -> None:
                 run.stage(name, step_command(plan, root, name))
 
 
+def positive_pairs(value: str) -> int:
+    count = int(value)
+    if count <= 0:
+        raise argparse.ArgumentTypeError("Read pair counts must be positive")
+    return count
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="stage", required=True)
@@ -743,8 +751,10 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument(f"--{name}", type=Path, help=f"{name} executable")
         for name in ("index", "r1", "r2", "pins", "output"):
             sub.add_argument(f"--{name}", type=Path, required=True)
-        sub.add_argument("--pairs", type=int, required=True, help="Read pairs given")
-        sub.add_argument("--full-pairs", type=int, default=355_791_257)
+        sub.add_argument(
+            "--pairs", type=positive_pairs, required=True, help="Read pairs given"
+        )
+        sub.add_argument("--full-pairs", type=positive_pairs, default=355_791_257)
         sub.add_argument("--fasta", type=Path)
         sub.add_argument("--truth-vcf", type=Path)
         sub.add_argument("--truth-bed", type=Path)

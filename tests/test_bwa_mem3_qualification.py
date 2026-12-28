@@ -256,3 +256,29 @@ def test_3052_slices_must_have_read_the_same_reference_files(
         tmp_path / "calling", **CALLING, **changed.get("calling", {})
     )
     assert f"{slice_name} has a different {name}" in refusal(command, capsys)
+
+
+@pytest.mark.parametrize("option", ["--truth-bed", "--fasta"])
+def test_partial_calling_options(full_run, monkeypatch, option):
+    from scripts import bwa_mem3_qualification as driver
+
+    command = full_run.copy()
+    command[0] = "slice"
+    for flag in ("--fasta", "--truth-bed", "--truth-vcf"):
+        if flag != option:
+            index = command.index(flag)
+            del command[index : index + 2]
+    with pytest.raises(SystemExit) as error:
+        driver.main(command)
+    assert error.value.code == 1
+
+
+@pytest.mark.parametrize("flag", ["--pairs", "--full-pairs"])
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_positive_pair_counts(full_run, monkeypatch, flag, value):
+    from scripts import bwa_mem3_qualification as driver
+
+    monkeypatch.setattr(driver, "qualify", lambda args: None)
+    with pytest.raises(SystemExit) as error:
+        driver.main([*full_run, flag, value])
+    assert error.value.code == 2
