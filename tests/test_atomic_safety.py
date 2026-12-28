@@ -2,6 +2,7 @@ import contextlib
 import errno
 import json
 import logging
+import multiprocessing
 import os
 import platform
 import shutil
@@ -21,9 +22,13 @@ from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, sam_to_
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
-from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
+from wgsextract_cli.core.atomic_output import (
+    atomic_output,
+    publication_lock,
+    publish_output_set,
+)
 from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
+from wgsextract_cli.core.file_lock import LockTimeoutError, build_lock, exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
@@ -551,6 +556,70 @@ def test_atomic_singleton_extraction_failure_preserves_previous_fastqs(
         *(p.name for p in previous),
     }
     assert (outdir / "manifests" / "in_unmapped.bam.manifest.json").is_file()
+
+
+def _hold_two_publications(final, pipe):
+    for _ in range(2):
+        with publication_lock(final):
+            pipe.send("held")
+            assert pipe.poll(30)
+            pipe.recv()
+        pipe.send("released")
+
+
+def test_publication_waiter_cannot_enter_on_a_retired_guard(tmp_path, monkeypatch):
+    final = tmp_path / "calls.vcf.gz"
+    context = multiprocessing.get_context("spawn")
+    parent, child = context.Pipe()
+    holder = context.Process(target=_hold_two_publications, args=(final, child))
+    holder.start()
+    child.close()
+    try:
+        assert parent.poll(30) and parent.recv() == "held"
+        (guard,) = tmp_path.glob(".wgse_publish-*.guard")
+        replaced = False
+
+        def hand_over():
+            nonlocal replaced
+            parent.send("release")
+            assert parent.poll(10) and parent.recv() == "released"
+            assert parent.poll(10) and parent.recv() == "held"
+            replaced = True
+
+        if os.name != "nt":
+            # Force a waiter to retain the old fd across unlink and recreation.
+            real_open = os.open
+
+            def open_before_handover(path, *args, **kwargs):
+                fd = real_open(path, *args, **kwargs)
+                if path == guard and not replaced:
+                    hand_over()
+                return fd
+
+            monkeypatch.setattr(os, "open", open_before_handover)
+
+        attempts = 0
+
+        def checkpoint():
+            nonlocal attempts
+            attempts += 1
+            # Windows waiters have no handle. Replace between open attempts.
+            if os.name == "nt" and attempts == 2:
+                hand_over()
+
+        with pytest.raises(LockTimeoutError):
+            with publication_lock(final, checkpoint=checkpoint, timeout=0.5):
+                pytest.fail("waiter entered while another publisher held the new guard")
+        assert replaced and guard.exists()
+    finally:
+        holder.terminate()
+        holder.join(10)
+        parent.close()
+    # A crash leaves an unlocked inode on POSIX. The next writer reuses it.
+    assert not holder.is_alive()
+    with publication_lock(final):
+        assert guard.exists()
+    assert not guard.exists()
 
 
 def test_live_builder_is_not_evicted_by_a_wait_timeout(tmp_path):

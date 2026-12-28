@@ -257,9 +257,8 @@ def publication_lock(
 ) -> contextlib.AbstractContextManager[None]:
     """The lock cooperating publishers hold while they put a file at ``final``.
 
-    Inside an output directory (``WGSEv6/``, ``wgse/``, or any folder that
-    already has a ``manifests/`` subfolder), the guard file lives under
-    ``manifests/`` so the output folder itself only holds user-facing files.
+    Inside a standard output directory the temporary guard lives under
+    ``manifests/``. The last publisher removes it when releasing the lock.
     """
     from wgsextract_cli.core.file_lock import exclusive_lock
     from wgsextract_cli.core.output_location import _OUTPUT_FOLDERS
@@ -272,7 +271,10 @@ def publication_lock(
         lock_dir = lock_dir / "manifests"
         lock_dir.mkdir(parents=True, exist_ok=True)
     return exclusive_lock(
-        lock_dir / f".wgse_publish-{key}", timeout=timeout, checkpoint=checkpoint
+        lock_dir / f".wgse_publish-{key}",
+        timeout=timeout,
+        checkpoint=checkpoint,
+        transient=True,
     )
 
 
