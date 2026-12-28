@@ -78,10 +78,10 @@ def _writes_type_checking(node: ast.AST) -> bool:
         return node.attr == "TYPE_CHECKING" and not isinstance(node.ctx, ast.Load)
     if type(node) is not ast.Call:
         return False
-    func = node.func
-    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-    return name in {"setattr", "delattr"} and any(
-        isinstance(arg, ast.Constant) and arg.value == "TYPE_CHECKING"
+    return any(
+        isinstance(arg, ast.Constant)
+        and isinstance(arg.value, str)
+        and (arg.value == "TYPE_CHECKING" or arg.value.endswith(".TYPE_CHECKING"))
         for arg in node.args
     )
 
