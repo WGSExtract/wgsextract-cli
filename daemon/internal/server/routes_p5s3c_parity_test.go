@@ -298,3 +298,61 @@ func TestPathPickBrowserModeFallbackAndSelection(t *testing.T) {
 		t.Fatalf("expected 403 for traversal selection, got %d", resp.StatusCode)
 	}
 }
+
+func TestPathPickManualWithoutBrowseBackend(t *testing.T) {
+	srv, err := New(Config{APIToken: testDesktopToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ts, _ := startDesktopTestServer(t, srv)
+	dir := t.TempDir()
+	resp, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/path/pick", map[string]any{"kind": "directory", "newRoot": true, "selection": dir}, map[string]string{auth.APITokenHeader: testDesktopToken})
+	if resp.StatusCode != http.StatusOK || body["path"] != dir {
+		t.Fatalf("manual selection: status=%d body=%v", resp.StatusCode, body)
+	}
+}
+
+func TestOverlayTracksPreserveDistinctCase(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"Sample.bed", "sample.bed"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, _ := os.Stat(filepath.Join(dir, "Sample.bed"))
+	b, _ := os.Stat(filepath.Join(dir, "sample.bed"))
+	if os.SameFile(a, b) {
+		t.Skip("case-insensitive filesystem")
+	}
+	tracks := collectOverlayTracksInDir(dir, map[string][]string{}, nil)
+	if len(tracks) != 2 {
+		t.Fatalf("distinct case-sensitive tracks: got %d want 2", len(tracks))
+	}
+}
+
+func TestOverlayTracksDeduplicateCaseAliasesByFileIdentity(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tracks")
+	alias := filepath.Join(root, "TRACKS")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sample.bed"), []byte("track"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(alias); os.IsNotExist(err) {
+		if err := os.Symlink(dir, alias); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+	}
+	seen := map[string][]string{}
+	tracks := collectOverlayTracksInDir(dir, seen, nil)
+	tracks = collectOverlayTracksInDir(alias, seen, tracks)
+	if len(tracks) != 1 {
+		t.Fatalf("same overlay through case aliases listed %d times", len(tracks))
+	}
+}

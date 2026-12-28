@@ -69,8 +69,28 @@ func TestLocaleAndStateSymlinkRefusedAndCorruptStatePreserved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	locBody, _ := io.ReadAll(resp.Body)
+	locBody, readErr := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || readErr != nil {
+		t.Fatalf("locale listing failed: status=%d err=%v", resp.StatusCode, readErr)
+	}
+	var locales struct {
+		Options []struct {
+			Code string `json:"code"`
+		} `json:"options"`
+	}
+	if err := json.Unmarshal(locBody, &locales); err != nil {
+		t.Fatal(err)
+	}
+	foundEnglish := false
+	for _, option := range locales.Options {
+		if option.Code == "en" {
+			foundEnglish = true
+		}
+	}
+	if !foundEnglish {
+		t.Fatalf("missing bundled English locale: %s", locBody)
+	}
 	if strings.Contains(string(locBody), "EscapedFrench") {
 		t.Fatalf("symlinked locale file escaped bundle root: %s", locBody)
 	}
@@ -387,16 +407,31 @@ func TestSlowStreamReaderDoesNotBlockStopCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	br := bufio.NewReader(conn)
-	// Read response status line + headers, then deliberately STOP reading while keeping conn open!
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read stream response: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("stream status=%d", response.StatusCode)
+	}
+	// Observe actual child output before deliberately ceasing to read the stream.
+	decoder := json.NewDecoder(response.Body)
 	for {
-		line, err := br.ReadString('\n')
-		if err != nil {
-			t.Fatalf("read header: %v", err)
+		var event map[string]any
+		if err := decoder.Decode(&event); err != nil {
+			t.Fatalf("child produced no output: %v", err)
 		}
-		if line == "\r\n" {
+		if event["type"] == "output" {
 			break
 		}
+		if event["type"] == "complete" {
+			t.Fatalf("child ended before output: %v", event)
+		}
+	}
+	if pm.ActiveCount() == 0 {
+		t.Fatal("flood child is not active")
 	}
 
 	// Let child run & fill socket buffer.
@@ -411,6 +446,9 @@ func TestSlowStreamReaderDoesNotBlockStopCancellation(t *testing.T) {
 		t.Fatalf("POST /api/run/stop: %v", err)
 	}
 	stopResp.Body.Close()
+	if stopResp.StatusCode != http.StatusOK {
+		t.Fatalf("stop status=%d", stopResp.StatusCode)
+	}
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

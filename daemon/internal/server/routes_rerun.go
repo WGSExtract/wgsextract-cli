@@ -191,7 +191,7 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, jobServerErrorShape)
 		return
 	}
-	if r.URL.RawQuery != "" {
+	if r.URL.RawQuery != "" && !s.cfg.CLIOnly {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Rerun does not accept query parameters.", Code: "usage"}, jobServerErrorShape)
 		return
 	}
@@ -211,6 +211,23 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 		return
 	}
 
+	if r.URL.RawQuery != "" {
+		if len(params) != 0 {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Rerun options must use either query parameters or a body.", Code: "usage"}, jobServerErrorShape)
+			return
+		}
+		q, herr := validateAllowedQueryParams(r.URL.RawQuery, map[string]struct{}{"resume": {}, "offline": {}, "review": {}, "allow_online_only": {}, "online_only_digest": {}})
+		if herr != nil {
+			writeHTTPError(w, herr, jobServerErrorShape)
+			return
+		}
+		for key, values := range q {
+			if key != "online_only_digest" && values[0] != "0" && values[0] != "1" {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid rerun flag.", Code: "usage"}, jobServerErrorShape)
+				return
+			}
+		}
+	}
 	for key := range params {
 		if _, ok := allowedRerunKeys[key]; !ok {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid job rerun request.", Code: "usage"}, jobServerErrorShape)

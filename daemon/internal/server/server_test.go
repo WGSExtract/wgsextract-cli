@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -139,7 +140,12 @@ func TestStaticAssetsClassicAndNextConfinementCSPAndTokenInjection(t *testing.T)
 	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
 		t.Fatalf("write outside: %v", err)
 	}
-	_ = os.Symlink(outsideFile, filepath.Join(nextDir, "leak.txt"))
+	if err := os.Symlink(outsideFile, filepath.Join(nextDir, "leak.txt")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
 
 	fastCrypto := fastTestPasswordCrypto()
 	srv, err := New(Config{
@@ -1312,8 +1318,12 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 	// summary for restart's idle check. Hold a delivered comparison first, then
 	// retain the concurrent operation serialization check.
 	var wg sync.WaitGroup
+	heldDone := make(chan struct{}, 2)
+	releaseOps := sync.OnceFunc(func() { close(opsRelease) })
+	defer releaseOps()
 	postHeld := func(path string) {
 		defer wg.Done()
+		defer func() { heldDone <- struct{}{} }()
 		r, _ := doJSON(t, client, http.MethodPost, ts.URL+path,
 			map[string]any{"input": "a.bam"},
 			map[string]string{auth.APITokenHeader: testDesktopToken},
@@ -1324,12 +1334,18 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 	}
 	wg.Add(1)
 	go postHeld("/v1/library/suggest")
-	<-opsEntered
+	select {
+	case <-opsEntered:
+	case <-heldDone:
+		t.Fatal("held comparison ended before upstream")
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for held comparison")
+	}
 	ws := srv.snapshotWorkspace()
 	select {
 	case ws.admissionGate <- struct{}{}:
 		<-ws.admissionGate
-		close(opsRelease)
+		releaseOps()
 		wg.Wait()
 		t.Fatal("restart admission gate is free during proxied library comparison")
 	default:
@@ -1338,11 +1354,11 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 	go postHeld("/v1/ops/qc/slow")
 	time.Sleep(40 * time.Millisecond)
 	if got := maxInFlightOps.Load(); got != 1 {
-		close(opsRelease)
+		releaseOps()
 		wg.Wait()
 		t.Fatalf("expected admission gate max in-flight=1, got %d", got)
 	}
-	close(opsRelease)
+	releaseOps()
 	wg.Wait()
 	if got := maxInFlightOps.Load(); got != 1 {
 		t.Fatalf("expected admission gate max in-flight=1 after completion, got %d", got)
@@ -1727,13 +1743,12 @@ func TestLoginSlowBodyReleasesLimiterAndUpstreamHeaderTimeout(t *testing.T) {
 		t.Fatalf("write slow headers: %v", err)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	respBuf := make([]byte, 512)
-	n, err := conn.Read(respBuf)
+	statusLine, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		t.Fatalf("expected 408 timeout response on stalled login body, read err=%v", err)
 	}
-	if !strings.Contains(string(respBuf[:n]), "408 Request Timeout") {
-		t.Fatalf("expected 408 Request Timeout, got: %q", string(respBuf[:n]))
+	if !strings.Contains(statusLine, "408 Request Timeout") {
+		t.Fatalf("expected 408 Request Timeout, got: %q", statusLine)
 	}
 	_ = conn.Close()
 
