@@ -341,7 +341,7 @@ def output(*command: object) -> str:
 
 
 def normalized(
-    plan: dict[str, Any], source: Path, kind: str, bed: Path, target: Path
+    plan: dict[str, Any], source: Path | str, kind: str, bed: Path, target: Path
 ) -> int:
     """Split, left-aligned, unique alleles of one type that start in the BED."""
     pipeline(
@@ -461,10 +461,9 @@ def calls(plan: dict[str, Any], steps: Path, out: Path) -> None:
     bed = write_bed(
         out / "assessed.bed", intersect(read_bed(Path(plan["truth_bed"]), scope), scope)
     )
+    truth = f"{plan['truth_vcf']}##idx##{plan['truth_index']}"
     for kind in ("snps", "indels"):
-        normalized(
-            plan, Path(plan["truth_vcf"]), kind, bed, out / f"{kind}.truth.vcf.gz"
-        )
+        normalized(plan, truth, kind, bed, out / f"{kind}.truth.vcf.gz")
     groups = call_groups(plan, steps)
     scored: dict[str, Any] = {}
     for mode in dict.fromkeys(groups.values()):
@@ -601,6 +600,15 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def truth_index(vcf: Path) -> Path:
+    """Use HTSlib's preferred CSI or TBI, including short index names."""
+    for suffix in (".csi", ".tbi"):
+        for path in (Path(f"{vcf}{suffix}"), vcf.with_suffix(suffix)):
+            if path.is_file():
+                return path
+    raise ValueError(f"No CSI or TBI index for {vcf}")
+
+
 def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     tools = {}
     for name in ("bwa", "bwa-mem2", "bwa-mem3", "compact"):
@@ -638,6 +646,9 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
         "full_pairs": args.full_pairs,
         "fasta": str(args.fasta.absolute()) if args.fasta else None,
         "truth_vcf": str(args.truth_vcf.absolute()) if args.truth_vcf else None,
+        "truth_index": str(truth_index(args.truth_vcf.absolute()))
+        if args.truth_vcf
+        else None,
         "truth_bed": str(args.truth_bed.absolute()) if args.truth_bed else None,
         "regions": args.region,
         "lease": args.lease,
@@ -653,6 +664,10 @@ def input_paths(plan: dict[str, Any]) -> dict[str, str]:
     roles = ["r1", "r2"]
     if plan["truth_vcf"]:
         roles += ["fasta", "truth_vcf", "truth_bed"]
+        paths["fasta.fai"] = f"{plan['fasta']}.fai"
+        paths["truth_vcf.index"] = plan["truth_index"]
+        if Path(f"{plan['fasta']}.gzi").is_file():
+            paths["fasta.gzi"] = f"{plan['fasta']}.gzi"
     return dict(sorted(paths.items())) | {role: plan[role] for role in roles}
 
 
@@ -694,9 +709,13 @@ def check_slices(run: LongRun, plan: dict[str, Any], slices: list[Path]) -> None
         inputs = earlier.get("inputs", {})
         shared = [role for role in plan["inputs"] if role.startswith("index.")]
         if earlier["truth_vcf"]:
-            shared.append("fasta")
+            shared.extend(("fasta", "fasta.fai"))
+            if "fasta.gzi" in plan["inputs"] or "fasta.gzi" in inputs:
+                shared.append("fasta.gzi")
+            if inputs.get("truth_vcf") == plan["inputs"]["truth_vcf"]:
+                shared.append("truth_vcf.index")
         for role in shared:
-            if inputs.get(role) != plan["inputs"][role]:
+            if inputs.get(role) != plan["inputs"].get(role):
                 raise ValueError(f"{root} has a different {role}")
         reads_used = inputs["r1"], inputs["r2"]
         if not earlier["regions"]:

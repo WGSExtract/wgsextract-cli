@@ -55,7 +55,9 @@ python -m scripts.bwa_mem3_qualification full "${common[@]}" "${truth[@]}" \
 ```
 
 `pins.sha256` has `sha256sum` lines for every index file, read file and
-truth file. The driver refuses an input without a matching pin. The index
+truth file. Include the FASTA's `.fai` and any `.gzi`, and the truth VCF's
+index (`.csi` takes precedence over `.tbi`). The driver refuses an input
+without a matching pin. The index
 pins are in `native/bench/data.tsv`. `plan.json` records the checked SHA-256 of
 every input, so an output directory can't be resumed after an input and its pin
 change.
