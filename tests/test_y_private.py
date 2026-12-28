@@ -413,6 +413,21 @@ def test_candidate_vcf_holds_only_the_reported_alleles(tmp_path, library):
     assert records == [f"{YFULL_KNOWN}\tT\t1,19"]
 
 
+def test_y_private_filters_split_alleles_per_source_record(tmp_path, library):
+    rows = [
+        f"chrY\t{NOVEL}\tmulti\tA\tC,G\t60\tPASS\t.\tGT:AD\t1/2:5,20,1",
+        f"chrY\t{NOVEL}\tsingle\tA\tG\t60\tPASS\t.\tGT:AD\t1/1:5,20",
+    ]
+    vcf = _vcf(tmp_path / "kit.vcf", T2T_Y, rows)
+    _private(input=Path(vcf), outdir=tmp_path, min_af=0.7, min_alt_reads=5)
+    output = tmp_path / "y_private/kit.y_private.vcf.gz"
+    records = run_command(
+        ["bcftools", "query", "-f", "%ID\t%ALT[\t%AD]\n", str(output)],
+        capture_output=True,
+    ).stdout.splitlines()
+    assert records == ["multi\tC\t6,20", "single\tG\t5,20"]
+
+
 def test_1709_only_known_markers_still_produce_an_indexed_empty_vcf(
     tmp_path: Path, library: Path
 ) -> None:

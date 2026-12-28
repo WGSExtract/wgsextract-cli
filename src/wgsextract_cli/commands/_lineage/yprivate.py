@@ -99,6 +99,8 @@ class _Call:
     alt_reads: int | None
     depth: int | None
     line: str
+    record: int
+    alt_index: int
 
     @property
     def af(self) -> float:
@@ -293,7 +295,7 @@ def _read_calls(path: Path) -> tuple[list[str], list[_Call]]:
     header: list[str] = []
     calls: list[_Call] = []
     with path.open(encoding="utf-8") as stream:
-        for line in stream:
+        for record, line in enumerate(stream):
             if line.startswith("#"):
                 if line.startswith("#CHROM") and len(line.split("\t")) != 10:
                     raise WGSExtractError(
@@ -329,6 +331,8 @@ def _read_calls(path: Path) -> tuple[list[str], list[_Call]]:
                         alt_reads=depths[index] if index < len(depths) else None,
                         depth=total,
                         line=line,
+                        record=record,
+                        alt_index=index,
                     )
                 )
     return header, calls
@@ -411,19 +415,23 @@ def _write_report(
 def _write_vcf(
     path: Path,
     header: list[str],
-    lines: list[str],
-    accepted: set[tuple[int, str]],
+    accepted: dict[int, tuple[str, set[int]]],
     work: Path,
 ) -> None:
     """The candidate alleles alone: records are split, keeping the AD sum (the
     other alleles' reads go to REF, so AD gives the reported AF), and only the
-    accepted (POS, ALT) records are kept."""
+    accepted ALT indices of each source record are kept."""
     plain = work / "candidates.vcf"
+    ids: dict[int, str] = {}
     with plain.open("w", encoding="utf-8", newline="\n") as stream:
         stream.writelines(header[:-1])
         stream.write("##wgsextract_y_private=Candidate private Y SNVs; not confirmed\n")
         stream.write(header[-1])
-        stream.writelines(lines)
+        # Carry a unique row ID through splitting, even for overlapping records.
+        for record, (line, _) in accepted.items():
+            cols = line.split("\t", 3)
+            ids[record], cols[2] = cols[2], str(record)
+            stream.write("\t".join(cols))
     split = work / "candidates.split.vcf"
     has_ad = any(line.startswith("##FORMAT=<ID=AD,") for line in header)
     norm_cmd = ["bcftools", "norm", "-m", "-any"]
@@ -435,15 +443,20 @@ def _write_vcf(
         capture_output=True,  # its split/joined summary is noise here
     )
     kept = work / "candidates.kept.vcf"
+    split_counts: dict[int, int] = {}
     with (
         split.open(encoding="utf-8") as source,
         kept.open("w", encoding="utf-8", newline="\n") as stream,
     ):
         for line in source:
-            cols = line.split("\t", 5)
             if line.startswith("#"):
                 stream.write(line)
-            elif (int(cols[1]), cols[4].upper()) in accepted:
+                continue
+            cols = line.split("\t", 5)
+            record = int(cols[2])
+            split_counts[record] = split_counts.get(record, 0) + 1
+            if split_counts[record] in accepted[record][1]:
+                cols[2] = ids[record]
                 cols[3], cols[4] = cols[3].upper(), cols[4].upper()
                 stream.write("\t".join(cols))
     for index in (Path(f"{path}.tbi"), Path(f"{path}.csi")):
@@ -705,7 +718,7 @@ def run_y_private(params: YPrivateParams) -> None:
         counts = {"called": len(calls), "known": 0}
         counts.update({f"failed_{gate}": 0 for gate in filters["order"]})
         candidates: list[dict[str, Any]] = []
-        lines: list[str] = []
+        accepted: dict[int, tuple[str, set[int]]] = {}
         for call in calls:
             alleles = known.get(call.pos, set())
             if frozenset((call.ref, call.alt)) in alleles:
@@ -728,8 +741,7 @@ def run_y_private(params: YPrivateParams) -> None:
                     "note": OTHER_ALLELE if alleles else "",
                 }
             )
-            if call.line not in lines:
-                lines.append(call.line)
+            accepted.setdefault(call.record, (call.line, set()))[1].add(call.alt_index)
         counts["candidates"] = len(candidates)
 
         sets_text = "; ".join(
@@ -759,8 +771,7 @@ def run_y_private(params: YPrivateParams) -> None:
             f"candidates {counts['candidates']}.",
         ]
         _write_report(report, report_header, candidates)
-        accepted = {(row["pos"], row["alt"]) for row in candidates}
-        _write_vcf(candidate_vcf, header, lines, accepted, work)
+        _write_vcf(candidate_vcf, header, accepted, work)
 
     result.add_output(report, "y_private_candidates")
     result.add_output(candidate_vcf, "y_private_vcf")
