@@ -214,6 +214,25 @@ def test_version_compatibility_and_comparison() -> None:
     assert list(packs) == ["compatible"]
 
 
+def test_refresh_redacts_signed_urls_from_fetch_failures(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    def timeout(url: str, seconds: float) -> bytes:
+        raise TimeoutError(f"Timed out fetching {url} (signature=example-signature)")
+
+    with network_options("full", False):
+        result = data_catalog.refresh_data_catalog(
+            allow_update_checks=True,
+            url="https://example.org/catalog.json?signature=example-signature",
+            cache_file=tmp_path / "cache.json",
+            fetcher=timeout,
+        )
+    assert result.status == "error"
+    assert result.error and "Timed out" in result.error
+    assert "example-signature" not in result.error
+    assert "example-signature" not in caplog.text
+
+
 def test_refresh_respects_opt_in_network_mode_and_preserves_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

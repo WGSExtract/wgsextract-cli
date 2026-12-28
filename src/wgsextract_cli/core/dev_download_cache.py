@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import filecmp
-import functools
 import hashlib
 import logging
 import os
@@ -144,7 +143,7 @@ def _staged_copy(source: Path, destination: Path, *, suffix: str) -> Path:
         shutil.copyfile(source, staging)
         # mkstemp makes 0600; publish with the mode a fresh download would get.
         if os.name != "nt":
-            os.chmod(staging, 0o666 & ~process_umask())
+            os.chmod(staging, 0o666 & ~process_umask(destination.parent))
         with staging.open("rb+") as stream:
             os.fsync(stream.fileno())
     except BaseException:
@@ -153,12 +152,12 @@ def _staged_copy(source: Path, destination: Path, *, suffix: str) -> Path:
     return staging
 
 
-@functools.cache
-def process_umask() -> int:
-    # Read once: os.umask can only be read by setting it, which races threads.
-    mask = os.umask(0o022)
-    os.umask(mask)
-    return mask
+def process_umask(directory: Path | None = None) -> int:
+    """Probe all nine creation bits without changing the mask for other threads."""
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".wgse_mode_") as work:
+        probe = Path(work) / "mode"
+        probe.mkdir(mode=0o777)
+        return 0o777 & ~probe.stat().st_mode
 
 
 def _publish(staging: Path, destination: Path) -> bool:

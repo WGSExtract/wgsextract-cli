@@ -351,6 +351,24 @@ def test_2424_rollback_removes_a_published_manifest_whose_staged_name_was_taken(
     assert staged.read_bytes() == b"download" and not dest.exists()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@pytest.mark.parametrize("suffix", [".csi", ".tbi"])
+def test_new_variant_index_inherits_restricted_output_mode(tmp_path, suffix):
+    final = tmp_path / "calls.vcf.gz"
+    final.write_bytes(b"original")
+    final.chmod(0o600)
+    index = Path(f"{final}{suffix}")
+    staged = tmp_path / "updated.vcf.gz"
+    staged.write_bytes(b"updated")
+    staged_index = Path(f"{staged}{suffix}")
+    staged_index.write_bytes(b"index")
+    staged_index.chmod(0o644)
+
+    publish_output_set({staged_index: index, staged: final})
+
+    assert stat.S_IMODE(index.stat().st_mode) == 0o600
+
+
 def test_atomic_output_publishes_the_index_its_writer_wrote(tmp_path):
     """#545: samtools --write-index indexes the staged file as it writes it."""
     output = tmp_path / "alignment.bam"
@@ -365,7 +383,10 @@ def test_atomic_output_publishes_the_index_its_writer_wrote(tmp_path):
     assert set(tmp_path.iterdir()) == {output, index}
 
 
-def test_failed_index_publication_restores_the_previous_pair(tmp_path, monkeypatch):
+@pytest.mark.parametrize("staged_without_links", [False, True])
+def test_failed_index_publication_restores_the_previous_pair(
+    tmp_path, monkeypatch, staged_without_links
+):
     """#545 review: the data and its index are published or restored together."""
     output = tmp_path / "alignment.bam"
     index = Path(str(output) + ".bai")
@@ -378,8 +399,18 @@ def test_failed_index_publication_restores_the_previous_pair(tmp_path, monkeypat
             raise OSError("disk went away")
         real_replace(src, dst)
 
+    def refused_link(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
+
+    if staged_without_links:
+        monkeypatch.setattr(os, "link", refused_link)
     monkeypatch.setattr(os, "replace", failing_index_rename)
-    with pytest.raises(OSError), atomic_output(output) as staged:
+    with (
+        pytest.raises(OSError, match="disk went away"),
+        atomic_output(
+            output, staging_directory=tmp_path if staged_without_links else None
+        ) as staged,
+    ):
         Path(staged).write_bytes(b"new BAM")
         Path(staged + ".bai").write_bytes(b"new index")
     assert output.read_bytes() == b"previous BAM"

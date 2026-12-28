@@ -403,9 +403,8 @@ def _stats(
     start0: int = 0,
     haploid_threshold: float | None = None,
     pars: tuple[tuple[int, int], tuple[int, int]] | None = None,
+    exon_size: int | None = None,
 ) -> dict[str, float | int]:
-    if not values:
-        return {"mean": 0.0, "min": 0, "callable_fraction": 0.0}
     callable_bases = _callable_count(
         values,
         start0,
@@ -413,11 +412,14 @@ def _stats(
         threshold if haploid_threshold is None else haploid_threshold,
         pars,
     )
-    return {
-        "mean": round(sum(values) / len(values), 2),
-        "min": min(values),
-        "callable_fraction": round(callable_bases / len(values), 4),
+    stats: dict[str, float | int] = {
+        "mean": round(sum(values) / len(values), 2) if values else 0.0,
+        "min": min(values, default=0),
+        "callable_fraction": round(callable_bases / len(values), 4) if values else 0.0,
     }
+    if exon_size is not None:
+        stats["below"] = callable_bases < exon_size
+    return stats
 
 
 def _callable_count(
@@ -470,6 +472,7 @@ def _exon_coverage(
             start0=start + slice_start,
             haploid_threshold=haploid_threshold,
             pars=pars,
+            exon_size=last - first,
         )
         found.append(
             {
@@ -477,7 +480,6 @@ def _exon_coverage(
                 "end": last,
                 "transcripts": accessions,
                 **stats,
-                "below": stats["callable_fraction"] < 1,
             }
         )
     return found

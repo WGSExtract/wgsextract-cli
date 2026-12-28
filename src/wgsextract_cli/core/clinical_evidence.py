@@ -102,30 +102,38 @@ def nonredundant_calls(calls: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
             str(call.get("alt")),
         )
 
-    covered: dict[tuple[tuple[str, str, str, str], str], tuple[str, set[int]]] = {}
+    covered: dict[tuple[tuple[str, str, str, str], str, str], set[int]] = {}
     annotated = [dict(call) for call in calls]
     for call in annotated:
         try:
             parts = json.loads(unquote(str(call.get(COMPONENTS) or "[]")))
             if not parts:
                 continue
-            fmt = dict(
-                zip(
-                    parts[0]["format"].split(":"),
-                    parts[0]["sample"].split(":"),
-                    strict=False,
-                )
-            )
-            ps = fmt["PS"]
-            haplotypes = {
-                h
-                for h, allele in enumerate(str(call.get("genotype", "")).split("|"))
-                if allele == "1"
+            phase_sets = {
+                dict(
+                    zip(
+                        part["format"].split(":"),
+                        part["sample"].split(":"),
+                        strict=False,
+                    )
+                )["PS"]
+                for part in parts
             }
+            (ps,) = phase_sets
+            if (
+                not ps.isascii()
+                or not ps.isdecimal()
+                or str(call.get("phase_set", ps)) != ps
+            ):
+                continue
+            gt = str(call.get("genotype", "")).split("|")
+            if len(gt) != 2 or not set(gt) <= {"0", "1"}:
+                continue
+            haplotypes = {h for h, allele in enumerate(gt) if allele == "1"}
             call["_mnv_phase_set"] = ps
             for component in parts:
                 for gene in call.get("_report_gene_symbols", [""]):
-                    covered.setdefault((key(component), gene), (ps, set()))[1].update(
+                    covered.setdefault((key(component), gene, ps), set()).update(
                         haplotypes
                     )
         except (ValueError, KeyError, TypeError, IndexError, AttributeError):
@@ -139,13 +147,13 @@ def nonredundant_calls(calls: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         groups: dict[tuple[str, str], list[str]] = {}
         for gene in genes:
             residual, phase = "", ""
-            coverage = covered.get((key(call), gene))
-            if coverage is not None:
-                ps, haplotypes = coverage
+            ps = str(call.get("phase_set", ""))
+            matched = covered.get((key(call), gene, ps))
+            if matched:
                 gt = str(call.get("genotype", "")).split("|")
                 if len(gt) == 2 and set(gt) <= {"0", "1"}:
                     remaining = [
-                        "1" if allele == "1" and h not in haplotypes else "0"
+                        "1" if allele == "1" and h not in matched else "0"
                         for h, allele in enumerate(gt)
                     ]
                     if "1" not in remaining:

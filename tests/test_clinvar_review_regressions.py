@@ -27,7 +27,7 @@ from wgsextract_cli.api.annotate import (
     cadd,
     chain,
 )
-from wgsextract_cli.core import process_registry, variant_table
+from wgsextract_cli.core import clinical_evidence, process_registry, variant_table
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -355,6 +355,37 @@ def test_837_composed_mnv_and_phased_snv_share_report_phase_rules(
     annotate(out, sample, resource, ref)
     (gene,) = report(out)["sections"]["clinvar"]["genes"]
     assert (gene["status"], gene["phase"]) == (status, phase)
+
+
+@pytest.mark.parametrize(
+    ("snv_ps", "other_ps", "retained"),
+    [("20", "10", True), ("", "10", True), ("10", "20", True), ("10", "10", False)],
+)
+def test_mnv_only_subtracts_components_in_the_same_phase_set(
+    snv_ps, other_ps, retained
+):
+    snv = {
+        "chrom": "1",
+        "pos": 11,
+        "ref": "C",
+        "alt": "A",
+        "genotype": "1|0",
+        "phase_set": snv_ps,
+    }
+    parts = [
+        {**snv, "pos": pos, "format": "GT:PS", "sample": f"1|0:{ps}"}
+        for pos, ps in [(11, "10"), (12, other_ps)]
+    ]
+    mnv = {
+        **snv,
+        "ref": "CC",
+        "alt": "AA",
+        "phase_set": "10",
+        clinical_evidence.COMPONENTS: json.dumps(parts),
+    }
+
+    result = clinical_evidence.nonredundant_calls([mnv, snv])
+    assert (snv in result) is retained
 
 
 def test_841_table_keeps_review_vectors_separate_for_each_alt(tmp_path):

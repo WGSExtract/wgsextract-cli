@@ -28,7 +28,7 @@ _enabled: ContextVar[bool | None] = ContextVar("atomic_outputs", default=None)
 _publication_locks: ContextVar[contextlib.ExitStack | None] = ContextVar(
     "publication_locks", default=None
 )
-_INDEX_EXTENSIONS = {".bai", ".crai", ".fai", ".gzi"}
+_INDEX_EXTENSIONS = {".bai", ".crai", ".csi", ".fai", ".gzi", ".tbi"}
 
 
 @contextlib.contextmanager
@@ -156,22 +156,23 @@ def atomic_output(
                     os.link(final, previous)
                 except OSError:
                     if staging_directory is not None:
+                        # Crash recovery needs the original file ID, whereas
+                        # rollback after a failed rename needs the bytes too.
                         identity = _file_identity(final)
                         if not identity[1]:
                             raise
                         Path(f"{previous}.identity").write_text(
                             json.dumps(identity), encoding="ascii", newline="\n"
                         )
-                    else:
-                        if private_dir is None:
-                            private_dir = tempfile.TemporaryDirectory(
-                                dir=final.parent, prefix=".wgse_stage_"
-                            )
-                            previous = Path(private_dir.name) / previous.name
-                        shutil.copy2(final, previous)
-                        info = final.stat()
-                        if stat.S_ISREG(info.st_mode):
-                            _preserve_output_permissions(final, previous, info)
+                    elif private_dir is None:
+                        private_dir = tempfile.TemporaryDirectory(
+                            dir=final.parent, prefix=".wgse_stage_"
+                        )
+                        previous = Path(private_dir.name) / previous.name
+                    shutil.copy2(final, previous)
+                    info = final.stat()
+                    if stat.S_ISREG(info.st_mode):
+                        _preserve_output_permissions(final, previous, info)
             for number, index in enumerate(indexes):
                 if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
