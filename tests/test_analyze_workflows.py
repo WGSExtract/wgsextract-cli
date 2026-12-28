@@ -967,6 +967,22 @@ def test_batch_sample_without_vcfs_ignores_configured_vcf_input_paths(
     assert not list(out.glob("**/significant_*"))
 
 
+@pytest.mark.parametrize("second_name", ["", "sample2", "Sample2"])
+def test_batch_rejects_colliding_folders_before_running_any_sample(
+    fake: FakeSteps, bam: str, tmp_path: Path, second_name: str
+) -> None:
+    other = _copy_bam(bam, tmp_path / "other" / Path(bam).name)
+    batch = write_batch(
+        tmp_path / "batch.csv",
+        [["name", "input"], ["sample2", bam], [second_name, other]],
+    )
+    out = tmp_path / "out"
+    run = fake.run("--batch", batch, "--outdir", str(out), "--skip-calling")
+    assert run.code != 0 and "sample2" in run.error
+    assert not fake.calls
+    assert not (out / "sample2").exists()
+
+
 def test_batch_sample_names_stay_inside_outdir_and_blank_names_differ(
     fake: FakeSteps, bam: str, tmp_path: Path
 ) -> None:
