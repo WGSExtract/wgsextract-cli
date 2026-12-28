@@ -420,6 +420,7 @@ def test_2609_a_chain_other_than_the_bootstrap_pin_is_refused(
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.skipif(not shutil.which("samtools"), reason="samtools required")
 @pytest.mark.parametrize(
     ("input_file", "message"),
     [("snps_hg38.csv", "resolved_positions: 3 -> 1"), ("hg19.fa", "hg19: 2 -> 1")],
