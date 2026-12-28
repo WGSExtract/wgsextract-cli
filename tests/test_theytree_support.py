@@ -279,6 +279,28 @@ def _synthetic_mt_snapshot() -> dict:
     }
 
 
+def test_mt_bundle_override_drops_indexes_from_support_and_previous_build(
+    tmp_path: Path,
+) -> None:
+    support = tmp_path / "support"
+    support.mkdir()
+    (support / "rcrs.fasta").write_text(">old\nACGT\n", encoding="ascii")
+    indexes = ("rcrs.fasta.fai", "rcrs.dict")
+    for name in indexes:
+        (support / name).write_text("old\n", encoding="ascii")
+    bundle = tmp_path / "bundle"
+    build_mt_tree(_synthetic_mt_snapshot(), bundle, support_dir=support)
+    assert all((bundle / name).is_file() for name in indexes)
+    replacement = tmp_path / "replacement.fa"
+    replacement.write_text(">new\nAC\nGT\n", encoding="ascii")
+    audit = build_mt_tree(
+        _synthetic_mt_snapshot(), bundle, support_dir=support, rcrs_fasta=replacement
+    )
+    assert (bundle / "rcrs.fasta").read_bytes() == replacement.read_bytes()
+    assert not any((bundle / name).exists() for name in indexes)
+    assert not set(indexes).intersection(audit["support_files"])
+
+
 def test_2772_build_mt_tree_reroots_to_rcrs_and_validates_custom_mt_config(
     tmp_path: Path,
 ) -> None:
