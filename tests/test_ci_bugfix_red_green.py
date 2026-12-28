@@ -5337,3 +5337,64 @@ def test_pytest_timeout_stops_spawned_descendants(tmp_path):
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_main_termination_signals_unwind_cleanup(monkeypatch, name):
+    import signal
+
+    sig = getattr(signal, name)
+    previous = signal.getsignal(sig)
+    cleaned = []
+
+    def operation(argv):
+        try:
+            os.kill(os.getpid(), sig)
+        finally:
+            cleaned.append(True)
+
+    monkeypatch.setattr(bugfix_red_green_mod, "_main", operation, raising=False)
+    with pytest.raises(KeyboardInterrupt):
+        bugfix_red_green_mod.main([])
+    assert cleaned == [True]
+    assert signal.getsignal(sig) == previous
+
+
+def test_worktree_cleanup_preserves_replay_error(tmp_path):
+    import subprocess
+
+    from scripts.ci_bugfix_red_green import detached_worktree
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "initial",
+        ],
+        cwd=repo,
+        check=True,
+    )
+    tree = tmp_path / "replay"
+    try:
+        with pytest.raises(ValueError, match="original replay failure"):
+            with detached_worktree(repo, "HEAD", tree):
+                subprocess.run(
+                    ["git", "worktree", "lock", str(tree)], cwd=repo, check=True
+                )
+                raise ValueError("original replay failure")
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", "--force", str(tree)],
+            cwd=repo,
+            check=False,
+        )
