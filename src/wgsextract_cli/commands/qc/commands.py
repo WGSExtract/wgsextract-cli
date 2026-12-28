@@ -214,13 +214,15 @@ def fastp_stem(r1: str, r2: str | None) -> str:
 def _fastp_summary(report: str) -> dict[str, int | float]:
     """Read counts and rates from a fastp JSON report; empty if unreadable."""
     try:
-        text = Path(report).read_text(encoding="utf-8")
+        text = Path(report).read_text(encoding="utf-8", errors="surrogateescape")
         try:
             document = json.loads(text)
-        except json.JSONDecodeError:
+            # A byte filename may parse as a surrogate but must be escaped on disk.
+            text.encode("utf-8")
+        except (json.JSONDecodeError, UnicodeEncodeError):
             # Unpatched fastp writes the final command field without JSON escaping.
             # Repair only that complete field, then validate the whole document again.
-            command = re.search(r'(?m)^\t"command": "(.*)"\r?\n\}\s*$', text)
+            command = re.search(r'(?m)^\t"command": "(.*)"\r?\n\}\s*$', text, re.DOTALL)
             if command is None:
                 return {}
             text = (

@@ -8,6 +8,7 @@ import os
 import random
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -798,7 +799,21 @@ def test_fastp_read_count_edges(tmp_path, paired, contents):
 
 
 @needs_tools("fastp")
-@pytest.mark.parametrize("character", ['"', "\\"])
+@pytest.mark.parametrize(
+    "character",
+    [
+        pytest.param('"', id="quote"),
+        pytest.param("\\", id="backslash"),
+        pytest.param("\n", id="newline"),
+        pytest.param(
+            os.fsdecode(b"\xff"),
+            id="non-utf8",
+            marks=pytest.mark.skipif(
+                sys.platform != "linux", reason="Linux byte filename"
+            ),
+        ),
+    ],
+)
 @pytest.mark.parametrize("paired", [False, True], ids=["single", "paired"])
 def test_fastp_paths_with_json_metacharacters(tmp_path, paired, character):
     if os.name == "nt":
@@ -828,6 +843,8 @@ def test_fastp_paths_with_json_metacharacters(tmp_path, paired, character):
         '{"summary":',
         '{"summary": {},\n\t"command": "unterminated',
         '{"summary": broken,\n\t"command": "bad"quote"\n}',
+        '{"summary": broken,\n\t"command": "line\nbreak"\n}',
+        '{"summary": {},\n\t"command": "line\nbreak',
     ],
 )
 def test_fastp_command_repair_does_not_accept_truncated_reports(tmp_path, report):
