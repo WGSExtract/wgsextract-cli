@@ -50,10 +50,14 @@ func TestDetachedLaunchRealProcessLifecycle(t *testing.T) {
 
 	// 4. Long-lived detached child returns after ImmediateFailureWindow WITHOUT being killed
 	// and runs in a separate session (Setsid).
-	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	pidDir := filepath.Join(t.TempDir(), "directory with spaces")
+	if err := os.Mkdir(pidDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pidFile := filepath.Join(pidDir, "child.pid")
 	err = Launch(context.Background(), Command{
 		Executable: "/bin/sh",
-		Args:       []string{"-c", "echo $$ > " + pidFile + "; sleep 10"},
+		Args:       []string{"-c", `echo $$ > "$1"; sleep 10`, "sh", pidFile},
 	}, Options{ImmediateFailureWindow: 80 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("Launch detached long-lived child failed: %v", err)
