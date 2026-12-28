@@ -133,7 +133,11 @@ def test_2990_sorts_under_long_paths(
         pytest.skip("Long Windows paths are not enabled")
     folder = short_tmp_path
     while (room := length - len(str(folder)) - 1) > 0:
-        folder /= "a" * min(room, 90)
+        component_length = min(room, 90)
+        if room - component_length == 1:
+            # The final component needs room for both a separator and a letter.
+            component_length -= 1
+        folder /= "a" * component_length
     assert len(str(folder)) == length
     folder.mkdir(parents=True)
     source = folder / "calls.vcf"
