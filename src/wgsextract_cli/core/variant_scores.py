@@ -25,6 +25,7 @@ of the row's gene, else the highest of any gene's.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import unquote
@@ -212,9 +213,10 @@ def _number(raw: str | None) -> float | None:
     if raw is None or raw in ("", "."):
         return None
     try:
-        return float(raw)
+        score = float(raw)
     except ValueError:
         return None
+    return score if math.isfinite(score) else None
 
 
 def _text(raw: str | None) -> str | None:
