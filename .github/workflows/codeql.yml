@@ -130,9 +130,9 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3 4 5; do
-            if gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?sarif_id=$SARIF_ID&tool_name=CodeQL&per_page=100" \
-                --jq '[.[] | select(.commit_sha == env.GITHUB_SHA and .ref == env.GITHUB_REF and .category == env.CATEGORY and .analysis_key == ".github/workflows/codeql.yml:analyze" and (.environment | fromjson) == (env.ENVIRONMENT | fromjson))] | length > 0' \
-                | grep -qx true; then
+            if confirmed=$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?sarif_id=$SARIF_ID&tool_name=CodeQL&per_page=100" \
+                --jq '[.[] | select(.commit_sha == env.GITHUB_SHA and .ref == env.GITHUB_REF and .category == env.CATEGORY and .analysis_key == ".github/workflows/codeql.yml:analyze" and (.environment | fromjson) == (env.ENVIRONMENT | fromjson))] | length > 0') \
+                && grep -qx true <<< "$confirmed"; then
               echo "The pull request has the $CATEGORY configuration."
               exit 0
             fi
