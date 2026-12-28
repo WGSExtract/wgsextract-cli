@@ -2553,6 +2553,16 @@ func migrateLegacyRegistryToMyGenomes(
 	}
 
 	storeUnresolved := func(oldID, canonicalID string, unresolved map[string]string) {
+		if oldID != canonicalID {
+			for fid, visibility := range reg.Visibility {
+				if visibility.Primary != nil && visibility.Primary.PersonID == oldID {
+					held := *visibility.Primary
+					held.PersonID = canonicalID
+					visibility.Primary = &held
+					reg.Visibility[fid] = visibility
+				}
+			}
+		}
 		delete(reg.People, oldID)
 		if len(unresolved) == 0 {
 			return

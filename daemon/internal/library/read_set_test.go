@@ -147,7 +147,7 @@ func TestReadLegacyRankingSharedPolicy(t *testing.T) {
 				f := readCandidateFromMeta(p, OriginLab, confined.FileMeta{IsRegular: true, Size: tc.Sizes[p]})
 				files = append(files, f)
 			}
-			result := legacyRankedReadDefault(resolveReadSet(readRequest{Candidates: files}), files)
+			result := legacyRankedReadDefault(resolveReadSet(readRequest{Candidates: files}))
 			if result.Status != tc.Status || result.Selected == nil || result.Selected.R1.Path != tc.Selected[0] || result.Selected.R2.Path != tc.Selected[1] {
 				t.Fatalf("wrong legacy rank: %#v", result)
 			}

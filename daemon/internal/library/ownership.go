@@ -197,7 +197,11 @@ func (inv *mutationInventory) transferOwnership(ctx context.Context, dest *MyGen
 	next := ownershipCopy(dest)
 	addFileToEntry(next, rec)
 	if rec.Role == "fastq" {
-		chooseEntryReadDefaults(next, inv.readObservations(), rec.Path)
+		observations, err := inv.readObservationsForEntry(ctx, next)
+		if err != nil {
+			return err
+		}
+		chooseEntryReadDefaults(next, observations)
 	}
 	if err := WriteGenomeConfigConfined(ctx, next, inv.isOnlineOnly); err != nil {
 		return err

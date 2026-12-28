@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
@@ -71,9 +70,7 @@ def saved_read_choice(existing: dict[str, Path]) -> ReadChoice | None:
     )
 
 
-def legacy_ranked_read_default(
-    result: ReadSetResolution, ranked_paths: Sequence[Path]
-) -> ReadSetResolution:
+def legacy_ranked_read_default(result: ReadSetResolution) -> ReadSetResolution:
     """Keep current automatic ranking for independent usable sets in one tier.
 
     Requiring a choice among multi-lane sets is an owner-held policy change.
@@ -99,7 +96,6 @@ def legacy_ranked_read_default(
         ]
         if len(keys) != len(set(keys)):
             return result
-    del ranked_paths  # Input/registration order is not a selection criterion.
 
     def rank(index: int) -> tuple[bool, bool, int, str]:
         r1 = choices[index].r1

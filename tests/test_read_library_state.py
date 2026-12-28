@@ -311,9 +311,7 @@ def test_legacy_catalogue_ranking_policy(case, tmp_path):
         path = tmp_path / name
         path.write_bytes(b"x" * case.get("sizes", {}).get(name, 1))
         files.append(observe_read(path))
-    result = legacy_ranked_read_default(
-        resolve_read_set(ReadSetRequest(tuple(files))), [Path(f.path) for f in files]
-    )
+    result = legacy_ranked_read_default(resolve_read_set(ReadSetRequest(tuple(files))))
     assert result.status == case["status"]
     assert result.selected is not None
     assert [

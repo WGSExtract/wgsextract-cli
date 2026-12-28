@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -81,6 +82,49 @@ func (inv *mutationInventory) readObservations() map[string]*readCandidate {
 	return result
 }
 
+// A bounded listing may omit an already catalogued mate. Use the scanner's
+// no-follow metadata checks for this entry only; never scan adjacent files.
+func (inv *mutationInventory) readObservationsForEntry(ctx context.Context, entry *MyGenomesEntry) (map[string]*readCandidate, error) {
+	observations := inv.readObservations()
+	if !inv.lib.Truncated {
+		return observations, nil
+	}
+	for _, file := range entry.Files {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if file.Role != "fastq" || file.Hidden || file.Archive || file.Path == "" || IsNetworkPath(file.Path) || !filepath.IsAbs(file.Path) {
+			continue
+		}
+		key := PathKey(file.Path)
+		if _, excluded := entry.ExcludedPathKeys[key]; excluded {
+			continue
+		}
+		if observations[key] != nil {
+			continue
+		}
+		name := filepath.Base(file.Path)
+		if !IsVisibleName(name) {
+			continue
+		}
+		parent, err := confined.OpenDirNoFollow(filepath.Dir(file.Path))
+		if err != nil {
+			continue
+		}
+		meta, err := confined.StatChildNoFollow(parent, name)
+		_ = parent.Close()
+		if err != nil || meta.IsSymlink || !meta.IsRegular {
+			continue
+		}
+		if !meta.IsOnlineOnly && inv.isOnlineOnly != nil {
+			online, err := inv.isOnlineOnly(ctx, file.Path)
+			meta.IsOnlineOnly = online || err != nil
+		}
+		observations[key] = readCandidateFromMeta(file.Path, file.Origin, meta)
+	}
+	return observations, nil
+}
+
 func entryReadPaths(entry *MyGenomesEntry) map[string]string {
 	result := map[string]string{}
 	if entry == nil {
@@ -146,7 +190,7 @@ func applyEntryReadPaths(entry *MyGenomesEntry, paths map[string]string) {
 
 // legacyRankedReadDefault preserves automatic ranking only for independent,
 // usable sets. A require-choice replacement awaits the owner's policy decision.
-func legacyRankedReadDefault(result readResolution, _ []*readCandidate) readResolution {
+func legacyRankedReadDefault(result readResolution) readResolution {
 	if result.Status != "ambiguous" || result.Reason != "multiple_sets" {
 		return result
 	}
@@ -199,7 +243,7 @@ func legacyRankedReadDefault(result readResolution, _ []*readCandidate) readReso
 	return best
 
 }
-func chooseEntryReadDefaults(entry *MyGenomesEntry, observations map[string]*readCandidate, preferred string) {
+func chooseEntryReadDefaults(entry *MyGenomesEntry, observations map[string]*readCandidate) {
 	var files []*readCandidate
 	for _, f := range entry.Files {
 		if f.Role == "fastq" && !f.Hidden && !f.Archive {
@@ -211,8 +255,7 @@ func chooseEntryReadDefaults(entry *MyGenomesEntry, observations map[string]*rea
 	saved := readChoiceFromPaths(entryReadPaths(entry), observations)
 	result := resolveReadSet(readRequest{Candidates: files, Saved: saved})
 	if saved == nil {
-		ranked := append([]*readCandidate{observedRead(preferred, OriginLab, observations)}, files...)
-		result = legacyRankedReadDefault(result, ranked)
+		result = legacyRankedReadDefault(result)
 	}
 	if result.Status == "complete_pair" || result.Status == "single_end" {
 		applyEntryReadPaths(entry, readChoicePaths(result.Selected))

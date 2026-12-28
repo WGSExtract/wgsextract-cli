@@ -333,7 +333,7 @@ def infer_typed_defaults(
         {key: value for key, value in chosen.items() if key in READ_SLOTS},
     )
     if not any(slot in chosen for slot in READ_SLOTS):
-        resolution = legacy_ranked_read_default(resolution, [f.path for f in reads])
+        resolution = legacy_ranked_read_default(resolution)
     if resolution.status in {"complete_pair", "single_end"}:
         assert resolution.selected is not None
         for slot, file in zip(

@@ -1,7 +1,7 @@
 # Read-set resolution contract fixtures
 
 `resolution.json` is language-neutral input/output data for the pure resolver.
-PR 1 runs it in Python; the native library migration will add a Go runner.
+Both the Python and Go resolvers run these fixtures.
 Read consumers use this contract for identity checks. Library discovery and
 persistence use it for coupled read choices.
 

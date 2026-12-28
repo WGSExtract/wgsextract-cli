@@ -1260,13 +1260,16 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		}
 
 		for _, fid := range req.FileIDs {
+			pid := validOwners[fid]
 			previous := inv.reg.Visibility[fid]
+			if previous.Primary != nil && previous.Primary.PersonID != pid {
+				previous.Primary = nil
+			}
 			if catalogAuthoritative[fid] && previous.Primary == nil {
 				delete(inv.reg.Visibility, fid)
 				dropFileFromAllRegistryPrimaries(fid, inv.reg)
 				continue
 			}
-			pid := validOwners[fid]
 			visEntry := RegistryVisEntry{Location: inv.locations[fid], Hidden: true, Primary: previous.Primary}
 			if previous.Primary != nil {
 				needsRegistry = true
