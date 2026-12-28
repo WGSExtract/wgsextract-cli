@@ -101,17 +101,18 @@ def test_failed_gui_write_restores_the_entire_release_write_set(
         name: (tmp_path / name).read_bytes() if (tmp_path / name).exists() else None
         for name in FILES + GUI_FILES + [minimum]
     }
-    write_text = Path.write_text
+    path_open = Path.open
 
     def fail_later_pin(path, *args, **kwargs):
-        if failure == "stage" and path.name in {
-            "conformance.test.mjs",
-            "conformance.test.mjs.bump",
-        }:
+        if (
+            failure == "stage"
+            and path.name == "conformance.test.mjs"
+            and args == ("r+b",)
+        ):
             raise PermissionError("read-only GUI pin")
-        return write_text(path, *args, **kwargs)
+        return path_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "write_text", fail_later_pin)
+    monkeypatch.setattr(Path, "open", fail_later_pin)
     replace = Path.replace
 
     def fail_replace(path, target):
