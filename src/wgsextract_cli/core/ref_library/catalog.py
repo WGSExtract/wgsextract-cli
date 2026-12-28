@@ -524,16 +524,21 @@ def genome_id_fasta(ref: str) -> GenomeIdFasta | None:
 
     if Path(expand_path(ref)).exists():
         return None
-    wanted = ref.upper()
-    genome = next(
-        (g for g in get_available_genomes() if g["code"].upper() == wanted), None
-    )
-    if genome is None:
-        return None
     configured_fasta = settings.get("reference_fasta")
     library = library_named_by(
         configured_fasta if isinstance(configured_fasta, str) else None
     )
+    wanted = ref.upper()
+    genome = next(
+        (
+            g
+            for g in available_genomes_for(reflib_dir=library)
+            if g["code"].upper() == wanted
+        ),
+        None,
+    )
+    if genome is None:
+        return None
     return GenomeIdFasta(
         genome, library, Path(reference_genomes_dir(library), genome["final"])
     )

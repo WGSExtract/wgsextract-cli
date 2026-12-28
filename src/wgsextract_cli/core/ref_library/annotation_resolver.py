@@ -52,7 +52,7 @@ def _first_existing(
     search_dirs: Sequence[str],
     names: Sequence[str],
     *,
-    exists: Callable[[Path], bool] = Path.exists,
+    exists: Callable[[Path], bool] = Path.is_file,
 ) -> str | None:
     for search_dir in search_dirs:
         if not read_scope.may_follow(search_dir) or not Path(search_dir).is_dir():
@@ -71,7 +71,7 @@ def resolve_annotation_file(
     search_groups: Sequence[Sequence[str]],
     build: str | None,
     *,
-    exists: Callable[[Path], bool] = Path.exists,
+    exists: Callable[[Path], bool] = Path.is_file,
 ) -> str | None:
     """Resolve an annotation file across folder groups and build aliases:
     group by group, the best-ranked name in any folder of a group."""
@@ -108,7 +108,7 @@ def resolve_annotation_track(
     resource_roots: Sequence[str],
     build: str | None,
     *,
-    exists: Callable[[Path], bool] = Path.exists,
+    exists: Callable[[Path], bool] = Path.is_file,
 ) -> str | None:
     """Resolve a named annotation track via config overrides, resource roots, and build aliases."""
     spec = ANNOTATION_TRACK_SPECS.get(track)
@@ -127,7 +127,7 @@ def find_liftover_chain(
     resource_roots: Sequence[str],
     build: str | None,
     *,
-    exists: Callable[[Path], bool] = Path.exists,
+    exists: Callable[[Path], bool] = Path.is_file,
 ) -> str | None:
     """Find the bootstrap's GRCh38->GRCh37 liftOver chain across resource roots
     in runtime order."""

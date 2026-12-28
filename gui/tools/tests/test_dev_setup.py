@@ -17,7 +17,7 @@ import threading
 import time
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -276,7 +276,9 @@ class DesktopPrerequisiteTests(unittest.TestCase):
                     "desktop_prerequisites",
                     return_value=["Install system libraries"],
                 ),
+                chdir(Path.cwd()),
                 patch.object(setup, "run"),
+                patch.object(setup, "run_npm_ci"),
                 patch.object(setup, "succeeds", return_value=True),
                 patch.object(setup, "smoke") as smoke,
             ):

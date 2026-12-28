@@ -476,8 +476,13 @@ def _compatible_vcf_fasta(
     if header_lengths:
         for fasta in candidates:
             installed = read_fai_lengths(fasta)
-            if installed and all(
-                installed.get(name) == length for name, length in header_lengths.items()
+            if (
+                installed
+                and all(name in installed for name in present_contigs)
+                and all(
+                    installed.get(name) == length
+                    for name, length in header_lengths.items()
+                )
             ):
                 return fasta
     if not build:

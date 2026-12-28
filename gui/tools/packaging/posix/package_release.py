@@ -56,7 +56,9 @@ def copy_matching_artifacts(bundle_dir: Path, dest: Path, patterns: list[str]) -
         raise FileNotFoundError(f"No artifacts matching [{joined}] under {bundle_dir}")
 
 
-def copy_optional_matching_artifacts(bundle_dir: Path, dest: Path, patterns: list[str]) -> None:
+def copy_optional_matching_artifacts(
+    bundle_dir: Path, dest: Path, patterns: list[str]
+) -> None:
     for pattern in patterns:
         for artifact in sorted(bundle_dir.glob(pattern)):
             copy_path(artifact, dest / artifact.name, git_filtered=False)
@@ -100,11 +102,15 @@ def stage_tauri_archlinux_package(bundle_dir: Path, dest: Path) -> None:
 
 
 def resolve_tauri_archlinux_appimage(bundle_dir: Path) -> Path:
-    configured = os.environ.get("TAURI_ARCH_APPIMAGE_PATH") or os.environ.get("TAURI_ARCH_APPIMAGE")
+    configured = os.environ.get("TAURI_ARCH_APPIMAGE_PATH") or os.environ.get(
+        "TAURI_ARCH_APPIMAGE"
+    )
     if configured:
         appimage = repo(configured)
         if not appimage.is_file():
-            raise FileNotFoundError(f"Configured Arch Linux AppImage does not exist: {appimage}")
+            raise FileNotFoundError(
+                f"Configured Arch Linux AppImage does not exist: {appimage}"
+            )
         return appimage
 
     appimage_dir = bundle_dir / "appimage"
@@ -129,9 +135,21 @@ def stage_tauri_release() -> None:
     reset_dir(dest)
     bundle_dir = repo(TAURI_BUNDLE_DIR)
     if sys.platform == "darwin":
-        copy_matching_artifacts(bundle_dir, dest, ["macos/*.app", "dmg/*.dmg"])
-        notarize_dmgs(sorted(dest.glob("*.dmg")))
-        stage_macos_updater_archives(bundle_dir, dest, macos_updater_arch(platform.machine()))
+        configured = os.environ.get("TAURI_DIST_BUNDLES") or os.environ.get(
+            "TAURI_BUNDLES", ""
+        )
+        bundles = [item.strip() for item in configured.split(",") if item.strip()] or [
+            "app",
+            "dmg",
+        ]
+        if "app" in bundles or "all" in bundles:
+            copy_matching_artifacts(bundle_dir, dest, ["macos/*.app"])
+            stage_macos_updater_archives(
+                bundle_dir, dest, macos_updater_arch(platform.machine())
+            )
+        if "dmg" in bundles or "all" in bundles:
+            copy_matching_artifacts(bundle_dir, dest, ["dmg/*.dmg"])
+            notarize_dmgs(sorted(dest.glob("*.dmg")))
     elif sys.platform.startswith("linux"):
         copy_matching_artifacts(bundle_dir, dest, ["deb/*.deb"])
         copy_matching_artifacts(bundle_dir, dest, ["rpm/*.rpm"])
@@ -139,7 +157,9 @@ def stage_tauri_release() -> None:
         copy_optional_matching_artifacts(bundle_dir, dest, ["appimage/*.AppImage.sig"])
         stage_tauri_archlinux_package(bundle_dir, dest)
     else:
-        raise RuntimeError(f"Unsupported POSIX Tauri packaging platform: {sys.platform}")
+        raise RuntimeError(
+            f"Unsupported POSIX Tauri packaging platform: {sys.platform}"
+        )
 
 
 PACKAGES = {
