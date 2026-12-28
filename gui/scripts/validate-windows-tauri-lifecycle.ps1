@@ -152,22 +152,19 @@ function Grant-ScheduledTaskRunAccess {
     $service = New-Object -ComObject "Schedule.Service"
     $service.Connect()
     $task = $service.GetFolder("\").GetTask($TaskName)
-    $sddl = $task.GetSecurityDescriptor(0xF)
+    $original = $task.GetSecurityDescriptor(0xF)
     $builtinUsersExecuteAce = "(A;;GRGX;;;BU)"
-    $sddl = $sddl.Replace($builtinUsersExecuteAce, "")
+    $sddl = $original.Replace($builtinUsersExecuteAce, "")
     $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $currentUserExecuteAce = "(A;;GRGX;;;$currentUserSid)"
-    if ($sddl -like "*$currentUserExecuteAce*") {
-        return
+    if (-not $sddl.Contains($currentUserExecuteAce)) {
+        $saclIndex = $sddl.IndexOf("S:")
+        if ($saclIndex -lt 0) { $saclIndex = $sddl.Length }
+        $sddl = $sddl.Insert($saclIndex, $currentUserExecuteAce)
     }
-
-    $saclIndex = $sddl.IndexOf("S:")
-    if ($saclIndex -ge 0) {
-        $updated = $sddl.Substring(0, $saclIndex) + $currentUserExecuteAce + $sddl.Substring($saclIndex)
-    } else {
-        $updated = $sddl + $currentUserExecuteAce
+    if ($sddl -cne $original) {
+        $task.SetSecurityDescriptor($sddl, 0)
     }
-    $task.SetSecurityDescriptor($updated, 0)
 }
 
 function Ensure-WindowsAdminBroker {
