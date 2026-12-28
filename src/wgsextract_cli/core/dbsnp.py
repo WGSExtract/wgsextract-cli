@@ -410,7 +410,7 @@ def lookup_rsid(sqlite_path: Path, rsid: str) -> tuple[str, int] | None:
     if not match:
         return None
     numeric_id = int(match.group(1))
-    uri = f"file:{sqlite_path.resolve().as_posix()}?mode=ro"
+    uri = f"{sqlite_path.resolve().as_uri()}?mode=ro"
     with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
         row = conn.execute(
             "SELECT c.name, r.pos FROM rsids r JOIN chroms c ON c.cid = r.cid WHERE r.rsid = ?",
@@ -691,7 +691,12 @@ def _vcf_ready(vcf_path: Path, build: str) -> bool:
         return False
     if vcf_release(vcf_path) != DBSNP_RELEASE or is_superseded_file(vcf_path, build):
         return False
-    verify_indexed_download(vcf_path)
+    from wgsextract_cli.core.ref_library.download_manifest import ManifestMismatch
+
+    try:
+        verify_indexed_download(vcf_path)
+    except ManifestMismatch:
+        return False
     try:
         _check_vcf_complete(vcf_path)
         return True
