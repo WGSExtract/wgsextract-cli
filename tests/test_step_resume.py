@@ -660,10 +660,18 @@ def test_1181_skip_reason_counts_inputs_a_step_reported_while_running(
 def test_dry_run_leaves_retired_journal_and_missing_parent_untouched(tmp_path):
     path = tmp_path / "old.steps.json"
     original = json.dumps(
-        {"schema": "wgsextract.steps/1", "workflow": "ref" + " status", "steps": {}}
+        {
+            "schema": "wgsextract.steps/1",
+            "workflow": "workflow run",
+            "steps": {
+                "status": {
+                    "params": {"command": ["ref", "status", "--resource-build", "hg38"]}
+                }
+            },
+        }
     )
     path.write_text(original, encoding="utf-8")
-    with StepJournal(path, "preview", ResumePolicy(dry_run=True)):
+    with StepJournal(path, "workflow run", ResumePolicy(dry_run=True)):
         pass
     assert path.read_text(encoding="utf-8") == original
     missing = tmp_path / "missing" / "preview.steps.json"
