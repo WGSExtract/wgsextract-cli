@@ -541,7 +541,7 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 				browseErr = ctx.Err()
 				return nil
 			}
-			names, rerr := dirFD.Readdirnames(readDirBatchSize)
+			names, rerr := s.readDirNames(dirFD, readDirBatchSize)
 			for _, name := range names {
 				if seenCount >= MaxBrowseEntries {
 					truncated = true

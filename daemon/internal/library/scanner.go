@@ -199,6 +199,7 @@ type Service struct {
 	cache    *scanCache
 
 	readDir      func(*os.File, int) ([]os.DirEntry, error)
+	readDirNames func(*os.File, int) ([]string, error)
 	openChildDir func(*os.File, string) (*os.File, error)
 	unlinkPhoto  func(*os.File, string) error
 	unlinkOutput func(VerifiedFile, []string, *FileStamp) error
@@ -263,6 +264,7 @@ func NewService(opts Options) *Service {
 		opts:           opts,
 		cache:          newScanCache(),
 		readDir:        (*os.File).ReadDir,
+		readDirNames:   (*os.File).Readdirnames,
 		openChildDir:   confined.OpenChildDirNoFollow,
 		unlinkPhoto:    confined.UnlinkChildNoFollow,
 		unlinkOutput:   UnlinkVerifiedFile,
