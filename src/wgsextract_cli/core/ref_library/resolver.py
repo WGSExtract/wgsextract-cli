@@ -500,6 +500,7 @@ class ReferenceLibrary:
         self._assembly_build: str | None = None
         self._explicit_fasta: bool = False
         self._signature_match: bool = False
+        self._has_input_header = bool(header)
         self._probe = probe
         self._warn_build_mismatch = probe is None or warn_build_mismatch
         # A buildless VCF's records may change the dispatch build even when
@@ -719,15 +720,16 @@ class ReferenceLibrary:
             build = canonical_build(str(fact.value))
             if fact.confidence == "high":
                 self._confirmed_input_build = build
-        elif header_target:
+        elif header_target or (header and not self._build_from_signature()):
+            # A pathless subset header can carry the original genome's signature.
             # With no sample input, the header probe opens the explicit reference.
             with (
                 online_only.reference_read(header_target)
-                if sample is None and header is None
+                if header_target and sample is None and header is None
                 else nullcontext()
             ):
                 build, method, confidence, read_header = self._build_from_header(
-                    header_target, is_vcf, header, probe=self._probe is not None
+                    header_target or "", is_vcf, header, probe=self._probe is not None
                 )
             if confidence == "high":
                 self._confirmed_input_build = build
@@ -751,7 +753,8 @@ class ReferenceLibrary:
         hint = build_hint(
             *(
                 (self.input_path,)
-                if self.input_path and not self._explicit_fasta
+                if (self.input_path or self._has_input_header)
+                and not self._explicit_fasta
                 else (self.resource_roots[0], self.input_path, root_path)
             )
         )
@@ -854,7 +857,9 @@ class ReferenceLibrary:
         matched by sequence dictionary signature, or opened with no input),
         rather than the library's default fallback FASTA."""
         has_input = bool(
-            self.input_path or (self.md5 and self.md5 != _UNKNOWN_SIGNATURE)
+            self.input_path
+            or self._has_input_header
+            or (self.md5 and self.md5 != _UNKNOWN_SIGNATURE)
         )
         return self._explicit_fasta or self._signature_match or not has_input
 

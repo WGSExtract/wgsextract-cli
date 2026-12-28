@@ -388,6 +388,7 @@ def select_y_mt_reference(
         selection = resolve_metadata_reference(
             expanded,
             md5_sig=calculate_bam_md5("", header=header),
+            header=header,
             probe=probe,
             use_online_approvals=use_online_approvals,
             warn_build_mismatch=warn_build_mismatch,
