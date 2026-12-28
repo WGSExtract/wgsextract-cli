@@ -1068,6 +1068,25 @@ test("M18 inline groups retain placed actions", async () => {
   assert.match(html, /<\/div><button>Run placed action<\/button>/);
 });
 
+for (const afterControl of ["first", "last"]) {
+  test(`inline selection buttons render once when Select All follows the ${afterControl} group`, async () => {
+    const { state, renderSection } = await clientView();
+    const section = {
+      id: "options", title: "Options", collapsible: false,
+      controls: ["first", "last"].map((id) => ({ id, kind: "checkboxGroup", layout: "inline", options: [{ id, title: id }] })),
+      actions: [
+        { id: "select", title: "Select All", afterControl, checkSelection: { control: "first", kind: "all" } },
+        { id: "clear", title: "Deselect All", checkSelection: { control: "first", kind: "none" } },
+      ],
+    };
+    const page = { id: "page", title: "Page", sections: [section] };
+    state.manifest = { id: "demo", pages: [page] };
+    const html = renderSection(section, page);
+    assert.deepEqual([...html.matchAll(/data-bulk="([^"]+)"/g)].map((m) => m[1]), ["all", "none"]);
+    assert.match(html, /class="action-row"[\s\S]*data-bulk="all"[\s\S]*class="control-row-actions"[\s\S]*data-bulk="none"/);
+  });
+}
+
 test("M18 null library facts are ignored", async () => {
   const { renderLibraryFacts } = await clientView();
   assert.match(renderLibraryFacts([null, { label: "CPU", value: "Ready" }]), /<dt>CPU<\/dt><dd>Ready<\/dd>/);

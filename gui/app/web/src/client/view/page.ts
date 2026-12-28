@@ -167,10 +167,6 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     const matrixActions = claims.actions;
     const sectionActions = visibleActions(section.actions, state.uiMode).filter((action) => !matrixActions.has(String(action.id ?? "")));
     const renderedControls = controls.filter((control) => !claims.rows.has(control.id));
-    const endsWithInlineGroup = renderedControls.at(-1)?.kind === "checkboxGroup" && renderedControls.at(-1)?.layout === "inline";
-    const inlineCheckButtons = endsWithInlineGroup && sectionActions.length > 0 && sectionActions.every(isCheckSelectionAction)
-        ? renderInlineCheckSelectionActions(sectionActions, context)
-        : "";
     // Actions placed after a shown control, inside a control's header, or in the section header render there; the rest below the controls.
     const shownIDs = new Set(renderedControls.filter((control) => control.kind !== "hidden").map((control) => control.id));
     const placedAt = (action: ActionSpec) => typeof action.afterControl === "string" && shownIDs.has(action.afterControl) ? action.afterControl : undefined;
@@ -189,7 +185,11 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         ? renderActions(sectionHeaderActions, context, location, true, invocations, undefined, false, true)
         : "";
     const sectionHeaderActionsHtml = headerButtons ? `<div class="section-header-actions">${headerButtons}</div>` : "";
-    const remainingActions = inlineCheckButtons ? [] : sectionActions.filter((action) => placedAt(action) === undefined && placedInHeader(action) === undefined && !placedInSectionHeader(action));
+    const remainingActions = sectionActions.filter((action) => placedAt(action) === undefined && placedInHeader(action) === undefined && !placedInSectionHeader(action));
+    const endsWithInlineGroup = renderedControls.at(-1)?.kind === "checkboxGroup" && renderedControls.at(-1)?.layout === "inline";
+    const inlineCheckButtons = endsWithInlineGroup && remainingActions.length > 0 && remainingActions.every(isCheckSelectionAction)
+        ? renderInlineCheckSelectionActions(remainingActions, context)
+        : "";
     // The users workspace heads the section that edits its settings file.
     const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
         ? renderWorkspaceLocationRows() : "";
@@ -203,7 +203,7 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}
       ${section.dataSource && !setupErrorReported ? renderDataSourceError(key) : ""}
-      ${remainingActions.length ? renderActionRows(remainingActions, context, location, invocations, shownMissingStatuses) : ""}
+      ${!inlineCheckButtons && remainingActions.length ? renderActionRows(remainingActions, context, location, invocations, shownMissingStatuses) : ""}
     `;
     if (section.dialog) {
         const childHtml = subsections

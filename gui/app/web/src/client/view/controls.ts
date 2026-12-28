@@ -53,7 +53,7 @@ export function renderControls(
         html += renderControl(control, context, location, invocations, controls, reportSetupRequired, headerActionsHtml.get(control.id) ?? "");
         html += afterControlHtml.get(control.id) ?? "";
     }
-    if (row.length && trailingInlineHtml) {
+    if (trailingInlineHtml) {
         row.push(trailingInlineHtml);
     }
     flush();
