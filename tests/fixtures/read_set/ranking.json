@@ -1,0 +1,4 @@
+[
+  {"name":"legacy-multiple-lanes","pending_owner":false,"ranked_paths":["L002_R1.fq","L002_R2.fq","L001_R1.fq","L001_R2.fq"],"status":"complete_pair","selected":["L002_R1.fq","L002_R2.fq"]},
+  {"name":"require-choice-multiple-lanes","pending_owner":true,"ranked_paths":["L002_R1.fq","L002_R2.fq","L001_R1.fq","L001_R2.fq"],"status":"ambiguous","selected":null}
+]

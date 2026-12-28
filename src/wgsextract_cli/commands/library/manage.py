@@ -37,7 +37,7 @@ from wgsextract_cli.core.mygenomes.plan import (
     remove_files,
     set_entry_metadata,
     set_origin,
-    set_primary,
+    set_primary_defaults,
 )
 from wgsextract_cli.core.mygenomes.scan import scan
 from wgsextract_cli.core.paths import (
@@ -366,8 +366,12 @@ def run_set(params: LibrarySetParams) -> None:
         sample_id=params.sample_id,
         first_tested=params.first_tested,
     )
-    for path in params.primary or ():
-        set_primary(target, Path(path))
+    set_primary_defaults(
+        target,
+        tuple(Path(path) for path in params.primary or ()),
+        r1=params.r1,
+        r2=params.r2,
+    )
     target.save()
     if params.sex is not None:
         sex = FACTS["sex"].normalize(params.sex)

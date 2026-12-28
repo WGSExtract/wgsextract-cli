@@ -179,3 +179,34 @@ that proposal (`add --only`). Check proposals by the box at the left of each
 below the list: **Add Selected** adds them, and
 **Remove from Proposed** takes them off the list without touching their
 files; a later scan that no longer finds them forgets they were removed.
+
+### Choose a read pair
+
+`library set SAMPLE --primary sample_R1.fq --primary sample_R2.fq` selects the
+labelled pair together. A single `--primary` read file is an anchor: only its
+matching mate in the same folder can be inferred. Files from another folder
+require an explicit pair choice.
+
+For unlabelled files, or to state the two positions yourself, use:
+
+```sh
+wgsextract library set SAMPLE --r1 reads-one.fq --r2 reads-two.fq
+```
+
+Give both flags. Do not combine them with a FASTQ `--primary` edit in the same
+call; alignment and VCF `--primary` edits may coexist. The files must belong to
+the entry, and the pair must name two distinct, available files. This chooses
+defaults; it does not move or rewrite the reads, and matching filenames do not
+prove that the file contents are mates.
+
+A missing or unmounted saved file stays selected but unavailable. Another lane
+or an unlabelled file does not replace it. Removing R1 from an entry leaves R2
+incomplete until its matching R1 is available or you choose a new pair. Removing
+R2 clears that slot and keeps the existing R1-only behavior. Commands that only
+use alignments or variants do not add or repair read defaults.
+
+Removing R2 does not infer another mate during the removal call. A stored
+R1-only default is still an anchor, not a permanent single-end setting: a later
+`--genome` read command may find another eligible mate. For an explicit
+single-end run, use `reads align --r1 PATH` or `qc fastp --r1 PATH` without
+`--r2` or `--genome`. There is no new persistent single-end marker.

@@ -270,6 +270,18 @@ class LibrarySetParams(_LibraryWriteParams):
         action="append",
         metavar="FILE",
     )
+    r1: Path | None = param(
+        None,
+        help="Use this read 1 file with --r2 as the default pair (names may be unlabelled).",
+        path="file",
+        metavar="PATH",
+    )
+    r2: Path | None = param(
+        None,
+        help="Use this read 2 file with --r1 as the default pair.",
+        path="file",
+        metavar="PATH",
+    )
     lab: tuple[Path, ...] | None = param(
         None,
         help="Mark these files of the entry as the lab's own. May be repeated.",
@@ -285,11 +297,15 @@ class LibrarySetParams(_LibraryWriteParams):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        changes = ("name", "sample_id", "first_tested", "sex", "primary")
+        changes = ("name", "sample_id", "first_tested", "sex", "primary", "r1", "r2")
         if all(getattr(self, name) is None for name in (*changes, "lab", "generated")):
             raise UsageError(
                 "Give what to change: --name, --sample-id, --first-tested, --sex, "
-                "--primary, --lab or --generated."
+                "--primary, --r1 with --r2, --lab or --generated."
+            )
+        if (self.r1 is None) != (self.r2 is None):
+            raise UsageError(
+                "Give --r1 and --r2 together; use --primary PATH for a single read file."
             )
         both = {str(p) for p in self.lab or ()} & {str(p) for p in self.generated or ()}
         if both:

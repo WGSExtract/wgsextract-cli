@@ -1673,6 +1673,9 @@ func (e *MyGenomesEntry) ToDocument() map[string]any {
 			continue
 		}
 		if _, isSlot := primarySlotSet[k]; isSlot {
+			if value, ok := v.(string); ok && isReadSlot(k) && e.PrimaryBySlot[k] == "" && value != "" && resolveCatalogPath(e.Folder, value) == "" {
+				doc[k] = value
+			}
 			continue
 		}
 		doc[k] = v
@@ -2497,6 +2500,11 @@ func migrateLegacyRegistryToMyGenomes(
 				pathByFileID[PathID(cf.Path)] = cf.Path
 			}
 		}
+		for _, p := range entry.PrimaryBySlot {
+			if p != "" {
+				pathByFileID[PathID(p)] = p
+			}
+		}
 		if dirFD, err := confined.OpenDirNoFollow(entry.Folder); err == nil {
 			if names, rerr := dirFD.Readdirnames(-1); rerr == nil || len(names) > 0 {
 				for _, n := range names {
@@ -2512,17 +2520,27 @@ func migrateLegacyRegistryToMyGenomes(
 			_ = dirFD.Close()
 		}
 		unresolved := make(map[string]string)
+		readPaths, hasReads, readConflict := registryReadOverride(entryReadPaths(entry), edit.Primary, pathByFileID)
+		if hasReads && !readConflict {
+			applyEntryReadPaths(entry, readPaths)
+		}
 		for slot, fid := range edit.Primary {
-			if _, validSlot := primarySlotSet[slot]; !validSlot {
+			if isReadSlot(slot) {
+				if readConflict {
+					unresolved[slot] = fid
+				}
+				continue
+			}
+			if _, valid := primarySlotSet[slot]; !valid {
 				unresolved[slot] = fid
 				continue
 			}
-			if targetPath, ok := pathByFileID[fid]; ok && targetPath != "" {
+			if targetPath := pathByFileID[fid]; targetPath != "" {
 				if entry.PrimaryBySlot == nil {
-					entry.PrimaryBySlot = make(map[string]string)
+					entry.PrimaryBySlot = map[string]string{}
 				}
 				if entry.PrimaryByPathKey == nil {
-					entry.PrimaryByPathKey = make(map[string]string)
+					entry.PrimaryByPathKey = map[string]string{}
 				}
 				entry.PrimaryBySlot[slot] = targetPath
 				entry.PrimaryByPathKey[PathKey(targetPath)] = slot
@@ -2530,6 +2548,7 @@ func migrateLegacyRegistryToMyGenomes(
 				unresolved[slot] = fid
 			}
 		}
+
 		return unresolved
 	}
 

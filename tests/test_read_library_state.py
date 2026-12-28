@@ -1,0 +1,446 @@
+"""Public library state transitions for coupled read defaults."""
+
+import json
+from argparse import Namespace
+from pathlib import Path
+
+import pytest
+
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.genome_library import apply_genome_selection
+from wgsextract_cli.core.mygenomes.catalog import CatalogFile, Entry, entry
+from wgsextract_cli.core.mygenomes.library import resolve_entry_inputs, summary
+from wgsextract_cli.core.mygenomes.plan import (
+    add_files,
+    remove_files,
+    set_entry_metadata,
+)
+from wgsextract_cli.core.utils import WGSExtractError
+
+
+@pytest.fixture
+def sample(tmp_path):
+    root = tmp_path / "genomes"
+    folder = root / "sample"
+    folder.mkdir(parents=True)
+    settings["genome_library"] = str(root)
+    return Entry("sample", folder, "Sample")
+
+
+def reads(sample, name):
+    path = sample.folder / name
+    path.write_text("@read\nACGT\n+\nIIII\n")
+    return CatalogFile(path, "fastq", "lab", size=path.stat().st_size)
+
+
+def reload(sample):
+    sample.save()
+    return entry(sample.id, sample.folder.parent)
+
+
+def select_reads():
+    args = Namespace(
+        genome="sample",
+        command="reads",
+        reads_cmd="align",
+        r1=None,
+        r2=None,
+        outdir=None,
+    )
+    apply_genome_selection(args, set())
+    return args
+
+
+def test_r2_arrival_unlabelled_ambiguity_does_not_save_a_choice(sample):
+    r2 = reads(sample, "sample_R2.fq")
+    add_files(sample, [r2])
+    sample = reload(sample)
+    assert not sample.primary
+    single = reads(sample, "other.fq")
+    add_files(sample, [single])
+    sample = reload(sample)
+    assert not sample.primary
+    with pytest.raises(WGSExtractError):
+        select_reads()
+    remove_files(sample, [single.path])
+    r1 = reads(sample, "sample_R1.fq")
+    add_files(sample, [r1])
+    sample = reload(sample)
+    assert sample.primary == {"fastq_r1": r1.path, "fastq_r2": r2.path}
+    selected = select_reads()
+    assert (Path(selected.r1), Path(selected.r2)) == (r1.path, r2.path)
+
+
+def test_removed_r1_keeps_its_r2_and_does_not_mix_lanes(sample):
+    a1, a2 = reads(sample, "sample_L001_R1.fq"), reads(sample, "sample_L001_R2.fq")
+    add_files(sample, [a1, a2])
+    b1, b2 = reads(sample, "sample_L002_R1.fq"), reads(sample, "sample_L002_R2.fq")
+    add_files(sample, [b1, b2])
+    remove_files(sample, [a1.path])
+    sample = reload(sample)
+    assert a1.path.exists()
+    assert sample.primary == {"fastq_r2": a2.path}
+    with pytest.raises(WGSExtractError):
+        select_reads()
+    assert entry(sample.id, sample.folder.parent).primary == sample.primary
+
+
+def test_unavailable_pair_survives_unrelated_commands_and_reload(sample):
+    r1, r2 = reads(sample, "sample_R1.fq"), reads(sample, "sample_R2.fq")
+    add_files(sample, [r1, r2])
+    sample = reload(sample)
+    original = sample.primary
+    r2.path.rename(r2.path.with_suffix(".offline"))
+    add_files(sample, [reads(sample, "unlabelled.fq")])
+    sample = reload(sample)
+    assert sample.primary == original
+    summary(sample)
+    resolve_entry_inputs(sample.id)
+    set_entry_metadata(sample, name="Changed")
+    sample = reload(sample)
+    assert sample.primary == original
+    with pytest.raises(WGSExtractError):
+        select_reads()
+    r2.path.with_suffix(".offline").rename(r2.path)
+    selected = select_reads()
+    assert (Path(selected.r1), Path(selected.r2)) == (r1.path, r2.path)
+
+
+@pytest.mark.parametrize("command", ["info", "vcf"])
+def test_unrelated_selection_does_not_write_read_slots(sample, command):
+    reads(sample, "sample_R1.fq")
+    reads(sample, "sample_R2.fq")
+    alignment = sample.folder / "sample.bam"
+    alignment.touch()
+    vcf = sample.folder / "sample.vcf.gz"
+    vcf.touch()
+    sample.set_primary("alignment", alignment)
+    sample.set_primary("vcf", vcf)
+    sample = reload(sample)
+    before = sample.config_path.read_bytes()
+    args = Namespace(
+        genome=sample.id,
+        command=command,
+        vcf_cmd="filter",
+        input=None,
+        vcf_input=None,
+        outdir=None,
+    )
+    apply_genome_selection(args, set())
+    assert sample.config_path.read_bytes() == before
+    assert "fastq_r1" not in entry(sample.id, sample.folder.parent).primary
+
+
+def test_bad_pair_does_not_break_summary_or_metadata_save(sample):
+    r1 = reads(sample, "sample_R1.fq")
+    sample.files = [r1]
+    sample.set_primary("fastq_r1", r1.path)
+    sample.set_primary("fastq_r2", r1.path)
+    sample = reload(sample)
+    assert summary(sample)["name"] == "Sample"
+    assert resolve_entry_inputs(sample.id) == (None, [])
+    set_entry_metadata(sample, name="Still editable")
+    sample = reload(sample)
+    assert summary(sample)["name"] == "Still editable"
+    with pytest.raises(WGSExtractError):
+        select_reads()
+
+
+def test_explicit_unlabelled_pair_flags_are_atomic(sample):
+    from wgsextract_cli import api
+
+    first, second = reads(sample, "one.fq"), reads(sample, "two.fq")
+    add_files(sample, [first, second])
+    sample = reload(sample)
+    result = api.library.set_entry(
+        api.LibrarySetParams(
+            entry=sample.id,
+            mygenomes_library=sample.folder.parent,
+            r1=first.path,
+            r2=second.path,
+        )
+    )
+    assert result.exit_code == 0
+    saved = entry(sample.id, sample.folder.parent)
+    assert saved.primary == {"fastq_r1": first.path, "fastq_r2": second.path}
+    before = saved.config_path.read_bytes()
+    rejected = api.library.set_entry(
+        api.LibrarySetParams(
+            entry=sample.id,
+            mygenomes_library=sample.folder.parent,
+            r1=first.path,
+            r2=first.path,
+        ),
+        check=False,
+    )
+    assert rejected.exit_code != 0
+    assert saved.config_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("slot", ["r1", "r2"])
+def test_pair_flags_require_both(sample, slot):
+    from wgsextract_cli import api
+
+    path = reads(sample, "one.fq").path
+    with pytest.raises(WGSExtractError, match="together"):
+        api.LibrarySetParams(entry=sample.id, **{slot: path})
+
+
+def test_primary_pair_and_nonread_defaults_can_coexist(sample):
+    from wgsextract_cli import api
+
+    first, second = reads(sample, "s_R1.fq"), reads(sample, "s_R2.fq")
+    alignment = sample.folder / "s.bam"
+    alignment.touch()
+    add_files(sample, [first, second, CatalogFile(alignment, "alignment", "lab")])
+    sample = reload(sample)
+    result = api.library.set_entry(
+        api.LibrarySetParams(
+            entry=sample.id,
+            mygenomes_library=sample.folder.parent,
+            r1=first.path,
+            r2=second.path,
+            primary=(alignment,),
+        )
+    )
+    assert result.exit_code == 0
+    assert entry(sample.id, sample.folder.parent).primary == {
+        "alignment": alignment,
+        "fastq_r1": first.path,
+        "fastq_r2": second.path,
+    }
+    before = sample.config_path.read_bytes()
+    rejected = api.library.set_entry(
+        api.LibrarySetParams(
+            entry=sample.id,
+            mygenomes_library=sample.folder.parent,
+            r1=first.path,
+            r2=second.path,
+            primary=(first.path,),
+        ),
+        check=False,
+    )
+    assert rejected.error is not None and "not both" in rejected.error.message
+    assert sample.config_path.read_bytes() == before
+
+
+def test_labelled_primary_pair_can_cross_folders(sample):
+    from wgsextract_cli import api
+
+    first = reads(sample, "s_R1.fq")
+    outside = sample.folder.parent / "outside"
+    outside.mkdir()
+    second = outside / "s_R2.fq"
+    second.write_bytes(first.path.read_bytes())
+    add_files(sample, [first, CatalogFile(second, "fastq", "lab")])
+    sample = reload(sample)
+    result = api.library.set_entry(
+        api.LibrarySetParams(
+            entry=sample.id,
+            mygenomes_library=sample.folder.parent,
+            primary=(second, first.path),
+        )
+    )
+    assert result.exit_code == 0
+    assert entry(sample.id, sample.folder.parent).primary == {
+        "fastq_r1": first.path,
+        "fastq_r2": second,
+    }
+
+
+def test_ambiguous_primary_edit_names_explicit_pair_flags(sample):
+    from wgsextract_cli import api
+
+    first, second = reads(sample, "one.fq"), reads(sample, "two.fq")
+    add_files(sample, [first, second])
+    sample = reload(sample)
+    before = sample.config_path.read_bytes()
+    result = api.library.set_entry(
+        api.LibrarySetParams(
+            entry=sample.id,
+            mygenomes_library=sample.folder.parent,
+            primary=(first.path, second.path),
+        ),
+        check=False,
+    )
+    assert result.error is not None and "--r1 PATH --r2 PATH" in result.error.message
+    assert sample.config_path.read_bytes() == before
+
+
+def test_removed_r2_preserves_r1_only_after_reload(sample):
+    first, second = reads(sample, "s_R1.fq"), reads(sample, "s_R2.fq")
+    add_files(sample, [first, second])
+    remove_files(sample, [second.path])
+    sample = reload(sample)
+    assert sample.primary == {"fastq_r1": first.path}
+    selected = select_reads()
+    assert selected.r1 == str(first.path) and selected.r2 is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((Path(__file__).parent / "fixtures/read_set/names.json").read_text()),
+    ids=lambda case: case["path"],
+)
+def test_shared_read_filename_observations(case):
+    from wgsextract_cli.core.read_names import read_name
+
+    assert read_name(Path(case["path"])) == (
+        case["role"],
+        case["family"],
+        case["extension"],
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((Path(__file__).parent / "fixtures/read_set/ranking.json").read_text()),
+    ids=lambda case: case["name"],
+)
+def test_legacy_catalogue_ranking_policy(case):
+    from wgsextract_cli.core.read_inventory import legacy_ranked_read_default
+    from wgsextract_cli.core.read_names import read_name
+    from wgsextract_cli.core.read_set import (
+        ReadCandidate,
+        ReadSetRequest,
+        resolve_read_set,
+    )
+
+    if case["pending_owner"]:
+        pytest.skip("Requiring a multi-lane choice remains an owner-held decision")
+    files = []
+    for path in case["ranked_paths"]:
+        role, family, extension = read_name(Path(path))
+        files.append(ReadCandidate(path, role, family, ".", extension))
+    result = legacy_ranked_read_default(
+        resolve_read_set(ReadSetRequest(tuple(files))),
+        [Path(path) for path in case["ranked_paths"]],
+    )
+    assert result.status == case["status"]
+    assert result.selected is not None
+    assert [result.selected.r1.path, result.selected.r2.path] == case["selected"]
+
+
+def test_legacy_slots_without_catalog_records_are_not_replaced(sample):
+    first = sample.folder / "missing_R1.fq"
+    second = reads(sample, "missing_R2.fq")
+    reads(sample, "unlabelled.fq")
+    sample.set_primary("fastq_r1", first)
+    sample.set_primary("fastq_r2", second.path)
+    sample = reload(sample)
+    before = sample.config_path.read_bytes()
+    with pytest.raises(WGSExtractError):
+        select_reads()
+    assert sample.config_path.read_bytes() == before
+    assert sample.primary == {"fastq_r1": first, "fastq_r2": second.path}
+
+
+def test_r2_only_unmounted_choice_never_fills_r1(sample):
+    outside = sample.folder.parent / "drive"
+    outside.mkdir()
+    second = outside / "s_R2.fq"
+    second.write_text("@r\nACGT\n+\nIIII\n")
+    sample.set_primary("fastq_r2", second)
+    reads(sample, "unlabelled.fq")
+    sample = reload(sample)
+    outside.rename(outside.with_name("unmounted"))
+    before = sample.config_path.read_bytes()
+    with pytest.raises(WGSExtractError):
+        select_reads()
+    assert sample.config_path.read_bytes() == before
+    outside.with_name("unmounted").rename(outside)
+    with pytest.raises(WGSExtractError):
+        select_reads()
+    assert sample.config_path.read_bytes() == before
+
+
+def test_direct_primary_edit_validates_the_whole_read_choice(sample):
+    from wgsextract_cli.core.mygenomes.plan import set_primary
+
+    second = reads(sample, "s_R2.fq")
+    add_files(sample, [second])
+    with pytest.raises(WGSExtractError, match="--r1 PATH --r2 PATH"):
+        set_primary(sample, second.path)
+    assert sample.primary == {}
+
+
+def test_cli_pair_flags_and_labelled_primary_edits(sample, capsys):
+    import json
+
+    from wgsextract_cli.main import main
+
+    first, second = reads(sample, "s_R1.fq"), reads(sample, "s_R2.fq")
+    add_files(sample, [first, second])
+    sample = reload(sample)
+    config = sample.folder.parent / "config.toml"
+    config.write_text(f"mygenomes_library = {json.dumps(str(sample.folder.parent))}\n")
+    main(
+        [
+            "--config",
+            str(config),
+            "--json",
+            "library",
+            "set",
+            sample.id,
+            "--r1",
+            str(first.path),
+            "--r2",
+            str(second.path),
+        ]
+    )
+    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+    assert entry(sample.id, sample.folder.parent).primary == {
+        "fastq_r1": first.path,
+        "fastq_r2": second.path,
+    }
+
+
+def test_invalid_pair_is_local_to_read_consumers_in_public_library_api(sample):
+    from wgsextract_cli import api
+
+    first = reads(sample, "s_R1.fq")
+    alias = sample.folder / "s_R2.fq"
+    alias.hardlink_to(first.path)
+    sample.files = [first, CatalogFile(alias, "fastq", "lab")]
+    sample.set_primary("fastq_r1", first.path)
+    sample.set_primary("fastq_r2", alias)
+    sample = reload(sample)
+    healthy_folder = sample.folder.parent / "healthy"
+    healthy_folder.mkdir()
+    healthy = Entry("healthy", healthy_folder, "Healthy")
+    add_files(healthy, [reads(healthy, "h_R1.fq")])
+    healthy.save()
+    library = sample.folder.parent
+    listed = api.library.list_entries(api.LibraryListParams(mygenomes_library=library))
+    assert {item["id"] for item in listed.details["entries"]} == {sample.id, healthy.id}
+    shown = api.library.show(
+        api.LibraryShowParams(entry=sample.id, mygenomes_library=library)
+    )
+    assert shown.exit_code == 0
+    changed = api.library.set_entry(
+        api.LibrarySetParams(entry=sample.id, mygenomes_library=library, name="Changed")
+    )
+    assert changed.exit_code == 0
+    assert entry(sample.id, library).primary == {
+        "fastq_r1": first.path,
+        "fastq_r2": alias,
+    }
+
+
+def test_r2_removal_stores_single_then_later_selection_can_infer(sample):
+    import gzip
+
+    first, second = reads(sample, "s_R1.fq"), reads(sample, "s_R2.fq")
+    add_files(sample, [first, second])
+    replacement = sample.folder / "s_R2.fq.gz"
+    replacement.write_bytes(gzip.compress(second.path.read_bytes()))
+    add_files(sample, [CatalogFile(replacement, "fastq", "lab")])
+    remove_files(sample, [second.path])
+    sample = reload(sample)
+    assert sample.primary == {"fastq_r1": first.path}
+    selected = select_reads()
+    assert (Path(selected.r1), Path(selected.r2)) == (first.path, replacement)
+    assert entry(sample.id, sample.folder.parent).primary == {
+        "fastq_r1": first.path,
+        "fastq_r2": replacement,
+    }

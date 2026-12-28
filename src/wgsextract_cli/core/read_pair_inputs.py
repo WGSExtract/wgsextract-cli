@@ -13,6 +13,8 @@ from wgsextract_cli.core.read_set import (
 )
 from wgsextract_cli.core.utils import UsageError
 
+SAME_READ_FILE_MESSAGE = "--r1 and --r2 must name two distinct read files."
+
 
 def validate_read_pair_inputs(command: str, r1: Path | None, r2: Path | None) -> None:
     """Reject aliases without opening reads or changing their path spellings.
@@ -59,4 +61,4 @@ def validate_read_pair_inputs(command: str, r1: Path | None, r2: Path | None) ->
     )
     resolution = resolve_read_set(ReadSetRequest(explicit=choice))
     if resolution.reason == "same_file":
-        raise UsageError("--r1 and --r2 must name two distinct read files.")
+        raise UsageError(SAME_READ_FILE_MESSAGE)

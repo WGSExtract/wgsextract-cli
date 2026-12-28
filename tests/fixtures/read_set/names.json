@@ -1,0 +1,17 @@
+[
+ {"path":"sample_L001_R1_001.fastq.gz","role":"r1","family":"sample_l001_r#_001","extension":".fastq.gz"},
+ {"path":"sample_L002_R2_001.fastq.gz","role":"r2","family":"sample_l002_r#_001","extension":".fastq.gz"},
+ {"path":"sample.R1.fq","role":"r1","family":"sample.r#","extension":".fq"},
+ {"path":"sample.read2.fastq","role":"r2","family":"sample.read#","extension":".fastq"},
+ {"path":"sample_1_001.fq.gz","role":"r1","family":"sample_#_001","extension":".fq.gz"},
+ {"path":"sample_2.fastq.bz2","role":"r2","family":"sample_#","extension":".fastq.bz2"},
+ {"path":"sample_1.fastq.ora","role":"r1","family":"sample_#","extension":".fastq.ora"},
+ {"path":"sample_2.fq.bgzf","role":"r2","family":"sample_#","extension":".fq.bgzf"},
+ {"path":"sample_R1_val_1.fq.gz","role":"r1","family":"sample_r#_val_#","extension":".fq.gz"},
+ {"path":"sample_R2_val_2.fq.gz","role":"r2","family":"sample_r#_val_#","extension":".fq.gz"},
+ {"path":"R2.fastq.gz","role":"r2","family":"r#","extension":".fastq.gz"},
+ {"path":"sample2.fastq.gz","role":"unlabelled","family":"sample2","extension":".fastq.gz"},
+ {"path":"single.fastq.gz","role":"unlabelled","family":"single","extension":".fastq.gz"},
+ {"path":"reads.ccs.bam","role":"pacbio_reads","family":"reads","extension":".ccs.bam"},
+ {"path":"reads.cram","role":"alignment","family":"reads","extension":".cram"}
+]

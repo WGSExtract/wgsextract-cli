@@ -422,7 +422,7 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
     )
     from wgsextract_cli.core.mygenomes.plan import infer_typed_defaults
 
-    primary = infer_typed_defaults([v.file for v in present], entry.primary)
+    primary = infer_typed_defaults([v.file for v in files], entry.primary)
     photo = detect_person_photo(entry.folder, person_name=entry.name)
     return {
         "id": entry.id,
@@ -506,7 +506,7 @@ def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
     views = entry_files(ent)
 
     alignment: str | None = None
-    primary = infer_typed_defaults([v.file for v in views if v.exists], ent.primary)
+    primary = infer_typed_defaults([v.file for v in views], ent.primary)
     default_alignment = primary.get("alignment")
     if default_alignment and default_alignment.is_file():
         alignment = str(default_alignment)

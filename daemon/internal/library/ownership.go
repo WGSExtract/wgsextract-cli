@@ -184,6 +184,7 @@ func preserveOwnershipCancellation(ctx context.Context, err *error) {
 func ownershipCopy(entry *MyGenomesEntry) *MyGenomesEntry {
 	next := *entry
 	next.Files = slices.Clone(entry.Files)
+	next.Raw = maps.Clone(entry.Raw)
 	next.Excluded = slices.Clone(entry.Excluded)
 	next.ExcludedPathKeys = maps.Clone(entry.ExcludedPathKeys)
 	next.PrimaryBySlot = maps.Clone(entry.PrimaryBySlot)
@@ -195,6 +196,9 @@ func ownershipCopy(entry *MyGenomesEntry) *MyGenomesEntry {
 func (inv *mutationInventory) transferOwnership(ctx context.Context, dest *MyGenomesEntry, sources []*MyGenomesEntry, rec CatalogFileRecord) error {
 	next := ownershipCopy(dest)
 	addFileToEntry(next, rec)
+	if rec.Role == "fastq" {
+		chooseEntryReadDefaults(next, inv.readObservations(), rec.Path)
+	}
 	if err := WriteGenomeConfigConfined(ctx, next, inv.isOnlineOnly); err != nil {
 		return err
 	}

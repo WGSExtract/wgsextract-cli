@@ -313,6 +313,7 @@ class LibraryPerson(LibraryPersonRequired, total=False):
     sex_evidence: LibrarySex
     avatar: LibraryAvatar
     catalog_unreadable: bool
+    read_defaults_unresolved: bool
 
 
 class LibraryRootDiagnosticRequired(TypedDict):

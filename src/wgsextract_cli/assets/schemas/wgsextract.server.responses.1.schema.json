@@ -1084,6 +1084,9 @@
         },
         "catalog_unreadable": {
           "type": "boolean"
+        },
+        "read_defaults_unresolved": {
+          "type": "boolean"
         }
       },
       "required": [
