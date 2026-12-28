@@ -116,19 +116,19 @@ def _build(
     reference = (document.get("provenance") or {}).get("reference") or {}
     found.append(("reference", reference.get("build")))
     found += [(f"resource {r.id}", r.build) for r in resources]
-    builds = {
-        where: build
+    builds = [
+        (where, build)
         for where, value in found
         if isinstance(value, str) and (build := canonical_build(value))
-    }
-    if len(set(builds.values())) > 1:
-        evidence = ", ".join(f"{where} {build}" for where, build in builds.items())
+    ]
+    if len({build for _, build in builds}) > 1:
+        evidence = ", ".join(f"{where} {build}" for where, build in builds)
         raise CodedError(
             "delta_build_mismatch",
             f"{path} mixes reference builds ({evidence}); its positions can't be "
             "compared with another run's.",
         )
-    return next(iter(builds.values()), None)
+    return builds[0][1] if builds else None
 
 
 def _run(
@@ -485,8 +485,10 @@ def _sections(
                         after=source_b,
                     )
                 )
+        genes_a, genes_b = _genes(a), _genes(b)
         if (
             not (a.get("findings") or b.get("findings"))
+            and genes_a == genes_b
             and status_a == status_b
             and len(changes) == change_start
         ):
@@ -513,7 +515,6 @@ def _sections(
         related = sorted(
             changed & set(resource_releases.SECTION_RESOURCES.get(name, ()))
         )
-        genes_a, genes_b = _genes(a), _genes(b)
         for gene in sorted(genes_a.keys() | genes_b.keys()):
             if genes_a.get(gene) != genes_b.get(gene):
                 changes.append(

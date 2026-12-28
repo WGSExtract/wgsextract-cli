@@ -421,6 +421,24 @@ def test_ref_gnomad_sv_keeps_pass_svs_with_a_frequency(library):
     assert (library / "gnomad-sv" / f"{table.name}.tbi").is_file()
 
 
+def test_resume_rebuilds_a_shortened_gnomad_sv_part(gnomad_server, tmp_path):
+    cat = gnomad_sv.CATALOGUES["sr", "hg38"]
+    base = gnomad_sv.folder(str(tmp_path))
+    blocked = base / f".{cat.table}.partial"
+    blocked.mkdir(parents=True)
+    with pytest.raises(OSError):
+        gnomad_sv.install(str(tmp_path), cat)
+    blocked.rmdir()
+
+    _, part, _, _ = next(gnomad_sv.part_paths(base, cat))
+    with gzip.open(part, "rt", encoding="utf-8") as stream:
+        rows = stream.readlines()
+    fast_bgzip(part, "".join(rows[:-1]))
+    table = gnomad_sv.install(str(tmp_path), cat)
+    with gzip.open(table, "rt", encoding="utf-8") as stream:
+        assert [line for line in stream if not line.startswith("#")] == rows
+
+
 def test_ref_gnomad_sv_refuses_a_download_that_does_not_match_its_pin(
     gnomad_server, monkeypatch, tmp_path
 ):

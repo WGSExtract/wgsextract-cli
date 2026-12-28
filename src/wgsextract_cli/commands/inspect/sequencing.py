@@ -47,7 +47,7 @@ def screen_sequencing(
     )
     if screen is None:
         return False
-    metrics["ard_wes"] = screen.target_depth
+    metrics["ard_wes"] = round(screen.target_depth, 2)
     data["metrics"] = metrics
     data["sequencing_type"] = SEQUENCING_WES if screen.is_wes else SEQUENCING_WGS
     data["wes_regions"] = screen.bed

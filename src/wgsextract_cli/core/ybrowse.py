@@ -5,6 +5,7 @@ import gzip
 import json
 import logging
 import re
+import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from http.client import HTTPException
@@ -315,12 +316,18 @@ def install_snapshot(library: Path, snapshot: Path | None = None) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".install_", dir=root) as temporary:
         stage = Path(temporary)
-        source = snapshot
-        if source is None:
-            source = stage / "download.vcf.gz"
+        source = stage / "snapshot.vcf.gz"
+        if snapshot is None:
             _download(source)
-        elif not source.is_file():
-            raise WGSExtractError(f"yBrowse snapshot not found: {source}")
+        elif not snapshot.is_file():
+            raise WGSExtractError(f"yBrowse snapshot not found: {snapshot}")
+        else:
+            # Parse and hash the same bytes even if the original is replaced.
+            try:
+                with reference_read(snapshot):
+                    shutil.copyfile(snapshot, source)
+            except OSError as exc:
+                raise WGSExtractError(f"Invalid yBrowse snapshot: {exc}") from exc
         resource = stage / "resource"
         resource.mkdir()
         manifest = prepare_snapshot(source, resource)

@@ -29,10 +29,11 @@ from wgsextract_cli import api
 from wgsextract_cli.api.ancestry import AncestryRohParams
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import parse_args
-from wgsextract_cli.core import process_registry, results, roh_regions
+from wgsextract_cli.core import process_registry, results, roh_af, roh_regions
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.panel import load_annotations
 from wgsextract_cli.server.operation_specs import find_spec as find
@@ -542,6 +543,33 @@ def test_issue_1174_partial_scope_froh_uses_the_assessed_denominator(tmp_path):
     ranges = ",".join(f"chr{n}:1-1000000" for n in (*range(1, 20), 21, 22))
     sliced = _roh(tmp_path, everywhere, frequencies, regions=ranges + ",chr20")
     assert not _document(sliced)["scope"]["whole_genome"]
+
+
+@pytest.mark.parametrize("length", [249250621, 12345])
+def test_declared_af_build_cannot_override_inconsistent_autosomes(tmp_path, length):
+    path = tmp_path / "population.vcf"
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        f"##contig=<ID=chr1,length={length}>\n"
+        "##contig=<ID=chr2,length=242193529>\n"
+        '##INFO=<ID=AF,Number=A,Type=Float,Description="Allele frequency">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CodedError) as error:
+        roh_af.inspect(path, "AF", "hg38", None)
+    assert error.value.code == "roh_af_build_mismatch"
+
+
+def test_imprinted_regions_check_every_track_build(tmp_path):
+    bed = tmp_path / "imprinted.bed"
+    bed.write_text(
+        "track db=hg19\nchr20\t100\t200\ntrack db=hg38\nchr20\t300\t400\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CodedError) as error:
+        roh_regions.from_bed(bed, "hg38")
+    assert error.value.code == "roh_regions_build_mismatch"
 
 
 def test_issue_1174_mismatched_builds_and_missing_resources_are_refused(tmp_path):

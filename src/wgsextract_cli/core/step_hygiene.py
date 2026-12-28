@@ -1,6 +1,7 @@
 """Staged files and live processes left by interrupted workflow steps."""
 
 import contextlib
+import glob
 import logging
 import os
 from pathlib import Path
@@ -18,7 +19,8 @@ def remove_partials(path: PathInput) -> None:
     base = final.name[: -len(suffix)] if suffix else final.name
     if not final.parent.is_dir():
         return
-    for stale in final.parent.glob(f".{base}.*.partial{suffix}*"):
+    pattern = f".{glob.escape(base)}.*.partial{glob.escape(suffix)}*"
+    for stale in final.parent.glob(pattern):
         logging.info(f"Removing {stale.name}, left by an interrupted run.")
         with contextlib.suppress(OSError):
             stale.unlink()

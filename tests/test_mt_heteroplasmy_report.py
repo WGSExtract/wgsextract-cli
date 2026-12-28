@@ -866,6 +866,21 @@ def test_1175_invalid_vcf_depth_does_not_override_valid_read_depth(tmp_path, dep
     assert (site["state"], site["level"], site["depth"]) == ("heteroplasmic", 0.3, 1000)
 
 
+@pytest.mark.parametrize("gt", ["./1", "1|."])
+def test_partial_mutserve_genotype_is_unassessed_and_uncounted(tmp_path, gt):
+    from wgsextract_cli.core import mt_heteroplasmy as mt
+
+    _mutserve_run(
+        tmp_path,
+        calls=(_call(1555, "A", "G", gt, 0.99, 100),),
+        raw=(_raw_row(1555, "A", 50, 50, "G", 0.99),),
+    )
+    site = _sites(pr.build_report(tmp_path))["m.1555A>G"]
+    assert site["state"] == "not_assessed"
+    calls = mt.read_calls(tmp_path / "mutserve_heteroplasmies.vcf.gz")
+    assert mt.count_calls(calls) == {"homoplasmies": 0, "heteroplasmies": 0}
+
+
 def test_1175_alt_not_in_genotype_remains_uncalled(tmp_path):
     _mutserve_run(
         tmp_path,
