@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS process 
 _PROBE = """
 import os, sys
 fds = []
-for fd in range(256):
+for fd in sorted({*range(256), int(sys.argv.pop())}):
     try:
         os.fstat(fd)
         fds.append(fd)
@@ -76,20 +76,29 @@ def both(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., tuple[Any, A
         pytest.param({"process_group": 0}, id="group"),
     ],
 )
+@pytest.mark.parametrize("minimum_fd", [0, 300])
 def test_child_gets_the_same_setup_as_from_fork(
     both: Callable[..., tuple[Any, Any]],
     monkeypatch: pytest.MonkeyPatch,
     options: dict[str, Any],
+    minimum_fd: int,
 ) -> None:
     monkeypatch.setenv("PROBE_A", "inherited")
-    leaked, writer = os.pipe()
-    os.set_inheritable(leaked, True)
+    import resource
+
+    limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+    required_limit = minimum_fd + 1
+    if limits[1] != resource.RLIM_INFINITY and limits[1] < required_limit:
+        pytest.skip(
+            f"hard open-file limit {limits[1]} cannot support descriptor {minimum_fd}"
+        )
+    leaked = writer = None
 
     def check() -> tuple[Any, ...]:
         blocked = signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR2])
         try:
             child = subprocess.Popen(
-                _PROBE_COMMAND,
+                [*_PROBE_COMMAND, str(leaked)],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 **{"stderr": subprocess.PIPE, **options},
@@ -101,10 +110,23 @@ def test_child_gets_the_same_setup_as_from_fork(
         return child.returncode, json.loads(report), rest, err
 
     try:
+        if limits[0] != resource.RLIM_INFINITY and limits[0] < required_limit:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (required_limit, limits[1]))
+        leaked, writer = os.pipe()
+        if minimum_fd:
+            import fcntl
+
+            high_fd = fcntl.fcntl(leaked, fcntl.F_DUPFD, minimum_fd)
+            os.close(leaked)
+            leaked = high_fd
+        os.set_inheritable(leaked, True)
         forked, spawned = both(check)
     finally:
-        os.close(leaked)
-        os.close(writer)
+        if leaked is not None:
+            os.close(leaked)
+        if writer is not None:
+            os.close(writer)
+        resource.setrlimit(resource.RLIMIT_NOFILE, limits)
     assert spawned == forked
     code, report, *_ = spawned
     assert (code, report["stdin"], report["argv"]) == (7, "typed", ["one", "", "two é"])

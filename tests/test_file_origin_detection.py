@@ -44,11 +44,12 @@ def _trace_line_count(
             lines += 1
         return tracer
 
+    previous_trace = sys.gettrace()
     sys.settrace(tracer)
     try:
         result = fn(*args, **kwargs)
     finally:
-        sys.settrace(None)
+        sys.settrace(previous_trace)
     return lines, result
 
 
@@ -483,10 +484,10 @@ def test_cache_migration_requires_current_sampling_before_insert_upgrade(
     assert data["file_origin"]["lab"] == "BGI"
 
 
+@needs_tools("samtools")
 def test_end_to_end_bam_fast_info_populates_file_origin_with_zero_writes(
     tmp_path: Path,
 ) -> None:
-    needs_tools("samtools")
     sam = tmp_path / "sample.sam"
     bam = tmp_path / "sample.bam"
     seq = "A" * 150
@@ -573,8 +574,8 @@ def test_end_to_end_fastq_info_lone_r1_vs_single_end(tmp_path: Path) -> None:
     assert se_origin["paired"] is False
 
 
+@needs_tools("bcftools")
 def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:
-    needs_tools("bcftools")
     vcf = tmp_path / "Sequencing_com_calls.vcf"
     vcf.write_text(
         "\n".join(
@@ -704,3 +705,27 @@ def test_single_end_casava_fastq_reports_paired_false_and_platform_fact_v5(
     mixed_origin = mixed_res.details["file_origin"]
     assert isinstance(mixed_origin, dict)
     assert "paired" not in mixed_origin
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_trace_line_count_restores_existing_trace(raises):
+    previous = sys.gettrace()
+
+    def outer_trace(frame, event, arg):
+        return outer_trace
+
+    def counted():
+        if raises:
+            raise ValueError("counted failure")
+        return 7
+
+    sys.settrace(outer_trace)
+    try:
+        if raises:
+            with pytest.raises(ValueError, match="counted failure"):
+                _trace_line_count(counted)
+        else:
+            assert _trace_line_count(counted)[1] == 7
+        assert sys.gettrace() is outer_trace
+    finally:
+        sys.settrace(previous)

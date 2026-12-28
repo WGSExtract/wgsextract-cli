@@ -208,7 +208,8 @@ def test_1177_an_unread_exon_keeps_a_gene_with_reads_over_90_percent_of_its_body
 def test_1177_each_evidence_state_is_a_distinct_exon_status_with_its_denominators(
     sample: Path,
 ) -> None:
-    _callability(sample)
+    result = _callability(sample)
+    assert result.exit_code == 0, _error(result)
     exons = _exons(sample)
     expected = {
         ("GENEE", 1): ("callable", ""),
@@ -240,6 +241,7 @@ def test_1177_each_evidence_state_is_a_distinct_exon_status_with_its_denominator
 @needs_htslib
 def test_1177_records_model_reference_evidence_and_thresholds(sample: Path) -> None:
     result = _callability(sample, flank=5, confidence_depth=(15.0, 20.0))
+    assert result.exit_code == 0, _error(result)
     document = json.loads((sample / "exon_callability.json").read_text(encoding="utf-8"))  # fmt: skip
     assert document["exon_model"]["name"] == "exons.tsv"
     assert len(document["exon_model"]["sha256"]) == 64
