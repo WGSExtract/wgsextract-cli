@@ -1451,6 +1451,7 @@ func TestInterleavingReferenceProbeCacheSupersededFlightNeverOverwritesFreshSnap
 	}
 
 	cache := newReferenceProbeCache()
+	cache.observedPaths = &referenceWatchedPaths{ConfigPath: cfgPath}
 	ws := workspaceSnapshot{generation: 1, ctx: context.Background()}
 
 	fl1Entered := make(chan struct{})

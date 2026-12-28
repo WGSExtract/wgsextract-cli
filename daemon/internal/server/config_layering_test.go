@@ -519,8 +519,8 @@ func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
 	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
 		t.Fatalf("cached probe failed: %v", herr)
 	}
-	if probes != 1 {
-		t.Fatalf("expected 1 probe before legacy edit, got %d", probes)
+	if probes != 2 {
+		t.Fatalf("expected 2 probes before legacy edit, got %d", probes)
 	}
 
 	// Edit inherited legacy config (different size + future mtime).
@@ -533,8 +533,8 @@ func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
 	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
 		t.Fatalf("post-edit probe failed: %v", herr)
 	}
-	if probes != 2 {
-		t.Fatalf("expected cache invalidation after legacy config edit (probes=2), got %d", probes)
+	if probes != 3 {
+		t.Fatalf("expected cache invalidation after legacy config edit (probes=3), got %d", probes)
 	}
 }
 

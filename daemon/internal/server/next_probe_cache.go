@@ -118,20 +118,22 @@ type referenceProbeSnapshot struct {
 }
 
 type referenceProbeFlight struct {
-	done  chan struct{}
-	wsGen uint64
-	epoch uint64
-	snap  referenceProbeSnapshot
-	herr  *auth.HTTPError
+	layers []string
+	done   chan struct{}
+	wsGen  uint64
+	epoch  uint64
+	snap   referenceProbeSnapshot
+	herr   *auth.HTTPError
 }
 
 type referenceProbeCache struct {
-	mu      sync.Mutex
-	epoch   uint64
-	hasSnap bool
-	key     referenceCacheKey
-	snap    referenceProbeSnapshot
-	flight  *referenceProbeFlight
+	mu            sync.Mutex
+	epoch         uint64
+	hasSnap       bool
+	key           referenceCacheKey
+	snap          referenceProbeSnapshot
+	flight        *referenceProbeFlight
+	observedPaths *referenceWatchedPaths
 }
 
 func newReferenceProbeCache() *referenceProbeCache {
@@ -300,16 +302,25 @@ func (c *referenceProbeCache) getOrProbeLayers(
 			return snap, nil
 		}
 	}
-	if !force && c.flight != nil && c.flight.wsGen == ws.generation && c.flight.epoch == startEpoch {
+	if !force && c.flight != nil && c.flight.wsGen == ws.generation && c.flight.epoch == startEpoch && equalStringSlices(c.flight.layers, cleanedLayers) {
 		fl := c.flight
 		c.mu.Unlock()
 		return waitReferenceFlight(ctx, fl)
 	}
 
+	// The first result discovers watch paths and is returned uncached. Later
+	// requests can fingerprint those paths before collecting an inventory.
+	var preKey referenceCacheKey
+	knownPaths := c.observedPaths != nil
+	if knownPaths {
+		preKey = computeReferenceCacheKey(ws.generation, startEpoch, *c.observedPaths)
+	}
+	preLayers := configLayersStamp(cleanedLayers)
 	fl := &referenceProbeFlight{
-		done:  make(chan struct{}),
-		wsGen: ws.generation,
-		epoch: startEpoch,
+		layers: cleanedLayers,
+		done:   make(chan struct{}),
+		wsGen:  ws.generation,
+		epoch:  startEpoch,
 	}
 	c.flight = fl
 	c.mu.Unlock()
@@ -330,7 +341,8 @@ func (c *referenceProbeCache) getOrProbeLayers(
 		}
 		if isLatest && herr == nil && c.epoch == startEpoch {
 			postKey := computeReferenceCacheKey(ws.generation, startEpoch, snap.Paths)
-			c.hasSnap = true
+			c.observedPaths = &snap.Paths
+			c.hasSnap = knownPaths && preKey == postKey && preLayers == configLayersStamp(cleanedLayers)
 			c.key = postKey
 			c.snap = snap
 		}
@@ -481,6 +493,14 @@ func (s *Server) currentToolsWatchedPaths() toolsWatchedPaths {
 }
 
 func computeToolsCacheKey(wsGen, epoch uint64, diagnostics bool, paths toolsWatchedPaths) toolsCacheKey {
+	workerPath := ""
+	for _, entry := range jobs.PythonBridgeEnv(nil, paths.PythonBin) {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(key, "PATH") {
+			workerPath = value
+			break
+		}
+	}
 	return toolsCacheKey{
 		WorkspaceGen:   wsGen,
 		Epoch:          epoch,
@@ -490,7 +510,7 @@ func computeToolsCacheKey(wsGen, epoch uint64, diagnostics bool, paths toolsWatc
 		RuntimeDir:     statPathStamp(paths.RuntimeDir),
 		PixiEnvsDir:    statPathStamp(paths.PixiEnvsDir),
 		ActivationFile: statPathStamp(paths.ActivationFile),
-		PathDirsHash:   hashPathDirs(os.Getenv("PATH")),
+		PathDirsHash:   hashPathDirs(workerPath),
 	}
 }
 
@@ -559,9 +579,9 @@ func (c *toolsProbeCache) getOrProbe(
 		if isLatest {
 			sl.flight = nil
 		}
-		if isLatest && err == nil && ok && c.epoch == startEpoch {
+		if isLatest && err == nil && ok && c.epoch == startEpoch && keyFn(startEpoch) == curKey {
 			sl.hasSnap = true
-			sl.key = keyFn(startEpoch)
+			sl.key = curKey
 			sl.raw = raw
 		}
 		c.mu.Unlock()

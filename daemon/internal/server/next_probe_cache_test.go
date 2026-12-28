@@ -238,6 +238,8 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 		t.Fatalf("expected both callers to receive probeCall=1, got %+v", results)
 	}
 
+	// Verify the discovered paths on the next request, without doubling the cold request.
+	postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references", nextReferencesRequest{}, hdr)
 	// 2. Warm call hits cache (<10ms) with zero new backend calls.
 	start := time.Now()
 	r, raw := postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references", nextReferencesRequest{}, hdr)
@@ -245,7 +247,7 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("warm /api/next/references: %d %s", r.StatusCode, string(raw))
 	}
-	if statusCalls.Load() != 1 || listCalls.Load() != 1 {
+	if statusCalls.Load() != 2 || listCalls.Load() != 2 {
 		t.Fatalf("warm call should hit cache: status=%d list=%d", statusCalls.Load(), listCalls.Load())
 	}
 	if warmDur > 250*time.Millisecond {
@@ -259,7 +261,7 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 	}
 	var forcedEnv refEnvelope
 	_ = json.Unmarshal(raw, &forcedEnv)
-	if statusCalls.Load() != 2 || listCalls.Load() != 2 || forcedEnv.Status.ProbeCall != 2 {
+	if statusCalls.Load() != 3 || listCalls.Load() != 3 || forcedEnv.Status.ProbeCall != 3 {
 		t.Fatalf("force=true did not bypass cache: status=%d list=%d probeCall=%d", statusCalls.Load(), listCalls.Load(), forcedEnv.Status.ProbeCall)
 	}
 
@@ -275,19 +277,19 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 	}
 	bumpDir(genomesDir, "new.fa.fai")
 	postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references", nextReferencesRequest{}, hdr)
-	if statusCalls.Load() != 3 {
+	if statusCalls.Load() != 4 {
 		t.Fatalf("expected genomes dir change to invalidate cache, got statusCalls=%d", statusCalls.Load())
 	}
 
 	bumpDir(downloadsDir, "clinvar_hg38.vcf.gz")
 	postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references", nextReferencesRequest{}, hdr)
-	if statusCalls.Load() != 4 {
+	if statusCalls.Load() != 5 {
 		t.Fatalf("expected downloads dir change to invalidate cache, got statusCalls=%d", statusCalls.Load())
 	}
 
 	bumpDir(legacyRefDir, "legacy.dat")
 	postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references", nextReferencesRequest{}, hdr)
-	if statusCalls.Load() != 5 {
+	if statusCalls.Load() != 6 {
 		t.Fatalf("expected legacy ref dir change to invalidate cache, got statusCalls=%d", statusCalls.Load())
 	}
 
@@ -297,7 +299,7 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 	futureCfg := time.Now().Add(4 * time.Second)
 	_ = os.Chtimes(cfgPath, futureCfg, futureCfg)
 	postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references", nextReferencesRequest{}, hdr)
-	if statusCalls.Load() != 6 {
+	if statusCalls.Load() != 7 {
 		t.Fatalf("expected config.toml change to invalidate cache, got statusCalls=%d", statusCalls.Load())
 	}
 

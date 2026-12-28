@@ -1,0 +1,101 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+)
+
+func TestToolsKeyUsesWorkerPath(t *testing.T) {
+	dir := t.TempDir()
+	py := filepath.Join(dir, "python")
+	paths := toolsWatchedPaths{PythonBin: py, PythonBinDir: dir}
+	var workerPath string
+	for _, entry := range jobs.PythonBridgeEnv(nil, py) {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(k, "PATH") {
+			workerPath = v
+		}
+	}
+	got := computeToolsCacheKey(0, 0, false, paths)
+	if got.PathDirsHash != hashPathDirs(workerPath) {
+		t.Fatal("tools fingerprint excludes worker PATH directories")
+	}
+}
+
+func TestReferenceProbeDoesNotCacheAcrossMutation(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfg, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cache := newReferenceProbeCache()
+	calls := 0
+	probe := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		calls++
+		if calls == 2 {
+			if err := os.WriteFile(cfg, []byte("changed during inventory"), 0o600); err != nil {
+				return referenceProbeSnapshot{}, &auth.HTTPError{Message: err.Error()}
+			}
+		}
+		return referenceProbeSnapshot{Paths: referenceWatchedPaths{ConfigLayers: []string{cfg}}}, nil
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := cache.getOrProbeLayers(context.Background(), workspaceSnapshot{}, []string{cfg}, i == 1, probe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 3 {
+		t.Fatalf("probe calls=%d, want 3", calls)
+	}
+}
+
+func TestToolsProbeDoesNotCacheAcrossMutation(t *testing.T) {
+	cache := newToolsProbeCache()
+	key := toolsCacheKey{}
+	calls := 0
+	keyFn := func(uint64) toolsCacheKey { return key }
+	for i := 0; i < 2; i++ {
+		_, err := cache.getOrProbe(context.Background(), workspaceSnapshot{}, false, false, keyFn, func(context.Context) (json.RawMessage, bool, error) {
+			calls++
+			key.WorkspaceGen++
+			return json.RawMessage(`{}`), true, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("probe calls = %d, want 2", calls)
+	}
+}
+
+func TestReferenceProbeDoesNotJoinDifferentLayers(t *testing.T) {
+	cache := &referenceProbeCache{}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cache.getOrProbeLayers(ctx, workspaceSnapshot{}, []string{"old"}, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		close(entered)
+		<-release
+		return referenceProbeSnapshot{}, nil
+	})
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reference probe did not enter")
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel2()
+	_, err := cache.getOrProbeLayers(ctx2, workspaceSnapshot{}, []string{"old", "new"}, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) { return referenceProbeSnapshot{}, nil })
+	if err != nil {
+		t.Fatalf("different layers joined the old probe: %v", err)
+	}
+}
