@@ -238,8 +238,9 @@ func TestNextReferencesCacheSingleflightForceAndInvalidation(t *testing.T) {
 		t.Fatalf("expected both callers to receive probeCall=1, got %+v", results)
 	}
 
-	// Verify the discovered paths on the next request, without doubling the cold request.
+	// The next request returns the first snapshot while confirming it in the background.
 	postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references", nextReferencesRequest{}, hdr)
+	waitReferenceConfirmation(t, srv.refProbeCache)
 	// 2. Warm call hits cache (<10ms) with zero new backend calls.
 	start := time.Now()
 	r, raw := postTypedJSON(t, ts.Client(), ts.URL+"/api/next/references", nextReferencesRequest{}, hdr)

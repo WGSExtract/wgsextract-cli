@@ -127,13 +127,14 @@ type referenceProbeFlight struct {
 }
 
 type referenceProbeCache struct {
-	mu            sync.Mutex
-	epoch         uint64
-	hasSnap       bool
-	key           referenceCacheKey
-	snap          referenceProbeSnapshot
-	flight        *referenceProbeFlight
-	observedPaths *referenceWatchedPaths
+	mu                sync.Mutex
+	epoch             uint64
+	hasSnap           bool
+	key               referenceCacheKey
+	snap              referenceProbeSnapshot
+	flight            *referenceProbeFlight
+	observedPaths     *referenceWatchedPaths
+	needsConfirmation bool
 }
 
 func newReferenceProbeCache() *referenceProbeCache {
@@ -290,6 +291,7 @@ func (c *referenceProbeCache) getOrProbeLayers(
 
 	c.mu.Lock()
 	startEpoch := c.epoch
+	var cachedReturn *referenceProbeSnapshot
 	snapLayers := normalizeWatchedConfigLayers(c.snap.Paths.ConfigLayers, c.snap.Paths.ConfigPath)
 	if !force && c.hasSnap &&
 		c.key.WorkspaceGen == ws.generation &&
@@ -298,8 +300,11 @@ func (c *referenceProbeCache) getOrProbeLayers(
 		curKey := computeReferenceCacheKey(ws.generation, startEpoch, c.snap.Paths)
 		if curKey == c.key {
 			snap := c.snap
-			c.mu.Unlock()
-			return snap, nil
+			if !c.needsConfirmation || c.flight != nil {
+				c.mu.Unlock()
+				return snap, nil
+			}
+			cachedReturn = &snap
 		}
 	}
 	if !force && c.flight != nil && c.flight.wsGen == ws.generation && c.flight.epoch == startEpoch && equalStringSlices(c.flight.layers, cleanedLayers) {
@@ -308,11 +313,13 @@ func (c *referenceProbeCache) getOrProbeLayers(
 		return waitReferenceFlight(ctx, fl)
 	}
 
-	// The first result discovers watch paths and is returned uncached. Later
-	// requests can fingerprint those paths before collecting an inventory.
+	// A first result discovers watch paths. Serve it immediately on the next
+	// request while one background probe confirms its pre/post fingerprints.
 	var preKey referenceCacheKey
 	knownPaths := c.observedPaths != nil
+	var prePaths referenceWatchedPaths
 	if knownPaths {
+		prePaths = *c.observedPaths
 		preKey = computeReferenceCacheKey(ws.generation, startEpoch, *c.observedPaths)
 	}
 	preLayers := configLayersStamp(cleanedLayers)
@@ -339,18 +346,33 @@ func (c *referenceProbeCache) getOrProbeLayers(
 		if isLatest {
 			c.flight = nil
 		}
-		if isLatest && herr == nil && c.epoch == startEpoch {
-			postKey := computeReferenceCacheKey(ws.generation, startEpoch, snap.Paths)
-			c.observedPaths = &snap.Paths
-			c.hasSnap = knownPaths && preKey == postKey && preLayers == configLayersStamp(cleanedLayers)
-			c.key = postKey
-			c.snap = snap
+		if isLatest && c.epoch == startEpoch {
+			c.hasSnap = false
+			if herr == nil {
+				postKey := computeReferenceCacheKey(ws.generation, startEpoch, snap.Paths)
+				pathsChanged := !knownPaths || !sameReferenceWatchedPaths(prePaths, snap.Paths)
+				stable := knownPaths && preKey == postKey
+				c.observedPaths = &snap.Paths
+				// A failed confirmation is dropped, not provisionally cached again.
+				c.hasSnap = preLayers == configLayersStamp(cleanedLayers) && (stable || (pathsChanged && cachedReturn == nil))
+				c.needsConfirmation = !stable
+				c.key = postKey
+				c.snap = snap
+			}
 		}
 		c.mu.Unlock()
 		close(fl.done)
 	}()
 
+	if cachedReturn != nil {
+		return *cachedReturn, nil
+	}
 	return waitReferenceFlight(ctx, fl)
+}
+
+func sameReferenceWatchedPaths(a, b referenceWatchedPaths) bool {
+	return equalStringSlices(normalizeWatchedConfigLayers(a.ConfigLayers, a.ConfigPath), normalizeWatchedConfigLayers(b.ConfigLayers, b.ConfigPath)) &&
+		a.RefLibDir == b.RefLibDir && a.GenomesDir == b.GenomesDir && a.AncestryDir == b.AncestryDir && a.VEPDir == b.VEPDir && a.DownloadsDir == b.DownloadsDir && a.RefDir == b.RefDir && a.YBrowseDir == b.YBrowseDir
 }
 
 func waitReferenceFlight(ctx context.Context, fl *referenceProbeFlight) (referenceProbeSnapshot, *auth.HTTPError) {

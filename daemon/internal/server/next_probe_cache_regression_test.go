@@ -13,6 +13,98 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
+func TestReferenceProbeConfirmsColdSnapshotInBackground(t *testing.T) {
+	cache := newReferenceProbeCache()
+	paths := referenceWatchedPaths{ConfigPath: filepath.Join(t.TempDir(), "config.toml")}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := cache.getOrProbe(ctx, workspaceSnapshot{}, paths.ConfigPath, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		return referenceProbeSnapshot{StatusJSON: json.RawMessage(`"first"`), Paths: paths}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	probe := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		close(entered)
+		<-release
+		return referenceProbeSnapshot{StatusJSON: json.RawMessage(`"confirmed"`), Paths: paths}, nil
+	}
+	got, err := cache.getOrProbe(ctx, workspaceSnapshot{}, paths.ConfigPath, false, probe)
+	if err != nil || string(got.StatusJSON) != `"first"` {
+		t.Fatalf("second request waited for confirmation: %s, %v", got.StatusJSON, err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("confirmation did not start")
+	}
+	got, err = cache.getOrProbe(ctx, workspaceSnapshot{}, paths.ConfigPath, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		t.Error("duplicate confirmation")
+		return referenceProbeSnapshot{}, nil
+	})
+	if err != nil || string(got.StatusJSON) != `"first"` {
+		t.Fatalf("concurrent request waited: %s, %v", got.StatusJSON, err)
+	}
+}
+
+func waitReferenceConfirmation(t *testing.T, cache *referenceProbeCache) {
+	t.Helper()
+	cache.mu.Lock()
+	flight := cache.flight
+	cache.mu.Unlock()
+	if flight != nil {
+		select {
+		case <-flight.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("confirmation did not finish")
+		}
+	}
+}
+
+func TestReferenceConfirmationReplacesOrDropsSnapshot(t *testing.T) {
+	for _, outcome := range []string{"stable", "changed", "error"} {
+		t.Run(outcome, func(t *testing.T) {
+			cfg := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(cfg, []byte("before"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cache := newReferenceProbeCache()
+			paths := referenceWatchedPaths{ConfigPath: cfg}
+			probe := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+				return referenceProbeSnapshot{StatusJSON: json.RawMessage(`"first"`), Paths: paths}, nil
+			}
+			if _, err := cache.getOrProbe(context.Background(), workspaceSnapshot{}, cfg, false, probe); err != nil {
+				t.Fatal(err)
+			}
+			_, err := cache.getOrProbe(context.Background(), workspaceSnapshot{}, cfg, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+				if outcome == "error" {
+					return referenceProbeSnapshot{}, &auth.HTTPError{Message: "injected"}
+				}
+				if outcome == "changed" {
+					if err := os.WriteFile(cfg, []byte("after confirmation started"), 0o600); err != nil {
+						return referenceProbeSnapshot{}, &auth.HTTPError{Message: err.Error()}
+					}
+				}
+				return referenceProbeSnapshot{StatusJSON: json.RawMessage(`"confirmed"`), Paths: paths}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitReferenceConfirmation(t, cache)
+			cache.mu.Lock()
+			defer cache.mu.Unlock()
+			if outcome == "stable" {
+				if !cache.hasSnap || cache.needsConfirmation || string(cache.snap.StatusJSON) != `"confirmed"` {
+					t.Fatal("stable confirmation not published")
+				}
+			} else if cache.hasSnap {
+				t.Fatal("failed confirmation retained snapshot")
+			}
+		})
+	}
+}
+
 func TestToolsKeyUsesWorkerPath(t *testing.T) {
 	dir := t.TempDir()
 	py := filepath.Join(dir, "python")
