@@ -90,6 +90,20 @@ func TestReadCfastaSlicePlainAndInsertions(t *testing.T) {
 	}
 }
 
+func TestReadCfastaSliceRejectsDamagedInsertionBlock(t *testing.T) {
+	first := minimalBGZF(t, ">chr1\na\n")
+	var gzi bytes.Buffer
+	if err := binary.Write(&gzi, binary.LittleEndian, [3]uint64{1, uint64(len(first)), 8}); err != nil {
+		t.Fatal(err)
+	}
+	data := append(first, []byte("damaged insertion block")...)
+	fai := cfastaTestFile(t, []byte("chr1\t1\t6\t1\t2\nchr1_1\t2\t16\t2\t3\n"))
+	got, err := ReadCfastaSlice(cfastaTestFile(t, data), int64(len(data)), fai, cfastaTestFile(t, gzi.Bytes()), "sample.cfa.gz", "chr1", 0, 1)
+	if err == nil || got != nil {
+		t.Fatalf("unreadable insertion returned a successful slice: %+v", got)
+	}
+}
+
 func TestReadCfastaSliceBGZF(t *testing.T) {
 	dir := t.TempDir()
 	gzPath := filepath.Join(dir, "sample.cfa.gz")
@@ -231,6 +245,15 @@ func TestReadCfastaSliceBfaFooter(t *testing.T) {
 		got, err := ReadCfastaSlice(cfastaTestFile(t, data), int64(len(data)), nil, nil, "sample.bfa", "chr1", 0, 5)
 		if err == nil || got != nil {
 			t.Fatalf("short BFA sequence returned a successful window: %+v", got)
+		}
+	})
+	t.Run("missing insertion", func(t *testing.T) {
+		data := bytes.Clone(buf.Bytes())
+		// The last footer entry ends with the insertion offset and length before the 12-byte trailer.
+		binary.LittleEndian.PutUint64(data[len(data)-12-16:], uint64(len(data)))
+		got, err := ReadCfastaSlice(cfastaTestFile(t, data), int64(len(data)), nil, nil, "sample.bfa", "chr1", 0, 5)
+		if err == nil || got != nil {
+			t.Fatalf("missing BFA insertion returned a successful slice: %+v", got)
 		}
 	})
 }
