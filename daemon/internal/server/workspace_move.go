@@ -793,7 +793,7 @@ func (s *Server) defaultMoveSettingFolder(
 			restoreFrom = remaining
 		}
 		if restoreFrom != current {
-			if restoreErr := os.Rename(restoreFrom, current); restoreErr != nil {
+			if restoreErr := restoreSettingFolder(restoreFrom, current); restoreErr != nil {
 				return fmt.Errorf("%w (could not restore folder from %s: %v)", writeErr, restoreFrom, restoreErr)
 			}
 		}

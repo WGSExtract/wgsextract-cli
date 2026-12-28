@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -40,8 +42,16 @@ func TestReferenceFolderCreationUsesValidatedWorkspace(t *testing.T) {
 	defer targets.root.Close()
 	original := filepath.Join(dir, "original")
 	if err := os.Rename(workspace, original); err != nil {
-		if runtime.GOOS == "windows" && os.IsPermission(err) {
-			t.Skip("Windows prevents renaming an open directory")
+		const sharingViolation = syscall.Errno(32)
+		if runtime.GOOS == "windows" && (os.IsPermission(err) || errors.Is(err, sharingViolation)) {
+			// The open handle prevents replacement. Creation must still work.
+			if err := targets.create(); err != nil {
+				t.Fatal(err)
+			}
+			if info, err := os.Stat(path); err != nil || !info.IsDir() {
+				t.Fatalf("missing reference folder in pinned workspace: %v", err)
+			}
+			return
 		}
 		t.Fatal(err)
 	}

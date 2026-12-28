@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 func TestResolveFileLocationRechecksRegistryAlias(t *testing.T) {
@@ -42,7 +44,14 @@ func TestResolveFileLocationRechecksRegistryAlias(t *testing.T) {
 	defer svc.Close()
 	useSettledObservationClock(svc)
 	opts := SnapshotOptions{RedactRemote: true}
-	if got, err := svc.ResolveFileLocation(ctx, id, opts); err != nil || got == nil || got.Location != file {
+	got, err := svc.ResolveFileLocation(ctx, id, opts)
+	if !confined.SupportsDirFDLinks() {
+		if err != nil || got != nil {
+			t.Fatalf("unsupported alias exposed excluded file: %+v, err=%v", got, err)
+		}
+		return
+	}
+	if err != nil || got == nil || got.Location != file {
 		t.Fatalf("expected assignment through alias, got %+v, err=%v", got, err)
 	}
 	if err := os.Remove(alias); err != nil {

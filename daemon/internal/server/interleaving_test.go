@@ -2660,6 +2660,9 @@ func TestSettingFolderMoveHoldsLockAndRecoversAfterWriteFailure(t *testing.T) {
 				if remaining == "" || !strings.Contains(err.Error(), "could not restore folder") {
 					t.Fatalf("expected a recovery folder after failed restore: %q, %v", remaining, err)
 				}
+				if data, err := os.ReadFile(from); err != nil || string(data) != "occupied" {
+					t.Fatalf("rollback replaced the new occupant: %v", err)
+				}
 				if data, err := os.ReadFile(filepath.Join(remaining, "result")); err != nil || string(data) != "data" {
 					t.Fatalf("missing recovery data: %v", err)
 				}
