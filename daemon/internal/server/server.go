@@ -400,8 +400,6 @@ type Server struct {
 	resultReaders     map[uint64]int
 
 	preflight           jobs.PreflightEvaluator
-	capabilitiesMu      sync.Mutex
-	cachedCapabilities  *jobs.Capabilities
 	cliRuntimeProbeMu   sync.Mutex
 	cliRuntimeProbePath string
 	cliRuntimeProbeOK   bool
