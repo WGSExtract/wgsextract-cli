@@ -2078,3 +2078,16 @@ def test_windows_layer_removes_external_pytest_leaf(tmp_path, monkeypatch):
     monkeypatch.setattr(ci_certify.subprocess, "run", lambda *args, **kwargs: None)
     ci_certify.run_layer("generic", [["python", "-m", "pytest"]], "a" * 40, 1)
     assert not leaf.exists()
+
+
+def test_reference_cli_rejects_unknown_arguments():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.ci_certify_inputs", "--refrence"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "--reference" in result.stderr
