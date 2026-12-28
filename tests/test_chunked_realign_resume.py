@@ -898,7 +898,9 @@ def test_chunked_saved_index_replacement_and_private_fallback(
             except PermissionError:
                 pass
             else:
-                pytest.skip("read permissions are bypassed by this user")
+                if os.name != "nt" and os.geteuid() == 0:
+                    pytest.skip("root bypasses read permissions")
+                pytest.fail("the deny-read fixture did not deny index reads")
         job.run()
         assert _view("view", job.output) == expected_records
     state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
