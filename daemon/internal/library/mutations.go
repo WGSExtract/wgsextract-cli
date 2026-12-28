@@ -195,7 +195,7 @@ func primarySlotForFile(kind FileKind, filePath string) string {
 	case KindFASTQ:
 		lower := strings.ToLower(filepath.Base(filePath))
 		if strings.Contains(lower, "_r2.") || strings.Contains(lower, "_r2_") ||
-			strings.Contains(lower, "_2.f") || strings.Contains(lower, ".r2.") {
+			strings.Contains(lower, "_2.f") || strings.LastIndex(lower, ".r2.") > strings.LastIndex(lower, ".r1.") {
 			return "fastq_r2"
 		}
 		return "fastq_r1"

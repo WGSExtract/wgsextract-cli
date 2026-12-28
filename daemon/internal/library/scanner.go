@@ -5861,14 +5861,19 @@ func fastqMateCandidate(lowerName string) (string, bool) {
 		{"_r2_", "_r1_"},
 		{"_1.f", "_2.f"},
 		{"_2.f", "_1.f"},
-		// A dot-delimited token can also be part of the run name.
-		{".r1.", ".r2."},
-		{".r2.", ".r1."},
 	}
 	for _, p := range pairs {
 		if strings.Contains(lowerName, p[0]) {
 			return strings.Replace(lowerName, p[0], p[1], 1), true
 		}
+	}
+	// Earlier dot-delimited tokens can be part of the run name.
+	if i := max(strings.LastIndex(lowerName, ".r1."), strings.LastIndex(lowerName, ".r2.")); i >= 0 {
+		mate := "2"
+		if lowerName[i+2] == '2' {
+			mate = "1"
+		}
+		return lowerName[:i+2] + mate + lowerName[i+3:], true
 	}
 	return "", false
 }
