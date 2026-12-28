@@ -561,6 +561,17 @@ def test_declared_af_build_cannot_override_inconsistent_autosomes(tmp_path, leng
     assert error.value.code == "roh_af_build_mismatch"
 
 
+def test_imprinted_regions_check_every_track_build(tmp_path):
+    bed = tmp_path / "imprinted.bed"
+    bed.write_text(
+        "track db=hg19\nchr20\t100\t200\ntrack db=hg38\nchr20\t300\t400\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CodedError) as error:
+        roh_regions.from_bed(bed, "hg38")
+    assert error.value.code == "roh_regions_build_mismatch"
+
+
 def test_issue_1174_mismatched_builds_and_missing_resources_are_refused(tmp_path):
     vcf = _sample(tmp_path, [INSIDE_GNAS])
 
