@@ -89,7 +89,7 @@ func (l *platformVolumeLookup) usage(dirFD *os.File, path string, meta confined.
 
 	volKey := fmt.Sprintf("device:%d", meta.Dev)
 	for _, m := range l.btrfsMounts {
-		if isPathWithinRoot(path, m.mountPoint) {
+		if st.Type == 0x9123683e && isPathWithinRoot(path, m.mountPoint) {
 			volKey = "btrfs:" + m.device
 			break
 		}
