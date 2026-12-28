@@ -2063,3 +2063,18 @@ def test_2977_addopts_worker_options_survive_the_task_logical_default(
     summary, log = run_layer("generic", [command], "addopts-precedence", 3)
     assert f"pytest workers: {expected} " in Path(log).read_text(encoding="utf-8")
     assert summary.endswith(hashlib.sha256(Path(log).read_bytes()).hexdigest())
+
+
+def test_windows_layer_removes_external_pytest_leaf(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import ci_certify
+
+    monkeypatch.chdir(tmp_path)
+    leaf = tmp_path / "external"
+    leaf.mkdir()
+    monkeypatch.setattr(ci_certify, "pytest_basetemp", lambda *args: leaf)
+    monkeypatch.setattr(ci_certify, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(ci_certify.subprocess, "run", lambda *args, **kwargs: None)
+    ci_certify.run_layer("generic", [["python", "-m", "pytest"]], "a" * 40, 1)
+    assert not leaf.exists()
