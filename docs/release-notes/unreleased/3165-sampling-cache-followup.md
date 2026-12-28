@@ -1,4 +1,4 @@
-## Fixed
+## Fixes
 
 - Commands that reuse read lengths and depth estimates now discard measurements
   cached before one-base reads were included in sampling, without requiring an
