@@ -750,6 +750,16 @@ class ChunkedAlignment:
             and state.get("schema") == SCHEMA
             and state.get("key") == key
         ):
+            if not self._valid_state(state, len(groups)) and (
+                state.get("chunks")
+                or _finished_path(self.workdir, published)
+                or any(self.workdir.glob("group-*"))
+            ):
+                raise WGSExtractError(
+                    f"The chunked alignment checkpoint in {self.workdir} is malformed; "
+                    "completed work was left unchanged. Restore the checkpoint to resume, "
+                    "or discard the work with --force-step align, --force or --no-resume."
+                )
             if self._intact(state, len(groups)):
                 done = len(state["chunks"])
                 logging.info(
@@ -789,8 +799,8 @@ class ChunkedAlignment:
         self._save(state)
         return state
 
-    def _intact(self, state: dict[str, Any], groups: int) -> bool:
-        """Whether every file the state counts on is there as recorded."""
+    def _valid_state(self, state: dict[str, Any], groups: int) -> bool:
+        """Whether the checkpoint can be interpreted without guessing missing fields."""
         chunks = state.get("chunks")
         merged_groups = state.get("merged")
         if (
@@ -817,7 +827,13 @@ class ChunkedAlignment:
                 or any(type(size) is not int or size < 0 for size in sizes)
             ):
                 return False
-        merged = set(merged_groups)
+        return True
+
+    def _intact(self, state: dict[str, Any], groups: int) -> bool:
+        """Whether every file the state counts on is there as recorded."""
+        if not self._valid_state(state, groups):
+            return False
+        merged = set(state["merged"])
         for number, sizes in state["chunks"].items():
             for group, size in enumerate(sizes):
                 if group in merged:

@@ -549,7 +549,7 @@ def verify_if_recorded(
         else actual_sha256
     )
     if actual != expected:
-        raise WGSExtractError(
+        raise ManifestMismatch(
             f"{dest} does not match the SHA-256 in {manifest_path(dest)}. "
             "Restore the original file or download it again from the same source."
         )

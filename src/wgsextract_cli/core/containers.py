@@ -24,6 +24,7 @@ from typing import Any
 
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.errors import ToolLaunchError
 from wgsextract_cli.core.execution_context import context_thread, current
 from wgsextract_cli.core.process_registry import (
     close_pipes,
@@ -38,6 +39,7 @@ from wgsextract_cli.core.utils import (
     popen,
     run_command,
 )
+from wgsextract_cli.core.windows_app_control import launch_error_message
 
 # Seconds a failed container's OOM event may trail its exit.
 OOM_EVENT_GRACE = 5.0
@@ -63,10 +65,17 @@ def docker(setup: str) -> str:
     return path
 
 
+def _readiness_probe(command: list[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return engine_call(command)
+    except OSError as error:
+        raise ToolLaunchError(launch_error_message(command[0], error)) from error
+
+
 def docker_info(setup: str, field: str = "{{json .ServerVersion}}") -> str:
     """`docker info --format <field>`, raising when the daemon isn't usable."""
     try:
-        info = engine_call([docker(setup), "info", "--format", field])
+        info = _readiness_probe([docker(setup), "info", "--format", field])
     except subprocess.TimeoutExpired as error:
         raise MissingDependencyError(f"Docker readiness timed out. {setup}") from error
     if info.returncode != 0:
@@ -80,7 +89,7 @@ def docker_info(setup: str, field: str = "{{json .ServerVersion}}") -> str:
 def require_image(image: str, missing: str) -> None:
     inspect = [docker(missing), "image", "inspect", image]
     try:
-        result = engine_call(inspect)
+        result = _readiness_probe(inspect)
     except subprocess.TimeoutExpired as error:
         raise MissingDependencyError(
             f"Docker readiness timed out. {missing}"
@@ -117,7 +126,7 @@ def inspect_image(image: str) -> dict[str, Any] | None:
     if not docker_path:
         return None
     try:
-        inspected = engine_call([docker_path, "image", "inspect", image])
+        inspected = _readiness_probe([docker_path, "image", "inspect", image])
     except subprocess.TimeoutExpired:
         return None
     try:

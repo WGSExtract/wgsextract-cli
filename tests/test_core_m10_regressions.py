@@ -2,13 +2,14 @@
 
 import errno
 import gzip
+import hashlib
 import io
 import json
 import os
 import sqlite3
 import subprocess
 import sys
-from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,25 +28,30 @@ def test_builds_conflicting_chr1_aliases():
 @pytest.mark.parametrize("operation", ["record", "forget", "using"])
 def test_cache_records_lock_timeout_is_best_effort(tmp_path, monkeypatch, operation):
     from wgsextract_cli.core import cache_records
-    from wgsextract_cli.core.file_lock import LockTimeoutError
-
-    @contextmanager
-    def locked(*args, **kwargs):
-        raise LockTimeoutError("busy")
-        yield
+    from wgsextract_cli.core.file_lock import LockTimeoutError, exclusive_lock
 
     monkeypatch.setattr(cache_records, "wgsextract_cache_root", lambda: tmp_path)
-    monkeypatch.setattr(cache_records, "exclusive_lock", locked)
+    monkeypatch.setattr(
+        cache_records,
+        "exclusive_lock",
+        lambda path, *a, **kw: exclusive_lock(path, timeout=0),
+    )
+    installs = tmp_path / cache_records.RECORDS_FOLDER
+    installs.mkdir()
     folder = tmp_path / "dorado-models"
     entry = folder / "model"
-    if operation == "record":
-        cache_records.record_cache_use(entry)
-    elif operation == "forget":
-        cache_records.forget_missing_entry(entry)
-    else:
-        with cache_records.using_cache_folder(folder) as owned:
-            assert owned == frozenset()
-        assert folder.is_dir()
+    with exclusive_lock(installs / "records"):
+        if operation == "record":
+            cache_records.record_cache_use(entry)
+        elif operation == "forget":
+            cache_records.forget_missing_entry(entry)
+        else:
+            with (
+                pytest.raises(LockTimeoutError),
+                cache_records.using_cache_folder(folder),
+            ):
+                pytest.fail("Model use must not start without its uninstall protection")
+            assert not folder.exists()
 
 
 def test_cancellable_http_connect_tunnel_deadline(monkeypatch):
@@ -93,23 +99,42 @@ def test_cancellable_http_connect_tunnel_deadline(monkeypatch):
         client.connect()
 
 
-def test_containers_readiness_timeout(monkeypatch):
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixture")
+def test_containers_readiness_timeout(tmp_path, monkeypatch):
     from wgsextract_cli.core import containers
     from wgsextract_cli.core.errors import MissingDependencyError
 
-    monkeypatch.setattr(containers, "get_tool_path", lambda name: "docker")
-
-    def stalled(*args, **kwargs):
-        raise subprocess.TimeoutExpired("docker", 30)
-
-    monkeypatch.setattr(containers, "engine_call", stalled)
+    client = tmp_path / "docker"
+    pid = tmp_path / "client.pid"
+    client.write_text(
+        f"#!{sys.executable}\nimport os, pathlib, time\n"
+        f"pathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\n"
+        "time.sleep(60)\n"
+    )
+    client.chmod(0o755)
+    monkeypatch.setattr(containers, "get_tool_path", lambda name: str(client))
     monkeypatch.setattr(
-        containers,
-        "run_command",
-        lambda *a, **kw: subprocess.CompletedProcess([], 0, "ok"),
+        containers, "engine_call", partial(containers.engine_call, timeout=1)
     )
     with pytest.raises(MissingDependencyError, match="timed out"):
         containers.docker_info("setup")
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
+
+
+@pytest.mark.parametrize("probe", ["docker_info", "require_image", "inspect_image"])
+def test_containers_unlaunchable_client_is_dependency_error(
+    tmp_path, monkeypatch, probe
+):
+    from wgsextract_cli.core import containers
+    from wgsextract_cli.core.errors import ToolLaunchError
+
+    client = tmp_path / "docker.exe"
+    client.write_bytes(b"not an executable")
+    monkeypatch.setattr(containers, "get_tool_path", lambda name: str(client))
+    args = ("image", "setup") if probe == "require_image" else ("image",)
+    with pytest.raises(ToolLaunchError, match="docker.exe"):
+        getattr(containers, probe)(*args)
 
 
 def test_chunked_alignment_missing_checkpoint_fields():
@@ -117,6 +142,46 @@ def test_chunked_alignment_missing_checkpoint_fields():
 
     alignment = object.__new__(ChunkedAlignment)
     assert not alignment._intact({"chunks": {}, "done": False}, 1)
+
+
+@pytest.mark.parametrize("missing", ["merged", "done"])
+@pytest.mark.parametrize("saved", ["chunk", "assembly"])
+def test_chunked_alignment_malformed_state_preserves_work(tmp_path, missing, saved):
+    from wgsextract_cli.core.chunked_alignment import ChunkedAlignment, Region
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    sample = tmp_path / "sample.bam"
+    reference = tmp_path / "ref.fa"
+    sample.write_bytes(b"input")
+    reference.write_bytes(b"reference")
+    groups = [(Region("chr1", 1, 10),)]
+    job = ChunkedAlignment(
+        input=str(sample),
+        output=str(tmp_path / "out.bam"),
+        chunks=groups,
+        reference=str(reference),
+        format="BAM",
+        threads="1",
+        memory="256M",
+        mapper=[sys.executable],
+        indexer=[sys.executable],
+        reads=[],
+        decode=[],
+        resume=True,
+    )
+    state = job._state(groups)
+    kept = job._group_file(0, 0) if saved == "chunk" else job._assembly()
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_bytes(b"completed work")
+    if saved == "chunk":
+        state["chunks"] = {"0": [kept.stat().st_size]}
+    del state[missing]
+    job._save(state)
+    checkpoint = (job.workdir / "state.json").read_bytes()
+    with pytest.raises(WGSExtractError, match="checkpoint.*left unchanged"):
+        job._state(groups)
+    assert kept.read_bytes() == b"completed work"
+    assert (job.workdir / "state.json").read_bytes() == checkpoint
 
 
 def test_clair3_onnx_worker_requires_tensors(monkeypatch, capsys):
@@ -217,21 +282,40 @@ def test_dbsnp_lookup_path_fragment(tmp_path):
     assert lookup_rsid(database, "rs1") == ("chr1", 123)
 
 
-def test_dbsnp_receipt_mismatch_needs_repair(tmp_path, monkeypatch):
+@pytest.mark.parametrize("receipt_error", ["changed_index", "unreadable_receipt"])
+def test_dbsnp_receipt_mismatch_needs_repair(tmp_path, monkeypatch, receipt_error):
     from wgsextract_cli.core import dbsnp
-    from wgsextract_cli.core.ref_library.download_manifest import ManifestMismatch
+    from wgsextract_cli.core.errors import WGSExtractError
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
     vcf = tmp_path / "dbsnp.vcf.gz"
-    vcf.touch()
-    Path(f"{vcf}.tbi").touch()
-    monkeypatch.setattr(dbsnp, "vcf_release", lambda path: dbsnp.DBSNP_RELEASE)
-    monkeypatch.setattr(dbsnp, "is_superseded_file", lambda *a: False)
-
-    def mismatch(path):
-        raise ManifestMismatch("changed index")
-
-    monkeypatch.setattr(dbsnp, "verify_indexed_download", mismatch)
-    assert not dbsnp._vcf_ready(vcf, "hg38")
+    vcf.write_bytes(gzip.compress(f"##dbSNP_BUILD_ID={dbsnp.DBSNP_RELEASE}\n".encode()))
+    monkeypatch.setitem(
+        dbsnp.DBSNP_SIZES, dbsnp.DBSNP_SOURCES["hg38"][0], vcf.stat().st_size
+    )
+    index = Path(f"{vcf}.tbi")
+    index.write_bytes(b"original index")
+    receipt = manifest_path(index)
+    if receipt_error == "unreadable_receipt":
+        receipt.mkdir()
+        with pytest.raises(WGSExtractError, match="Cannot read download manifest"):
+            dbsnp._vcf_ready(vcf, "hg38")
+    else:
+        receipt.write_text(
+            json.dumps(
+                {
+                    "verification": "trust-on-first-use",
+                    "sha256": hashlib.sha256(index.read_bytes()).hexdigest(),
+                    "url_sha256": hashlib.sha256(
+                        b"https://example.org/dbsnp.tbi"
+                    ).hexdigest(),
+                    "size": index.stat().st_size,
+                    "etag": None,
+                }
+            )
+        )
+        index.write_bytes(b"changed index")
+        assert not dbsnp._vcf_ready(vcf, "hg38")
 
 
 def test_drive_speed_invalid_lsblk_encoding(tmp_path, monkeypatch):

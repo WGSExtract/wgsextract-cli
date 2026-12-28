@@ -168,7 +168,7 @@ def using_cache_folder(folder: Path) -> Iterator[frozenset[str]]:
                     run = runs / uuid.uuid4().hex
                     held.callback(_discard, Path(f"{run}.guard"))
                     held.enter_context(exclusive_lock(run))
-            except (OSError, LockTimeoutError) as error:
+            except OSError as error:
                 logging.debug("Could not record the use of %s: %s", folder, error)
         folder.mkdir(parents=True, exist_ok=True)
         yield owned
