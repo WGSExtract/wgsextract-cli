@@ -2,6 +2,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -176,8 +177,11 @@ def run_fastp(params: FastpParams) -> None:
                 raise WGSExtractError(
                     f"fastp found no reads in {r1}: is it a FASTQ file?"
                 )
-            for path in staged.values():
-                if not path.is_file() or not path.stat().st_size:
+            for flag, path in staged.items():
+                needs_content = (
+                    flag in {"-j", "-h"} or summary["reads_after_filtering"] > 0
+                )
+                if not path.is_file() or (needs_content and not path.stat().st_size):
                     raise WGSExtractError(f"fastp produced no output for {path.name}.")
             for flag, path in staged.items():
                 move_file(path, outputs[flag])
@@ -210,8 +214,22 @@ def fastp_stem(r1: str, r2: str | None) -> str:
 def _fastp_summary(report: str) -> dict[str, int | float]:
     """Read counts and rates from a fastp JSON report; empty if unreadable."""
     try:
-        with open(report, encoding="utf-8") as f:
-            document = json.load(f)
+        text = Path(report).read_text(encoding="utf-8")
+        try:
+            document = json.loads(text)
+        except json.JSONDecodeError:
+            # Unpatched fastp writes the final command field without JSON escaping.
+            # Repair only that complete field, then validate the whole document again.
+            command = re.search(r'(?m)^\t"command": "(.*)"\r?\n\}\s*$', text)
+            if command is None:
+                return {}
+            text = (
+                text[: command.start(1)]
+                + json.dumps(command[1])[1:-1]
+                + text[command.end(1) :]
+            )
+            document = json.loads(text)
+            Path(report).write_text(text, encoding="utf-8")
         before = document["summary"]["before_filtering"]
         after = document["summary"]["after_filtering"]
         count = before["total_reads"]
