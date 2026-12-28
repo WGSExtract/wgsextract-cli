@@ -905,3 +905,47 @@ def test_3161_cadd_unknown_build_does_not_select_hg38(tmp_path):
     assets = _track_missing("cadd", str(tmp_path), [str(tmp_path)], None)
     assert len(assets) == 4
     assert all(len(asset.urls) == 1 for asset in assets)
+
+
+@pytest.mark.parametrize(
+    ("location", "expected_files"),
+    [
+        ("root", 4),
+        ("beside", 4),
+        ("configured", 4),
+        ("alias", 4),
+        ("downloads", 2),
+        ("ref", 2),
+    ],
+)
+def test_3161_cadd_indel_estimate_uses_installer_location(
+    tmp_path, monkeypatch, location, expected_files
+):
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.server.preflight_analysis_data import _track_missing
+
+    library = tmp_path / "library"
+    beside = tmp_path / "beside"
+    directories = {
+        "root": library,
+        "beside": beside,
+        "configured": tmp_path / "custom",
+        "alias": library / "downloads",
+        "downloads": library / "downloads",
+        "ref": library / "ref",
+    }
+    name = (
+        "cadd_indel_GRCh38.tsv.gz" if location == "alias" else "cadd_indel_hg38.tsv.gz"
+    )
+    indel = directories[location] / name
+    indel.parent.mkdir(parents=True)
+    indel.touch()
+    Path(f"{indel}.tbi").touch()
+    if location == "configured":
+        monkeypatch.setitem(settings, "cadd_indel_tsv_path", str(indel))
+    assets = _track_missing("cadd", str(library), [str(library), str(beside)], "hg38")
+    assert len(assets) == expected_files
+    assert all(len(asset.urls) == 1 for asset in assets)
+    assert (
+        sum("gnomad" in asset.urls[0].lower() for asset in assets) == expected_files - 2
+    )
