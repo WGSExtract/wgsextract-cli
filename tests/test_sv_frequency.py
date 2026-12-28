@@ -710,3 +710,43 @@ def test_nonfinite_sv_end_falls_back_to_length(end):
 
     call = call_from_record(100, "N", "<DEL>", {"END": end, "SVLEN": "-200"})
     assert call is not None and call.end == 300
+
+
+def test_catalogue_parse_error_closes_and_reaps_query(monkeypatch):
+    from wgsextract_cli.core import sv_frequency
+    from wgsextract_cli.core.utils import popen
+
+    processes = []
+
+    def metadata(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, "1\n" if "-l" in command else "")
+
+    def query(*args, **kwargs):
+        process = popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.write('1\\t100\\tbad\\tDEL\\t200\\t0.1\\t.\\tbad\\n' * 100000)",
+            ],
+            **kwargs,
+        )
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(sv_frequency, "run_command", metadata)
+    monkeypatch.setattr(sv_frequency, "popen", query)
+    try:
+        table = sv_frequency.SitesTable("custom.tsv.gz")
+        with pytest.raises(ValueError):
+            table.best(
+                "1", sv_frequency.SvCall("DEL", 100, 300, 200), sv_frequency.MatchRule()
+            )
+        assert processes[0].poll() is not None
+        assert processes[0].stdout.closed
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            if process.stdout is not None:
+                process.stdout.close()

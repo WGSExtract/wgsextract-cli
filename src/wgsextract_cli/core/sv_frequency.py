@@ -194,19 +194,30 @@ class SitesTable:
         rows: list[tuple[int, int, str, int | None, float | None, float | None, str]]
         rows = []
         query = popen(["tabix", self.path, name], stdout=subprocess.PIPE, text=True)
-        assert query.stdout is not None
-        for line in query.stdout:
-            f = line.rstrip("\n").split("\t")
-            # A site no one carries (AF 0, e.g. a gnomAD-LR site seen only in
-            # the other cohort) says nothing about frequency: not a match.
-            af = _float(f[5]) if len(f) >= 8 else None
-            if not af:
-                continue
-            rows.append(
-                (int(f[1]), int(f[2]), f[3], _int(f[4]), af, _float(f[6]), f[7])
+        try:
+            assert query.stdout is not None
+            for line in query.stdout:
+                f = line.rstrip("\n").split("\t")
+                # A site no one carries (AF 0, e.g. a gnomAD-LR site seen only in
+                # the other cohort) says nothing about frequency: not a match.
+                af = _float(f[5]) if len(f) >= 8 else None
+                if not af:
+                    continue
+                rows.append(
+                    (int(f[1]), int(f[2]), f[3], _int(f[4]), af, _float(f[6]), f[7])
+                )
+            if query.wait() != 0:
+                raise WGSExtractError(f"Reading {name} from {self.path} failed.")
+        finally:
+            from wgsextract_cli.core.process_registry import (
+                close_pipes,
+                terminate_trees,
             )
-        if query.wait() != 0:
-            raise WGSExtractError(f"Reading {name} from {self.path} failed.")
+
+            try:
+                terminate_trees([query])
+            finally:
+                close_pipes(query)
         rows.sort()
         self._name, self._data = name, _Contig([r[0] for r in rows], rows)
         return self._data
