@@ -2,6 +2,7 @@ package library
 
 import (
 	"encoding/json"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"os"
 	"path"
 	"reflect"
@@ -131,6 +132,7 @@ func TestReadLegacyRankingSharedPolicy(t *testing.T) {
 		Ranked   []string `json:"ranked_paths"`
 		Status   string
 		Selected []string
+		Sizes    map[string]int64
 	}
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
@@ -142,8 +144,7 @@ func TestReadLegacyRankingSharedPolicy(t *testing.T) {
 			}
 			var files []*readCandidate
 			for _, p := range tc.Ranked {
-				f := observeLibraryRead(p, OriginLab)
-				f.Availability = "available"
+				f := readCandidateFromMeta(p, OriginLab, confined.FileMeta{IsRegular: true, Size: tc.Sizes[p]})
 				files = append(files, f)
 			}
 			result := legacyRankedReadDefault(resolveReadSet(readRequest{Candidates: files}), files)

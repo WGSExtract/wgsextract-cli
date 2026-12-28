@@ -2552,6 +2552,29 @@ func migrateLegacyRegistryToMyGenomes(
 		return unresolved
 	}
 
+	storeUnresolved := func(oldID, canonicalID string, unresolved map[string]string) {
+		delete(reg.People, oldID)
+		if len(unresolved) == 0 {
+			return
+		}
+		existing := reg.People[canonicalID]
+		if existing.Primary == nil {
+			existing.Primary = map[string]string{}
+		}
+		hasCanonicalReads := false
+		for slot := range existing.Primary {
+			hasCanonicalReads = hasCanonicalReads || isReadSlot(slot)
+		}
+		for slot, fid := range unresolved {
+			if hasCanonicalReads && isReadSlot(slot) {
+				continue
+			}
+			if _, set := existing.Primary[slot]; !set {
+				existing.Primary[slot] = fid
+			}
+		}
+		reg.People[canonicalID] = existing
+	}
 	modified := false
 	// 1. Migrate person metadata edits for existing MyGenomes folders without assignments.
 	for personID, edit := range reg.People {
@@ -2615,11 +2638,7 @@ func migrateLegacyRegistryToMyGenomes(
 				delete(reg.Assignments, it.fileID)
 			}
 		}
-		if len(unresolvedPrimary) > 0 {
-			reg.People[personID] = RegistryPerson{Primary: unresolvedPrimary}
-		} else {
-			delete(reg.People, personID)
-		}
+		storeUnresolved(personID, PathID(entry.Folder), unresolvedPrimary)
 		modified = true
 	}
 
@@ -2630,6 +2649,7 @@ func migrateLegacyRegistryToMyGenomes(
 		}
 		edit := reg.People[personID]
 		var unresolvedPrimary map[string]string
+		canonicalID := personID
 		if !edit.Removed {
 			name := strings.TrimSpace(edit.Name)
 			if name == "" {
@@ -2721,6 +2741,7 @@ func migrateLegacyRegistryToMyGenomes(
 					User:   true,
 				})
 			}
+			canonicalID = PathID(entry.Folder)
 			unresolvedPrimary = migratePrimaries(entry, edit, items)
 			if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
 				continue
@@ -2729,11 +2750,7 @@ func migrateLegacyRegistryToMyGenomes(
 		for _, it := range items {
 			delete(reg.Assignments, it.fileID)
 		}
-		if len(unresolvedPrimary) > 0 {
-			reg.People[personID] = RegistryPerson{Primary: unresolvedPrimary}
-		} else {
-			delete(reg.People, personID)
-		}
+		storeUnresolved(personID, canonicalID, unresolvedPrimary)
 		modified = true
 	}
 

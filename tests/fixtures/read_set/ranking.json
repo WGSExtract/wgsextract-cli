@@ -1,4 +1,90 @@
 [
-  {"name":"legacy-multiple-lanes","pending_owner":false,"ranked_paths":["L002_R1.fq","L002_R2.fq","L001_R1.fq","L001_R2.fq"],"status":"complete_pair","selected":["L002_R1.fq","L002_R2.fq"]},
-  {"name":"require-choice-multiple-lanes","pending_owner":true,"ranked_paths":["L002_R1.fq","L002_R2.fq","L001_R1.fq","L001_R2.fq"],"status":"ambiguous","selected":null}
+  {
+    "name": "legacy-multiple-lanes",
+    "pending_owner": false,
+    "ranked_paths": [
+      "L002_R1.fq",
+      "L002_R2.fq",
+      "L001_R1.fq",
+      "L001_R2.fq"
+    ],
+    "status": "complete_pair",
+    "selected": [
+      "L002_R1.fq",
+      "L002_R2.fq"
+    ],
+    "sizes": {
+      "L002_R1.fq": 200,
+      "L001_R1.fq": 100
+    }
+  },
+  {
+    "name": "require-choice-multiple-lanes",
+    "pending_owner": true,
+    "ranked_paths": [
+      "L002_R1.fq",
+      "L002_R2.fq",
+      "L001_R1.fq",
+      "L001_R2.fq"
+    ],
+    "status": "ambiguous",
+    "selected": null
+  },
+  {
+    "name": "labelled-before-new-single",
+    "pending_owner": false,
+    "ranked_paths": [
+      "single.fq",
+      "pair_R1.fq",
+      "pair_R2.fq"
+    ],
+    "sizes": {
+      "single.fq": 300,
+      "pair_R1.fq": 10
+    },
+    "status": "complete_pair",
+    "selected": [
+      "pair_R1.fq",
+      "pair_R2.fq"
+    ]
+  },
+  {
+    "name": "r1-size-not-r2-size",
+    "pending_owner": false,
+    "ranked_paths": [
+      "small_R1.fq",
+      "small_R2.fq",
+      "large_R1.fq",
+      "large_R2.fq"
+    ],
+    "sizes": {
+      "small_R1.fq": 10,
+      "small_R2.fq": 999,
+      "large_R1.fq": 100
+    },
+    "status": "complete_pair",
+    "selected": [
+      "large_R1.fq",
+      "large_R2.fq"
+    ]
+  },
+  {
+    "name": "path-breaks-size-ties",
+    "pending_owner": false,
+    "ranked_paths": [
+      "z_R1.fq",
+      "z_R2.fq",
+      "a_R1.fq",
+      "a_R2.fq"
+    ],
+    "sizes": {
+      "z_R1.fq": 10,
+      "a_R1.fq": 10
+    },
+    "status": "complete_pair",
+    "selected": [
+      "a_R1.fq",
+      "a_R2.fq"
+    ]
+  }
 ]

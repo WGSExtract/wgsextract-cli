@@ -66,7 +66,6 @@ GENOME_CONFIG_KEYS = (
     "fastq_r1",
     "fastq_r2",
 )
-_FASTQ_EXT_RE = re.compile(r"\.(?:fastq|fq)(?:\.gz)?$", re.IGNORECASE)
 # Mate markers are whole name tokens (split on . _ -): an explicit R1/read2 token
 # anywhere (sample_R1_val_1, sample_R2.trimmed), else a trailing bare 1/2,
 # optionally followed by an Illumina segment number (sample_1, sample.2_001).
@@ -225,8 +224,30 @@ def _load_or_create_genome_config(
         genome_dir, raw, discover_vcf=discover_vcf, discover_reads=discover_reads
     )
     additions = {
-        key: value for key, value in discovered.items() if value and key not in raw
+        key: value
+        for key, value in discovered.items()
+        if value and key not in raw and key not in {"fastq_r1", "fastq_r2"}
     }
+    # A discovered read choice replaces both slots together, including blank
+    # or excluded saved slots. Unchanged saved spellings are left alone.
+    if "fastq_r1" in discovered:
+        proposed: dict[str, str] = {
+            key: discovered[key]
+            for key in ("fastq_r1", "fastq_r2")
+            if key in discovered
+        }
+        if any(raw.get(key) != proposed.get(key) for key in ("fastq_r1", "fastq_r2")):
+            raw = {
+                key: value
+                for key, value in raw.items()
+                if key not in {"fastq_r1", "fastq_r2"}
+            }
+            existing = {
+                key: value
+                for key, value in existing.items()
+                if key not in {"fastq_r1", "fastq_r2"}
+            }
+            additions.update(proposed)
 
     if persist and (additions or not config_path.exists()):
         try:
@@ -355,7 +376,14 @@ def _discover_genome_files(
                 ("fastq_r2", resolution.selected.r2),
             ):
                 if file is not None:
-                    discovered[slot] = _relative(Path(file.path), genome_dir)
+                    discovered[slot] = (
+                        config[slot]
+                        if isinstance(config.get(slot), str)
+                        and config[slot]
+                        and _configured_path(genome_dir, config[slot])
+                        == Path(file.path)
+                        else _relative(Path(file.path), genome_dir)
+                    )
 
     return discovered
 
@@ -836,48 +864,8 @@ def _find_files(folder: Path, suffixes: tuple[str, ...]) -> list[Path]:
     return candidates
 
 
-def _find_fastq_sets(folder: Path) -> list[tuple[Path, Path | None]]:
-    return fastq_pairs(_find_files(folder, FASTQ_SUFFIXES))
-
-
-def fastq_pairs(fastqs: list[Path]) -> list[tuple[Path, Path | None]]:
-    """Read sets among FASTQ files: (R1, its R2) pairs, then unpaired files."""
-    r1s = [p for p in fastqs if _fastq_rank(p) == 0]
-    r2s = [p for p in fastqs if _fastq_rank(p) == 1]
-    singles = [p for p in fastqs if _fastq_rank(p) == 2]
-
-    if r1s:
-        sets: list[tuple[Path, Path | None]] = []
-        used_r2: set[Path] = set()
-        for r1 in r1s:
-            r2 = _matching_r2(r1, r2s)
-            if r2:
-                used_r2.add(r2)
-            sets.append((r1, r2))
-        sets.extend((r2, None) for r2 in r2s if r2 not in used_r2)
-        sets.extend((single, None) for single in singles)
-        return sets
-    return [(single, None) for single in singles]
-
-
 def _is_pacbio_reads_bam(path: Path) -> bool:
     return path.name.lower().endswith((".ccs.bam", ".subreads.bam"))
-
-
-def _matching_r2(r1: Path, r2s: list[Path]) -> Path | None:
-    stem = _fastq_pair_key(r1)
-    for r2 in r2s:
-        if _fastq_rank(r2) == 1 and _fastq_pair_key(r2) == stem:
-            return r2
-    return None
-
-
-def _matching_r1(r2: Path, fastqs: list[Path]) -> Path | None:
-    stem = _fastq_pair_key(r2)
-    for r1 in fastqs:
-        if _fastq_rank(r1) == 0 and _fastq_pair_key(r1) == stem:
-            return r1
-    return None
 
 
 def pair_stem(stem: str) -> str:
@@ -895,14 +883,6 @@ def pair_stem(stem: str) -> str:
     elif end < len(stem) and stem[end] in "._-":
         end += 1
     return stem[:start] + kept + stem[end:] or stem
-
-
-def _fastq_pair_key(path: Path) -> str:
-    """Name with every mate marker masked, so R1 and R2 of one sample share a key."""
-    stem = _FASTQ_EXT_RE.sub("", path.name.lower())
-    stem = _EXPLICIT_MATE_RE.sub(lambda m: m.group(0)[:-1] + "#", stem)
-    stem = _TRAILING_MATE_RE.sub(lambda m: "#" + m.group(2), stem)
-    return str(path.parent.resolve() / stem)
 
 
 def _is_data_file(path: Path) -> bool:
@@ -932,16 +912,16 @@ def fastq_mate(path: Path) -> int | None:
     return 1 if role == "r1" else 2 if role == "r2" else None
 
 
-def _fastq_rank(path: Path) -> int:
-    """0 for read 1, 1 for read 2, 2 for unpaired/unknown."""
-    stem = _FASTQ_EXT_RE.sub("", path.name)
-    explicit = list(_EXPLICIT_MATE_RE.finditer(stem))
-    match = explicit[-1] if explicit else _TRAILING_MATE_RE.search(stem)
-    return int(match.group(1)) - 1 if match else 2
-
-
 def _relative(path: Path, root: Path) -> str:
-    return path.relative_to(root).as_posix()
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.absolute().as_posix()
+
+
+def _configured_path(root: Path, value: str) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else root / path
 
 
 def _ambiguous_error(

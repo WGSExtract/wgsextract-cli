@@ -3035,6 +3035,7 @@ type assembledMeta struct {
 }
 
 type mutationInventory struct {
+	verifiedReadStamps   map[string]FileStamp
 	opts                 Options
 	normRoots            []string
 	scanRoots            []string

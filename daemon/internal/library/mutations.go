@@ -214,17 +214,6 @@ func fastqMateSlot(slot string) string {
 	}
 }
 
-func areFastqMates(r1Path, r2Path string) bool {
-	if PathKey(filepath.Dir(r1Path)) != PathKey(filepath.Dir(r2Path)) {
-		return false
-	}
-	cand, ok := fastqMateCandidate(strings.ToLower(filepath.Base(r1Path)))
-	if !ok {
-		return false
-	}
-	return cand == strings.ToLower(filepath.Base(r2Path))
-}
-
 func safeEntryFolderName(name, kind string) string {
 	cleaned := unsafeFolderNameRe.ReplaceAllString(name, " ")
 	cleaned = strings.Trim(cleaned, " .")
@@ -680,7 +669,12 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 		// Drop redundant registry overrides now held in genome-config.toml.
 		if _, hasReg := inv.reg.People[personID]; hasReg {
 			if inv.normMG != "" && isPathWithinRoot(catalogEntry.Folder, inv.normMG) {
-				delete(inv.reg.People, personID)
+				edit := inv.reg.People[personID]
+				if len(edit.Primary) > 0 {
+					inv.reg.People[personID] = RegistryPerson{Primary: edit.Primary}
+				} else {
+					delete(inv.reg.People, personID)
+				}
 			} else {
 				edit := inv.reg.People[personID]
 				edit.Name = name
@@ -1266,15 +1260,16 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		}
 
 		for _, fid := range req.FileIDs {
-			if catalogAuthoritative[fid] {
+			previous := inv.reg.Visibility[fid]
+			if catalogAuthoritative[fid] && previous.Primary == nil {
 				delete(inv.reg.Visibility, fid)
 				dropFileFromAllRegistryPrimaries(fid, inv.reg)
 				continue
 			}
 			pid := validOwners[fid]
-			visEntry := RegistryVisEntry{
-				Location: inv.locations[fid],
-				Hidden:   true,
+			visEntry := RegistryVisEntry{Location: inv.locations[fid], Hidden: true, Primary: previous.Primary}
+			if previous.Primary != nil {
+				needsRegistry = true
 			}
 			if pid != "" {
 				if edit, ok := inv.reg.People[pid]; ok && len(edit.Primary) > 0 {
@@ -1288,7 +1283,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 							}
 						}
 					}
-					if len(heldSlots) > 0 {
+					if len(heldSlots) > 0 && visEntry.Primary == nil {
 						visEntry.Primary = &RemovedPrimaryRecord{
 							PersonID: pid,
 							Slots:    heldSlots,
@@ -1403,7 +1398,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 				}
 				catalog := map[string]string{}
 				if pair, exists := inv.personFolders[held.PersonID]; exists {
-					catalog = entryReadPaths(inv.catalogByFolder[pair[0]])
+					catalog = entryReadPaths(inv.catalogByFolder[PathKey(pair[0])])
 				}
 				paths := map[string]string{}
 				if person := findPerson(inv.lib, held.PersonID); person != nil {
@@ -1441,6 +1436,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 				delete(inv.reg.Visibility, fid)
 			}
 		}
+		inv.retryPendingReadRestores(req.FileIDs)
 
 	}
 
@@ -1960,6 +1956,11 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 			Added:  time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 			User:   true,
 		}
+		if inv.verifiedReadStamps == nil {
+			inv.verifiedReadStamps = map[string]FileStamp{}
+		}
+		inv.verifiedReadStamps[fileID] = selection.Stamp
+		inv.locations[fileID] = catalogPath
 		if err := inv.transferOwnership(ctx, targetEntry, sources, rec); err != nil {
 			return nil, err
 		}

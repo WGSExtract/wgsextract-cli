@@ -297,28 +297,29 @@ def test_shared_read_filename_observations(case):
     json.loads((Path(__file__).parent / "fixtures/read_set/ranking.json").read_text()),
     ids=lambda case: case["name"],
 )
-def test_legacy_catalogue_ranking_policy(case):
-    from wgsextract_cli.core.read_inventory import legacy_ranked_read_default
-    from wgsextract_cli.core.read_names import read_name
-    from wgsextract_cli.core.read_set import (
-        ReadCandidate,
-        ReadSetRequest,
-        resolve_read_set,
+def test_legacy_catalogue_ranking_policy(case, tmp_path):
+    from wgsextract_cli.core.read_inventory import (
+        legacy_ranked_read_default,
+        observe_read,
     )
+    from wgsextract_cli.core.read_set import ReadSetRequest, resolve_read_set
 
     if case["pending_owner"]:
         pytest.skip("Requiring a multi-lane choice remains an owner-held decision")
     files = []
-    for path in case["ranked_paths"]:
-        role, family, extension = read_name(Path(path))
-        files.append(ReadCandidate(path, role, family, ".", extension))
+    for name in case["ranked_paths"]:
+        path = tmp_path / name
+        path.write_bytes(b"x" * case.get("sizes", {}).get(name, 1))
+        files.append(observe_read(path))
     result = legacy_ranked_read_default(
-        resolve_read_set(ReadSetRequest(tuple(files))),
-        [Path(path) for path in case["ranked_paths"]],
+        resolve_read_set(ReadSetRequest(tuple(files))), [Path(f.path) for f in files]
     )
     assert result.status == case["status"]
     assert result.selected is not None
-    assert [result.selected.r1.path, result.selected.r2.path] == case["selected"]
+    assert [
+        Path(result.selected.r1.path).name,
+        Path(result.selected.r2.path).name,
+    ] == case["selected"]
 
 
 def test_legacy_slots_without_catalog_records_are_not_replaced(sample):
@@ -443,4 +444,64 @@ def test_r2_removal_stores_single_then_later_selection_can_infer(sample):
     assert entry(sample.id, sample.folder.parent).primary == {
         "fastq_r1": first.path,
         "fastq_r2": replacement,
+    }
+
+
+@pytest.mark.parametrize("command", ["align", "fastp"])
+@pytest.mark.parametrize("paired", [False, True])
+def test_external_saved_read_selection(sample, tmp_path, command, paired):
+    outside = tmp_path / "lab"
+    outside.mkdir()
+    first, second = outside / "sample_R1.fq", outside / "sample_R2.fq"
+    first.write_text("@r\nACGT\n+\nIIII\n")
+    if paired:
+        second.write_bytes(first.read_bytes())
+    sample.set_primary("fastq_r1", first)
+    if paired:
+        sample.set_primary("fastq_r2", second)
+    sample = reload(sample)
+    before = sample.config_path.read_bytes()
+    args = Namespace(
+        genome=sample.id,
+        command="reads" if command == "align" else "qc",
+        reads_cmd="align",
+        qc_cmd="fastp" if command == "fastp" else None,
+        r1=None,
+        r2=None,
+        outdir=None,
+    )
+    apply_genome_selection(args, set())
+    assert args.r1 == str(first)
+    assert args.r2 == (str(second) if paired else None)
+    assert sample.config_path.read_bytes() == before
+
+
+def test_external_ambiguous_read_selection_reports_paths(sample, tmp_path):
+    outside = tmp_path / "lab"
+    outside.mkdir()
+    for lane in ("L001", "L002"):
+        for mate in (1, 2):
+            p = outside / f"s_{lane}_R{mate}.fq"
+            p.write_text("@r\nA\n+\nI\n")
+            sample.files.append(CatalogFile(p, "fastq", "lab"))
+    sample = reload(sample)
+    with pytest.raises(WGSExtractError, match="Ambiguous FASTQ") as error:
+        select_reads()
+    assert str(outside) in str(error.value)
+
+
+@pytest.mark.parametrize("stale", ["blank", "excluded"])
+def test_discovery_persists_both_read_slots_as_one_choice(sample, stale):
+    first, second = reads(sample, "s_R1.fq"), reads(sample, "s_R2.fq")
+    if stale == "blank":
+        sample.raw["fastq_r1"] = ""
+    else:
+        old = reads(sample, "old_R1.fq")
+        sample.set_primary("fastq_r1", old.path)
+        sample.excluded = [old.path.name]
+    sample = reload(sample)
+    select_reads()
+    assert entry(sample.id, sample.folder.parent).primary == {
+        "fastq_r1": first.path,
+        "fastq_r2": second.path,
     }

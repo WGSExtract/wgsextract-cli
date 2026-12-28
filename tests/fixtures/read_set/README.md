@@ -2,8 +2,8 @@
 
 `resolution.json` is language-neutral input/output data for the pure resolver.
 PR 1 runs it in Python; the native library migration will add a Go runner.
-Read consumers use this contract for identity checks only. Library discovery
-and persistence are not wired into it yet.
+Read consumers use this contract for identity checks. Library discovery and
+persistence use it for coupled read choices.
 
 ## File observations
 
@@ -112,3 +112,8 @@ Selection precedence is explicit choice, then saved choice, then discovered lab
 files, then generated files only when no lab candidates remain. An unavailable
 lab candidate still prevents fallback to generated files. Saved and explicit
 anchors search all eligible inventory tiers and may use a generated mate.
+
+Automatic ranking uses one shared order: lab tier, labelled R1 before
+unlabelled, larger R1 size first, then original path as a stable tie-break.
+Registration order and the newly added file have no special priority. Optional
+`size` observations default to zero when unknown.

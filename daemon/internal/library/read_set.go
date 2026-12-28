@@ -13,6 +13,7 @@ type readCandidate struct {
 	Origin       string  `json:"origin"`
 	Availability string  `json:"availability"`
 	Identity     *string `json:"identity"`
+	Size         int64   `json:"size"`
 }
 type readChoice struct {
 	R1, R2 *readCandidate

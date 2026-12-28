@@ -3,8 +3,8 @@
 Adapters supply a family key retaining sample/run/lane/chunk tokens, folder
 identity, recognised read-file extension and optional same-file identity. Paths keep their original
 spelling. Availability includes streams; it does not imply a regular file.
-Read consumers use this contract for identity checks only; discovery is not
-wired into it yet.
+Read consumers use this contract for identity checks; library discovery and
+persistence use it to resolve coupled choices.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ class ReadCandidate:
     origin: Literal["lab", "generated"] = "lab"
     availability: Availability = "available"
     identity: str | None = None
+    size: int = 0
 
 
 @dataclass(frozen=True)

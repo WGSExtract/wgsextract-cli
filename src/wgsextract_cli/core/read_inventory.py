@@ -30,6 +30,7 @@ def observe_read(
 ) -> ReadCandidate:
     role, family, extension = read_name(path)
     identity = None
+    size = 0
     availability: Availability = "available"
     folder = str(path.parent.absolute())
     try:
@@ -37,6 +38,7 @@ def observe_read(
             availability = "online_only"
         else:
             info = path.stat()
+            size = info.st_size
             if stat.S_ISDIR(info.st_mode):
                 availability = "unknown"
             inode = getattr(info, "st_ino", 0)
@@ -56,6 +58,7 @@ def observe_read(
         origin,
         availability,
         identity,
+        size,
     )
 
 
@@ -75,7 +78,7 @@ def legacy_ranked_read_default(
 
     Requiring a choice among multi-lane sets is an owner-held policy change.
     Never rank away an orphan, an unavailable input, or competing mates of one
-    file. The caller supplies its existing within-tier ranking.
+    file. Size and path provide a shared, registration-order-independent ranking.
     """
     if result.status != "ambiguous" or result.reason != "multiple_sets":
         return result
@@ -96,12 +99,12 @@ def legacy_ranked_read_default(
         ]
         if len(keys) != len(set(keys)):
             return result
-    ranks = {str(path): i for i, path in enumerate(ranked_paths)}
+    del ranked_paths  # Input/registration order is not a selection criterion.
 
-    def rank(index: int) -> tuple[bool, int]:
+    def rank(index: int) -> tuple[bool, bool, int, str]:
         r1 = choices[index].r1
         assert r1 is not None
-        return r1.role != "r1", ranks.get(r1.path, len(ranks))
+        return r1.origin != "lab", r1.role != "r1", -r1.size, r1.path
 
     return checked[min(range(len(choices)), key=rank)]
 

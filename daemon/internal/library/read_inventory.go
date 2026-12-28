@@ -3,6 +3,7 @@ package library
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
@@ -23,6 +24,7 @@ func observeLibraryRead(path string, origin Origin) *readCandidate {
 }
 func readCandidateFromMeta(path string, origin Origin, meta confined.FileMeta) *readCandidate {
 	result := observeLibraryRead(path, origin)
+	result.Size = meta.Size
 	if meta.IsOnlineOnly {
 		result.Availability = "online_only"
 		return result
@@ -64,10 +66,18 @@ func (inv *mutationInventory) readObservations() map[string]*readCandidate {
 		}
 		meta := stamp.metaIdentity()
 		meta.IsRegular = true
+		meta.Size = stamp.Size
 		meta.IsOnlineOnly = file.OnlineOnly || file.Status == StatusOnlineOnly
 		result[PathKey(p)] = readCandidateFromMeta(p, file.Origin, meta)
 	}
 
+	for id, stamp := range inv.verifiedReadStamps {
+		path := inv.locations[id]
+		meta := stamp.metaIdentity()
+		meta.IsRegular = true
+		meta.Size = stamp.Size
+		result[PathKey(path)] = readCandidateFromMeta(path, OriginLab, meta)
+	}
 	return result
 }
 
@@ -136,7 +146,7 @@ func applyEntryReadPaths(entry *MyGenomesEntry, paths map[string]string) {
 
 // legacyRankedReadDefault preserves automatic ranking only for independent,
 // usable sets. A require-choice replacement awaits the owner's policy decision.
-func legacyRankedReadDefault(result readResolution, ranked []*readCandidate) readResolution {
+func legacyRankedReadDefault(result readResolution, _ []*readCandidate) readResolution {
 	if result.Status != "ambiguous" || result.Reason != "multiple_sets" {
 		return result
 	}
@@ -165,14 +175,29 @@ func legacyRankedReadDefault(result readResolution, ranked []*readCandidate) rea
 		}
 		checked = append(checked, r)
 	}
-	for _, f := range ranked {
-		for _, r := range checked {
-			if r.Selected.R1.Path == f.Path || (r.Selected.R2 != nil && r.Selected.R2.Path == f.Path) {
-				return r
-			}
+	if len(checked) == 0 {
+		return result
+	}
+	less := func(a, b *readCandidate) bool {
+		if (a.Origin == "lab") != (b.Origin == "lab") {
+			return a.Origin == "lab"
+		}
+		if (a.Role == "r1") != (b.Role == "r1") {
+			return a.Role == "r1"
+		}
+		if a.Size != b.Size {
+			return a.Size > b.Size
+		}
+		return a.Path < b.Path
+	}
+	best := checked[0]
+	for _, candidate := range checked[1:] {
+		if less(candidate.Selected.R1, best.Selected.R1) {
+			best = candidate
 		}
 	}
-	return result
+	return best
+
 }
 func chooseEntryReadDefaults(entry *MyGenomesEntry, observations map[string]*readCandidate, preferred string) {
 	var files []*readCandidate
@@ -337,4 +362,80 @@ func clearPendingReadRestores(reg *RegistryFile, personID string) bool {
 		reg.Visibility[fid] = visibility
 	}
 	return changed
+}
+
+// A second restored file can complete a previously pending held pair. Retry
+// affected people's visible records until no more records finish; hidden files
+// are never added to the eligible path map merely because they have a record.
+func (inv *mutationInventory) retryPendingReadRestores(restored []string) {
+	affected := map[string]bool{}
+	restoredSet := map[string]bool{}
+	for _, id := range restored {
+		restoredSet[id] = true
+	}
+	for fid, vis := range inv.reg.Visibility {
+		if vis.Primary == nil {
+			continue
+		}
+		if restoredSet[fid] {
+			affected[vis.Primary.PersonID] = true
+		}
+		for _, mate := range vis.Primary.Mate {
+			if restoredSet[mate] {
+				affected[vis.Primary.PersonID] = true
+			}
+		}
+	}
+	for {
+		progressed := false
+		ids := []string{}
+		for fid, vis := range inv.reg.Visibility {
+			if !vis.Hidden && vis.Primary != nil && affected[vis.Primary.PersonID] {
+				ids = append(ids, fid)
+			}
+		}
+		sort.Strings(ids)
+		for _, fid := range ids {
+			saved := inv.reg.Visibility[fid]
+			held := saved.Primary
+			catalog := map[string]string{}
+			if pair, ok := inv.personFolders[held.PersonID]; ok {
+				catalog = entryReadPaths(inv.catalogByFolder[PathKey(pair[0])])
+			}
+			paths := map[string]string{}
+			if person := findPerson(inv.lib, held.PersonID); person != nil {
+				for _, file := range person.Files {
+					paths[file.ID] = inv.locations[file.ID]
+				}
+			}
+			for _, id := range restored {
+				a, assigned := inv.reg.Assignments[id]
+				if !assigned || a.Person == held.PersonID {
+					paths[id] = inv.locations[id]
+				}
+			}
+			for _, p := range catalog {
+				if p != "" {
+					paths[PathID(p)] = p
+				}
+			}
+			edit := inv.reg.People[held.PersonID]
+			primary, pending := restoreRegistryReadDefaults(catalog, edit.Primary, held, fid, paths)
+			if pending {
+				continue
+			}
+			edit.Primary = primary
+			inv.reg.People[held.PersonID] = edit
+			if _, keep := inv.visOnlyIDs[fid]; keep {
+				saved.Primary = nil
+				inv.reg.Visibility[fid] = saved
+			} else {
+				delete(inv.reg.Visibility, fid)
+			}
+			progressed = true
+		}
+		if !progressed {
+			return
+		}
+	}
 }
