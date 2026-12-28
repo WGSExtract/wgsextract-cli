@@ -498,7 +498,6 @@ def _run_steps(
         cram_opt = (
             input_cram_opt if input_cram_opt is not None else _input_cram_reference(job)
         )
-        _refuse_unpaired_reads(job.input, cram_opt)
     if streaming:
         sample = alignment_sample(job.input, cram_opt=cram_opt)
         read_length = sample.read_length
@@ -559,6 +558,9 @@ def _run_steps(
             streaming=streaming,
             additional_ram_bytes=additional_ram_bytes,
         )
+    if need_extract:
+        # Pairing is required for extraction, not for the resource estimate.
+        _refuse_unpaired_reads(job.input, cram_opt)
     if job.aligner == "bwa-mem2" and target and Path(target).is_file():
         # As align's: bwa-mem2, or wgse-bwa-mem3 in its place, must fit.
         samblaster = align_cmd.duplicate_marker(paired=bool(r2_path)) == "samblaster"
