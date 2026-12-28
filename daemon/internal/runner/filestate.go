@@ -23,13 +23,14 @@ import (
 )
 
 const (
-	maxVariantTextBytes       = 1 << 20 // 1 MiB
-	maxVariantCompressedBytes = 4 << 20 // 4 MiB
-	maxGzipPrefixBytes        = 256 << 10
-	gvcfSampleRecords         = 1000
-	maxSAMHeaderBytes         = 256 << 10
-	maxMicroarrayScanBytes    = 200 << 20 // 200 MiB
-	maxMicroarrayCacheEntries = 256
+	maxVariantTextBytes            = 1 << 20 // 1 MiB
+	maxVariantCompressedBytes      = 4 << 20 // 4 MiB
+	maxGzipPrefixBytes             = 256 << 10
+	gvcfSampleRecords              = 1000
+	maxSAMHeaderBytes              = 256 << 10
+	maxMicroarrayScanBytes         = 200 << 20 // 200 MiB compressed/file size cap
+	maxMicroarrayDecompressedBytes = 256 << 20 // 256 MiB decompressed scan budget
+	maxMicroarrayCacheEntries      = 256
 )
 
 var (
@@ -187,7 +188,7 @@ func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot st
 	vals[id+".isSorted"] = strconv.FormatBool(sorted)
 	vals[id+".isUnaligned"] = strconv.FormatBool(unaligned)
 	if vKind == "" && isMicroarrayCandidatePath(resolved) && info.Size() <= maxMicroarrayScanBytes {
-		missingY, missingMt := microarrayLineageState(resolved, info)
+		missingY, missingMt := microarrayLineageState(ctx, resolved, info)
 		vals[id+".microarrayMissingY"] = strconv.FormatBool(missingY)
 		vals[id+".microarrayMissingMt"] = strconv.FormatBool(missingMt)
 	}
@@ -646,7 +647,10 @@ func isMicroarrayCandidatePath(p string) bool {
 	return false
 }
 
-func microarrayLineageState(resolved string, info os.FileInfo) (missingY, missingMt bool) {
+func microarrayLineageState(ctx context.Context, resolved string, info os.FileInfo) (missingY, missingMt bool) {
+	if ctx.Err() != nil {
+		return false, false
+	}
 	key := microarrayLineageCacheKey{
 		path:    resolved,
 		size:    info.Size(),
@@ -659,7 +663,10 @@ func microarrayLineageState(resolved string, info os.FileInfo) (missingY, missin
 	}
 	microarrayLineageMu.Unlock()
 
-	missingY, missingMt = scanMicroarrayLineage(resolved)
+	missingY, missingMt, completed := scanMicroarrayLineage(ctx, resolved)
+	if !completed {
+		return false, false
+	}
 
 	microarrayLineageMu.Lock()
 	if len(microarrayLineageCache) >= maxMicroarrayCacheEntries {
@@ -670,15 +677,22 @@ func microarrayLineageState(resolved string, info os.FileInfo) (missingY, missin
 	return missingY, missingMt
 }
 
-func scanMicroarrayLineage(resolved string) (missingY, missingMt bool) {
+func scanMicroarrayLineage(ctx context.Context, resolved string) (missingY, missingMt, completed bool) {
+	if ctx.Err() != nil {
+		return false, false, false
+	}
+	remaining := int64(maxMicroarrayDecompressedBytes)
 	lower := strings.ToLower(resolved)
 	if strings.HasSuffix(lower, ".zip") {
 		zr, err := zip.OpenReader(resolved)
 		if err != nil {
-			return false, false
+			return false, false, true
 		}
 		defer zr.Close()
 		for _, f := range zr.File {
+			if ctx.Err() != nil || remaining <= 0 {
+				return false, false, false
+			}
 			if f.FileInfo().IsDir() || strings.HasPrefix(filepath.Base(f.Name), ".") || strings.Contains(f.Name, "__MACOSX/") {
 				continue
 			}
@@ -686,18 +700,21 @@ func scanMicroarrayLineage(resolved string) (missingY, missingMt bool) {
 			if err != nil {
 				continue
 			}
-			mY, mMt, ok := scanMicroarrayReader(rc)
+			mY, mMt, isMicroarray, ok := scanMicroarrayReader(ctx, rc, &remaining)
 			_ = rc.Close()
-			if ok {
-				return mY, mMt
+			if !ok {
+				return false, false, false
+			}
+			if isMicroarray {
+				return mY, mMt, true
 			}
 		}
-		return false, false
+		return false, false, true
 	}
 
 	f, err := os.Open(resolved)
 	if err != nil {
-		return false, false
+		return false, false, true
 	}
 	defer f.Close()
 
@@ -705,25 +722,58 @@ func scanMicroarrayLineage(resolved string) (missingY, missingMt bool) {
 	if strings.HasSuffix(lower, ".gz") {
 		gz, err := gzip.NewReader(f)
 		if err != nil {
-			return false, false
+			return false, false, true
 		}
 		defer gz.Close()
 		reader = gz
 	}
-	mY, mMt, ok := scanMicroarrayReader(reader)
+	mY, mMt, isMicroarray, ok := scanMicroarrayReader(ctx, reader, &remaining)
 	if !ok {
-		return false, false
+		return false, false, false
 	}
-	return mY, mMt
+	if !isMicroarray {
+		return false, false, true
+	}
+	return mY, mMt, true
 }
 
-func scanMicroarrayReader(r io.Reader) (missingY, missingMt, isMicroarray bool) {
-	scanner := bufio.NewScanner(r)
+type countingReader struct {
+	r         io.Reader
+	remaining *int64
+	exceeded  bool
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	if *c.remaining <= 0 {
+		var probe [1]byte
+		n, err := c.r.Read(probe[:])
+		if n > 0 {
+			c.exceeded = true
+			return 0, io.EOF
+		}
+		return 0, err
+	}
+	if int64(len(p)) > *c.remaining {
+		p = p[:*c.remaining]
+	}
+	n, err := c.r.Read(p)
+	*c.remaining -= int64(n)
+	return n, err
+}
+
+func scanMicroarrayReader(ctx context.Context, r io.Reader, remaining *int64) (missingY, missingMt, isMicroarray, completed bool) {
+	cr := &countingReader{r: r, remaining: remaining}
+	scanner := bufio.NewScanner(cr)
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
 	validRows := 0
 	hasY := false
 	hasMt := false
+	lineCount := 0
 	for scanner.Scan() {
+		lineCount++
+		if lineCount&0x3ff == 0 && ctx.Err() != nil {
+			return false, false, false, false
+		}
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -768,14 +818,17 @@ func scanMicroarrayReader(r io.Reader) (missingY, missingMt, isMicroarray bool) 
 				hasMt = true
 			}
 			if hasY && hasMt {
-				return false, false, true
+				return false, false, true, true
 			}
 		}
 	}
-	if validRows < 10 {
-		return false, false, false
+	if ctx.Err() != nil || cr.exceeded || scanner.Err() != nil {
+		return false, false, false, false
 	}
-	return !hasY, !hasMt, true
+	if validRows < 10 {
+		return false, false, false, true
+	}
+	return !hasY, !hasMt, true, true
 }
 
 func isHaploidCalledSNV(gt string) bool {

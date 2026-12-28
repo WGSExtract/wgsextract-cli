@@ -552,6 +552,10 @@
               "{{out_dir}}"
             ],
             [
+              "--build",
+              "{{lineage_build}}"
+            ],
+            [
               "--tree",
               "{{haplogrep_tree}}"
             ],

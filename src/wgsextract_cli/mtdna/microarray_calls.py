@@ -14,10 +14,11 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from wgsextract_cli.core.microarray.raw_parse import (
+    ParsedRawFile,
     is_forward_strand_raw,
     parse_raw_file,
     raw_stem,
@@ -27,6 +28,7 @@ from wgsextract_cli.core.microarray.raw_vcf_export import (
     checked_source_build,
 )
 from wgsextract_cli.core.microarray.revisions import header_builds
+from wgsextract_cli.core.microarray.templates import _template_corrections
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -106,10 +108,40 @@ def _compress_ranges(positions: Iterable[int]) -> str:
     return ";".join(parts)
 
 
+def _apply_mt_corrections(raw: ParsedRawFile) -> ParsedRawFile:
+    """Relocate known Yoruba-offset MT probes to rCRS coordinates before site checks.
+
+    Matches only exact ``(template, rsid, old_pos)`` triples from
+    ``corrections.tsv``, so rows already on rCRS coordinates are never altered.
+    Running before ``checked_sites`` lets duplicate-position checks catch any
+    collision at the corrected rCRS coordinate.
+    """
+    best = raw.detection.best
+    if not (best and not raw.detection.ambiguous and best.revision.template):
+        return raw
+    template = best.revision.template
+    fixes = {
+        (snp_id, int(old_pos)): int(new_pos)
+        for (tpl, snp_id, old_pos), new_pos in _template_corrections().items()
+        if tpl == template and old_pos.isdigit() and new_pos.isdigit()
+    }
+    if not fixes:
+        return raw
+    changed = False
+    updated_rows = []
+    for marker, raw_chrom, chrom, pos, allele in raw.rows:
+        if chrom == "MT" and (new_pos := fixes.get((marker, pos))) is not None:
+            updated_rows.append((marker, raw_chrom, chrom, new_pos, allele))
+            changed = True
+        else:
+            updated_rows.append((marker, raw_chrom, chrom, pos, allele))
+    return replace(raw, rows=updated_rows) if changed else raw
+
+
 def read_microarray_mt(
     path: Path, *, build: str | None = None, template_roots: Sequence[str] = ()
 ) -> MicroarrayMtCalls:
-    raw = parse_raw_file(path, template_roots=template_roots)
+    raw = _apply_mt_corrections(parse_raw_file(path, template_roots=template_roots))
     try:
         source, evidence = checked_source_build(raw, build, template_roots)
     except UsageError as error:
