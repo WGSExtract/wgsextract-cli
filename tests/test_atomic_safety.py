@@ -351,6 +351,24 @@ def test_2424_rollback_removes_a_published_manifest_whose_staged_name_was_taken(
     assert staged.read_bytes() == b"download" and not dest.exists()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@pytest.mark.parametrize("suffix", [".csi", ".tbi"])
+def test_new_variant_index_inherits_restricted_output_mode(tmp_path, suffix):
+    final = tmp_path / "calls.vcf.gz"
+    final.write_bytes(b"original")
+    final.chmod(0o600)
+    index = Path(f"{final}{suffix}")
+    staged = tmp_path / "updated.vcf.gz"
+    staged.write_bytes(b"updated")
+    staged_index = Path(f"{staged}{suffix}")
+    staged_index.write_bytes(b"index")
+    staged_index.chmod(0o644)
+
+    publish_output_set({staged_index: index, staged: final})
+
+    assert stat.S_IMODE(index.stat().st_mode) == 0o600
+
+
 def test_atomic_output_publishes_the_index_its_writer_wrote(tmp_path):
     """#545: samtools --write-index indexes the staged file as it writes it."""
     output = tmp_path / "alignment.bam"

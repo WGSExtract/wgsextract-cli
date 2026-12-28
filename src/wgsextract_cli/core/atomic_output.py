@@ -28,7 +28,7 @@ _enabled: ContextVar[bool | None] = ContextVar("atomic_outputs", default=None)
 _publication_locks: ContextVar[contextlib.ExitStack | None] = ContextVar(
     "publication_locks", default=None
 )
-_INDEX_EXTENSIONS = {".bai", ".crai", ".fai", ".gzi"}
+_INDEX_EXTENSIONS = {".bai", ".crai", ".csi", ".fai", ".gzi", ".tbi"}
 
 
 @contextlib.contextmanager
