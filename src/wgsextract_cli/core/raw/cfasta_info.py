@@ -371,16 +371,21 @@ def analyze_cfasta_file(
             known: set[str] = set()
             contig_lengths = {}
             ins_count = 0
-            for header, sequence in iter_bfa_file(target, sample=True):
-                checkpoint()
-                if parse_insertion_anchor(header, known) is not None:
-                    ins_count += 1
-                else:
-                    base_chrom, _, _ = parse_region_spec(
-                        header.name, known_contigs=known, strict=False
-                    )
-                    known.update((base_chrom, header.name))
-                    contig_lengths[header.name] = len(sequence)
+            try:
+                for header, sequence in iter_bfa_file(target, sample=True):
+                    checkpoint()
+                    if parse_insertion_anchor(header, known) is not None:
+                        ins_count += 1
+                    else:
+                        base_chrom, _, _ = parse_region_spec(
+                            header.name, known_contigs=known, strict=False
+                        )
+                        known.update((base_chrom, header.name))
+                        contig_lengths[header.name] = len(sequence)
+            except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
+                raise WGSExtractError(
+                    f"Could not read consensus FASTA {target.name}: {exc}"
+                ) from exc
             contig_count = len(contig_lengths)
             if not contig_count:
                 raise WGSExtractError(f"No reference sequences found in {target.name}.")

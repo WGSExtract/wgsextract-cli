@@ -198,10 +198,13 @@ def test_3161_updater_does_not_reuse_old_merge(
     app = tmp_path / "app"
     git(tmp_path, "clone", "--branch", "feature", str(source), str(app))
     head = git_text(app, "rev-parse", "HEAD")
+    old_head = git_text(source, "rev-parse", "main")
+    git(source, "update-ref", "refs/pull/123/head", old_head)
     response = [
         {
+            "number": 123,
             "merged_at": "2026-01-01",
-            "head": {"sha": head if matching_head else "old"},
+            "head": {"sha": head if matching_head else old_head},
             "base": {"ref": base},
         }
     ]
@@ -237,3 +240,45 @@ def test_3161_overlapping_backups_have_private_staging(tmp_path, monkeypatch):
     with sqlite3.connect(paths[0]) as db:
         assert db.execute("SELECT text FROM notes").fetchall() == [("keep",)]
     assert list((tmp_path / "backups").iterdir()) == [paths[0]]
+
+
+@pytest.mark.parametrize("deployed_tip", [True, False])
+def test_3161_updater_follows_squash_merge_after_branch_deleted(
+    tmp_path, monkeypatch, deployed_tip
+):
+    import io
+    import json
+
+    monkeypatch.syspath_prepend(str(SCRIPT.parent / "hosting"))
+    import update
+
+    source = source_repo(tmp_path)
+    git(source, "checkout", "-b", "feature")
+    (source / "README.md").write_text("first tip", encoding="utf-8")
+    git(source, "commit", "-am", "first tip")
+    app = tmp_path / "app"
+    git(tmp_path, "clone", "--branch", "feature", str(source), str(app))
+    if not deployed_tip:
+        (source / "README.md").write_text("final tip", encoding="utf-8")
+        git(source, "commit", "-am", "final tip")
+    head = git_text(source, "rev-parse", "HEAD")
+    git(source, "update-ref", "refs/pull/123/head", head)
+    git(source, "checkout", "main")
+    git(source, "merge", "--squash", "feature")
+    git(source, "commit", "-m", "squash feature")
+    git(source, "branch", "-D", "feature")
+    response = [
+        {
+            "number": 123,
+            "merged_at": "2026-01-01",
+            "head": {"sha": head},
+            "base": {"ref": "main"},
+        }
+    ]
+    monkeypatch.setattr(
+        update, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(response).encode())
+    )
+    monkeypatch.setattr(update, "restart", lambda domain: None)
+    update.update(tmp_path, TEST_DOMAIN)
+    assert git_text(app, "branch", "--show-current") == "main"
+    assert git_text(app, "rev-parse", "HEAD") == git_text(source, "rev-parse", "main")

@@ -35,16 +35,16 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     new_tag = argv[1]
-    requirement = tomllib.loads((ROOT.parent / "pixi.toml").read_text())["workspace"][
-        "requires-pixi"
-    ]
+    requirement = tomllib.loads(
+        (ROOT.parent / "pixi.toml").read_text(encoding="utf-8")
+    )["workspace"]["requires-pixi"]
     if not re.fullmatch(r">=\d+\.\d+\.\d+", requirement):
         print("Unsupported requires-pixi constraint in pixi.toml.", file=sys.stderr)
         return 1
     minimum_file = TAG_FILE.parent / "pixi-minimum-version.txt"
-    old_tag = TAG_FILE.read_text().strip()
+    old_tag = TAG_FILE.read_text(encoding="utf-8").strip()
     if new_tag == old_tag:
-        minimum_file.write_text(requirement[2:] + "\n")
+        minimum_file.write_text(requirement[2:] + "\n", encoding="utf-8")
         print(f"The bundle already uses {new_tag}.")
         return 0
     old, new = old_tag[1:], new_tag[1:]
@@ -56,7 +56,8 @@ def main(argv: list[str]) -> int:
     version = re.compile(rf"(?<![\d.]){re.escape(old)}(?!\.?\d)")
     for name in PINNED:
         path = ROOT / name
-        text, count = version.subn(new, path.read_text())
+        with path.open(encoding="utf-8", newline="") as handle:
+            text, count = version.subn(new, handle.read())
         if not count:
             print(f"{name} doesn't mention {old}; update it by hand.", file=sys.stderr)
             return 1
@@ -72,7 +73,7 @@ def main(argv: list[str]) -> int:
                 with path.open("r+b"):
                     pass
             with tempfile.NamedTemporaryFile(
-                dir=path.parent, mode="w", encoding="utf-8", delete=False
+                dir=path.parent, mode="w", encoding="utf-8", newline="", delete=False
             ) as handle:
                 staged[path] = Path(handle.name)
                 handle.write(text)

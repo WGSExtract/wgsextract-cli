@@ -160,3 +160,25 @@ Invoke-UninstallValidation -Port {server.server_port} -Token test
             thread.join()
     assert result.returncode != 0
     assert "uninstall timeout" in result.stderr
+
+
+def test_3161_update_process_selection_includes_legacy_install_sidecars(tmp_path):
+    source = function_source("validate-windows-tauri-update.ps1", "Get-TargetProcesses")
+    source += r"""
+function Get-ItemProperty {
+    [pscustomobject]@{InstallLocation='C:\Apps\WGSExtract'}
+}
+function Get-CimInstance {
+    @(
+        [pscustomobject]@{ProcessId=$PID;ParentProcessId=42;Name='pwsh.exe';ExecutablePath='C:\Apps\WGSExtract\pwsh.exe'},
+        [pscustomobject]@{ProcessId=42;ParentProcessId=1;Name='node.exe';ExecutablePath='C:\Apps\WGSExtract\node\node.exe'},
+        [pscustomobject]@{ProcessId=77;ParentProcessId=1;Name='node.exe';ExecutablePath='C:\Apps\WGSExtract-other\node.exe'},
+        [pscustomobject]@{ProcessId=88;ParentProcessId=1;Name='node.exe';ExecutablePath='c:\apps\wgsextract\node\node.exe'},
+        [pscustomobject]@{ProcessId=99;ParentProcessId=1;Name='uninstall.exe';ExecutablePath='C:\Apps\WGSExtract\uninstall.exe'}
+    )
+}
+@(Get-TargetProcesses -AppName WGSExtract).ProcessId | ConvertTo-Json -Compress
+"""
+    result = powershell(tmp_path, source)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == 88

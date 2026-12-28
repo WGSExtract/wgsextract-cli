@@ -111,3 +111,24 @@ def test_3161_gui_bump_write_failure_preserves_pins(bump, tmp_path):
         assert {path: path.read_bytes() for path in paths} == before
     finally:
         readonly.chmod(0o644)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows legacy locale encoding")
+def test_3161_gui_bump_preserves_utf8_with_utf8_mode_disabled(bump, tmp_path):
+    import subprocess
+    import sys
+
+    tag = (tmp_path / GUI_TAG).read_text(encoding="utf-8").strip()
+    pinned = [tmp_path / name for name in GUI_FILES[2:]]
+    before = {path: path.read_bytes() for path in pinned}
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8=0", str(tmp_path / GUI_FILES[0]), "v9.8.7"],
+        env={**os.environ, "PYTHONUTF8": "0"},
+        capture_output=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert {path: path.read_bytes() for path in pinned} == {
+        path: content.replace(tag[1:].encode(), b"9.8.7")
+        for path, content in before.items()
+    }
