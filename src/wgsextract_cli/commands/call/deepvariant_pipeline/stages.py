@@ -179,6 +179,7 @@ def _native_args(
     gpu: bool,
     threads: int,
     gvcf: str | None = None,
+    regions_directory: Path | None = None,
 ) -> list[str]:
     """wgse-deepvariant run's options. On Linux call_variants runs on the CPU,
     or with ``gpu`` (--gpu) on an NVIDIA GPU, never silently on the CPU
@@ -206,11 +207,13 @@ def _native_args(
             for chrom in lengths
             for start, end in intervals.get(chrom, ())
         )
-        path = work / _REGIONS / f"{hashlib.sha256(bed.encode()).hexdigest()[:16]}.bed"
+        path = (
+            regions_directory or work / _REGIONS
+        ) / f"{hashlib.sha256(bed.encode()).hexdigest()[:16]}.bed"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(bed, encoding="utf-8", newline="\n")
         bed_path = _native_path(path)
-        if native_directory(work):
+        if native_directory(work) and regions_directory is None:
             bed_path = f"{_REGIONS}/{path.name}"
         args.append(f"--regions={bed_path}")
     if batch_size is not None:
@@ -475,6 +478,7 @@ def _run_stages(
     evidence: tuple[str, Provenance] | None = None,
     provenance: Provenance | None = None,
     preflight: Callable[[bool], None] | None = None,
+    postprocess_preflight: Callable[[], object] | None = None,
 ) -> bool:
     """Run DeepVariant stage by stage, skipping the ones an earlier run
     finished. A killed make_examples keeps its finished shards, and runs
@@ -492,7 +496,6 @@ def _run_stages(
         plan = run([run.launcher(), *dv_args, "--dry_run=true"], capture=True)
     finally:
         if journal.dry_run:
-            shutil.rmtree(work / _REGIONS, ignore_errors=True)
             with contextlib.suppress(OSError):
                 work.rmdir()
     commands = _stage_commands(plan)
@@ -584,6 +587,8 @@ def _run_stages(
                 stale.unlink()
             with contextlib.suppress(FileNotFoundError):
                 (work / _JOBLOG).unlink()
+        if name == "postprocess_variants" and postprocess_preflight is not None:
+            postprocess_preflight()
         run.ready()
         with journal.running(decision, keep_partial=resume) as handle:
             if name == "stage_reads":

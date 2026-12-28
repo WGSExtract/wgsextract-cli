@@ -1,0 +1,6 @@
+## Fixes
+
+- My Genomes recognizes BGZF gVCFs and short microarray exports, tolerates damaged gzip headers and disappearing indexes, and closes directory and file handles after scans.
+- Personal reports handle missing callability evidence and damaged confidence tables without crashing, and keep medication and panel evidence attached to the selected run.
+- Forced VEP reruns remove obsolete warning reports. Variant calling cleans up partial pipe and temporary-file setup, preserves active DeepVariant regions during dry runs, and checks postprocessing memory only when that stage needs to run. Delly accepts relative paths containing spaces.
+- Reusing a depth-bin report no longer reads the same file twice.

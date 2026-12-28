@@ -1066,3 +1066,12 @@ def test_native_gvcf_preflight_uses_installed_version_3021(
     with caplog.at_level("INFO"):
         call(linux_native, "--reference-evidence", "gvcf")
     assert allowance in caplog.text
+
+
+def test_dry_run_keeps_active_native_region_bed(mac_native):
+    work = mac_native.out / deepvariant.WORK_DIRECTORY
+    active = work / "regions" / "active.bed"
+    active.parent.mkdir(parents=True)
+    active.write_text("chr1\t899\t1100\n")
+    call(mac_native, "--dry-run", "-r", "chr1:900-1100")
+    assert active.read_text() == "chr1\t899\t1100\n"

@@ -90,7 +90,9 @@ class ViewerRegionTests(unittest.TestCase):
             self.assertLess(intervals[0][1], 121_700_000)
             self.assertGreater(intervals[1][0], 143_200_000)
 
-    def test_picks_100bp_mapped_region_avoiding_telomere_ngap_and_low_mapq(self) -> None:
+    def test_picks_100bp_mapped_region_avoiding_telomere_ngap_and_low_mapq(
+        self,
+    ) -> None:
         samtools = find_samtools()
         if not samtools:
             self.skipTest("samtools is not installed")
@@ -101,7 +103,9 @@ class ViewerRegionTests(unittest.TestCase):
             # Telomeres (first/last 20 kb) are N's; interior is repeating ACGT.
             unit = "ACGTACGTACGTACGTTGCATGCATGCATGCA"
             interior = (unit * ((chrom_len // len(unit)) + 2))[:chrom_len]
-            seq = ("N" * 20_000) + interior[20_000 : chrom_len - 20_000] + ("N" * 20_000)
+            seq = (
+                ("N" * 20_000) + interior[20_000 : chrom_len - 20_000] + ("N" * 20_000)
+            )
             fasta = root / "ref.fa"
             fasta.write_text(f">chr1\n{seq}\n>chr2\n{'ACGT' * 250}\n", encoding="utf-8")
 
@@ -119,7 +123,15 @@ class ViewerRegionTests(unittest.TestCase):
             alt_base = "G" if ref_slice[mut_pos] != "G" else "T"
             mut_slice = ref_slice[:mut_pos] + alt_base + ref_slice[mut_pos + 1 :]
             for i in range(6):
-                reads.append((f"good_{i}", "chr1", good_start, 60, mut_slice if i < 4 else ref_slice))
+                reads.append(
+                    (
+                        f"good_{i}",
+                        "chr1",
+                        good_start,
+                        60,
+                        mut_slice if i < 4 else ref_slice,
+                    )
+                )
 
             bam = _write_indexed_bam(samtools, root, fasta, reads)
             locus = viewer_region.choose_initial_locus(
@@ -211,3 +223,29 @@ class ViewerRegionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_score_probe_requires_complete_reference(tmp_path):
+    import pytest
+
+    samtools = find_samtools()
+    if samtools is None:
+        pytest.skip("samtools unavailable")
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\n" + "A" * 400 + "\n")
+    bam = _write_indexed_bam(
+        samtools,
+        tmp_path,
+        fasta,
+        [(f"r{i}", "chr1", 1, 60, "A" * 300) for i in range(6)],
+    )
+    verified = viewer_region._score_probe(
+        str(bam), str(fasta), "chr1", 1, 300, samtools
+    )
+    assert verified[0][:2] == (1, 1)
+    fasta.unlink()
+    for end in (100, 300):
+        missing = viewer_region._score_probe(
+            str(bam), str(fasta), "chr1", 1, end, samtools
+        )
+        assert missing[0][:2] == (0, 0)

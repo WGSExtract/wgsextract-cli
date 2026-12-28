@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import gzip
 import re
+import zlib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -70,7 +71,7 @@ def _mtdna_fasta_build_bytes(data: bytes) -> str | None:
     try:
         if data[:2] == b"\x1f\x8b":
             data = gzip.decompress(data)
-    except (OSError, EOFError, gzip.BadGzipFile):
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
         return None
     lines = data.decode("ascii", "replace").splitlines()
     if sum(line.startswith(">") for line in lines) != 1:

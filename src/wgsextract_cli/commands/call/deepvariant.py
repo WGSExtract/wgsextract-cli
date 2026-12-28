@@ -6,8 +6,10 @@ The existing command module retains its helper import paths as explicit aliases.
 import logging
 import subprocess
 import sys
+import tempfile
+from contextlib import ExitStack
 from dataclasses import replace
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 
 from wgsextract_cli.api._platform_support import (
@@ -596,13 +598,19 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
     )
     engine = _docker_memory(setup)
     available = _available_memory(engine)
+
+    @cache
+    def supports_postprocess_partitions() -> bool:
+        return _supports_num_partitions(image, local_dv, setup)
+
     # wgse-deepvariant's postprocess_variants is one process (estimate_resources).
     postprocess = (
         None
         if native
         else _postprocess_plan(
             model_type, ref, region, int(threads), available,
-            lambda: _supports_num_partitions(image, local_dv, setup),
+            supports_postprocess_partitions,
+            enforce=False,
         )
     )  # fmt: skip
     from wgsextract_cli.commands.vcf._naming import vcf_output_name
@@ -703,9 +711,39 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
 
     # Share one StepJournal lock per output folder because all runs in outdir
     # share WORK_DIRECTORY (.deepvariant.work).
-    with StepJournal.for_output(
-        str(Path(outdir, "deepvariant.vcf.gz")), "deepvariant", resume_policy(params)
-    ) as journal:
+    with (
+        StepJournal.for_output(
+            str(Path(outdir, "deepvariant.vcf.gz")),
+            "deepvariant",
+            resume_policy(params),
+        ) as journal,
+        ExitStack() as planning,
+    ):
+
+        def check_postprocess_memory() -> None:
+            if (
+                postprocess is not None
+                and postprocess.fits is False
+                and not params.no_preflight
+            ):
+                _postprocess_plan(
+                    model_type,
+                    ref,
+                    region,
+                    int(threads),
+                    available,
+                    supports_postprocess_partitions,
+                )
+
+        if not journal.dry_run and not journal.recorded("postprocess_variants"):
+            check_postprocess_memory()
+        regions_directory = None
+        if journal.dry_run and native and region:
+            regions_directory = Path(
+                planning.enter_context(
+                    tempfile.TemporaryDirectory(prefix="wgse_dv_regions_")
+                )
+            )
         shards = _shard_count(journal, int(threads))
         if native:
             batch_size = batch_size or native_deepvariant.default_batch_size()
@@ -717,6 +755,7 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 str(work / Path(out_vcf).name), shards, work,
                 region, batch_size, native_gpu, int(threads),
                 str(work / GVCF_NAME) if gvcf else None,
+                regions_directory=regions_directory,
             )  # fmt: skip
         else:
             dv_args = _docker_args(
@@ -825,6 +864,7 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 evidence=evidence,
                 provenance=provenance,
                 preflight=None if journal.dry_run else preflight,
+                postprocess_preflight=check_postprocess_memory,
             )  # fmt: skip
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(

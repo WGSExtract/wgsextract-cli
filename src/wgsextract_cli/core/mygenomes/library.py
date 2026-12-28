@@ -23,6 +23,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
 )
 from wgsextract_cli.core.mygenomes.files import (
     BOOKKEEPING,
+    GVCF_SUFFIXES,
     MAIN_ROLES,
     ROLES,
     Origin,
@@ -98,19 +99,20 @@ def _has_data_confined(folder: PinnedFolder) -> bool:
                 except OSError:
                     continue
                 try:
-                    opened = os.fstat(fd)
-                    if not stat.S_ISREG(opened.st_mode) or not same_stat_file(
-                        info, opened
-                    ):
-                        os.close(fd)
-                        continue
-                    with os.fdopen(fd, "rb") as stream:
-                        role, _ = classify_stream(stream, name)
-                except OSError:
-                    continue
+                    stream = os.fdopen(fd, "rb")
                 except BaseException:
                     os.close(fd)
                     raise
+                try:
+                    with stream:
+                        opened = os.fstat(stream.fileno())
+                        if not stat.S_ISREG(opened.st_mode) or not same_stat_file(
+                            info, opened
+                        ):
+                            continue
+                        role, _ = classify_stream(stream, name)
+                except OSError:
+                    continue
                 if role in MAIN_ROLES:
                     return True
     except OSError:
@@ -417,9 +419,13 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
     files = entry_files(entry) if files is None else files
     present = [v for v in files if v.exists]
     roles = {role: any(v.file.role == role for v in present) for role in ROLES[:-1]}
-    size = sum(v.file.size or 0 for v in present) + sum(
-        p.stat().st_size for v in present for p in v.indexes
-    )
+    size = sum(v.file.size or 0 for v in present)
+    for view in present:
+        for index in view.indexes:
+            try:
+                size += index.stat().st_size
+            except FileNotFoundError:
+                continue
     from wgsextract_cli.core.mygenomes.plan import infer_typed_defaults
 
     primary = infer_typed_defaults([v.file for v in present], entry.primary)
@@ -518,7 +524,7 @@ def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
         lower = path.name.lower()
         if lower.startswith(("significant_", "chain_annotated")):
             return
-        if ".g.vcf" in lower or lower.endswith((".gvcf", ".gvcf.gz")):
+        if lower.endswith(GVCF_SUFFIXES):
             return
         key = mygenomes_catalog.path_key(path)
         if key not in seen_vcfs and path.is_file():

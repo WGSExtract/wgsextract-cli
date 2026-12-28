@@ -1155,7 +1155,7 @@ func bootstrapBundleConfigFiles(
 				if users == "" {
 					users = workspaceRoot
 				}
-				if err := applyBootstrapConfig(targetPath, bs.Mode, contents, users); err != nil {
+				if err := applyBootstrapConfig(targetPath, bs.Mode, contents, users, workspaceRoot); err != nil {
 					return fmt.Errorf("initialize %s: %w", targetPath, err)
 				}
 			}

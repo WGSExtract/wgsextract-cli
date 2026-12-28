@@ -40,7 +40,7 @@ var ConfigAliases = []struct{ Alias, Canonical string }{
 // A user can save preferences before running setup for the first time.
 // users is the users workspace, whose reference-genomes/ folder is the
 // fallback for reference genomes.
-func applyBootstrapConfig(path, mode string, defaults []byte, users string) error {
+func applyBootstrapConfig(path, mode string, defaults []byte, users, workspace string) error {
 	return auth.WithSettingsFileLock(path, func(target string) error {
 		raw, err := os.ReadFile(target)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -52,7 +52,7 @@ func applyBootstrapConfig(path, mode string, defaults []byte, users string) erro
 			if mode != "mergeMissing" {
 				return nil
 			}
-			contents, err = mergeMissingConfig(raw, defaults, users)
+			contents, err = mergeMissingConfig(raw, defaults, users, workspace)
 			if err != nil || contents == nil {
 				return err
 			}
@@ -69,7 +69,7 @@ func applyBootstrapConfig(path, mode string, defaults []byte, users string) erro
 	})
 }
 
-func mergeMissingConfig(raw, defaults []byte, users string) ([]byte, error) {
+func mergeMissingConfig(raw, defaults []byte, users, workspace string) ([]byte, error) {
 	var existing, missing map[string]any
 	bom := []byte("\uFEFF")
 	body := bytes.TrimPrefix(raw, bom)
@@ -88,7 +88,7 @@ func mergeMissingConfig(raw, defaults []byte, users string) ([]byte, error) {
 		}
 	}
 	if proposed, ok := missing["reference_genome_library"].(string); ok {
-		if folder, ok := referenceGenomeLibrary(existing, proposed, users); ok {
+		if folder, ok := referenceGenomeLibrary(existing, proposed, users, workspace); ok {
 			missing["reference_genome_library"] = folder
 		} else {
 			delete(missing, "reference_genome_library")
@@ -120,12 +120,19 @@ func mergeMissingConfig(raw, defaults []byte, users string) ([]byte, error) {
 // aliases. A reference library still holding genomes in <library>/genomes keeps
 // them there, as default_genomes_dir does. If a candidate is already used for
 // My Genomes, try the users workspace's reference-genomes/ instead.
-func referenceGenomeLibrary(existing map[string]any, proposed, users string) (string, bool) {
+func referenceGenomeLibrary(existing map[string]any, proposed, users, workspace string) (string, bool) {
 	home, _ := os.UserHomeDir()
+	resolve := func(folder string) string {
+		folder = expandHomePrefix(folder, home)
+		if folder != "" && !filepath.IsAbs(folder) {
+			return filepath.Join(workspace, folder)
+		}
+		return folder
+	}
 	var mygenomes []string
 	for _, key := range []string{"mygenomes_library", "dataset_library", "genome_library", "genomes"} {
 		if folder, ok := existing[key].(string); ok && folder != "" {
-			mygenomes = append(mygenomes, expandHomePrefix(folder, home))
+			mygenomes = append(mygenomes, resolve(folder))
 		}
 	}
 	library, configured := existing["reference_library"]
@@ -134,7 +141,7 @@ func referenceGenomeLibrary(existing map[string]any, proposed, users string) (st
 	}
 	var candidates []string
 	root, _ := library.(string)
-	root = expandHomePrefix(root, home)
+	root = resolve(root)
 	if filepath.IsAbs(root) {
 		if nested := filepath.Join(root, "genomes"); hasEntries(nested) {
 			candidates = append(candidates, nested)

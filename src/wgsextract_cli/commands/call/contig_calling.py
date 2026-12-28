@@ -270,8 +270,9 @@ def _pump(
     env: Mapping[str, str] | None = None,
 ) -> None:
     """Run ``source`` and let ``copy`` feed its output to each sink pipeline."""
-    source_read, source_write = os.pipe()
-    pipes = [os.pipe() for _ in sinks]
+    descriptors: set[int] = set()
+    outputs: list[IO[bytes]] = []
+    threads = []
     errors: list[BaseException] = []
     cancelled = cancel_event if cancel_event is not None else Event()
     scope = current().process_scope
@@ -281,13 +282,23 @@ def _pump(
         if scope is not None and stop.on_main_thread():
             proc_registry.cleanup(scope)
 
+    def allocate_pipe() -> tuple[int, int]:
+        pair = os.pipe()
+        descriptors.update(pair)
+        return pair
+
     def pipe(fd: int, mode: str) -> IO[bytes]:
-        stream = open(fd, mode)  # noqa: SIM115 -- owned by the pump below
-        if not stop.checkpoints_enabled():
-            return stream
-        wrapped = interruptible_pipe(stream, cancel)
-        assert wrapped is not None
-        return wrapped
+        stream = open(fd, mode)  # noqa: SIM115 -- ownership transferred below
+        descriptors.remove(fd)
+        try:
+            if not stop.checkpoints_enabled():
+                return stream
+            wrapped = interruptible_pipe(stream, cancel)
+            assert wrapped is not None
+            return wrapped
+        except BaseException:
+            stream.close()
+            raise
 
     def run(stages: list[list[str]], stdin: int | None, stdout: int | None) -> None:
         own = stdout if stdin is None else stdin
@@ -308,25 +319,32 @@ def _pump(
             # or the writer see a broken pipe, once the child has gone.
             os.close(own)
 
-    threads = [
-        context_thread(target=run, args=([source], None, source_write), daemon=True)
-    ]
-    threads += [
-        context_thread(target=run, args=(stages, read, None), daemon=True)
-        for stages, (read, _) in zip(sinks, pipes, strict=True)
-    ]
-    for thread in threads:
-        thread.start()
-    outputs = [pipe(write, "wb") for _, write in pipes]
     failure: BaseException | None = None
     try:
+        source_read, source_write = allocate_pipe()
+        pipes = [allocate_pipe() for _ in sinks]
+        workers = [([source], None, source_write)] + [
+            (stages, read, None) for stages, (read, _) in zip(sinks, pipes, strict=True)
+        ]
+        for stages, stdin, stdout in workers:
+            thread = context_thread(
+                target=run, args=(stages, stdin, stdout), daemon=True
+            )
+            thread.start()
+            threads.append(thread)
+            own = stdout if stdin is None else stdin
+            assert own is not None
+            descriptors.remove(own)
+        for _, write in pipes:
+            outputs.append(pipe(write, "wb"))
         with pipe(source_read, "rb") as stream:
             copy(stream, outputs)
     except BaseException as error:
         failure = error
-        if isinstance(error, KeyboardInterrupt):
-            cancel()
+        cancel()
     finally:
+        for fd in descriptors:
+            os.close(fd)
         for output in outputs:
             try:
                 output.close()

@@ -1484,3 +1484,45 @@ def test_2639_split_batches_streams_compressed_parts_without_buffering(
     with ThreadPoolExecutor(max_workers=3) as pool:
         counts = list(pool.map(_count, parts))
     assert counts == [per_contig, 0, per_contig]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX descriptor limits")
+def test_pump_pipe_allocation_failure_closes_already_open_descriptors():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import errno
+import os
+import resource
+from wgsextract_cli.commands.call.contig_calling import _pump
+resource.setrlimit(resource.RLIMIT_NOFILE, (128, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+held = []
+try:
+    while True:
+        held.append(os.open(os.devnull, os.O_RDONLY))
+except OSError as error:
+    assert error.errno == errno.EMFILE
+for _ in range(3):
+    os.close(held.pop())
+try:
+    _pump(["unused"], [[["unused"]]], lambda source, sinks: None, description="allocation", cancel_event=None)
+except OSError as error:
+    assert error.errno == errno.EMFILE
+else:
+    raise AssertionError("allocation unexpectedly succeeded")
+free = []
+try:
+    while True:
+        free.append(os.open(os.devnull, os.O_RDONLY))
+except OSError as error:
+    assert error.errno == errno.EMFILE
+assert len(free) == 3, f"leaked {3 - len(free)} pipe descriptors"
+""",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

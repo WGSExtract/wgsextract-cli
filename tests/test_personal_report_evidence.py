@@ -719,3 +719,76 @@ def test_report_from_an_alignment_needs_no_samtools(sample, monkeypatch):
     assert code == 0, out
     result = api.report.make(api.ReportMakeParams(input=cram, outdir=sample / "out2"))
     assert result.exit_code == 0
+
+
+def test_labelled_calls_invalid_utf8_uses_manifest(tmp_path):
+    from wgsextract_cli.core.personal_report.context import Source, _labelled_calls
+
+    table = tmp_path / "confidence.tsv"
+    table.write_bytes(b"gene\tconfidence\n\xff\thigh\n")
+    source = Source(
+        tmp_path / "manifest.json",
+        {
+            "outputs": [{"role": "confidence_table", "path": str(table)}],
+            "details": {
+                "confidence": [{"role": "clinvar", "findings": [{"gene": "BRCA1"}]}]
+            },
+        },
+    )
+    assert _labelled_calls(source, "clinvar", "confidence_table") == (
+        [{"gene": "BRCA1"}],
+        True,
+    )
+
+
+@pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
+def test_optional_integer_nonfinite_is_unavailable(value):
+    from wgsextract_cli.core.personal_report.context import _int
+
+    assert _int(value) is None
+
+
+def test_overview_failed_alignment_uses_cfasta_inspect(tmp_path):
+    from wgsextract_cli.core.personal_report.context import Source, _Context
+    from wgsextract_cli.core.personal_report.overview import _overview
+
+    sources = [
+        Source(
+            tmp_path / f"{kind}.json",
+            {
+                "command": "inspect",
+                "status": status,
+                "inputs": [{"role": "input", "path": str(tmp_path / name)}],
+                "metrics": {"build": "hg38"},
+            },
+        )
+        for kind, name, status in [
+            ("alignment", "s.bam", "failed"),
+            ("cfasta", "s.cfa", "ok"),
+        ]
+    ]
+    section = _overview(_Context(tmp_path, sources, {}, None, None))
+    assert section["sources"][0]["manifest"] == "cfasta.json"
+
+
+def test_panel_audit_does_not_attribute_other_panel_failure(tmp_path):
+    from wgsextract_cli.core.personal_report.context import Source, _Context
+    from wgsextract_cli.core.personal_report.panel_audit import panel_audit
+
+    sources = [
+        Source(
+            tmp_path / f"{panel}.json",
+            {
+                "command": "health panel audit",
+                "status": status,
+                "inputs": [{"role": "panel", "path": str(tmp_path / f"{panel}.toml")}],
+                "provenance": {"finished": date},
+            },
+        )
+        for panel, status, date in [
+            ("A", "ok", "2025-01-01"),
+            ("B", "failed", "2025-01-02"),
+        ]
+    ]
+    section = panel_audit(_Context(tmp_path, sources, {}, None, None))
+    assert section["sources"][0]["latest_attempt"] is None
