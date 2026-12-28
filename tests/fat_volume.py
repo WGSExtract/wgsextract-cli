@@ -61,11 +61,16 @@ def exfat_mount(
     try:
         yield mount
     finally:
-        subprocess.run(
+        done = subprocess.run(
             [hdiutil, "detach", "-force", "-quiet", str(mount)],
             capture_output=True,
             timeout=120,
         )
+        if done.returncode:
+            raise RuntimeError(
+                f"hdiutil detach failed for {mount}: "
+                f"{done.stderr.decode('utf-8', 'replace').strip()}"
+            )
 
 
 @pytest.fixture
