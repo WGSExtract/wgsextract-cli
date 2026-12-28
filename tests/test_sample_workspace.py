@@ -707,3 +707,17 @@ def test_sample_diagnostics_are_scoped_to_result_and_workspace(tmp_path, caplog)
                     sample_context.check_override("sex", file, "Female")
         assert len(result.warnings) == 2
     assert sum("Sex: Male" in record.message for record in caplog.records) == 4
+
+
+def test_workspace_retries_after_transient_lock_timeout(tmp_path):
+    from wgsextract_cli.core.file_lock import exclusive_lock
+
+    file = tmp_path / "sample.bam"
+    file.write_bytes(b"reads")
+    workspace = SampleWorkspace(tmp_path)
+    with exclusive_lock(tmp_path / f".{WORKSPACE_FILE}"):
+        assert not workspace.record(
+            "sex", file, "Male", method="test", confidence="high"
+        )
+    assert workspace.record("sex", file, "Male", method="test", confidence="high")
+    assert workspace.fact("sex", file).value == "Male"
