@@ -32,7 +32,7 @@ from wgsextract_cli.core.mygenomes.files import (
 
 # Folders inside an entry that hold run records, not results.
 RECORD_FOLDERS = frozenset({"manifests"})
-_RECORD_SUFFIXES = (".manifest.json", ".wgse_info.json", ".result.json")
+RECORD_SUFFIXES = (".manifest.json", ".wgse_info.json", ".result.json")
 # Commands whose metrics describe their input file, and the figures kept from
 # them: (metric, stats key, decimals; None keeps the value as it is).
 _STATS: dict[str, tuple[tuple[str, str, int | None], ...]] = {
@@ -83,7 +83,7 @@ def is_record(path: Path) -> bool:
     name = path.name.lower()
     return (
         name in BOOKKEEPING
-        or name.endswith(_RECORD_SUFFIXES)
+        or name.endswith(RECORD_SUFFIXES)
         or is_index(path)
         or is_hidden(path)
         or path.parent.name.lower() in RECORD_FOLDERS
