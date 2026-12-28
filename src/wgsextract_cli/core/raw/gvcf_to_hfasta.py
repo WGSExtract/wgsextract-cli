@@ -583,9 +583,14 @@ def cfasta_to_haploid_fasta(
         if ref_contig is not None:
             _, ref_bytes = fetch_reference_region(ref_path, ref_contig)
             if len(ref_bytes) == len(seq_str):
+                ref_md5 = hashlib.md5(ref_bytes).hexdigest()
+                if md5_tag and md5_tag.lower() != ref_md5:
+                    raise WGSExtractError(
+                        f"Contig '{contig_name}' M5 mismatch: header {md5_tag}, "
+                        f"reference {ref_md5}."
+                    )
                 safe_ref = _sanitize_ref_for_consensus(ref_bytes)
-                if not md5_tag:
-                    md5_tag = hashlib.md5(ref_bytes).hexdigest()
+                md5_tag = md5_tag or ref_md5
 
     stats = GvcfToHfastaStats(target=canon_target, contig=contig_name)
     length = len(seq_str)
