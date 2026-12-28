@@ -544,6 +544,13 @@ def test_wes_screen_does_not_round_up_to_a_threshold(
     assert data["sequencing_type"] == "WGS"
     assert data["metrics"]["ard_wes"] == reads / 4
 
+    # Before the screen version, rounded target depth was classified as WES.
+    data.pop("wes_screen_version", None)
+    data["sequencing_type"] = "WES"
+    assert screen_sequencing(data, sample, header.stdout, None, str(tmp_path))
+    assert data["sequencing_type"] == "WGS"
+    assert not screen_sequencing(data, sample, header.stdout, None, str(tmp_path))
+
 
 def test_a_deep_genome_is_wgs_without_measuring(tmp_path, monkeypatch):
     def unexpected(*_args, **_kwargs):
@@ -555,6 +562,20 @@ def test_a_deep_genome_is_wgs_without_measuring(tmp_path, monkeypatch):
     data = {"metrics": {"ard_mapped": 31.0}}
     assert screen_sequencing(data, "x.bam", "", None, str(tmp_path))
     assert data["sequencing_type"] == "WGS"
+
+
+def test_stale_wes_classification_is_removed_without_an_index(tmp_path):
+    data = {
+        "sequencing_type": "WES",
+        "wes_regions": "old.bed",
+        "metrics": {"ard_mapped": 1.0, "ard_wes": 10.0},
+    }
+    assert screen_sequencing(
+        data, str(tmp_path / "unindexed.bam"), "", None, str(tmp_path)
+    )
+    assert "sequencing_type" not in data
+    assert "wes_regions" not in data
+    assert "ard_wes" not in data["metrics"]
 
 
 def test_wes_screen_without_a_library_bed_leaves_the_type_unknown(

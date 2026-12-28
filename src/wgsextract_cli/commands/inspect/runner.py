@@ -90,6 +90,9 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 
+# Invalidate read-length metrics and derived depth tables from older sampling.
+BODY_SAMPLE_VERSION = 1
+
 
 def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, Any]:
     """Load the metrics cache, discarding it unless it was built from this exact input.
@@ -115,6 +118,11 @@ def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, 
         return {}
     if not isinstance(data, dict) or data.get("input_signature") != signature:
         logging.debug(f"Ignoring stale cache {path} (input changed or old format)")
+        return {}
+    if (
+        "avg_read_len" in data
+        and data.get("body_sample_version") != BODY_SAMPLE_VERSION
+    ):
         return {}
     if (
         data.get("gender")
@@ -245,6 +253,7 @@ def _fast_metrics(
         },
         "ref_model_str": ref_model_str,
         "suggested_ref_file": ref_fname,
+        "body_sample_version": BODY_SAMPLE_VERSION,
         "avg_read_len": avg_len,
         "std_read_len": None if unread else sample.std_len,
         "is_paired": None if unread else sample.is_paired,

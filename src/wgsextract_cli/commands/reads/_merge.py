@@ -410,6 +410,9 @@ def _check_read_groups(samtools: str, path: str, ref: str | None) -> None:
                 stopped = True
                 proc.kill()
                 break
+    except BaseException:
+        proc.kill()
+        raise
     finally:
         proc.stdout.close()
         code = proc.wait()

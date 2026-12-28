@@ -527,6 +527,18 @@ def test_body_sample_counts_one_base_but_not_missing_sequence(tmp_path):
     assert sample.avg_len == 2
     assert sample.lengths == (1, 3)
 
+    _info(bam)
+    cache = tmp_path / "manifests" / "short.bam.wgse_info.json"
+    stale = json.loads(cache.read_text(encoding="utf-8"))
+    stale.pop("body_sample_version", None)
+    stale["avg_read_len"] = 3
+    stale["avg_insert_size"] = 3
+    cache.write_text(json.dumps(stale), encoding="utf-8")
+    _info(bam)
+    refreshed = json.loads(cache.read_text(encoding="utf-8"))
+    assert refreshed["avg_read_len"] == 2
+    assert refreshed["avg_insert_size"] == 2
+
 
 def test_body_sample_of_unreadable_file_returns_nothing(tmp_path):
     bad = tmp_path / "bad.bam"
