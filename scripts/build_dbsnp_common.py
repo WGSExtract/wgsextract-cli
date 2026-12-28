@@ -214,12 +214,15 @@ def filter_lines(
         rsid = int(name[2:])
         byte = rsid >> 3
         old = byte < limit and keep[byte] >> (rsid & 7) & 1
-        common = b";COMMON" in info
+        if not old and b"COMMON" not in info:
+            continue
+        tokens = info.rstrip().split(b";")
+        common = b"COMMON" in tokens
         if not (old or common):
             continue
         out = [
             field
-            for field in info.rstrip().split(b";")
+            for field in tokens
             if field == b"COMMON" or field.startswith((b"VC=", b"GENEINFO="))
         ]
         if old:

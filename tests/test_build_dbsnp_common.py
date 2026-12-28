@@ -46,6 +46,18 @@ def test_filter_keeps_common_and_build_151_records(tmp_path: Path) -> None:
     assert stats == {"read": 4, "common": 2, "only_151": 1, "common_and_151": 1}
 
 
+def test_filter_recognizes_common_as_an_exact_info_token() -> None:
+    rows = [
+        b"NC_1\t10\trs9999\tA\tG\t.\t.\tCOMMON;RS=9999;VC=SNV\n",
+        b"NC_1\t11\trs9998\tA\tG\t.\t.\tRS=9998;COMMON_ALT;VC=SNV\n",
+    ]
+    stats: Counter[str] = Counter()
+    assert list(build.filter_lines(rows, b"1", b"", {}, stats)) == [
+        b"1\t10\trs9999\tA\tG\t.\t.\tCOMMON;VC=SNV\n",
+    ]
+    assert stats["common"] == 1
+
+
 def test_accessions_match_exactly_one_contig() -> None:
     contigs = ["NC_000001.11", "NC_000023.11", "NC_012920.1", "NT_187361.1"]
     assert build.nc_accession("X", contigs) == "NC_000023.11"
