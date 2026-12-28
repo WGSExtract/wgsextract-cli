@@ -371,6 +371,7 @@ type Server struct {
 	onResultReaderWait      func(gen uint64)
 	onRestartAdmissionWait  func()
 	onSettingsDiskRead      func(kind, path string)
+	renameForMove           func(from, to string) error
 
 	settingsCache settingsFileCache
 
