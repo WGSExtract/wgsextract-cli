@@ -43,3 +43,9 @@ test("#3159 item 55: successful daemon shutdown clears its fallback timer", { ti
     await daemon.close();
     assert.equal(timers.size, 0, 'shutdown must retire its fallback timer');`);
 });
+
+test("#3159 item 54: synchronous spawn failure also removes startup scratch", { timeout: 10000 }, async (t) => {
+  await fixture(t, `import assert from 'node:assert/strict';
+    import { startWgsextractd } from ${JSON.stringify(launcher)};
+    await assert.rejects(startWgsextractd({ binary: '\\0' }), /null bytes/);`);
+});

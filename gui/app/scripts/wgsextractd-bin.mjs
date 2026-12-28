@@ -1015,12 +1015,18 @@ export async function startWgsextractd({
   if (apiToken) {
     childEnv.GFC_API_TOKEN = apiToken;
   }
-  const child = spawn(binary, args, {
-    cwd,
-    env: childEnv,
-    stdio,
-    windowsHide: true,
-  });
+  let child;
+  try {
+    child = spawn(binary, args, {
+      cwd,
+      env: childEnv,
+      stdio,
+      windowsHide: true,
+    });
+  } catch (error) {
+    await rm(portDir, { recursive: true, force: true });
+    throw error;
+  }
 
   let spawnError;
   child.on("error", (error) => { spawnError = error; });
