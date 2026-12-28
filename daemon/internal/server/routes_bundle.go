@@ -249,11 +249,6 @@ func isBundleFileOrDir(p string) bool {
 	if lower == "manifest.json" {
 		return true
 	}
-	for _, ext := range bundleArchiveExts {
-		if strings.HasSuffix(lower, ext) {
-			return true
-		}
-	}
 	info, err := os.Stat(p)
 	return err == nil && info.IsDir()
 }

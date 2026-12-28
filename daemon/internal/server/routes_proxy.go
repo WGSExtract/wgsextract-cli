@@ -926,6 +926,10 @@ func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info req
 			cancelled, _ := picked["cancelled"].(bool)
 			pickedPath, _ := picked["path"].(string)
 			if !cancelled && pickedPath != "" {
+				if kind == "bundle" && !isBundleFileOrDir(pickedPath) {
+					writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Select a bundle folder or manifest.json. Extract bundle archives first."}, false)
+					return
+				}
 				if kind == "directory" || kind == "folder" || isBundleFileOrDir(pickedPath) {
 					s.RememberPickedBundle(pickedPath)
 				}
