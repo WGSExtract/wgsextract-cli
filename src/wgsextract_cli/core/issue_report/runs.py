@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.workflow_batch import decode_vcf_cell
 
 from .redaction import _DATA_EXTENSIONS, _PROGRAM_EXTENSIONS, _SAFE_PROGRAMS, file_stems
 
@@ -359,7 +360,12 @@ def batch_names(path: str) -> set[str]:
                 dialect: Any = csv.Sniffer().sniff(head)
             except csv.Error:
                 dialect = csv.excel
-            rows = list(itertools.islice(csv.reader(f, dialect=dialect), 100_000))
+            rows = list(
+                itertools.islice(
+                    csv.reader(f, dialect=dialect, quotechar='"', doublequote=True),
+                    100_000,
+                )
+            )
     except OSError:
         return set()
     if not rows:
@@ -371,7 +377,9 @@ def batch_names(path: str) -> set[str]:
             values = [v.strip() for v in re.split(r"[,;]", cell) if v.strip()]
             if column in ("name", "sample", "id"):
                 names |= set(values)
-            elif column in ("input", "bam", "cram") or "vcf" in column:
+            elif "vcf" in column:
+                names |= path_components(decode_vcf_cell(cell))
+            elif column in ("input", "bam", "cram"):
                 names |= path_components(values)
     return names
 

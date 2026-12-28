@@ -989,3 +989,27 @@ def test_2969_legacy_unknown_is_not_a_version_mismatch(recorded):
         )
         == "- cnvpytor: 0.3.0"
     )
+
+
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("prefix_rows", [0, 80], ids=["first-row", "after-preview"])
+def test_batch_names_collects_json_vcf_stems(tmp_path, line_ending, prefix_rows):
+    import csv
+
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "batch.csv"
+    with batch.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator=line_ending)
+        writer.writerow(["name", "input", "vcf"])
+        for index in range(prefix_rows):
+            writer.writerow([f"preceding-sample-{index}", "", "ordinary.vcf"])
+        writer.writerow(
+            [
+                "different-sample-name",
+                "",
+                json.dumps(["/d/Jane_Doe.vcf.gz", "/d/a,b.vcf"]),
+            ]
+        )
+    names = batch_names(str(batch))
+    assert {"different-sample-name", "Jane_Doe", "a,b"} <= names

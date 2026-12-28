@@ -44,6 +44,7 @@ from wgsextract_cli.core.steps import Step, StepJournal, resume_policy
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_confidence import thresholds_from
 from wgsextract_cli.core.variant_files import verify_paths_exist
+from wgsextract_cli.core.workflow_batch import decode_vcf_cell
 
 
 class BatchSample(TypedDict):
@@ -374,7 +375,7 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
             except csv.Error:
                 dialect = "excel-tab"
         f.seek(0)
-        reader = csv.DictReader(f, dialect=dialect)
+        reader = csv.DictReader(f, dialect=dialect, quotechar='"', doublequote=True)
 
         # Map header names flexibly
         headers = reader.fieldnames or []
@@ -413,23 +414,7 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
             jobs.append((name, row.get(input_col), row.get(vcf_col) or ""))
 
         for name, input_path, vcf_paths in jobs:
-            # New batches encode ambiguous lists as JSON; retain legacy delimiters.
-            vcf_list = []
-            if vcf_paths:
-                try:
-                    decoded = json.loads(vcf_paths)
-                except ValueError:
-                    decoded = None
-                if isinstance(decoded, list) and all(
-                    isinstance(v, str) for v in decoded
-                ):
-                    vcf_list = decoded
-                else:
-                    vcf_list = [
-                        v.strip()
-                        for v in vcf_paths.replace(",", ";").split(";")
-                        if v.strip()
-                    ]
+            vcf_list = decode_vcf_cell(vcf_paths)
 
             _print("\n" + "#" * 80)
             _print(f"### BATCH PROCESSING: {name}")

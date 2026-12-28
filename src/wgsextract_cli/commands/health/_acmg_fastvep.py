@@ -29,7 +29,7 @@ class _FastVep:
         strip: list[str],
         env: dict[str, str],
         *,
-        setup_timeout: float = 300.0,
+        setup_timeout: float = 1800.0,
     ):
         self._processes: list[subprocess.Popen[str]] = []
         self._join_drains: dict[IO[str], Callable[[float], None]] = {}
@@ -86,7 +86,8 @@ class _FastVep:
             stop.checkpoint()
             if time.monotonic() >= deadline:
                 raise WGSExtractError(
-                    "fastVEP setup timed out before reading the input."
+                    f"fastVEP setup timed out after {setup_timeout:g} seconds before reading the input. "
+                    "Check database access and available memory before retrying."
                 )
 
     def _read_strip_stderr(self, stderr: IO[str]) -> None:

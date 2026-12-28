@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,8 +43,6 @@ var (
 	// ErrOnlineOnly indicates the file is an online-only cloud placeholder that
 	// must not be opened or recalled without user consent.
 	ErrOnlineOnly = errors.New("file is online-only")
-
-	vcfContigLineRe = regexp.MustCompile(`^##contig=<([^>]+)>`)
 
 	sniffHooksMu    sync.RWMutex
 	checkOnlineOnly = dataless.IsOnlineOnlyPath
@@ -749,13 +746,14 @@ func ParseVCFContigs(header string) map[string]int64 {
 	contigs := make(map[string]int64)
 	for _, line := range strings.Split(header, "\n") {
 		line = strings.TrimRight(line, "\r")
-		m := vcfContigLineRe.FindStringSubmatch(line)
-		if m == nil {
+		fields, ok := strings.CutPrefix(line, "##contig=<")
+		if !ok || !strings.HasSuffix(fields, ">") {
 			continue
 		}
+		fields = strings.TrimSuffix(fields, ">")
 		var id string
 		var length int64
-		for _, part := range strings.Split(m[1], ",") {
+		for _, part := range splitVCFContigFields(fields) {
 			k, v, ok := strings.Cut(part, "=")
 			if !ok {
 				continue
@@ -777,4 +775,29 @@ func ParseVCFContigs(header string) map[string]int64 {
 		return nil
 	}
 	return contigs
+}
+
+// Commas inside quoted structured metadata are values, not field separators.
+func splitVCFContigFields(fields string) []string {
+	var result []string
+	start := 0
+	quoted, escaped := false, false
+	for i, ch := range fields {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quoted && ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			quoted = !quoted
+		}
+		if ch == ',' && !quoted {
+			result = append(result, fields[start:i])
+			start = i + 1
+		}
+	}
+	return append(result, fields[start:])
 }

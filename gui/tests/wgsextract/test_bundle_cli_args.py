@@ -788,15 +788,22 @@ class BundleCommandTests(unittest.TestCase):
                 self.assertIsNone(error, f"wgsextract {' '.join(argv)}")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class InterpreterProbeTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX executable-only script")
     def test_working_python_precedes_unreadable_console_script(self):
         from unittest.mock import patch
 
+        probe = subprocess.run(
+            [sys.executable, "-c", "import wgsextract_cli.cli.parser"],
+            capture_output=True,
+            env=CLI_ENV,
+            check=False,
+        )
+        if probe.returncode:
+            message = "the current Python cannot import the repository CLI"
+            if os.environ.get("CI"):
+                self.fail(message)
+            self.skipTest(message)
         with tempfile.TemporaryDirectory() as folder:
             shim = Path(folder) / "wgsextract"
             shim.write_text("#!/usr/bin/env python3\n")
@@ -808,3 +815,7 @@ class InterpreterProbeTests(unittest.TestCase):
                     self.assertEqual(find_cli_python(), Path(sys.executable))
             finally:
                 shim.chmod(0o600)
+
+
+if __name__ == "__main__":
+    unittest.main()

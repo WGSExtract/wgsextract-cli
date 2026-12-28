@@ -142,6 +142,9 @@ func (r *Reader) ServeFile(w http.ResponseWriter, req *http.Request, relPath str
 func (r *Reader) ServeFileWithHeaders(w http.ResponseWriter, req *http.Request, relPath, contentType, cacheControl string) error {
 	f, err := r.Open(relPath)
 	if err != nil {
+		if errors.Is(err, ErrNotRegular) {
+			return os.ErrNotExist
+		}
 		return err
 	}
 	defer f.Close()

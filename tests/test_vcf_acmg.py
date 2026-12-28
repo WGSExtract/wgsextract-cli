@@ -788,7 +788,10 @@ def test_fastvep_setup_wait_is_bounded_and_reaps_children(monkeypatch):
     watchdog.start()
     command = [sys.executable, "-c", "import time; time.sleep(60)"]
     try:
-        with pytest.raises(pipeline.WGSExtractError, match="setup.*timed out"):
+        with pytest.raises(
+            pipeline.WGSExtractError,
+            match=r"setup timed out after 0\.1 seconds.*database.*memory",
+        ):
             pipeline._FastVep(command, command, dict(os.environ), setup_timeout=0.1)
         assert len(processes) == 2
         assert all(process.poll() is not None for process in processes)
@@ -802,3 +805,30 @@ def test_fastvep_setup_wait_is_bounded_and_reaps_children(monkeypatch):
             for stream in (process.stdin, process.stdout, process.stderr):
                 if stream is not None:
                     stream.close()
+
+
+def test_fastvep_default_allows_setup_beyond_five_minutes(monkeypatch):
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.health import _acmg_fastvep as pipeline
+
+    # Advance only the setup clock; the real child emits readiness after the
+    # parent's first timed wait, standing in for a slow database load.
+    ticks = iter([0.0])
+    monkeypatch.setattr(
+        pipeline, "time", SimpleNamespace(monotonic=lambda: next(ticks, 301.0))
+    )
+    strip = [sys.executable, "-c", "import time; time.sleep(60)"]
+    command = [
+        sys.executable,
+        "-c",
+        "import time; time.sleep(0.2); print('Using --pick order test', flush=True, file=__import__('sys').stderr); time.sleep(60)",
+    ]
+    process = pipeline._FastVep(command, strip, dict(os.environ))
+    try:
+        process.require_ready()
+        assert process.ready
+    finally:
+        process.close()

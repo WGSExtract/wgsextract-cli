@@ -1125,3 +1125,18 @@ func TestViewerOpenReportsCliUpdateRequired(t *testing.T) {
 		})
 	}
 }
+
+func TestVendorAssetDirectoryReturnsNotFound(t *testing.T) {
+	f := newViewerTestFixture(t, nil)
+	if err := os.Mkdir(filepath.Join(f.classicWebDir, "vendor", "bootstrap-icons", "fonts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(f.baseURL + "/vendor/bootstrap-icons/fonts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("directory status = %d, want 404", resp.StatusCode)
+	}
+}

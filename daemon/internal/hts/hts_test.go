@@ -362,3 +362,15 @@ func TestSniffVCFContigExactKeys(t *testing.T) {
 		t.Fatalf("wrong contig metadata: %v", info.Contigs)
 	}
 }
+
+func TestVCFContigQuotedFieldsDoNotSupplyKeys(t *testing.T) {
+	for _, fields := range []string{
+		`ID=chr1,length=100,description="x,ID=old,length=77,y"`,
+		`description="x,ID=old,length=77,y",ID=chr1,length=100`,
+	} {
+		got := ParseVCFContigs("##contig=<" + fields + ">\n")
+		if len(got) != 1 || got["chr1"] != 100 {
+			t.Errorf("fields %s gave %v", fields, got)
+		}
+	}
+}

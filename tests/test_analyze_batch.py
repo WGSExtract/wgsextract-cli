@@ -198,3 +198,28 @@ def test_generated_batch_roundtrips_vcf_punctuation(tmp_path, monkeypatch, filen
         run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
     )
     assert [job.vcf_inputs for job in observed] == [(str(vcf),)]
+
+
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("prefix_rows", [0, 80], ids=["first-row", "after-preview"])
+def test_batch_json_vcfs_preserve_csv_quoting(
+    tmp_path, monkeypatch, line_ending, prefix_rows
+):
+    import json
+
+    from wgsextract_cli.commands.workflow import run
+
+    batch = tmp_path / "batch.csv"
+    paths = [str(tmp_path / "Jane_Doe.vcf.gz"), str(tmp_path / "a,b.vcf")]
+    with batch.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator=line_ending)
+        writer.writerow(["name", "input", "vcf"])
+        for index in range(prefix_rows):
+            writer.writerow([f"preceding-sample-{index}", "", "ordinary.vcf"])
+        writer.writerow(["renamed-sample", "", json.dumps(paths)])
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert observed[-1].vcf_inputs == tuple(paths)
