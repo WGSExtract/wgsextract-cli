@@ -27,6 +27,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 from wgsextract_cli.core import execution_context, stop
@@ -155,9 +156,8 @@ def _stream_vcf_snps(
 
     def _consume(lines: Iterator[str]) -> None:
         records = 0
-        for line in lines:
-            if not line or line.startswith("#"):
-                continue
+        body = (line for line in lines if line and not line.startswith("#"))
+        for line in islice(body, max_records):
             records += 1
             parts = line.split("\t", 5)
             if len(parts) < 4:

@@ -98,7 +98,6 @@ _LABELS = {
     "contamination": "Contamination",
     "ancestry": "Ancestry (K=7)",
 }
-_reported: set[tuple[str, str]] = set()
 
 
 def known(name: str, file: PathInput | None) -> Fact | None:
@@ -113,8 +112,12 @@ def known(name: str, file: PathInput | None) -> Fact | None:
     except (OSError, ValueError) as e:
         logging.debug(f"Couldn't read sample facts from {workspace.path}: {e}")
         return None
-    if fact is not None and (name, workspace.key(file)) not in _reported:
-        _reported.add((name, workspace.key(file)))
+    from wgsextract_cli.core.results import current_result
+
+    result = current_result()
+    key = (name, str(workspace.folder), str(absolute_path(file)))
+    if fact is not None and key not in result._sample_reported:
+        result._sample_reported.add(key)
         logging.info(f"{_LABELS.get(name, name)}: {fact.value} ({fact.describe()})")
     return fact
 
@@ -294,9 +297,6 @@ def record(
     return recorded
 
 
-_checked: set[tuple[str, str]] = set()
-
-
 def check_override(name: str, file: PathInput | None, detected: object) -> None:
     """Warn, into the result manifest, when the reads contradict the override
     in effect for ``file``: it changes the algorithm, so a wrong one must not
@@ -308,11 +308,13 @@ def check_override(name: str, file: PathInput | None, detected: object) -> None:
         override = workspace.overrides(file).get(name)
     except (OSError, ValueError):
         return
-    key = (name, str(absolute_path(file)))
-    if override is None or override == detected or key in _checked:
+    from wgsextract_cli.core.results import current_result, warn
+
+    result = current_result()
+    key = (name, str(workspace.folder), str(absolute_path(file)))
+    if override is None or override == detected or key in result._sample_checked:
         return
-    _checked.add(key)
-    from wgsextract_cli.core.results import warn
+    result._sample_checked.add(key)
 
     warn(
         f"{name}_override_differs",

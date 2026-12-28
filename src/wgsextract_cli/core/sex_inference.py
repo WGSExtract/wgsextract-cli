@@ -182,7 +182,11 @@ def sampled_read_density(
         for chrom, name, interval in intervals
         for start, end in coverage_windows(*interval, LOW_PASS_WINDOWS, LOW_PASS_WIDTH)
     )
-    with tempfile.TemporaryDirectory(prefix="wgse_sex_") as folder:
+    from wgsextract_cli.core.temp_directory import configured_temp_directory
+
+    with tempfile.TemporaryDirectory(
+        prefix="wgse_sex_", dir=configured_temp_directory()
+    ) as folder:
         bed_path = Path(folder, "windows.bed")
         bed_path.write_text(bed, encoding="utf-8", newline="\n")
         command = [

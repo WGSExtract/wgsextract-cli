@@ -383,13 +383,12 @@ def run_command(
     stderr_tail = bytearray()
     stderr_thread = None
     relays: list[_Relay] = []
-    proc_stdout = _relay_if_terminal(proc_stdout, 1, "stdout", relays)
-    proc_stderr = _relay_if_terminal(
-        subprocess.PIPE if capture_output else stderr_write, 2, "stderr", relays
-    )
-
     text_mode = capture_output or stdout is None
     try:
+        proc_stdout = _relay_if_terminal(proc_stdout, 1, "stdout", relays)
+        proc_stderr = _relay_if_terminal(
+            subprocess.PIPE if capture_output else stderr_write, 2, "stderr", relays
+        )
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
@@ -404,7 +403,7 @@ def run_command(
             env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
         )
-    except (OSError, WGSExtractError) as error:
+    except BaseException as error:
         for fd in (stderr_read, stderr_write):
             if fd is not None:
                 os.close(fd)
@@ -521,10 +520,10 @@ def popen(
     logging.debug(f"Popen: {cmd_str}")
 
     relays: list[_Relay] = []
-    child_stdout = _relay_if_terminal(_child_stdout(stdout), 1, "stdout", relays)
-    child_stderr = _relay_if_terminal(stderr, 2, "stderr", relays)
     interruptible = stop.checkpoints_enabled()
     try:
+        child_stdout = _relay_if_terminal(_child_stdout(stdout), 1, "stdout", relays)
+        child_stderr = _relay_if_terminal(stderr, 2, "stderr", relays)
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
@@ -539,7 +538,7 @@ def popen(
             env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
         )
-    except (OSError, WGSExtractError) as error:
+    except BaseException as error:
         _start_relays(relays, launched=False)
         if isinstance(error, OSError):
             raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error

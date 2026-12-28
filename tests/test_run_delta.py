@@ -149,6 +149,43 @@ def test_1923_genotype_delta_compares_alleles_and_relative_phase(
     }
 
 
+@pytest.mark.parametrize(
+    ("details", "expected"),
+    [
+        (["second", "first"], []),
+        (["second", "updated"], [("first", ["result_changed"])]),
+        (["second"], [("first", ["removed"])]),
+    ],
+)
+@pytest.mark.parametrize("after_genotype", ["0|1", "1|0"])
+def test_reordered_findings_match_unchanged_evidence_first(
+    runs, tmp_path, details, expected, after_genotype
+):
+    def report(name, evidence, genotype):
+        def edit(sections):
+            finding = _variant_finding(sections, 11)
+            sections["clinvar"]["findings"] = [
+                dict(
+                    finding,
+                    detail=text,
+                    variant=dict(finding["variant"], genotype=genotype, phase_set=name),
+                    evidence={
+                        "file": f"{name}/clinvar.tsv",
+                        "manifest": f"{name}/manifest.json",
+                    },
+                    links=[{"label": "source", "url": f"{name}/report.html"}],
+                )
+                for text in evidence
+            ]
+
+        return _edited(runs["november"], tmp_path / name, edit)
+
+    before = report("before.json", ["first", "second"], "0|1")
+    after = report("after.json", details, after_genotype)
+    changes = _clinvar_section(_delta(before, after))["findings"]
+    assert [(f["before"]["detail"], f["changes"]) for f in changes] == expected
+
+
 def test_1923_removed_phase_partner_is_not_a_genotype_change(
     runs: dict[str, Path], tmp_path: Path
 ) -> None:

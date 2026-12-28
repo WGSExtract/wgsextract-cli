@@ -496,3 +496,43 @@ def test_issue_1374_real_ref_mismatch_outside_par_still_aborts(
     assert result.status == "failed"
     assert "Reference allele mismatch at chrY:11 " in str(result.error)
     assert not output.exists()
+
+
+def test_concurrent_snapshot_publication_reuses_destination(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, BrokenBarrierError
+
+    from wgsextract_cli.core.ybrowse import publish
+
+    stages = [tmp_path / "first", tmp_path / "second"]
+    for stage in stages:
+        (stage / "resource").mkdir(parents=True)
+        (stage / "resource" / "data").write_bytes(b"snapshot")
+    ready = Barrier(2)
+    rename = Path.rename
+
+    def concurrent_rename(path, target):
+        if path.name == "resource":
+            try:
+                ready.wait(timeout=0.5)
+            except BrokenBarrierError:
+                pass  # Publication is serialized once the fix is applied.
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", concurrent_rename)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [
+            pool.submit(
+                publish,
+                tmp_path,
+                stage,
+                stage / "resource",
+                "snapshot",
+                lambda path: (path / "data").read_bytes() == b"snapshot",
+            )
+            for stage in stages
+        ]
+        assert [job.result(timeout=10) for job in jobs] == [tmp_path / "snapshot"] * 2
+    assert json.loads((tmp_path / "current.json").read_text(encoding="utf-8")) == {
+        "version": "snapshot"
+    }

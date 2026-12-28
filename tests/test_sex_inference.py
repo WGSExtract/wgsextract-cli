@@ -1584,3 +1584,26 @@ def test_2671_windows_quick_sex_uses_larger_default_budget(
 
     evidence = detect_sex(bam)
     assert evidence.value == expected
+
+
+def test_low_pass_sampling_uses_selected_temporary_workspace(tmp_path):
+    from wgsextract_cli.core.sex_inference import sampled_read_density
+    from wgsextract_cli.core.temp_directory import run_temporary_directory
+
+    def output(command):
+        bed = Path(command[-2])
+        assert bed.is_relative_to(tmp_path)
+        assert bed.read_text(encoding="utf-8").startswith("chr7\t")
+        return "chr7\t0\t50000\t7\t100\t90\t2\n"
+
+    with run_temporary_directory(tmp_path):
+        result = sampled_read_density(
+            "reads.bam",
+            {
+                "7": ("chr7", 159345973),
+                "X": ("chrX", 156040895),
+                "Y": ("chrY", 57227415),
+            },
+            output=output,
+        )
+    assert "7" in result
