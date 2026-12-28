@@ -86,15 +86,18 @@ def _stream_sorted_alignment(
             if batch:
                 proc.stdin.write("".join(batch).encode("ascii"))
         finally:
+            close_error: OSError | None = None
             try:
                 proc.stdin.close()
-            except BrokenPipeError:
-                pass
+            except OSError as error:
+                close_error = error
             rc = proc.wait()
             stderr_file.seek(0)
             stderr = stderr_file.read().decode("utf-8", "replace")
             if rc != 0:
                 raise RuntimeError(f"samtools view failed ({rc}): {stderr}")
+            if close_error is not None:
+                raise close_error
     run_command([samtools, "index", "-@", "2", str(output)])
 
 
