@@ -1403,7 +1403,7 @@ def haplotag_input(tmp_path, monkeypatch):
     monkeypatch.setitem(settings, "temp_directory", str(scratch))
     ref = home / "ref.fa"
     ref.write_text(">chr1\n" + "A" * 1000 + "\n", encoding="utf-8")
-    _run("samtools", "faidx", str(ref))
+    _ensure_fai(ref)
     sam = home / "reads.sam"
     sam.write_text(
         "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n"
@@ -1430,6 +1430,38 @@ def haplotag_input(tmp_path, monkeypatch):
     result = CommandResult(command="call phase")
     monkeypatch.setattr(phasing, "current_result", lambda: result)
     return sam, ref, vcf, scratch, result
+
+
+def _haplotag_alignment(
+    sam: Path, ref: Path, fmt: str, *, include_pg: bool = False
+) -> Path:
+    reads = sam.with_suffix("." + fmt)
+    args = [
+        "view",
+        *([] if include_pg else ["--no-PG"]),
+        "-C" if fmt == "cram" else "-b",
+        "-T",
+        str(ref),
+        "-o",
+        str(reads),
+        str(sam),
+    ]
+    pysam = _get_pysam()
+    if pysam is None:
+        _run("samtools", *args)
+    else:
+        with _PYSAM_LOCK:
+            pysam.view(*args[1:], catch_stdout=False)
+    _index_bam(reads)
+    return reads
+
+
+def _haplotag_view(*args: str) -> str:
+    pysam = _get_pysam()
+    if pysam is None:
+        return _run("samtools", "view", *args)
+    with _PYSAM_LOCK:
+        return pysam.view(*args)
 
 
 def _fake_haplotagger(
@@ -1544,19 +1576,7 @@ def test_haplotag_writes_destination_stage_and_preserves_ordered_records(
     region,
 ):
     sam, ref, vcf, scratch, result = haplotag_input
-    reads = sam.with_suffix("." + fmt)
-    _run(
-        "samtools",
-        "view",
-        "--no-PG",
-        "-C" if fmt == "cram" else "-b",
-        "-T",
-        str(ref),
-        "-o",
-        str(reads),
-        str(sam),
-    )
-    _run("samtools", "index", str(reads))
+    reads = _haplotag_alignment(sam, ref, fmt)
     destination = tmp_path / "destination with spaces"
     destination.mkdir()
     output = destination / f"haplotagged.{fmt}"
@@ -1567,13 +1587,15 @@ def test_haplotag_writes_destination_stage_and_preserves_ordered_records(
         phaser, str(vcf), str(reads), str(ref), "sample", 1, str(output), region
     )
 
-    expected_args = ["samtools", "view", "-T", str(ref)]
+    expected_args = ["-T", str(ref)]
     if region:
         expected_args.append("-M")
-    expected = _run(*expected_args, str(reads), *(region.split(",") if region else []))
-    assert _run("samtools", "view", "-T", str(ref), str(output)) == expected
-    source_header = _run("samtools", "view", "-H", str(reads))
-    output_header = _run("samtools", "view", "-H", str(output))
+    expected = _haplotag_view(
+        *expected_args, str(reads), *(region.split(",") if region else [])
+    )
+    assert _haplotag_view("-T", str(ref), str(output)) == expected
+    source_header = _haplotag_view("-H", str(reads))
+    output_header = _haplotag_view("-H", str(output))
     assert [
         line for line in output_header.splitlines() if not line.startswith("@PG")
     ] == [line for line in source_header.splitlines() if not line.startswith("@PG")]
@@ -1585,7 +1607,7 @@ def test_haplotag_writes_destination_stage_and_preserves_ordered_records(
             <= int(query.split(":")[1].split("-")[0])
             < int(line.split("\t")[3]) + 20
         )
-        assert _run("samtools", "view", "-T", str(ref), str(output), query) == linear
+        assert _haplotag_view("-T", str(ref), str(output), query) == linear
     assert len([cmd for cmd in calls if cmd[0] == phaser]) == 1
     if fallback:
         rewrites = [
@@ -1622,18 +1644,7 @@ def test_haplotag_failure_preserves_old_generation_and_reruns(
     failure,
 ):
     sam, ref, vcf, scratch, result = haplotag_input
-    reads = sam.with_suffix("." + fmt)
-    _run(
-        "samtools",
-        "view",
-        "-C" if fmt == "cram" else "-b",
-        "-T",
-        str(ref),
-        "-o",
-        str(reads),
-        str(sam),
-    )
-    _run("samtools", "index", str(reads))
+    reads = _haplotag_alignment(sam, ref, fmt, include_pg=True)
     destination = tmp_path / "destination with spaces"
     destination.mkdir()
     output = destination / f"haplotagged.{fmt}"
@@ -1663,7 +1674,7 @@ def test_haplotag_failure_preserves_old_generation_and_reruns(
     phasing.haplotag(
         phaser, str(vcf), str(reads), str(ref), "sample", 1, str(output), None
     )
-    assert _run("samtools", "view", str(output)) == _run("samtools", "view", str(reads))
+    assert _haplotag_view(str(output)) == _haplotag_view(str(reads))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="SIGKILL is a POSIX signal")

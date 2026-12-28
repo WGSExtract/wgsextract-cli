@@ -62,32 +62,71 @@ def powershell(
     )
 
 
+def _batch_remove_workspace_configs(root: Path, cases: list[tuple[Path, bool]]) -> None:
+    request = root / "cases.json"
+    request.write_text(
+        json.dumps(
+            [{"workspace": str(path), "remove": remove} for path, remove in cases]
+        ),
+        encoding="utf-8",
+    )
+    runner = root / "workspace_cleanup.ps1"
+    runner.write_text(
+        "param([string]$Helper, [string]$Request)\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        "foreach ($Case in (Get-Content -LiteralPath $Request -Raw | ConvertFrom-Json)) {\n"
+        "  $LASTEXITCODE = 0\n"
+        "  & $Helper -Workspace $Case.workspace -RemoveConfig:$($Case.remove)\n"
+        "  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    result = powershell(
+        runner,
+        str(ROOT / "scripts/remove_users_workspace_config.ps1"),
+        str(request),
+        home=root / "home",
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.fixture(scope="module")
+def _cleaned_owned_workspaces(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[tuple[bool, bool], Path]:
+    root = tmp_path_factory.mktemp("owned-workspaces")
+    workspaces = {}
+    for remove in (False, True):
+        for data in (False, True):
+            workspace = root / f"lab user {remove} {data}" / "wgs-extract"
+            workspace.mkdir(parents=True)
+            (workspace / "config.toml").write_text(
+                "cpu_threads = 2\n", encoding="utf-8"
+            )
+            (workspace / ".users-workspace").write_text(
+                "WGS Extract users workspace\n", encoding="utf-8"
+            )
+            if data:
+                sample = workspace / "mygenomes" / "sample.bam"
+                sample.parent.mkdir()
+                sample.write_bytes(b"keep")
+            workspaces[remove, data] = workspace
+    _batch_remove_workspace_configs(
+        root, [(path, remove) for (remove, _), path in workspaces.items()]
+    )
+    return workspaces
+
+
 @pytest.mark.parametrize("remove", [False, True])
 @pytest.mark.parametrize("data", [False, True])
 def test_1087_windows_full_removal_cleans_owned_config_but_preserves_data(
-    tmp_path: Path, remove: bool, data: bool
+    _cleaned_owned_workspaces: dict[tuple[bool, bool], Path], remove: bool, data: bool
 ) -> None:
-    home = tmp_path / "lab user"
-    workspace = home / "wgs-extract"
-    workspace.mkdir(parents=True)
+    workspace = _cleaned_owned_workspaces[remove, data]
     config = workspace / "config.toml"
-    config.write_text("cpu_threads = 2\n", encoding="utf-8")
     marker = workspace / ".users-workspace"
-    marker.write_text("WGS Extract users workspace\n", encoding="utf-8")
     sample = workspace / "mygenomes" / "sample.bam"
-    if data:
-        sample.parent.mkdir()
-        sample.write_bytes(b"keep")
 
-    result = powershell(
-        ROOT / "scripts/remove_users_workspace_config.ps1",
-        "-Workspace",
-        str(workspace),
-        *(["-RemoveConfig"] if remove else []),
-        home=home,
-    )
-
-    assert result.returncode == 0, result.stderr
     assert config.exists() is not remove
     if data:
         assert sample.read_bytes() == b"keep"
@@ -98,26 +137,33 @@ def test_1087_windows_full_removal_cleans_owned_config_but_preserves_data(
         assert marker.is_file()
 
 
-@pytest.mark.parametrize(
-    "marker", [None, "", "Not a WGS workspace\n", "wgs extract users workspace\n"]
-)
-def test_1087_windows_uninstall_keeps_unmarked_workspace_config(
-    tmp_path: Path, marker: str | None
-) -> None:
-    workspace = tmp_path / "unmarked"
-    workspace.mkdir()
-    config = workspace / "config.toml"
-    config.write_text("unrelated = true\n", encoding="utf-8")
-    if marker is not None:
-        (workspace / ".users-workspace").write_text(marker, encoding="utf-8")
-    result = powershell(
-        ROOT / "scripts/remove_users_workspace_config.ps1",
-        "-Workspace",
-        str(workspace),
-        "-RemoveConfig",
-        home=tmp_path / "home",
+_UNOWNED_MARKERS = (None, "", "Not a WGS workspace\n", "wgs extract users workspace\n")
+
+
+@pytest.fixture(scope="module")
+def _cleaned_unowned_workspaces(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str | None, Path]:
+    root = tmp_path_factory.mktemp("unowned-workspaces")
+    workspaces = {}
+    for i, marker in enumerate(_UNOWNED_MARKERS):
+        workspace = root / f"unmarked-{i}"
+        workspace.mkdir()
+        (workspace / "config.toml").write_text("unrelated = true\n", encoding="utf-8")
+        if marker is not None:
+            (workspace / ".users-workspace").write_text(marker, encoding="utf-8")
+        workspaces[marker] = workspace
+    _batch_remove_workspace_configs(
+        root, [(path, True) for path in workspaces.values()]
     )
-    assert result.returncode == 0, result.stderr
+    return workspaces
+
+
+@pytest.mark.parametrize("marker", _UNOWNED_MARKERS)
+def test_1087_windows_uninstall_keeps_unmarked_workspace_config(
+    _cleaned_unowned_workspaces: dict[str | None, Path], marker: str | None
+) -> None:
+    config = _cleaned_unowned_workspaces[marker] / "config.toml"
     assert config.read_text(encoding="utf-8") == "unrelated = true\n"
 
 

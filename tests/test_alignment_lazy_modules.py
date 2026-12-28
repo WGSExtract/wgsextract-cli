@@ -7,6 +7,7 @@ contract here; command tests cover the unchanged eager behavior.
 from __future__ import annotations
 
 import ast
+import unicodedata
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -97,6 +98,13 @@ def _evaluated_on_import(node: ast.AST) -> Iterator[ast.AST]:
 
 
 def _heavy_import_problems(source: str) -> list[str]:
+    # Python normalizes identifiers before matching them in the AST. A top-level
+    # import of one of these modules requires its normalized name in the source.
+    names_in_source = (
+        source if source.isascii() else unicodedata.normalize("NFKC", source)
+    )
+    if not any(module in names_in_source for module in HEAVY):
+        return []
     tree = ast.parse(source)
     lazy_modules: set[str] = set()
     names: set[str] = set()
@@ -158,3 +166,9 @@ def test_lazy_import_check_finds_uses_that_load_the_module(
 ) -> None:
     source = f'__lazy_modules__ = ["numpy"]\nimport numpy as np\n{body}\n'
     assert _heavy_import_problems(source) == expected
+
+
+def test_lazy_import_check_finds_normalized_names() -> None:
+    assert _heavy_import_problems("import ｎｕｍｐｙ as np\n") == [
+        "line 1: declare numpy lazy"
+    ]

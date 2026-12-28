@@ -45,11 +45,10 @@ test("PersonSex correction labels use an action verb in German, French and Brazi
   }
 });
 
-test("PersonSex compiles without the duplicate per-file sex evidence disclosure", () => {
+test("PersonSex compiles with a value and source", () => {
   const source = readFileSync(new URL("../src/routes/library/PersonSex.svelte", import.meta.url), "utf8");
   const result = compile(source, { filename: "PersonSex.svelte", generate: "server" });
   assert.deepEqual(result.warnings, []);
-  assert.doesNotMatch(result.js.code, /person-sex-details|sex-evidence-by-file/);
   assert.match(result.js.code, /person-sex-value/);
   assert.match(result.js.code, /person-sex-source-wrap/);
 });

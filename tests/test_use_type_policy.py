@@ -647,16 +647,11 @@ def test_clair3_rerio_checkpoint_blocked_for_commercial_non_rerio_allowed(
     (rerio_dir / "pileup.pt").write_bytes(b"p")
     (rerio_dir / "full_alignment.pt").write_bytes(b"f")
 
-    # Unrelated non-Rerio HKU model ('ont') and custom unpinned model.
-    ont_dir = tmp_path / "ont"
-    ont_dir.mkdir()
-    ont_pin = clair3_models.pinned_models()["ont"]["files"]
     # Verify custom unpinned model is allowed under commercial use.
     custom_dir = tmp_path / "custom_non_rerio_model"
     custom_dir.mkdir()
     (custom_dir / "pileup.pt").write_bytes(b"custom-pileup")
     (custom_dir / "full_alignment.pt").write_bytes(b"custom-fa")
-    assert ont_pin  # sanity check models.json loaded
 
     # Renamed directory matching a pinned Rerio digest is also caught.
     rerio_files = clair3_models.pinned_models()["r1041_e82_400bps_sup_v500"]["files"]

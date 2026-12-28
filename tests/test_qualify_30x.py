@@ -394,7 +394,7 @@ def test_1024_desktop_evidence_survives_failure_and_resumes(
     assert retry["peak_tree_ws_gib"] == max(
         attempt["peak_tree_ws_gib"] for attempt in retry["attempts"]
     )
-    assert retry["peak_tree_ws_gib"] == 3
+    assert [attempt["peak_tree_ws_gib"] for attempt in retry["attempts"]] == [3, 1]
     assert summary["machine"]["cpu"] == "OS boundary fixture"
     assert (tmp_path / "evidence.zip").is_file()
     with zipfile.ZipFile(tmp_path / "evidence.zip") as archive:

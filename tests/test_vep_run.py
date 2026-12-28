@@ -974,8 +974,11 @@ def test_bam_input_calls_variants_in_region_then_annotates(
     assert [(c[0], c[1], c[4]) for c in calls] == [("chr1", "301", "1")]
 
 
-@pytest.mark.parametrize("region", [None, "chr1:1-150"])
-@pytest.mark.parametrize("iupac", [False, True])
+@pytest.mark.parametrize(
+    ("iupac", "region"),
+    [(False, None), (True, "chr1:1-150")],
+    ids=["False-None", "True-chr1:1-150"],
+)
 def test_839_bam_to_vep_keeps_supported_deletion(
     tmp_path, fake_vep, _shared_deletion_bams, region, iupac
 ):

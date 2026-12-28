@@ -593,7 +593,7 @@ def test_chunked_realign_writes_the_records_of_a_single_pass(
     ref = ont["ref"]
     ext = output.lower()
     _realign(ont[source], ref, tmp_path / "chunked", "--format", output,
-             "--chunk-size", _chunk_size(ont[source]))  # fmt: skip
+             "--chunk-size", _two_chunks(ont[source]))  # fmt: skip
 
     chunked = str(tmp_path / "chunked" / f"x_aligned.{ext}")
     expected_records, expected_idxstats = whole_realign[output]
@@ -1037,10 +1037,15 @@ def _realign_in_process(argv, *, cwd=None):
     )
 
 
+def _resume_chunk_size(source: str) -> str:
+    """Keep three mapped chunks for interruption, plus the unplaced reads."""
+    return str(os.path.getsize(source) // 4)
+
+
 def _chunked_argv(ont, out):
     return ["--input", ont["cram"], "--ref", ont["ref"], "--outdir", str(out),
             "--platform", "ont", "--threads", "1", "--memory", "256M",
-            "--chunk-size", _chunk_size(ont["cram"])]  # fmt: skip
+            "--chunk-size", _resume_chunk_size(ont["cram"])]  # fmt: skip
 
 
 @pytest.fixture(scope="module")
@@ -1062,7 +1067,7 @@ def clean_chunked_resume(ont, tmp_path_factory):
     entry = _session_cache_entry(
         tmp_path_factory,
         "chunked-realign-clean-resume",
-        json.dumps([ont["cram"], ont["ref"]]),
+        json.dumps([ont["cram"], ont["ref"], _resume_chunk_size(ont["cram"])]),
         ("meta.json", "out"),
         _build,
     )
@@ -1424,7 +1429,7 @@ def killed_chunked_states(ont, tmp_path_factory):
     entry = _session_cache_entry(
         tmp_path_factory,
         "chunked-realign-killed",
-        json.dumps([ont["cram"], ont["ref"]]),
+        json.dumps([ont["cram"], ont["ref"], _resume_chunk_size(ont["cram"])]),
         ("mid-chunk", "mid-assembly", "mid-index"),
         _build,
     )
@@ -1931,7 +1936,7 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
 
     clean_records, _, clean_calls, _ = clean_chunked_resume
     expected_chunks = sum(1 for c in clean_calls if re.search(MAPPING, c))
-    chunks = ("--chunk-size", _chunk_size(ont["cram"]))
+    chunks = ("--chunk-size", _resume_chunk_size(ont["cram"]))
     install(cuda=False)
     die.write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError):

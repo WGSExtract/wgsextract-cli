@@ -4915,44 +4915,47 @@ def test_2290_mixed_next_and_app_same_filename_cases_do_not_collide(
 
 
 @pytest.mark.parametrize("workers", [0, 2])
-@pytest.mark.parametrize("failure", ["assertion", "import", "setup", "flaky-import"])
 def test_2981_parent_recovers_only_selected_red_after_node_collection_abort(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int, failure: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    subtests: pytest.Subtests,
+    workers: int,
 ) -> None:
-    from scripts.ci_bugfix_verdict import evaluate_red_green
-
-    repo, _ = _make_fixture_repo(tmp_path)
     targets = [
         "tests/test_good.py::test_selected",
         "tests/test_unloadable.py::test_selected",
     ]
     good = "def test_selected():\n    assert True\n"
-    _write_files(repo, {path.split("::")[0]: good for path in targets})
+    head_tree = tmp_path / "head-tree"
+    _write_files(head_tree, {path.split("::")[0]: good for path in targets})
     args = ("-p", "xdist", "-n", str(workers)) if workers else ()
-    budgets = []
-    run = subprocess.run
-
-    def recorded_run(command, **kwargs):
-        if command[1:3] == ["-m", "pytest"]:
-            budgets.append(kwargs["timeout"])
-        return run(command, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", recorded_run)
-
-    def replay(name, parent=False):
-        return run_pytest(
-            repo,
-            targets,
-            junit_path=tmp_path / f"{name}.xml",
-            basetemp=tmp_path / name,
-            timeout=30,
-            extra_args=(*args, *bugfix_red_green_mod.PARENT_PYTEST_ARGS)
-            if parent
-            else args,
-        )
-
-    head = replay("head")
+    head = run_pytest(
+        head_tree,
+        targets,
+        junit_path=tmp_path / "head.xml",
+        basetemp=tmp_path / "head",
+        timeout=30,
+        extra_args=args,
+    )
     assert head.passed_cleanly
+    for failure in ("assertion", "import", "setup", "flaky-import"):
+        with subtests.test(failure=failure), monkeypatch.context() as patch:
+            _assert_2981_parent_recovery(
+                tmp_path / failure, patch, targets, args, head, failure
+            )
+
+
+def _assert_2981_parent_recovery(
+    tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    targets: list[str],
+    args: tuple[str, ...],
+    head: ReplayRunResult,
+    failure: str,
+) -> None:
+    from scripts.ci_bugfix_verdict import evaluate_red_green
+
+    good = "def test_selected():\n    assert True\n"
     if failure == "assertion":
         good = "def test_selected():\n    assert False, 'selected red'\n"
     elif failure == "setup":
@@ -4967,9 +4970,24 @@ def test_2981_parent_recovers_only_selected_red_after_node_collection_abort(
             "class TestUnselected:\n    def test_red(self):\n        assert False, 'unselected red'\n"
             "    def test_green(self):\n        pass\n"
         )
-    _write_files(repo, {"tests/test_good.py": good, "tests/test_unloadable.py": bad})
-    budgets.clear()
-    parent = replay("parent", parent=True)
+    _write_files(tree, {"tests/test_good.py": good, "tests/test_unloadable.py": bad})
+    budgets: list[float] = []
+    run = subprocess.run
+
+    def recorded_run(command, **kwargs):
+        if command[1:3] == ["-m", "pytest"]:
+            budgets.append(kwargs["timeout"])
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", recorded_run)
+    parent = run_pytest(
+        tree,
+        targets,
+        junit_path=tree / "parent.xml",
+        basetemp=tree / "parent",
+        timeout=30,
+        extra_args=(*args, *bugfix_red_green_mod.PARENT_PYTEST_ARGS),
+    )
     assert len(budgets) == 2, parent.stdout + parent.stderr
     assert 0 < budgets[1] < budgets[0] == 30
     assert (

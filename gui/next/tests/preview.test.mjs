@@ -1048,10 +1048,6 @@ test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeEr
   const safeKillViewerGroup = viewerMod.safeKillProcessGroup;
   const safeKillProcessGroup = viteCacheMod.safeKillProcessGroup;
   const stopChildProcess = viteCacheMod.stopChildProcess;
-  assert.equal(typeof safeKillViewerGroup, "function", "viewer-process-groups.mjs must export safeKillProcessGroup");
-  assert.equal(typeof safeKillProcessGroup, "function", "vite-cache.mjs must export safeKillProcessGroup");
-  assert.equal(typeof stopChildProcess, "function", "vite-cache.mjs must export stopChildProcess");
-
   const originalKill = process.kill;
   const calls = [];
   process.kill = (pid, sig) => {

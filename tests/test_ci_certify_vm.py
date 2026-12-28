@@ -11,6 +11,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -225,7 +226,7 @@ def test_2817_termination_stops_the_command_then_the_guest(fakes: Fakes) -> None
 @posix_only
 @pytest.mark.parametrize("stubborn", [True, False], ids=["ignores", "cleans-up"])
 def test_2817_stopping_a_group_covers_a_worker_that_outlives_its_wrapper(
-    tmp_path: Path, stubborn: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stubborn: bool
 ) -> None:
     ready, cleaned = tmp_path / "ready", tmp_path / "cleaned"
     worker = (
@@ -249,7 +250,18 @@ def test_2817_stopping_a_group_covers_a_worker_that_outlives_its_wrapper(
             time.sleep(0.02)
         assert ready.exists()
 
-        ci_certify_vm.Session.end_group(process, 2 if stubborn else 30)
+        if stubborn:
+            # Skip the rest of the TERM grace period once the real leader exits.
+            # The KILL phase still gets a full budget to reap the real worker.
+            def monotonic() -> float:
+                return time.monotonic() + (30 if process.returncode is not None else 0)
+
+            monkeypatch.setattr(
+                ci_certify_vm,
+                "time",
+                SimpleNamespace(monotonic=monotonic, sleep=time.sleep),
+            )
+        ci_certify_vm.Session.end_group(process, 30)
 
         assert process.returncode == -signal.SIGTERM
         with pytest.raises(ProcessLookupError):

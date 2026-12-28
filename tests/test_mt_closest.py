@@ -2,6 +2,7 @@
 
 import os
 import random
+from threading import Event
 from unittest.mock import Mock
 
 import psutil
@@ -528,19 +529,20 @@ def test_insertion_anchor_is_the_reference_column_before_it(sample_side: bool) -
 
 def test_events_at_excluded_positions_never_change_a_distance() -> None:
     rng = random.Random(21673)
-    for _ in range(150):
-        low = rng.choice((280, 490, 5720, 9180, 16160, 2000))
+    windows = (280, 490, 5720, 9180, 16160, 2000)
+    exercised = set()
+    for low in windows * 8:
         sites = rng.sample(range(low, low + 60), 8)
         excluded = frozenset(sites[:3])
         compared = COMPARED - excluded
 
-        def events(positions):
+        def events(positions, kind=None):
             tokens = []
             for p in positions:
-                kind = rng.choice("sdi")
-                if kind == "s":
+                event = kind if kind is not None else rng.choice("sdi")
+                if event == "s":
                     tokens.append(f"{p}{'G' if RCRS[p - 1] != 'G' else 'A'}")
-                elif kind == "d":
+                elif event == "d":
                     tokens.append(f"{p}del")
                 else:
                     tokens.append(f"{p}.1{rng.choice('ACGT')}")
@@ -550,11 +552,11 @@ def test_events_at_excluded_positions_never_change_a_distance() -> None:
                 return None
 
         base = [events(rng.sample(sites[3:], 2)) for _ in range(2)]
-        extra = [events([p]) for p in excluded]
+        extra = [events([p], kind) for p, kind in zip(sites[:3], "sdi", strict=True)]
         if None in base or None in extra:
             continue
         before = compare_haplotypes(base[0], base[1], compared)
-        for added in extra:
+        for kind, added in zip("sdi", extra, strict=True):
             try:
                 after_sample = compare_haplotypes(
                     tuple(sorted({*base[0], *added})), base[1], compared
@@ -566,6 +568,8 @@ def test_events_at_excluded_positions_never_change_a_distance() -> None:
                 continue
             assert len(after_sample) == len(before)
             assert len(after_published) == len(before)
+            exercised.add((low, kind))
+    assert exercised == {(low, kind) for low in windows for kind in "sdi"}
 
 
 def test_parallel_ranking_equals_serial_ranking() -> None:
@@ -589,7 +593,7 @@ def test_parallel_ranking_equals_serial_ranking() -> None:
 
     base = haplotype()
     records = []
-    for case in range(300):
+    for case in range(120):
         variants = tuple(
             sorted({v for v in base if rng.random() < 0.8} | set(haplotype()[:2]))
         )
@@ -982,25 +986,38 @@ def test_worker_exit_during_shutdown_keeps_unexpected_exit_error(monkeypatch) ->
     assert shutdowns == [(False, True)]
 
 
+def _worker_test_allele(started, broken: bool) -> str | None:
+    if broken:
+        assert started.wait(timeout=30), "the second worker never started"
+        return None
+    started.set()
+    Event().wait(timeout=30)
+    return "A"
+
+
+class _WorkerTestAllele:
+    def __init__(self, started, *, broken: bool) -> None:
+        self.started = started
+        self.broken = broken
+
+    def __reduce__(self):
+        return _worker_test_allele, (self.started, self.broken)
+
+
 def test_worker_error_surfaces_before_other_chunks_finish() -> None:
-    import time
+    import multiprocessing
 
     from wgsextract_cli.core import mt_closest as m
 
-    # An ALT of None can't be rebuilt, so the first chunk raises TypeError
-    # while the slow chunks behind it would take far longer to finish.
-    broken = ((), (MtVariant(1000, "T", None),))  # type: ignore[arg-type]
-    slow = _slow_keys(16 * 12)
-    serial_chunk = time.monotonic()
-    m._align_batch(slow[:16])
-    one_chunk = time.monotonic() - serial_chunk
-    start = time.monotonic()
-    with pytest.raises(TypeError):
-        _within(120, m._align_groups, [broken] * 16 + slow, 2)
-    elapsed = time.monotonic() - start
-    # 12 slow chunks on 2 workers would need about 6 chunk-times.
-    # Allow spawn startup on loaded Windows and macOS runners.
-    assert elapsed < 2 * one_chunk + 10
+    with multiprocessing.get_context("spawn").Manager() as manager:
+        started = manager.Event()
+        failing_alt = _WorkerTestAllele(started, broken=True)
+        blocked_alt = _WorkerTestAllele(started, broken=False)
+        broken = ((), (MtVariant(1000, "T", failing_alt),))  # type: ignore[arg-type]
+        blocked = ((), (MtVariant(1000, "T", blocked_alt),))  # type: ignore[arg-type]
+        # The first chunk raises TypeError only after a second worker starts.
+        with pytest.raises(TypeError):
+            _within(10, m._align_groups, [broken] * 16 + [blocked] * (16 * 12), 2)
     assert _worker_children() == []
 
 

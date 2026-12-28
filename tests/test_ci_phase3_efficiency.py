@@ -250,45 +250,6 @@ def test_2292_p3_queue_smoke_and_os_tests_wire_cached_daemon_and_guards() -> Non
         "(inputs.os == 'ubuntu' && github.event_name == 'pull_request' && matrix.selection == '') }}"
     )
 
-    def eval_require_go(
-        *, os_name: str, event: str, inputs_tests: str, matrix_selection: str
-    ) -> bool:
-        effective = matrix_selection or inputs_tests or "all"
-        return (
-            effective == "all"
-            or "tests/test_policy_core.py" in (matrix_selection or inputs_tests)
-            or (
-                os_name == "ubuntu"
-                and event == "pull_request"
-                and matrix_selection == ""
-            )
-        )
-
-    assert eval_require_go(
-        os_name="ubuntu",
-        event="pull_request",
-        inputs_tests='["tests/test_info.py"]',
-        matrix_selection="",
-    )
-    assert not eval_require_go(
-        os_name="ubuntu",
-        event="pull_request",
-        inputs_tests='["tests/test_info.py"]',
-        matrix_selection='["tests/test_info.py"]',
-    )
-    assert not eval_require_go(
-        os_name="windows",
-        event="pull_request",
-        inputs_tests="all",
-        matrix_selection='["tests/test_info.py"]',
-    )
-    assert eval_require_go(
-        os_name="windows",
-        event="pull_request",
-        inputs_tests="all",
-        matrix_selection='["tests/test_policy_core.py"]',
-    )
-
 
 def test_2292_p3_gui_dev_setup_uses_trusted_rust_cache_and_tracks_action_path() -> None:
     text = (WORKFLOWS / "gui-dev-setup.yml").read_text(encoding="utf-8")

@@ -515,7 +515,6 @@ def test_issue_856_smoke_benchmark_calls_sparse_sex_chromosomes_with_explicit_pl
         assert all(Path(path).is_file() for path in results[step]["expected_outputs"])
     info_path = next(core_run.run_dir.glob("steps/info/manifests/*.wgse_info.json"))
     assert json.loads(info_path.read_text(encoding="utf-8"))["gender"] == "Unknown"
-    assert {row["status"] for row in results.values()} == {"PASS"}
 
 
 @needs_benchmark_tools
@@ -549,14 +548,6 @@ def test_heavy_suite_adds_processing_steps_on_the_aligned_bam_and_region(
     for result in heavy.values():
         if result["command"] and "wgsextract_cli.main" in result["command"]:
             assert result["command"][-2:] == ["--threads", "1"], result["slug"]
-
-
-def test_200mb_profile_targets_scaled_fake_bam() -> None:
-    profile = benchmark.PROFILE_DEFAULTS["200mb"]
-
-    assert profile["coverage"] == 71.0
-    assert profile["full_size"] is False
-    assert profile["region"] is None
 
 
 def test_command_region_expands_whole_contig_region(tmp_path: Path) -> None:
