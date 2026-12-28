@@ -1350,3 +1350,32 @@ func TestRemoteStatusReadOverlappedByOtherActions(t *testing.T) {
 		})
 	}
 }
+
+func TestRsidValidationRejectsUnsearchableTables(t *testing.T) {
+	python, err := testruntime.Python(t, "python3", "python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"rsids", "chroms"} {
+		t.Run(table, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rsids.sqlite")
+			buildTestRsidSQLite(t, path, "hg38", [][3]string{{"1", "chr1", "100"}}, true)
+			script := `import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+table = sys.argv[2]
+schema = conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+conn.execute("ALTER TABLE " + table + " RENAME TO old_table")
+conn.execute(schema + " WITHOUT ROWID")
+conn.execute("INSERT INTO " + table + " SELECT * FROM old_table")
+conn.execute("DROP TABLE old_table")
+conn.commit()
+`
+			if out, err := exec.Command(python, "-c", script, path, table).CombinedOutput(); err != nil {
+				t.Fatalf("fixture: %v %s", err, out)
+			}
+			if isValidRsidDatabase(path, "hg38") {
+				t.Fatal("unsearchable WITHOUT ROWID table accepted")
+			}
+		})
+	}
+}
