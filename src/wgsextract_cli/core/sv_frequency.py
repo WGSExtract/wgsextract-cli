@@ -218,7 +218,19 @@ class SitesTable:
                 terminate_trees([query])
             finally:
                 close_pipes(query)
-        rows.sort(key=lambda row: (row[0], row[1]))
+        rows.sort(
+            key=lambda row: (
+                row[0],
+                row[1],
+                row[2],
+                row[3] is not None,
+                row[3] or 0,
+                row[4],
+                row[5] is not None,
+                row[5] or 0,
+                row[6],
+            )
+        )
         self._name, self._data = name, _Contig([r[0] for r in rows], rows)
         return self._data
 

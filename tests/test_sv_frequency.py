@@ -761,3 +761,17 @@ def test_tied_catalogue_coordinates_allow_missing_sv_length(tmp_path):
     )
     match = SitesTable(str(path)).best("1", SvCall("INS", 100, 100, 300), MatchRule())
     assert match is not None and match.af == 0.2
+
+
+def test_tied_catalogue_matches_preserve_complete_tuple_order(tmp_path):
+    from wgsextract_cli.core.sv_frequency import MatchRule, SitesTable, SvCall
+
+    path = _bgzip_tabix_tsv(
+        tmp_path / "ties.tsv.gz",
+        "#CHROM\tPOS\tEND\tSVTYPE\tSVLEN\tAF\tPOPMAX_AF\tID\n"
+        "1\t100\t100\tINS\t900\t0.00001\t0.00002\tidA\n"
+        "1\t100\t100\tINS\t300\t0.00001\t0.00004\tidB\n",
+    )
+    match = SitesTable(str(path)).best("1", SvCall("INS", 100, 100, None), MatchRule())
+    assert match is not None
+    assert (match.id, match.popmax_af) == ("idB", 0.00004)
