@@ -940,7 +940,7 @@ def test_cyp2d6_writes_only_calls_cyrius_stands_behind(
     path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
     stale = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     stale.parent.mkdir()
-    stale.write_text("CYP2D6\t*1/*1\n", encoding="utf-8")
+    common.write_outside_calls(str(stale), [("CYP2D6", "*1/*1")])
     cyrius.set_result(**result)
     run_wgsextract("health", "cyp2d6", "-i", path)
     assert (stale.read_text(encoding="utf-8") if stale.exists() else None) == pharmcat
