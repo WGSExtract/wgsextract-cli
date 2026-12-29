@@ -1342,7 +1342,7 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for held comparison")
 	}
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	select {
 	case ws.admissionGate <- struct{}{}:
 		<-ws.admissionGate

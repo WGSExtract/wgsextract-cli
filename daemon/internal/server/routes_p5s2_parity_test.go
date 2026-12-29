@@ -478,7 +478,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 		return netMode
 	}
 
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	ws.admissionGate <- struct{}{}
 	type launchOutcome struct {
 		status int
@@ -607,7 +607,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 		t.Fatalf("CLI launch: got %d %v", st, launched)
 	}
 
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	ws.admissionGate <- struct{}{}
 	resCh := make(chan int, 1)
 	go func() {
@@ -1008,7 +1008,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 	}
 
 	// 2. With jobs still attached but no library, the HTTP route MUST refuse (503).
-	lib := srv.snapshotWorkspace().nativeLibrary
+	lib := srv.currentNativeLibrary()
 	t.Cleanup(func() { _ = lib.Close() })
 	srv.UpdateNativeLibrary(nil)
 	st, errBody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/remove-source",

@@ -122,8 +122,14 @@ func TestWorkspaceOwnershipToolsWaiters(t *testing.T) {
 			t.Error(err)
 		}
 		assertWorkspaceRefs(t, g, 2)
+		if g.ctx.Err() != nil {
+			t.Error("graceful swap canceled an active probe")
+		}
 		close(release)
 		synctest.Wait()
 		assertWorkspaceRefs(t, g, 0)
+		if g.ctx.Err() != context.Canceled {
+			t.Error("probe completion left its generation live")
+		}
 	})
 }

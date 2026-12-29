@@ -17,7 +17,6 @@ type workspaceGeneration struct {
 	mu                    sync.Mutex
 	refs                  int
 	retired               bool
-	keepUntilShutdown     bool
 	cancellationScheduled bool
 	cancel                context.CancelFunc
 }
@@ -103,16 +102,6 @@ func (l *workspaceLease) releaseAction() context.CancelFunc {
 	return g.scheduleCancelLocked(false)
 }
 
-// Unleased snapshots may still be using this generation after its last
-// lease is released. Until all consumers own leases, only server shutdown
-// may cancel a gracefully replaced generation.
-func (g *workspaceGeneration) retireUntilShutdown() {
-	g.mu.Lock()
-	g.retired = true
-	g.keepUntilShutdown = true
-	g.mu.Unlock()
-}
-
 // retire marks a replaced generation while the publisher holds workspaceMu.
 // Invoke the returned action only after releasing BOTH locks. A forced retire
 // schedules cancellation even with live owners; each action is returned once.
@@ -124,7 +113,7 @@ func (g *workspaceGeneration) retire(force bool) context.CancelFunc {
 }
 
 func (g *workspaceGeneration) scheduleCancelLocked(force bool) context.CancelFunc {
-	if g.keepUntilShutdown || g.cancellationScheduled || !g.retired || (!force && g.refs != 0) {
+	if g.cancellationScheduled || !g.retired || (!force && g.refs != 0) {
 		return nil
 	}
 	g.cancellationScheduled = true

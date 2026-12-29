@@ -16,6 +16,16 @@ func buildTestWorkspaceGeneration(t *testing.T) *workspaceGeneration {
 	return newWorkspaceGeneration(parent, workspaceSnapshot{generation: 1})
 }
 
+func acquireTestWorkspace(t *testing.T, s *Server) *workspaceLease {
+	t.Helper()
+	owner, err := s.acquireWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Release)
+	return owner
+}
+
 func testWorkspaceLease(t *testing.T, g *workspaceGeneration) *workspaceLease {
 	t.Helper()
 	owner, err := g.acquire()
@@ -369,9 +379,14 @@ func TestWorkspaceGenerationPublicationWithLease(t *testing.T) {
 	if _, err := initial.acquire(); !errors.Is(err, errWorkspaceLeaseClosed) {
 		t.Fatal("gracefully replaced generation still accepts new leases")
 	}
+	retained, err := lease.Retain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer retained.Release()
 	lease.Release()
 	if initial.ctx.Err() != nil {
-		t.Fatal("last lease canceled a generation still available to unleased snapshots")
+		t.Fatal("graceful replacement canceled a retained generation")
 	}
 
 	beforeMove := s.workspace

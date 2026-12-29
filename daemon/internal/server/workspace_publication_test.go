@@ -30,7 +30,8 @@ func TestWorkspacePublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = s.Close() })
-			before := s.snapshotWorkspace()
+			owner := acquireTestWorkspace(t, s)
+			before := owner.mustSnapshot()
 			// Keep a pointer into the published generation, not a snapshot copy.
 			oldID := &s.workspace.generation
 			wantJobs, wantLib := mgr, lib
@@ -66,7 +67,7 @@ func TestWorkspacePublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			after := s.snapshotWorkspace()
+			after := acquireTestWorkspace(t, s).mustSnapshot()
 			if *oldID != before.generation {
 				t.Errorf("publisher changed old generation in place: %d -> %d", before.generation, *oldID)
 			}
@@ -81,6 +82,10 @@ func TestWorkspacePublication(t *testing.T) {
 			}
 			if after.nativeJobs != wantJobs || after.nativeLibrary != wantLib || after.managed != wantManaged || after.upstreamToken != wantToken || (after.upstream == nil) != (wantToken == "") {
 				t.Error("incorrect workspace bindings")
+			}
+			owner.Release()
+			if owner.generation.ctx.Err() != context.Canceled || after.ctx.Err() != nil {
+				t.Error("draining the old generation must cancel only its context")
 			}
 		})
 	}

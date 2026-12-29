@@ -885,10 +885,6 @@ func (s *Server) MCPJobManager() *jobs.Manager {
 	return s.mcpManager
 }
 
-// UpdateWorkspace atomically validates and swaps the active upstream target and backend bearer token,
-// bumping the workspace generation. Because /v1/* SSE streams NEVER hold workspaceMu across their
-// lifetime (fixing #2648), this write lock is always uncontended and completes immediately.
-// All workspace contexts derive from s.serverCtx so Server.Close cancels even retained streams.
 func (s *Server) currentJobManager() *jobserver.Manager {
 	s.jobMgrMu.RLock()
 	defer s.jobMgrMu.RUnlock()
@@ -920,11 +916,7 @@ func (s *Server) publishWorkspaceLocked(next workspaceSnapshot, force bool) (uin
 	if old == nil {
 		return next.generation, nil
 	}
-	if !force {
-		old.retireUntilShutdown()
-		return next.generation, nil
-	}
-	return next.generation, old.retire(true)
+	return next.generation, old.retire(force)
 }
 
 // onManagedJobServerExit invalidates the matching workspace generation immediately when
@@ -1067,6 +1059,9 @@ func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken s
 	return gen, nil
 }
 
+// UpdateWorkspace replaces the upstream address and token. A forced swap
+// cancels the previous generation immediately; otherwise its last owner
+// cancels it. Server shutdown cancels all generations, including live streams.
 func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, cancelExistingStreams bool) (uint64, error) {
 	return s.updateWorkspaceManaged(newUpstream, newUpstreamToken, false, cancelExistingStreams)
 }
@@ -1298,17 +1293,6 @@ func (s *Server) currentNativeLibrary() *library.Service {
 		return nil
 	}
 	return s.workspace.nativeLibrary
-}
-
-func (s *Server) snapshotWorkspace() workspaceSnapshot {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	if s.workspace == nil {
-		return workspaceSnapshot{}
-	}
-	snap := s.workspace.workspaceSnapshot
-	snap.upstream = cloneURL(snap.upstream)
-	return snap
 }
 
 func (s *Server) currentWorkspaceGen() uint64 {

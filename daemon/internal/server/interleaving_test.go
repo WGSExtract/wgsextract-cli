@@ -2140,7 +2140,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 					}
 				}, nativeWorker...)
 
-				ws := srv.snapshotWorkspace()
+				generation := srv.currentWorkspaceGen()
 				resultRec := httptest.NewRecorder()
 				resultDone := make(chan struct{})
 				var reqBody []byte
@@ -2211,7 +2211,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				restartJoined := make(chan struct{})
 				go func() {
 					defer close(restartJoined)
-					outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
+					outcomeCh <- srv.applyAllowedRoots(context.Background(), generation, cfgPath)
 				}()
 				defer func() {
 					releaseReader()
@@ -2221,8 +2221,8 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				// Synchronize directly on waitForResultReaders observing active reader count > 0.
 				select {
 				case waitGen := <-waitingOnReader:
-					if waitGen != ws.generation {
-						t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+					if waitGen != generation {
+						t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, generation)
 					}
 				case outcome := <-outcomeCh:
 					t.Fatalf("restart returned %q before the pending terminal-result read completed", outcome)
@@ -2242,7 +2242,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				if !stopCalled.Load() {
 					t.Fatal("expected lifecycle.Stop to run after result reader drained")
 				}
-				if srv.snapshotWorkspace().generation <= ws.generation {
+				if srv.currentWorkspaceGen() <= generation {
 					t.Fatalf("expected workspace generation to advance after restart")
 				}
 			})
@@ -2269,7 +2269,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			}
 		})
 
-		ws := srv.snapshotWorkspace()
+		generation := srv.currentWorkspaceGen()
 		resultRec := httptest.NewRecorder()
 		resultDone := make(chan struct{})
 		go func() {
@@ -2290,13 +2290,13 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		ctx, cancel := context.WithCancel(context.Background())
 		outcomeCh := make(chan string, 1)
 		go func() {
-			outcomeCh <- srv.applyAllowedRoots(ctx, ws.generation, cfgPath)
+			outcomeCh <- srv.applyAllowedRoots(ctx, generation, cfgPath)
 		}()
 
 		select {
 		case waitGen := <-waitingOnReader:
-			if waitGen != ws.generation {
-				t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+			if waitGen != generation {
+				t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, generation)
 			}
 		case outcome := <-outcomeCh:
 			t.Fatalf("restart returned %q before the pending job-result read completed", outcome)
@@ -2358,7 +2358,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"jobs":[]}`)), Request: r}, nil
 			})}
 
-			ws := srv.snapshotWorkspace()
+			generation := srv.currentWorkspaceGen()
 			rendererCtx, disconnect := context.WithCancel(context.Background())
 			proxyDone := make(chan struct{})
 			restartDone := make(chan string, 1)
@@ -2371,7 +2371,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				srv.Handler().ServeHTTP(httptest.NewRecorder(), desktopJSONRequest(rendererCtx, http.MethodPost, "/v1/ops/info/ping", []byte(`{}`), nil))
 			}()
 			<-admissionEntered
-			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath) }()
+			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), generation, cfgPath) }()
 
 			disconnect()
 			synctest.Wait() // Disconnect handling settles; the upstream call is still in flight.
@@ -2398,7 +2398,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				<-resume
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"jobs":[]}`)), Request: r}, nil
 			})}
-			ws := srv.snapshotWorkspace()
+			ws := acquireTestWorkspace(t, srv).mustSnapshot()
 			restartDone := make(chan string, 1)
 			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath) }()
 			select {
@@ -2856,7 +2856,7 @@ func TestBundleSwitchCannotOvertakeManagedWorkspacePublication(t *testing.T) {
 	}
 	srv.workspaceMu.RUnlock()
 	err = <-done
-	if srv.setupContextChanging && srv.snapshotWorkspace().upstream != nil {
+	if srv.setupContextChanging && acquireTestWorkspace(t, srv).mustSnapshot().upstream != nil {
 		t.Fatal("published an old managed address after the bundle switch began")
 	}
 	if !srv.setupContextChanging && err != nil {
@@ -2870,7 +2870,7 @@ func TestSubmissionDeadlineDoesNotRetryLocally(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	ws.upstream, _ = url.Parse("http://127.0.0.1:8080")
 	var submitted string
 	srv.upstreamClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
