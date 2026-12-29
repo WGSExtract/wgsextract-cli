@@ -5,6 +5,7 @@ package server
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -134,8 +135,8 @@ func TestStartupConfigReadOnlyRepairLeavesOtherFilesWindows(t *testing.T) {
 					t.Fatal(err)
 				}
 				target = filepath.Join(moved, "config.toml")
-				if err := os.Symlink(moved, cfg.WorkspaceDir); err != nil {
-					t.Skipf("Windows symlink privilege unavailable: %v", err)
+				if output, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", cfg.WorkspaceDir, moved).CombinedOutput(); err != nil {
+					t.Fatalf("create workspace junction: %v: %s", err, output)
 				}
 			case "placeholder":
 				p, _ := syscall.UTF16PtrFromString(path)

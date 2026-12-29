@@ -1,0 +1,138 @@
+//go:build windows
+
+package server
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func holdForeignSettingsLock(t *testing.T, path string) string {
+	t.Helper()
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := json.Marshal(map[string]any{"pid": 1, "host": host + "-another-host", "token": "startup-contention"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock")
+	if err := os.WriteFile(lock, record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return lock
+}
+
+func newRepairServerWithDeadline(t *testing.T, cfg Config, release func()) *Server {
+	t.Helper()
+	type result struct {
+		srv *Server
+		err error
+	}
+	done := make(chan result, 1)
+	start := time.Now()
+	go func() {
+		srv, err := New(cfg)
+		done <- result{srv, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		t.Cleanup(func() { _ = got.srv.Close() })
+		t.Logf("New returned after %s", time.Since(start))
+		return got.srv
+	case <-time.After(5 * time.Second):
+		// Release the fixture locks and drain New before failing, rather than
+		// leave a background repair writing into a removed temporary directory.
+		release()
+		got := <-done
+		if got.srv != nil {
+			_ = got.srv.Close()
+		}
+		t.Fatal("startup exceeded 5 seconds while a repair lock was held")
+		return nil
+	}
+}
+
+func TestStartupConfigReadOnlyRepairLockContentionWindows(t *testing.T) {
+	for _, locked := range []string{"config", "app settings"} {
+		for _, writable := range []bool{false, true} {
+			name := locked + "/read-only"
+			if writable {
+				name = locked + "/writable"
+			}
+			t.Run(name, func(t *testing.T) {
+				cfg, path := configRepairFixture(t)
+				if writable {
+					if err := os.Chmod(path, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				const settings = "{\"existingPreference\":true}\n"
+				if err := os.WriteFile(cfg.AppSettingsFilePath, []byte(settings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				target := path
+				if locked == "app settings" {
+					target = cfg.AppSettingsFilePath
+				}
+				lock := holdForeignSettingsLock(t, target)
+				release := func() { _ = os.Remove(lock) }
+				defer release()
+				srv := newRepairServerWithDeadline(t, cfg, release)
+				if raw, err := os.ReadFile(path); err != nil || string(raw) != "cpu_threads = 2\n" {
+					t.Fatalf("config changed: %q (%v)", raw, err)
+				}
+				info, err := os.Stat(path)
+				if err != nil || (info.Mode().Perm()&0o200 != 0) != writable {
+					t.Fatalf("config permissions changed: %v (%v)", info, err)
+				}
+				if raw, err := os.ReadFile(cfg.AppSettingsFilePath); err != nil || string(raw) != settings {
+					t.Fatalf("timed-out repair recorded completion: %q (%v)", raw, err)
+				}
+				if _, err := os.Stat(lock); err != nil {
+					t.Fatalf("startup reclaimed another host's lock: %v", err)
+				}
+				if err := srv.Close(); err != nil {
+					t.Fatal(err)
+				}
+				release()
+				startRepairServer(t, cfg)
+				info, err = os.Stat(path)
+				if err != nil || info.Mode().Perm()&0o200 == 0 {
+					t.Fatalf("next startup did not retry repair: %v (%v)", info, err)
+				}
+			})
+		}
+	}
+}
+
+func TestStartupConfigReadOnlyRepairRecordedPathSkipsLocksWindows(t *testing.T) {
+	cfg, path := configRepairFixture(t)
+	raw, err := json.Marshal(map[string]any{configReadOnlyRepairKey: map[string]bool{strings.ToLower(path): true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.AppSettingsFilePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configLock := holdForeignSettingsLock(t, path)
+	settingsLock := holdForeignSettingsLock(t, cfg.AppSettingsFilePath)
+	release := func() { _ = os.Remove(configLock); _ = os.Remove(settingsLock) }
+	defer release()
+	srv := newRepairServerWithDeadline(t, cfg, release)
+	if changed, err := srv.repairConfigReadOnly(path); err != nil || changed {
+		t.Fatalf("recorded path attempted lock acquisition: changed=%v, err=%v", changed, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm()&0o200 != 0 {
+		t.Fatalf("recorded file changed: %v (%v)", info, err)
+	}
+}

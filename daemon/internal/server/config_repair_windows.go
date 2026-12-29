@@ -10,12 +10,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 const configReadOnlyRepairKey = "windowsConfigReadOnlyRepair3199"
+
+// New runs before the desktop's 15-second readiness deadline.
+const configRepairLockTimeout = time.Second
 
 // Repair only the active workspace's declared config, before handlers can run Setup.
 func (s *Server) repairStartupConfigReadOnly() {
@@ -49,7 +53,7 @@ func (s *Server) repairStartupConfigReadOnly() {
 	}
 	changed, err := s.repairConfigReadOnly(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("wgsextractd: could not repair read-only config %q; startup continues; check permissions before saving: %v", path, err)
+		log.Printf("wgsextractd: skipped config permissions repair for %q; startup continues; check permissions before saving: %v", path, err)
 	} else if changed {
 		log.Printf("wgsextractd: repaired read-only config %q once (Windows setup permissions, #3199)", path)
 	}
@@ -59,6 +63,15 @@ func (s *Server) repairConfigReadOnly(path string) (bool, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return false, err
+	}
+	key := strings.ToLower(path)
+	// A completed migration must not wait on either settings lock at startup.
+	// Recheck under the locks below before recording any new repair.
+	if doc, unreadable, err := readAppSettingsFile(s.cfg.AppSettingsFilePath); err == nil && !unreadable {
+		markers, _ := doc[configReadOnlyRepairKey].(map[string]any)
+		if done, _ := markers[key].(bool); done {
+			return false, nil
+		}
 	}
 	// Refuse redirected ancestors before the settings lock resolves its target.
 	parent, err := confined.OpenDirNoFollow(filepath.Dir(path))
@@ -74,11 +87,11 @@ func (s *Server) repairConfigReadOnly(path string) (bool, error) {
 		return false, confined.ErrNotRegular
 	}
 	changed := false
-	err = auth.WithSettingsFileLock(path, func(target string) error {
+	err = auth.WithSettingsFileLockTimeout(path, configRepairLockTimeout, func(target string) error {
 		if !strings.EqualFold(target, path) {
 			return confined.ErrSymlink
 		}
-		return auth.WithSettingsFileLock(s.cfg.AppSettingsFilePath, func(settingsPath string) error {
+		return auth.WithSettingsFileLockTimeout(s.cfg.AppSettingsFilePath, configRepairLockTimeout, func(settingsPath string) error {
 			doc, unreadable, err := readAppSettingsFile(settingsPath)
 			if err != nil {
 				return err
@@ -90,7 +103,6 @@ func (s *Server) repairConfigReadOnly(path string) (bool, error) {
 			if doc[configReadOnlyRepairKey] != nil && !ok {
 				return errors.New("cannot read previous config repair records")
 			}
-			key := strings.ToLower(path)
 			if done, _ := markers[key].(bool); done {
 				return nil
 			}
