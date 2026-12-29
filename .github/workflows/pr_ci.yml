@@ -589,6 +589,7 @@ jobs:
               proc = subprocess.run(
                   [
                       sys.executable, "-m", "pytest", "--collect-only", "-n", "0",
+                      "--warm-repo-scans",
                       "--junitxml=out/queue-collection.xml",
                       "--basetemp=out/pytest-tmp",
                       "--ignore=tests/test_e2e_fast_chrM.py",
@@ -600,9 +601,15 @@ jobs:
                   stderr=subprocess.STDOUT,
                   check=False,
               )
+          lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+          for line in lines:
+              if line.startswith("Repository scan warmer:"):
+                  print(line, flush=True)
           if proc.returncode != 0:
-              lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-              sys.stdout.write("\n".join(lines[-100:]) + "\n")
+              sys.stdout.write("\n".join(
+                  line for line in lines[-100:]
+                  if not line.startswith("Repository scan warmer:")
+              ) + "\n")
               sys.exit(proc.returncode)
           PY
       - name: Execute the bounded cross-platform smoke suite
@@ -737,12 +744,16 @@ jobs:
         with:
           npm-install: ${{ steps.bugfix-targets.outputs.gui == 'true' && 'node-only' || 'none' }}
           go: "true"
+      - name: Key Chromium from locked Playwright versions
+        id: chromium-key
+        if: steps.bugfix-targets.outputs.browser == 'true'
+        run: python3 scripts/ci_chromium_cache.py >> "$GITHUB_OUTPUT"
       - name: Restore Chromium
         if: steps.bugfix-targets.outputs.browser == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+          key: ${{ steps.chromium-key.outputs.key }}
       - uses: ./.github/actions/setup-pixi
         # An older trusted base does not emit this output and still needs Pixi;
         # gui/app builds also generate server transport contracts with CLI Python,

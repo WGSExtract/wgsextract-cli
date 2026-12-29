@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-from functools import wraps
 
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.dev import DevBenchmarkParams, DevFakeDataParams
@@ -42,11 +41,4 @@ def register(
         keep_awake="keep_awake",
     )
 
-    @wraps(benchmark_handler)
-    def run_benchmark(args: argparse.Namespace) -> None:
-        # Benchmarks use out/benchmark, not config output_directory.
-        if "outdir" not in getattr(args, "_explicit_dests", set()):
-            args.outdir = None
-        benchmark_handler(args)
-
-    benchmark.set_defaults(func=run_benchmark)
+    benchmark.set_defaults(func=benchmark_handler)

@@ -4,6 +4,12 @@
 reads, repeatability, OMP1/2/4, exact SW CIGAR/offset over all overhang modes,
 ties/gaps and invalid inputs. `omp_fp_state.cc` tests per-worker FTZ/DAZ and
 restoration of the complete prior MXCSR, including other rounding-state bits.
+It joins idle OpenMP workers before returning: static winpthreads frees its TLS
+slot during CRT shutdown, so a worker still entering a barrier can abort then.
+`omp_fp_state_shutdown.cc` wraps the real OpenMP pause call and rejects a missing
+hard shutdown deterministically. It also wraps GCC's `GOMP_parallel` entry point
+to reject restarting workers after shutdown. Neither wrapper replaces the runtime
+call or retries failed probes.
 
 `linux-avx2-golden.tsv` contains 40 likelihood and 28 SW outputs from the pinned
 stock Linux GATK4.6.2.0/GKL0.8.11 libraries, JDK17.0.18, AVX=true/AVX2=true/

@@ -19,6 +19,13 @@ class RemoteHost:
     alias: str
     platform: str
     memory: str | None = None
+    checkout: str = "src/wgsextract-cli"
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*", self.checkout):
+            raise ValueError(
+                "Certification checkout must be a home-relative directory path"
+            )
 
     @property
     def windows(self) -> bool:
@@ -52,7 +59,7 @@ def hosts_for(target: str, config: Path) -> list[RemoteHost]:
             if (
                 not isinstance(entry, dict)
                 or not {"alias", "platform"}.issubset(entry)
-                or not set(entry).issubset({"alias", "platform", "mem"})
+                or not set(entry).issubset({"alias", "platform", "mem", "checkout"})
             ):
                 raise ValueError(
                     f"{config}: each certification host needs alias and platform"
@@ -75,7 +82,10 @@ def hosts_for(target: str, config: Path) -> list[RemoteHost]:
                 raise ValueError(
                     f"{config}: invalid certification host mem lease {memory!r}"
                 )
-            hosts.append(RemoteHost(alias, platform, memory=memory))
+            checkout = entry.get("checkout", "src/wgsextract-cli")
+            if not isinstance(checkout, str):
+                raise ValueError(f"{config}: certification checkout must be a string")
+            hosts.append(RemoteHost(alias, platform, memory=memory, checkout=checkout))
             aliases.add(alias)
     matches = [host for host in hosts if target in (host.alias, host.platform)]
     if not matches:

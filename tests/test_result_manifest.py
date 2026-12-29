@@ -1299,3 +1299,34 @@ def test_3157_remote_fingerprint_matches_result_schema():
     Draft202012Validator({"$ref": "#/$defs/file", "$defs": schema["$defs"]}).validate(
         asdict(record)
     )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps the current directory open")
+def test_dispatch_reports_json_when_working_directory_was_deleted(
+    tmp_path, monkeypatch, capsys
+):
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.last_run import last_run_path
+
+    monkeypatch.setitem(settings, "state_directory", str(tmp_path / "state"))
+    original = Path.cwd()
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    try:
+        os.chdir(gone)
+        gone.rmdir()
+        with pytest.raises(OSError):
+            Path.cwd()
+        code = dispatch(
+            lambda args: os.chdir(original),
+            tmp_path / "out",
+            as_json=True,
+            _private_provenance=True,
+        )
+    finally:
+        os.chdir(original)
+    assert json.loads(capsys.readouterr().out)["exit_code"] == code
+    assert (
+        json.loads(last_run_path().read_text(encoding="utf-8"))["working_directory"]
+        is None
+    )

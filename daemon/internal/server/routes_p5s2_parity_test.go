@@ -934,9 +934,9 @@ origin = "generated"
 	}
 }
 
-func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
+func startVerifiedSourceRemoval(t *testing.T) (*Server, *httptest.Server, *jobs.Manager, string) {
+	t.Helper()
+	root := realServerTempDir(t)
 	genBAM := filepath.Join(root, "gen.bam")
 	_ = os.WriteFile(genBAM, []byte("bam-gen"), 0o644)
 
@@ -988,11 +988,19 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 		t.Fatalf("bam/verify-conversion: got %d %v", st, ver)
 	}
 
+	return srv, ts, mgr, ver["id"].(string)
+}
+
+func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
+	t.Parallel()
+	srv, ts, mgr, verificationID := startVerifiedSourceRemoval(t)
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
 	// 1. Direct mgr.Submit without CheckRemoveSource MUST fail closed.
 	_, directErr := mgr.Submit(jobs.SubmitRequest{
 		Op:     jobs.RemoveSourceOp,
 		Kind:   jobs.KindJob,
-		Params: map[string]any{"verification_job_id": ver["id"], "confirmed": true},
+		Params: map[string]any{"verification_job_id": verificationID, "confirmed": true},
 	})
 	if directErr == nil {
 		t.Fatalf("expected mgr.Submit(RemoveSourceOp) without CheckRemoveSource to fail closed")
@@ -1001,7 +1009,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 	// 2. Detaching workspace clears nativeLibrary while retaining nativeJobs: HTTP route MUST refuse (503).
 	srv.detachWorkspaceForMove()
 	st, errBody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/remove-source",
-		map[string]any{"verification_job_id": ver["id"], "confirmed": true}, desktopHdr)
+		map[string]any{"verification_job_id": verificationID, "confirmed": true}, desktopHdr)
 	if st != http.StatusServiceUnavailable || errBody["error"].(map[string]any)["code"] != "library_unavailable" {
 		t.Fatalf("bam/remove-source without nativeLibrary: got %d %v, want 503 library_unavailable", st, errBody)
 	}

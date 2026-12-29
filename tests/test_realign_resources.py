@@ -1193,3 +1193,54 @@ def test_2898_assembly_and_mapping_spills_bound_the_hg003_slice(tmp_path, monkey
     ).chunk_phases
     assert 39_283_545 <= assembly_spill <= 39_253_510 * _ASSEMBLY_SPILL_MARGIN
     assert 68_558_392 <= mapping_spill <= 68_558_392 * _MAPPING_SPILL_MARGIN
+
+
+def test_direct_disk_fallback_recomputes_bwa_memory_floor(tmp_path, monkeypatch):
+    from tests.htslib_helpers import write_fasta
+    from wgsextract_cli.core.native_aligners import AlignerCommand, NativeAligner
+
+    ref = str(tmp_path / "ref.fa")
+    write_fasta(Path(ref), {"chr1": "ACGT" * 100})
+    source = tmp_path / "reads.bam"
+    source.write_bytes(b"reads")
+    job = realign_preparation.RealignJob(input=str(source), threads=1)
+    native = NativeAligner(
+        "bwa-mem3", "wgse-bwa-mem3-compact", "compact", "compact", "1", "1", False
+    )
+    staged = AlignerCommand("bwa", native, staged=True, options=("--compat=bwa-mem",))
+    monkeypatch.setattr(
+        realign_resources.align_cmd,
+        "short_read_command",
+        lambda *args, **kwargs: (staged, "64M"),
+    )
+    monkeypatch.setattr(
+        realign_resources, "preflight_resources", lambda estimate: estimate()
+    )
+    monkeypatch.setattr(
+        realign_resources,
+        "try_direct_realign",
+        lambda job, reported, workspace, **kwargs: short_reads.DiskFallback(
+            AlignerCommand("bwa"), "64M", reported
+        ),
+    )
+    observed = []
+    real_floor = realign_resources.least_mapping_memory
+
+    def floor(reference, tool, **kwargs):
+        observed.append(tool)
+        return real_floor(reference, tool, **kwargs)
+
+    monkeypatch.setattr(realign_resources, "least_mapping_memory", floor)
+    realign_resources._report_resource_estimates(
+        job,
+        ref,
+        str(tmp_path / "out"),
+        "1",
+        "64M",
+        100,
+        input_paths=[str(source)],
+        need_extract=True,
+        paired=True,
+        read_length=100,
+    )
+    assert observed == ["bwa"]

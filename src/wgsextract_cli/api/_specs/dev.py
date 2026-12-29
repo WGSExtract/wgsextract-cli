@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +29,13 @@ class DevBenchmarkParams(Params):
     COMMAND = "dev benchmark"
     LOCAL_ONLY = True
     SAVES_IN_WORKING_FOLDER = True
+
+    @classmethod
+    def prepare_cli_args(
+        cls, args: argparse.Namespace, explicit_dests: Collection[str]
+    ) -> None:
+        if "outdir" not in explicit_dests:
+            args.outdir = str((Path.cwd() / "out" / "benchmark").resolve())
 
     outdir: Path | None = param(
         None,

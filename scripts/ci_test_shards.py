@@ -114,9 +114,11 @@ class Group:
     lead: bool
 
 
-def pack(groups: list[Group], count: int) -> list[list[Group]]:
+def pack(
+    groups: list[Group], count: int, *, lead_seconds: float = 0.0
+) -> list[list[Group]]:
     bins: list[list[Group]] = [[] for _ in range(count)]
-    totals = [0.0] * count
+    totals = [lead_seconds, *([0.0] * (count - 1))]
     known = sorted(
         (group for group in groups if group.known and not group.lead),
         key=lambda group: (-group.seconds, group.key),
@@ -196,6 +198,27 @@ def plan(
             and max(jobs) + overhead < baseline
             and sum(jobs) + overhead <= 1.05 * baseline
         ):
+            if os == "windows":
+                # Keep the accepted job count: balancing must not increase peak
+                # runner demand for a selection that previously ran serially.
+                balanced = pack(
+                    groups,
+                    count,
+                    lead_seconds=(lane.lead_setup - lane.repeated_setup)
+                    * lane.effective_workers,
+                )
+                balanced_times = [worker_wall(shard, lane) for shard in balanced]
+                balanced_jobs = [
+                    seconds + (lane.repeated_setup if index else lane.lead_setup)
+                    for index, seconds in enumerate(balanced_times)
+                ]
+                if (
+                    all(balanced)
+                    and max(balanced_times) <= 1.2 * sum(balanced_times) / count
+                    and max(balanced_jobs) < max(jobs)
+                    and sum(balanced_jobs) + overhead <= 1.05 * baseline
+                ):
+                    bins, times = balanced, balanced_times
             return [
                 {
                     "label": "all" if index == 0 else f"shard-{index + 1}",

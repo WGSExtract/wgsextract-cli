@@ -32,6 +32,17 @@ def _resolve_y_contig(
     return target if target in names else primary_y(names)
 
 
+def ensure_cfasta_reference_indexes(ref_path: str) -> None:
+    """Build missing indexes before checking or reading the reference."""
+    ref_p = Path(ref_path)
+    if not Path(f"{ref_p}.fai").is_file() or (
+        ref_p.name.lower().endswith((".gz", ".bgz"))
+        and not Path(f"{ref_p}.gzi").is_file()
+    ):
+        with reference_read(ref_p):
+            build_fasta_indexes(ref_p)
+
+
 def select_cfasta_y_calls(
     cfa_path: str,
     ref_path: str,
@@ -40,13 +51,8 @@ def select_cfasta_y_calls(
     out: Path,
 ) -> None:
     """Emit haploid chrY SNVs inside ``intervals`` from a ``.cfa`` against ``ref_path``."""
+    ensure_cfasta_reference_indexes(ref_path)
     ref_p = Path(ref_path)
-    if not Path(f"{ref_p}.fai").is_file() or (
-        ref_p.name.lower().endswith((".gz", ".bgz"))
-        and not Path(f"{ref_p}.gzi").is_file()
-    ):
-        with reference_read(ref_p):
-            build_fasta_indexes(ref_p)
 
     with (
         ConsensusFastaReader(cfa_path) as cfa_reader,

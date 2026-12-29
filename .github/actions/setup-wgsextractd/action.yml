@@ -35,11 +35,13 @@ runs:
           out/wgsextractd.exe
         key: ${{ steps.plan.outputs.key }}
     - name: Set up Go for wgsextractd
+      id: go
       if: steps.restore.outputs.cache-hit != 'true' || inputs.require-go == 'true'
       uses: ./.github/actions/setup-gui
       with:
         npm-install: none
         go: "true"
+        go-cache: "true"
     - name: Build wgsextractd
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
@@ -52,6 +54,14 @@ runs:
           bin="$PWD/out/wgsextractd"
         fi
         (cd daemon && CGO_ENABLED=0 go build -trimpath -o "$bin" ./cmd/wgsextractd)
+    # Compiler inputs are reusable when the exact daemon tree changes. Go still
+    # builds current sources and checks toolchain, flags (including cgo) and content.
+    - name: Save Go inputs after a trusted main build
+      if: steps.plan.outputs.trusted_writer == 'true' && steps.restore.outputs.cache-hit != 'true' && steps.go.outputs.go-cache-key != '' && steps.go.outputs.go-cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.go.outputs.go-cache-paths }}
+        key: ${{ steps.go.outputs.go-cache-key }}
     - name: Export wgsextractd binary
       shell: bash
       env:

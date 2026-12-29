@@ -37,7 +37,7 @@ package-directory lookup and loaded execution-module overrides.
 
 | Boundary | Implementation modules |
 | --- | --- |
-| Inspection and coverage QC | `commands/inspect/` owns inspection; `commands/qc/coverage.py`, `bins.py` and `targets.py` own coverage entrypoints and reports. `inspect/runner.py` retains the shared alignment setup and reporting workflow, and `inspect/render.py` retains shared rendering and coverage-sampling mechanics without duplication. |
+| Inspection and coverage QC | `commands/inspect/` owns inspection; `inspect/dispatch.py` owns polymorphic format dispatch, with lazy compatibility exports in `inspect/__init__.py`. `commands/qc/coverage.py`, `bins.py` and `targets.py` own coverage entrypoints and reports. `inspect/runner.py` retains the shared alignment setup and reporting workflow, and `inspect/render.py` retains shared rendering and coverage-sampling mechanics without duplication. |
 | Read extraction | `commands/reads/extract.py` owns extraction and subset runners; `commands/reads/region.py` owns regional BAM/VCF/FASTA exports with `_locus.py`, `_poz.py`, `_ybrowse.py` and `_yfull.py` beside it. |
 | Regional calling and consensus | `commands/call/extract.py` owns mitochondrial/Y calls; `commands/consensus/mt.py` owns mitochondrial consensus. `commands/_extract_common.py` retains shared setup, regional extraction, publication and haploid calling mechanics; `commands/_extract_helpers.py` retains alignment/FASTQ staging helpers. |
 | Read-name repair | `commands/reads/repair.py` owns SAM stdin and BAM/CRAM file runners. |

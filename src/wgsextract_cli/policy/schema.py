@@ -216,15 +216,15 @@ def _validate_node(
             raise ValueError(f"{path}: string {text!r} does not match {pattern!r}")
 
     elif actual_type in {"integer", "number"}:
-        num = float(cast(int | float, value))
+        num = cast(int | float, value)
         minimum = node.get("minimum")
-        if isinstance(minimum, (int, float)) and num < float(minimum):
+        if isinstance(minimum, (int, float)) and num < minimum:
             raise ValueError(f"{path}: value {value!r} is below minimum {minimum!r}")
         maximum = node.get("maximum")
-        if isinstance(maximum, (int, float)) and num > float(maximum):
+        if isinstance(maximum, (int, float)) and num > maximum:
             raise ValueError(f"{path}: value {value!r} exceeds maximum {maximum!r}")
         exclusive_min = node.get("exclusiveMinimum")
-        if isinstance(exclusive_min, (int, float)) and num <= float(exclusive_min):
+        if isinstance(exclusive_min, (int, float)) and num <= exclusive_min:
             raise ValueError(f"{path}: value {value!r} must be > {exclusive_min!r}")
 
     elif actual_type == "array":

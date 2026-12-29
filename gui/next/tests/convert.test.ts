@@ -166,14 +166,14 @@ test("confirming a move preserves significant spaces and distinguishes file path
   assert.equal(visiblePath("/data/Sample\nA\u202E.bam"), '"/data/Sample\\nA\\u{202e}.bam"');
 });
 
-test("#2254: submitFollowUp treats pre-admission 503 job_server_restarting as refused and retryable", async (t) => {
+test("submitFollowUp allows a retry after a restart or workspace change but tracks unknown outcomes", async (t) => {
   const previousFetch = globalThis.fetch;
   const previousWindow = globalThis.window;
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: { __GFC_API_TOKEN__: "unit-test-token" },
   });
-  const responseStatus = 503;
+  let responseStatus = 503;
   let responseCode = "job_server_restarting";
   globalThis.fetch = () =>
     Promise.resolve(
@@ -200,5 +200,14 @@ test("#2254: submitFollowUp treats pre-admission 503 job_server_restarting as re
   // Unknown 503 errors still fall back to tracking so an admitted job is never resent.
   responseCode = "unexpected_503";
   assert.deepEqual(await submitFollowUp(verifyOp, "convert-1", "verify-2"), { state: "tracking", id: "verify-2" });
+  responseStatus = 409;
+  responseCode = "workspace_changed";
+  const changed = await submitFollowUp(moveOp, "verify-1", "move-2");
+  assert.deepEqual(changed, { state: "refused", code: "workspace_changed" });
+  assert.equal(canRetryMove(changed), true);
+  assert.match(followUpError(moveOp, changed.code), /nothing was started.*try again/i);
+
+  responseCode = "unexpected_409";
+  assert.deepEqual(await submitFollowUp(moveOp, "verify-1", "move-3"), { state: "tracking", id: "move-3" });
   assert.equal(canRetryMove({ state: "refused", code: "stopping" }), false);
 });
