@@ -15,7 +15,8 @@
   import { bytes, jobHref, time } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { jobsText, statusLabel as jobStatusText } from "../../jobs/text.ts";
-  import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
+  import { setFileOrigin, type LibraryAction } from "../../library-edit.ts";
+  import { staleLibraryMessage } from "../../library-limit.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
@@ -201,13 +202,10 @@
       );
       libraryEdit.changed(message("next.files.originUpdated"));
     } catch (reason) {
-      if (
-        reason instanceof LibraryError &&
-        (reason.code === "library_changed" || reason.code === "library_saved_refresh_required")
-      ) {
-        actionError =
-          reason.code === "library_saved_refresh_required" ? text.librarySavedRefreshRequired : text.libraryChanged;
-        libraryEdit.changed(actionError);
+      const problem = staleLibraryMessage(reason);
+      if (problem) {
+        actionError = problem;
+        libraryEdit.changed(problem);
       } else {
         actionError = text.libraryEditFailed;
       }

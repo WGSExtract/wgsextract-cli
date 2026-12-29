@@ -236,15 +236,6 @@ func safeEntryFolderName(name, kind string) string {
 	return cleaned
 }
 
-func createMyGenomesEntryConfined(
-	ctx context.Context,
-	myGenomesRoot string,
-	name, kind, note, relationship, firstTested string,
-	isOnlineOnly func(context.Context, string) (bool, error),
-) (*MyGenomesEntry, error) {
-	return createMyGenomesEntryWithLegacyIDConfined(ctx, myGenomesRoot, name, kind, note, relationship, firstTested, "", isOnlineOnly)
-}
-
 func createMyGenomesEntryWithLegacyIDConfined(
 	ctx context.Context,
 	myGenomesRoot string,
@@ -531,10 +522,13 @@ func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutati
 		inv.reg.Registration = nil
 		inv.reg.Revision = newHexToken16()
 		if err := inv.writeRegistry(ctx); err != nil {
+			err = inv.rollbackCatalogs(ctx, err)
 			_ = s.invalidateCacheDurable()
 			return "", err
 		}
 	}
+	// The revision is durable. Neither refresh nor replay-receipt failures undo it.
+	inv.catalogWrites = nil
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
 		return "", nil
 	}
@@ -582,7 +576,7 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 	}
 
 	if inv.normMG != "" {
-		entry, cerr := createMyGenomesEntryConfined(ctx, inv.normMG, name, "genome", note, rel, "", inv.isOnlineOnly)
+		entry, cerr := inv.createCatalog(ctx, name, "genome", note, rel)
 		if cerr != nil {
 			return nil, cerr
 		}
@@ -681,7 +675,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 		if req.HasFirstTested {
 			catalogEntry.FirstTested = ft
 		}
-		if werr := WriteGenomeConfigConfined(ctx, catalogEntry, inv.isOnlineOnly); werr != nil {
+		if werr := inv.saveCatalog(ctx, catalogEntry); werr != nil {
 			return nil, werr
 		}
 		// Drop redundant registry overrides now held in genome-config.toml.
@@ -878,7 +872,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 			delete(personCatalog.Raw, slot)
 		}
 		personCatalog.PrimaryByPathKey = map[string]string{}
-		if werr := WriteGenomeConfigConfined(ctx, personCatalog, inv.isOnlineOnly); werr != nil {
+		if werr := inv.saveCatalog(ctx, personCatalog); werr != nil {
 			if len(deleted) != 0 {
 				return &LibraryPersonRemoved{Deleted: deleted}, errors.Join(werr, s.persistOutputDeletion(ctx, inv))
 			}
@@ -1049,8 +1043,7 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 				catalogEntry.PrimaryByPathKey[PathKey(p)] = sl
 			}
 		}
-
-		if werr := WriteGenomeConfigConfined(ctx, catalogEntry, inv.isOnlineOnly); werr != nil {
+		if werr := inv.saveCatalog(ctx, catalogEntry); werr != nil {
 			return nil, werr
 		}
 		syncedCatalog = true
@@ -1270,7 +1263,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 			}
 		}
 		for _, ov := range touchedEntries {
-			if werr := WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly); werr != nil {
+			if werr := inv.saveCatalog(ctx, ov); werr != nil {
 				return nil, werr
 			}
 		}
@@ -1401,7 +1394,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 			}
 		}
 		for _, ov := range touchedEntries {
-			if werr := WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly); werr != nil {
+			if werr := inv.saveCatalog(ctx, ov); werr != nil {
 				return nil, werr
 			}
 		}
@@ -1602,7 +1595,7 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 		}
 	}
 	for _, ov := range touchedEntries {
-		if werr := WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly); werr != nil {
+		if werr := inv.saveCatalog(ctx, ov); werr != nil {
 			return nil, werr
 		}
 	}
@@ -1742,7 +1735,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 				kind = "microarray"
 			}
 			var cerr error
-			destEntry, cerr = createMyGenomesEntryConfined(ctx, inv.normMG, destName, kind, "", "", "", inv.isOnlineOnly)
+			destEntry, cerr = inv.createCatalog(ctx, destName, kind, "", "")
 			if cerr != nil {
 				return nil, cerr
 			}
@@ -1966,7 +1959,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 
 		if targetEntry == nil {
 			var cerr error
-			targetEntry, cerr = createMyGenomesEntryConfined(ctx, inv.normMG, name, "genome", "", "", "", inv.isOnlineOnly)
+			targetEntry, cerr = inv.createCatalog(ctx, name, "genome", "", "")
 			if cerr != nil {
 				return nil, cerr
 			}

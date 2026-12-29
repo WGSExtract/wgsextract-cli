@@ -59,7 +59,8 @@
   import { healthTasks } from "./tasks/health.svelte.ts";
   import { acceptsDna, dnaSourcePath } from "./guided/dna-test.ts";
   import { localPath } from "./guided/operations.ts";
-  import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
+  import { changeVisibility, type LibraryAction } from "./library-edit.ts";
+  import { staleLibraryMessage } from "./library-limit.ts";
   import { createBeingMadeWatchers } from "./being-made-watchers.ts";
   import {
     orderPeople,
@@ -700,13 +701,10 @@
       mainContent.focus();
     } catch (reason) {
       if (scope.signal.aborted) return;
-      if (
-        reason instanceof LibraryError &&
-        (reason.code === "library_changed" || reason.code === "library_saved_refresh_required")
-      ) {
+      const problem = staleLibraryMessage(reason);
+      if (problem) {
         undo = undefined;
-        undoError =
-          reason.code === "library_saved_refresh_required" ? text.librarySavedRefreshRequired : text.libraryChanged;
+        undoError = problem;
         await load(false);
         mainContent.focus();
       } else {

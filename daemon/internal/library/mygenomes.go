@@ -1836,6 +1836,15 @@ func WriteGenomeConfigConfined(
 	entry *MyGenomesEntry,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) error {
+	return writeGenomeConfigConfined(ctx, entry, isOnlineOnly, nil)
+}
+
+func writeGenomeConfigConfined(
+	ctx context.Context,
+	entry *MyGenomesEntry,
+	isOnlineOnly func(context.Context, string) (bool, error),
+	undo *catalogWrite,
+) error {
 	if entry == nil || entry.Folder == "" {
 		return errPathNotAllowed("Invalid My Genomes folder.")
 	}
@@ -1845,10 +1854,6 @@ func WriteGenomeConfigConfined(
 	if entry.Malformed {
 		return errConflict(fmt.Sprintf("This person's %s is unreadable; fix it before updating it.", GenomeConfigFileName))
 	}
-	if isOnlineOnly == nil {
-		isOnlineOnly = dataless.IsOnlineOnlyPath
-	}
-	cfgPath := filepath.Join(entry.Folder, GenomeConfigFileName)
 	data, err := toml.Marshal(entry.ToDocument())
 	if err != nil {
 		return errCatalogSaveFailed(entry.Folder, err)
@@ -1860,6 +1865,22 @@ func WriteGenomeConfigConfined(
 		return errEditLimit()
 	}
 
+	return replaceGenomeConfigConfined(ctx, entry, isOnlineOnly, data, undo)
+}
+
+// A nil replacement removes a catalog created by the failed edit. Even a
+// removal must pass the same lock, local-file and stamp checks as a save.
+func replaceGenomeConfigConfined(
+	ctx context.Context,
+	entry *MyGenomesEntry,
+	isOnlineOnly func(context.Context, string) (bool, error),
+	data []byte,
+	undo *catalogWrite,
+) error {
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+	cfgPath := filepath.Join(entry.Folder, GenomeConfigFileName)
 	// Open the parent directory handle no-follow BEFORE touching any lock file so a symlinked
 	// folder can never create or reclaim lock files outside the intended directory.
 	dirFD, derr := confined.OpenDirNoFollow(entry.Folder)
@@ -1898,7 +1919,10 @@ func WriteGenomeConfigConfined(
 			if online, oerr := isOnlineOnly(ctx, cfgPath); oerr != nil || online {
 				return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before updating it.", GenomeConfigFileName, entry.Folder))
 			}
-			if entry.ConfigStamp == nil || stampFromMeta(meta).PythonTuple() != entry.ConfigStamp.PythonTuple() {
+			// The cloud probe can block. Check the full kernel stamp again before
+			// replacing or unlinking, including Windows ChangeTime and file ID.
+			current, err := confined.StatChildNoFollow(dirFD, GenomeConfigFileName)
+			if err != nil || entry.ConfigStamp == nil || stampFromMeta(current) != *entry.ConfigStamp {
 				return errLibraryChanged("")
 			}
 		} else if errors.Is(serr, os.ErrNotExist) {
@@ -1909,6 +1933,23 @@ func WriteGenomeConfigConfined(
 			return errCatalogSaveFailed(entry.Folder, serr)
 		}
 
+		if undo != nil && entry.ConfigStamp != nil {
+			// Preserve comments and unknown fields, not a reserialization of the parsed entry.
+			previous, stamp, online, exists, err := readConfinedChildBytes(ctx, dirFD, entry.Folder, GenomeConfigFileName, MaxCatalogBytes, isOnlineOnly)
+			if err != nil {
+				return errCatalogSaveFailed(entry.Folder, err)
+			}
+			if online {
+				return errOnlineOnly(fmt.Sprintf("%s is online-only; make it available offline first.", cfgPath))
+			}
+			if !exists || stamp != *entry.ConfigStamp {
+				return errLibraryChanged("")
+			}
+			undo.previous = previous
+		}
+		if data == nil {
+			return confined.UnlinkChildNoFollow(dirFD, GenomeConfigFileName)
+		}
 		if werr := confined.WriteFileAtomicInDir(dirFD, GenomeConfigFileName, data, 0o600); werr != nil {
 			if errors.Is(werr, confined.ErrSymlink) || errors.Is(werr, confined.ErrNotRegular) {
 				return errPathNotAllowed("Refusing to write a My Genomes catalog through a symbolic link or non-regular file.")
@@ -1918,6 +1959,7 @@ func WriteGenomeConfigConfined(
 			}
 			return errCatalogSaveFailed(entry.Folder, werr)
 		}
+		entry.ConfigStamp = nil
 		if newMeta, serr := confined.StatChildNoFollow(dirFD, GenomeConfigFileName); serr == nil && newMeta.IsRegular && !newMeta.IsSymlink {
 			st := stampFromMeta(newMeta)
 			entry.ConfigStamp = &st
