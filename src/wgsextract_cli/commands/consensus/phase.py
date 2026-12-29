@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.consensus import ConsensusPhaseParams
+from wgsextract_cli.commands.consensus.hfasta import (
+    _paths_collide,
+    _reject_output_input_collisions,
+)
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -19,8 +24,25 @@ from wgsextract_cli.core.raw.cfasta_phase_render import (
 )
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output
-from wgsextract_cli.core.utils import get_resource_threads
+from wgsextract_cli.core.utils import WGSExtractError, get_resource_threads
 from wgsextract_cli.core.variant_files import verify_paths_exist
+
+
+def _protected_phase_inputs(
+    proband: Path, mother: Path | None, father: Path | None
+) -> list[tuple[str, Path]]:
+    assets: list[tuple[str, Path]] = []
+    for label, path in (
+        ("proband input", proband),
+        ("mother input", mother),
+        ("father input", father),
+    ):
+        if path is None:
+            continue
+        assets.append((label, path))
+        for suffix in (".fai", ".gzi"):
+            assets.append((f"{label} {suffix} index", Path(f"{path}{suffix}")))
+    return assets
 
 
 def run_raw_phase(params: ConsensusPhaseParams) -> None:
@@ -44,11 +66,22 @@ def run_raw_phase(params: ConsensusPhaseParams) -> None:
     folder.mkdir(parents=True, exist_ok=True)
 
     stem = input_stem(proband_path)
-    ext = ".hfna.gz" if params.compress else ".hfna"
+    ext = ".cfa.gz" if params.compress else ".cfa"
     mat_out = folder / f"{stem}_maternal{ext}"
     pat_out = folder / f"{stem}_paternal{ext}"
     tsv_out = folder / f"{stem}_phase.tsv"
     html_out = folder / f"{stem}_phase.html"
+    protected = _protected_phase_inputs(proband_path, mother_path, father_path)
+    for out_fasta in (mat_out, pat_out):
+        _reject_output_input_collisions(
+            out_fasta, compress=params.compress, protected=protected
+        )
+    for report_out in (tsv_out, html_out):
+        for label, src in protected:
+            if _paths_collide(report_out, src):
+                raise WGSExtractError(
+                    f"Output {report_out} would overwrite {label} ({src})."
+                )
     threads = get_resource_threads(params.threads)
 
     logging.info(

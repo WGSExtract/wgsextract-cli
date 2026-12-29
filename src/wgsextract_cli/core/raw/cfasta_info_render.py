@@ -236,7 +236,7 @@ def render_cfasta_info_text(summary: CfastaInfoSummary) -> str:
         else build_label
     )
     banner = (
-        "*** HAPLOID CONSENSUS FASTA (.hfna) SUMMARY ***"
+        "*** HAPLOID CONSENSUS FASTA (.cfa) SUMMARY ***"
         if summary.is_haploid
         else "*** CONSENSUS FASTA (.cfa) SUMMARY ***"
     )
@@ -397,7 +397,7 @@ def render_cfasta_info_body_html(summary: CfastaInfoSummary) -> str:
     )
 
     heading = (
-        "Haploid Consensus FASTA (.hfna) Summary"
+        "Haploid Consensus FASTA (.cfa) Summary"
         if summary.is_haploid
         else "Consensus FASTA (.cfa) Summary"
     )

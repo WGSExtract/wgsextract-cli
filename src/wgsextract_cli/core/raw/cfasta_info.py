@@ -336,6 +336,7 @@ def analyze_cfasta_file(
     is_haploid = (
         is_hfasta_path(target)
         or (assembly_type or "").lower() == "haploid"
+        or (meta.get("ploidy") or "").lower() == "haploid"
         or (format_version or "").startswith("wgse-haploid-fasta/")
     )
     if is_haploid and not assembly_type:

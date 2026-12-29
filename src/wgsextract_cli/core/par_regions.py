@@ -10,10 +10,10 @@ X-transposed region (XTR) masking is intentionally excluded.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.builds import canonical_build, detect_build
 
 Interval = tuple[int, int]
 ParPair = tuple[Interval, Interval]
@@ -172,6 +172,147 @@ def par_regions_for_x_length(
         if regions.x_length == x_length:
             return regions
     return None
+
+
+def par_regions_for_y_length(
+    y_length: int | None,
+    *,
+    builds: Sequence[str] = ("NCBI36", "GRCh37", "GRCh38", "T2T-CHM13v2.0"),
+) -> ParRegions | None:
+    """Resolve ``ParRegions`` by exact primary chrY length."""
+    if y_length is None:
+        return None
+    for build in builds:
+        regions = PAR_REGIONS[build]
+        if regions.y_length == y_length:
+            return regions
+    return None
+
+
+def resolve_par_regions(
+    *,
+    build: str | None = None,
+    contig_lengths: Mapping[str, int] | None = None,
+    reference_code: str | None = None,
+    x_length: int | None = None,
+    y_length: int | None = None,
+) -> ParRegions | None:
+    """Resolve canonical ``ParRegions`` from contig lengths, build, or metadata."""
+    if y_length is not None:
+        if regions := par_regions_for_y_length(y_length):
+            return regions
+    if x_length is not None:
+        if regions := par_regions_for_x_length(
+            x_length, builds=("NCBI36", "GRCh37", "GRCh38", "T2T-CHM13v2.0")
+        ):
+            return regions
+    if build:
+        if regions := get_par_regions(build):
+            return regions
+    if contig_lengths or reference_code:
+        detected = detect_build(
+            contig_lengths,
+            metadata_build=reference_code,
+            include_hg18=True,
+        )
+        if detected:
+            return get_par_regions(detected)
+    return None
+
+
+def y_par_mask_intervals_0based(
+    y_length: int,
+    *,
+    build: str | None = None,
+    contig_lengths: Mapping[str, int] | None = None,
+    reference_code: str | None = None,
+) -> list[Interval] | None:
+    """Return 0-based half-open chrY PAR1/PAR2 mask intervals clamped to ``y_length``.
+
+    Returns ``None`` when the reference build cannot be determined.
+    """
+    regions = resolve_par_regions(
+        build=build,
+        contig_lengths=contig_lengths,
+        reference_code=reference_code,
+        y_length=y_length,
+    )
+    if regions is None:
+        return None
+    intervals: list[Interval] = []
+    for lo1, hi1 in regions.y_pars:
+        start0 = max(0, lo1 - 1)
+        end0 = min(y_length, hi1)
+        if start0 < end0:
+            intervals.append((start0, end0))
+    return intervals
+
+
+_MIN_HUMAN_CHRY_PAR_LENGTH = 1_000_000
+
+
+def resolve_chry_par_masks(
+    y_length: int,
+    *,
+    build: str | None = None,
+    contig_lengths: Mapping[str, int] | None = None,
+    reference_code: str | None = None,
+) -> list[Interval]:
+    """Return 0-based half-open chrY PAR1/PAR2 mask intervals for a chrY contig.
+
+    For human-scale chrY contigs (>= 1 Mb), raises ``WGSExtractError`` when the
+    reference build cannot be determined so Y PAR regions are never emitted
+    unmasked. Small synthetic test contigs without a recognized build return
+    an empty list.
+    """
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    par_masks = y_par_mask_intervals_0based(
+        y_length,
+        build=build,
+        contig_lengths=contig_lengths,
+        reference_code=reference_code,
+    )
+    if par_masks is None:
+        if y_length >= _MIN_HUMAN_CHRY_PAR_LENGTH:
+            raise WGSExtractError(
+                f"Cannot mask chrY PAR1/PAR2 for unknown reference build "
+                f"(chrY length {y_length:,} bp). Use a recognized human "
+                "reference (NCBI36, GRCh37, GRCh38, or T2T-CHM13v2.0)."
+            )
+        return []
+    return par_masks
+
+
+def non_par_x_intervals_0based(
+    x_length: int,
+    *,
+    build: str | None = None,
+    contig_lengths: Mapping[str, int] | None = None,
+    reference_code: str | None = None,
+) -> list[Interval] | None:
+    """Return 0-based half-open non-PAR chrX intervals clamped to ``x_length``.
+
+    Returns ``None`` when the reference build cannot be determined.
+    """
+    regions = resolve_par_regions(
+        build=build,
+        contig_lengths=contig_lengths,
+        reference_code=reference_code,
+        x_length=x_length,
+    )
+    if regions is None:
+        return None
+    non_par = non_par_x_intervals(regions.build)
+    if non_par is None:
+        return None
+    intervals: list[Interval] = []
+    for lo1, hi1 in non_par:
+        start0 = max(0, lo1 - 1)
+        end0 = min(x_length, hi1)
+        if start0 < end0:
+            intervals.append((start0, end0))
+    return intervals
 
 
 def par_regions_for_xy_lengths(
