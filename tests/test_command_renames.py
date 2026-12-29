@@ -633,6 +633,114 @@ def test_command_name_crosswalk_rejects_drift(
 
 
 @pytest.mark.parametrize(
+    "argv",
+    [
+        ["qc", "ancestry", "--help"],
+        ["qc", "relate", "--help"],
+        ["qc", "roh", "--help"],
+        ["lineage", "y-haplogroup", "--help"],
+        ["lineage", "mt-haplogroup", "--help"],
+        ["vcf", "acmg", "--help"],
+        ["vcf", "pharmcat", "--help"],
+        ["vcf", "callability", "--help"],
+        ["typing", "cyp2d6", "--help"],
+        ["score", "pgs", "--help"],
+        ["panel", "bed", "--help"],
+        ["align", "--help"],
+        ["realign", "--help"],
+        ["basecall", "--help"],
+        ["ref", "dense-sa", "--help"],
+        ["ref", "verify", "--help"],
+        ["ref", "count-ns", "--help"],
+        ["ref", "download", "--help"],
+        ["ref", "library", "--help"],
+        ["ref", "library-list", "--help"],
+        ["ref", "library-delete", "--help"],
+        ["bam", "sort", "--help"],
+        ["bam", "unsort", "--help"],
+        ["bam", "index", "--help"],
+        ["bam", "unindex", "--help"],
+        ["bam", "merge", "--help"],
+        ["fastq", "split", "--help"],
+        ["extract", "bam-subset", "--help"],
+        ["repair", "ftdna-bam", "--help"],
+        ["repair", "ftdna-vcf", "--help"],
+        ["fastq", "archive", "--help"],
+        ["fastq", "restore", "--help"],
+        ["report", "--workspace", "/tmp/sample"],
+        ["report-delta", "--help"],
+        ["lookup", "--input", "/tmp/sample.vcf.gz", "--rsid", "rs429358"],
+        ["info", "gene", "--help"],
+        ["analyze", "comprehensive", "--help"],
+        ["analyze", "batch-gen", "--help"],
+        ["deps", "list", "--help"],
+        ["deps", "check", "--help"],
+        ["deps", "ready", "--help"],
+        ["deps", "install", "--help"],
+        ["deps", "uninstall", "--help"],
+        ["tools", "install", "gatk"],
+        ["library", "facts", "--genome", "joe"],
+        ["library", "examples"],
+        ["library", "examples", "--download", "phase3-chrmt-vcf"],
+        ["ref", "needs", "--help"],
+        ["ref", "clair3-onnx", "--help"],
+        ["qc", "fake-data", "--help"],
+        ["benchmark", "--help"],
+        ["fastq", "merge", "--help"],
+        ["pet-align", "--help"],
+        ["info", "calculate-coverage", "--help"],
+        ["info", "coverage-sample", "--help"],
+        ["vcf", "gvcf-to-vcf", "--help"],
+        ["bam", "to-cram", "--help"],
+        ["bam", "to-bam", "--help"],
+        ["bam", "unalign", "--help"],
+        ["bam", "to-ubam", "--help"],
+        ["qc", "multiqc-metrics", "--help"],
+        ["mygenomes", "list", "--help"],
+        ["mygenomes", "show", "--help"],
+        ["mygenomes", "scan", "--help"],
+        ["mygenomes", "import", "--help"],
+        ["mygenomes", "add", "--help"],
+        ["mygenomes", "remove", "--help"],
+        ["mygenomes", "set", "--help"],
+        ["mygenomes", "migrate", "--help"],
+        ["sample", "show", "--help"],
+        ["sample", "set", "--help"],
+        ["sample", "unset", "--help"],
+        ["sample", "detect-sex", "--help"],
+        ["example-genome", "list", "--help"],
+        ["example-genome", "download", "--help"],
+        ["ref", "test-genome", "--help"],
+        ["info", "--input", "/tmp/sample.bam"],
+        ["vcf", "info", "--help"],
+        ["fastq", "info", "--help"],
+        ["raw", "info", "--help"],
+        ["bam", "identify", "--help"],
+        ["info", "--help"],
+        ["info", "chip", "--help"],
+        ["microarray", "--input", "/tmp/sample.cram"],
+        ["extract", "--help"],
+        ["extract", "region", "--help"],
+        ["extract", "hirisplex-s", "--help"],
+        ["vcf", "clair3-onnx", "--help"],
+        ["raw", "--help"],
+        ["raw", "compare", "--help"],
+        ["raw", "phase", "--help"],
+    ],
+)
+def test_retired_cli_commands_are_rejected_without_aliases(
+    argv: list[str],
+    capsys: pytest.CaptureFixture[str],
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    root, base = _cli_parser_pair
+    with pytest.raises(SystemExit) as exc:
+        cli_parser.parse_args(root, base, argv)
+    assert exc.value.code == 2
+    assert capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
     ("old_cmd", "expected_to"),
     [
         ("bam to-cram", "cram"),
@@ -2281,8 +2389,27 @@ def test_v11_migrates_library_group_commands_and_jobs(
 
 def test_library_examples_rejects_legacy_aliases_and_migrates_them_on_disk(
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
 ) -> None:
-    """#2181: legacy target-root and dataset-library names migrate on disk."""
+    """#2181: no live --target-root/target_root aliases; legacy names migrate on disk."""
+    root, base = _cli_parser_pair
+    for bad_argv in (
+        ["library", "examples", "list", "--target-root", str(tmp_path)],
+        ["library", "list", "--dataset-library", str(tmp_path)],
+        ["library", "list", "--genome-library", str(tmp_path)],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli_parser.parse_args(root, base, bad_argv)
+        assert exc.value.code == 2
+        assert capsys.readouterr().err
+
+    op_spec = operation_specs.find_spec("library/examples/list")
+    for bad_field in ("target_root", "dataset_library"):
+        with pytest.raises(path_guard.RequestError) as refused:
+            path_guard.params_from_json(op_spec, {bad_field: str(tmp_path)})
+        assert refused.value.status == 400
+
     # On-disk migration rewrites legacy target_root / dataset_library params
     # and --target-root argv flags to mygenomes_library / --mygenomes-library.
     job_file = tmp_path / "legacy-example-job.json"

@@ -176,6 +176,19 @@ func TestRunServeLauncherTokenNotEmbeddedInHTML(t *testing.T) {
 
 }
 
+func TestRunServeRejectsRemovedLegacyFlags(t *testing.T) {
+	// Removed legacy flags --upstream, --manage-job-server, and --remote-password-hash must be rejected.
+	for _, args := range [][]string{
+		{"--upstream", "http://127.0.0.1:8000"},
+		{"--manage-job-server"},
+		{"--remote-password-hash", "scrypt$ln=15,r=8,p=1$abc$def"},
+	} {
+		if err := runServe(args); err == nil {
+			t.Fatalf("expected legacy flag %v to be rejected", args)
+		}
+	}
+}
+
 // Verify runServe production wiring classifies storage paths without injected providers.
 func TestRunServeProductionStorageWithoutInjectedProviders(t *testing.T) {
 	wsDir := t.TempDir()
