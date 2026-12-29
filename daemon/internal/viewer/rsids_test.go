@@ -35,3 +35,21 @@ func TestInstalledRsidIndexFindsT2TIndexForCHM13(t *testing.T) {
 		t.Fatalf("lookup: %+v", found)
 	}
 }
+
+func TestLookupRsidMicroarrayReadFailure(t *testing.T) {
+	root, path := microarrayLookupTable(t)
+	index := &RsidIndex{Path: filepath.Join(root, "dbsnp.sqlite"), Build: "hg19", Reference: map[string]int64{"chr1": 1000}}
+	buildTestRsidSQLite(t, index.Path, index.Build, [][3]string{{"7", "chr1", "500"}}, true)
+	if got := LookupRsid(index, "rs12345", []string{root}); got.Problem != "" || got.Locus != "chr1:73-173" {
+		t.Fatalf("resident fallback: %+v", got)
+	}
+	if got := LookupRsid(index, "rs99999", []string{root}); got.Problem != "rsidNotFound" {
+		t.Fatalf("absent fallback: %+v", got)
+	}
+	if err := os.WriteFile(path, []byte("invalid gzip"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LookupRsid(index, "rs12345", []string{root}); got.Problem != "rsidSearchUnavailable" || got.Locus != "" {
+		t.Fatalf("failed microarray fallback reported as rsID absence: %+v", got)
+	}
+}

@@ -71,7 +71,21 @@ func findMicroarrayAllSitesPath(build string, referenceRoots []string) string {
 
 func loadVendorNonRsCache(path string) (*cachedVendorIndex, error) {
 	var entry *cachedVendorIndex
-	err := dataless.WithoutMaterialization(func() error {
+	err := withMicroarrayTable(path, func(f *os.File, meta confined.FileMeta) error {
+		var err error
+		entry, err = loadVendorNonRsHandle(path, f, meta)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+// withMicroarrayTable keeps both the open and all data reads inside the
+// no-materialization scope, and refuses online-only files before any data read.
+func withMicroarrayTable(path string, read func(*os.File, confined.FileMeta) error) error {
+	return dataless.WithoutMaterialization(func() error {
 		// Resolve the installed table's aliases once, then confine every open to
 		// that canonical path. Metadata and hashes describe this same handle.
 		canonical, err := filepath.EvalSymlinks(path)
@@ -87,13 +101,8 @@ func loadVendorNonRsCache(path string) (*cachedVendorIndex, error) {
 			return err
 		}
 		defer f.Close()
-		entry, err = loadVendorNonRsHandle(path, f, meta)
-		return err
+		return read(f, meta)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return entry, nil
 }
 
 // loadVendorNonRsHandle only reads an already verified, resident table handle.
@@ -193,17 +202,26 @@ func readVendorNonRsIndex(raw io.Reader) (map[string]microarrayHit, error) {
 	return nonRs, nil
 }
 
-func scanMicroarrayRsID(path, targetLower string) (microarrayHit, bool) {
-	f, err := os.Open(path)
+func scanMicroarrayRsID(path, targetLower string) (microarrayHit, bool, error) {
+	var hit microarrayHit
+	var found bool
+	err := withMicroarrayTable(path, func(f *os.File, _ confined.FileMeta) error {
+		var err error
+		hit, found, err = readMicroarrayRsID(f, targetLower)
+		return err
+	})
 	if err != nil {
-		return microarrayHit{}, false
+		return microarrayHit{}, false, err
 	}
-	defer func() { _ = f.Close() }()
-	gz, err := gzip.NewReader(f)
+	return hit, found, nil
+}
+
+func readMicroarrayRsID(raw io.Reader, targetLower string) (microarrayHit, bool, error) {
+	gz, err := gzip.NewReader(raw)
 	if err != nil {
-		return microarrayHit{}, false
+		return microarrayHit{}, false, err
 	}
-	defer func() { _ = gz.Close() }()
+	defer gz.Close()
 
 	scanner := bufio.NewScanner(gz)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -226,11 +244,11 @@ func scanMicroarrayRsID(path, targetLower string) (microarrayHit, bool) {
 		}
 		pos, err := strconv.ParseInt(line[c1+1:c1+1+c2], 10, 64)
 		if err != nil || pos < 1 {
-			return microarrayHit{}, false
+			return microarrayHit{}, false, nil
 		}
-		return microarrayHit{chrom: line[:c1], pos: pos}, true
+		return microarrayHit{chrom: line[:c1], pos: pos}, true, nil
 	}
-	return microarrayHit{}, false
+	return microarrayHit{}, false, scanner.Err()
 }
 
 // LookupMicroarrayID resolves a microarray vendor marker ID (23andMe iXXXX, GSA-...,
@@ -251,7 +269,11 @@ func LookupMicroarrayID(build string, reference map[string]int64, query string, 
 	)
 	lower := strings.ToLower(trimmed)
 	if plainRsIDRe.MatchString(trimmed) {
-		hit, found = scanMicroarrayRsID(allSites, lower)
+		var err error
+		hit, found, err = scanMicroarrayRsID(allSites, lower)
+		if err != nil {
+			return RsidLookupResult{Problem: "rsidSearchUnavailable"}
+		}
 	} else {
 		cache, err := loadVendorNonRsCache(allSites)
 		if err != nil {
