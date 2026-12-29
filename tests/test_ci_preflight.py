@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
@@ -85,6 +86,7 @@ def test_app_change_runs_the_app_checks_and_browser_suite() -> None:
     steps = ci_preflight.gui_steps(selection(app, targets=[]))
     assert [step.name for step in steps] == [
         "tool-schema",
+        "daemon-compile",
         "app-lint",
         "app-test",
         "next-ui",
@@ -103,6 +105,45 @@ def test_daemon_change_runs_the_hosted_daemon_browser_test() -> None:
     module = "/".join(("daemon", "go.mod"))
     steps = ci_preflight.gui_steps(selection(module, targets=[]))
     assert [step.command for step in steps if step.stage == "browser"] == [hosted]
+
+
+@pytest.mark.skipif(not shutil.which("go"), reason="requires Go")
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [("Add(1)", "failed"), ('t.Fatal("preflight ran a Go test")', "passed")],
+    ids=["broken-test-package", "test-body-not-run"],
+)
+def test_daemon_check_compiles_test_packages_without_running_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, status: str
+) -> None:
+    daemon = tmp_path / "daemon"
+    package = daemon / "internal" / "sample"
+    package.mkdir(parents=True)
+    (daemon / "go.mod").write_text(
+        "module example.com/daemon\n\ngo 1.22\n", encoding="utf-8"
+    )
+    (package / "sample.go").write_text(
+        "package sample\nfunc Add(a, b int) int { return a + b }\n", encoding="utf-8"
+    )
+    source = package / "sample_test.go"
+    source.write_text(
+        'package sample\nimport "testing"\n'
+        f"func TestSample(t *testing.T) {{ {body} }}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    steps = ci_preflight.gui_steps(
+        selection(source.relative_to(tmp_path).as_posix(), targets=[])
+    )
+    daemon_steps = [step for step in steps if step.cwd == "daemon"]
+    assert daemon_steps, "the GUI stage must plan a daemon check"
+    outcomes = ci_preflight.run_plan(daemon_steps, tmp_path, None)
+    assert [outcome.status for outcome in outcomes] == [status]
+    if status == "failed":
+        assert any(
+            "sample_test.go" in line and "not enough arguments" in line
+            for line in outcomes[0].detail
+        )
 
 
 def test_closed_bugs_come_from_the_body_labels_and_flags(

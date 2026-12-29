@@ -50,7 +50,7 @@ REPOSITORY = "WGSExtract/wgsextract-cli"
 STAGES = {
     "static": "routing, lint, types, wording, contracts and the site build",
     "policy": "routed CI-policy and documentation tests, and repository guards",
-    "gui": "app tool schema, lint and unit tests",
+    "gui": "daemon test compilation, app tool schema, lint and unit tests",
     "browser": "the New UI browser suite, or only its live-daemon test",
     "bugfix": "red-green replay for the bugs this branch closes",
     "tests": "the other tests CI selects for this diff",
@@ -85,6 +85,7 @@ class Step:
     ready: Callable[[], None] | None = None
     # The app is developed and tested with the host's Node, not a Pixi one.
     host_node: bool = False
+    env: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -213,6 +214,16 @@ def gui_steps(head: HeadSelection) -> list[Step]:
         steps.append(Step("gui", "tool-schema", npm, "gui/next", _node_ready, True))
     if not routed:
         return steps
+    # Match the hosted daemon test's build flags and package scope, but select no tests.
+    steps.append(
+        Step(
+            "gui",
+            "daemon-compile",
+            ["go", "test", "-trimpath", "-run", "^$", "./..."],
+            "daemon",
+            env={"CGO_ENABLED": "0"},
+        )
+    )
     # The app's lint tools are in its uv environment; its tests parse the bundled
     # commands with the CLI, so they need this environment's Python.
     for action, python in (
@@ -294,6 +305,8 @@ def run_step(step: Step, directory: Path, workers: int | None) -> Outcome:
     junit.unlink(missing_ok=True)
     command = step.command
     env = layer_command_env("generic", command, clean_pytest_env=True)
+    if step.env is not None:
+        env.update(step.env)
     if "pytest" in command or step.stage == "tests":
         basetemp = pytest_basetemp(directory, directory.name, step.name, 0)
         command = [

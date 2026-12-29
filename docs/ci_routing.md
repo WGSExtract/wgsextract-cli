@@ -746,7 +746,7 @@ packages of `gui/app` and `gui/next`.
 |---|---|
 | `static` | Routing (including missing `CI_POLICY` markers), Ruff, types, workflow lint and security, settings, machine-path and wording checks, output contracts, release-note fragments, test smells, and the site build when routed |
 | `policy` | The routed CI-policy and documentation tests, plus every repository guard, such as the import and fan-out limits |
-| `gui` | When GUI CI would start: app lint and unit tests. The Tools form check against the CLI's options also runs for any CLI change |
+| `gui` | When GUI CI would start: compile all daemon Go packages, including test files, without running Go tests; then run app lint and unit tests. The Tools form check against the CLI's options also runs for any CLI change |
 | `browser` | The New UI browser suite, or only its live-daemon test for a daemon-only change, when GUI CI would run it. Needs Chromium: `npx playwright install chromium` in `gui/next` |
 | `bugfix` | The red-green replay, for the bugs that `--pr-body` closes or that `--bug N` names |
 | `tests` | The remaining tests CI's Ubuntu lane would select. For most batches that is nearly the whole suite |
