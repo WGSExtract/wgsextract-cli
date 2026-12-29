@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -74,38 +73,6 @@ func TestSnapshotChildStatPermissionPublished(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Unix can list a directory without search permission; Windows denies the
-// metadata-only child handle with an ACL while leaving the parent readable.
-func denyChildStat(t *testing.T, parent, child string) func() {
-	t.Helper()
-	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
-		t.Skip("root bypasses directory permissions")
-	}
-	var restore func()
-	if runtime.GOOS == "windows" {
-		account := os.Getenv("USERNAME")
-		if out, err := exec.Command("icacls", child, "/deny", account+":(RX)").CombinedOutput(); err != nil {
-			t.Fatalf("deny child metadata: %s %v", out, err)
-		}
-		restore = func() {
-			if out, err := exec.Command("icacls", child, "/remove:d", account, "/Q").CombinedOutput(); err != nil {
-				t.Errorf("restore child metadata: %s %v", out, err)
-			}
-		}
-	} else {
-		if err := os.Chmod(parent, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		restore = func() {
-			if err := os.Chmod(parent, 0o700); err != nil {
-				t.Error(err)
-			}
-		}
-	}
-	t.Cleanup(restore)
-	return restore
 }
 
 func TestSnapshotLowBudgetChildOpenFailure(t *testing.T) {

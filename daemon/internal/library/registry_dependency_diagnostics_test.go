@@ -4,31 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
-
-func denySavedFolderRead(t *testing.T, folder string) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		account := os.Getenv("USERNAME")
-		if out, err := exec.Command("icacls", folder, "/deny", account+":(OI)(CI)(RX)").CombinedOutput(); err != nil {
-			t.Fatalf("deny test directory read: %s %v", out, err)
-		}
-		t.Cleanup(func() {
-			if out, err := exec.Command("icacls", folder, "/remove:d", account, "/T", "/Q").CombinedOutput(); err != nil {
-				t.Errorf("restore test ACL: %s %v", out, err)
-			}
-		})
-	} else {
-		if err := os.Chmod(folder, 0); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(folder, 0700) })
-	}
-}
 
 func TestRegistryDependencyUnreadableIsDiagnosticNotMissing(t *testing.T) {
 	for _, mode := range []string{"location", "browse", "catalog", "visible-duplicates", "root-spelling"} {

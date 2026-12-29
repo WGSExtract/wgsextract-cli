@@ -203,6 +203,31 @@ def test_compare_reordered_calls_cli_requires_explicit_opt_in(
     )
 
 
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("alias", ["same-path", "hardlink"])
+def test_compare_reordered_calls_report_cannot_overwrite_input(
+    tmp_path, monkeypatch, capsys, side, alias
+):
+    left, right = tmp_path / "left.vcf", tmp_path / "right.vcf"
+    left.write_text(HEADER + ROW)
+    right.write_text(HEADER + CHANGED)
+    source = left if side == "left" else right
+    report = source
+    if alias == "hardlink":
+        report = tmp_path / "report.jsonl"
+        report.hardlink_to(source)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["compare_reordered_calls", str(left), str(right), "--report", str(report)],
+    )
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+    assert "Report must not overwrite an input" in capsys.readouterr().err
+    assert left.read_text() == HEADER + ROW
+    assert right.read_text() == HEADER + CHANGED
+
+
 @needs_tools("samtools", "bcftools")
 @pytest.mark.skipif(
     os.name == "nt" or shutil.which("bash") is None,
