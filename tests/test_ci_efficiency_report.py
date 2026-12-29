@@ -460,7 +460,6 @@ def test_report_requests_have_deadlines_and_retry_timeouts(monkeypatch):
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
     with pytest.raises(RuntimeError, match="GitHub report read failed"):
         report.ReportGitHub("owner/repo").request("GET", "path")
-    assert len(seen) == 4
     assert seen == [60] * 4
 
 

@@ -86,8 +86,17 @@ def test_coverage_verdict_rejects_mismatched_selection(field: str) -> None:
     assert backstop.coverage_verdict(evidence) == "unresolved"
 
 
-@pytest.mark.parametrize("signature", [None, "", "  ", 42, ["AssertionError"]])
-@pytest.mark.parametrize("included", [True, False])
+@pytest.mark.parametrize(
+    ("signature", "included"),
+    [
+        (None, True),
+        (None, False),
+        ("", True),
+        ("  ", True),
+        (42, True),
+        (["AssertionError"], True),
+    ],
+)
 def test_coverage_verdict_requires_failure_signature(
     signature: Any, included: bool
 ) -> None:

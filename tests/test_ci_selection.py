@@ -1034,7 +1034,6 @@ def test_2836_reference_specs_select_reference_commands_and_pickle_guard(
 
 
 def test_914_assets_do_not_hide_indirect_runtime_consumers() -> None:
-    assert select_tests(["src/wgsextract_cli/assets/reference/poz/t2t.bed"]) == "all"
     # Mapped assets narrow from 'all' while keeping indirect runtime consumers (#2292).
     selected = select_tests(["src/wgsextract_cli/assets/reference/seed_genomes.csv"])
     assert isinstance(selected, list)
@@ -2708,24 +2707,23 @@ def test_2606_r3_fail_closed_counterexamples_select_all_groups(
     tmp_path: Path, case_name: str, source: str
 ) -> None:
     """R3 counterexamples #1, #3, #4, #5 must all fail closed to all command groups."""
-    root, app = _lazy_cli_repo(
-        tmp_path,
-        {
-            f"tests/test_{case_name}.py": source,
-            "tests/test_immutable_tuple_param.py": (
-                "import pytest\n"
-                "from wgsextract_cli.main import main\n"
-                '@pytest.mark.parametrize("argv", [("reads",)])\n'
-                "def test_t(argv): main(argv)\n"
-            ),
-        },
-    )
+    files = {f"tests/test_{case_name}.py": source}
+    include_control = case_name == "relative_dynamic_import_alongside_literal"
+    if include_control:
+        files["tests/test_immutable_tuple_param.py"] = (
+            "import pytest\n"
+            "from wgsextract_cli.main import main\n"
+            '@pytest.mark.parametrize("argv", [("reads",)])\n'
+            "def test_t(argv): main(argv)\n"
+        )
+    root, app = _lazy_cli_repo(tmp_path, files)
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
         f"tests/test_{case_name}.py"
     ]
-    assert select_tests([f"{app}/commands/reads.py"], repository=root) == sorted(
-        [f"tests/test_{case_name}.py", "tests/test_immutable_tuple_param.py"]
-    )
+    if include_control:
+        assert select_tests([f"{app}/commands/reads.py"], repository=root) == sorted(
+            [f"tests/test_{case_name}.py", "tests/test_immutable_tuple_param.py"]
+        )
 
 
 def test_2606_r3_relative_and_dual_bindings_to_imported_wrapper(

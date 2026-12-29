@@ -253,7 +253,6 @@ def test_2762_pytest_timeout_marker_and_disable(tmp_path: Path) -> None:
 
     cli_disable_file = tmp_path / "test_disable_cli_timeout.py"
     cli_disable_file.write_text(
-        "import time\n"
         "import pytest\n"
         "from tests.timeout_guard import active_timeout_count\n"
         "\n"

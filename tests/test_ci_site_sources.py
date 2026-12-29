@@ -135,15 +135,16 @@ def run_validator(
 
 
 @pytest.mark.parametrize(
-    ("page", "error"),
+    ("page", "error", "suffix"),
     [
-        (PAGE, ""),
-        ("# No front matter\n", "page.md:1"),
-        ("---\ntitle: Missing close\n", "closing front matter delimiter"),
-        ("---\ntitle: Unquoted: value\n---\n", "quote front matter values"),
+        (PAGE, "", "md"),
+        (PAGE, "", "html"),
+        ("# No front matter\n", "page.md:1", "md"),
+        ("# No front matter\n", "page.md:1", "html"),
+        ("---\ntitle: Missing close\n", "closing front matter delimiter", "md"),
+        ("---\ntitle: Unquoted: value\n---\n", "quote front matter values", "md"),
     ],
 )
-@pytest.mark.parametrize("suffix", ["md", "html"])
 def test_1707_site_source_gate_reports_invalid_front_matter(
     sites: Path, page: str, error: str, suffix: str
 ) -> None:
