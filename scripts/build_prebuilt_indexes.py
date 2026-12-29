@@ -64,6 +64,7 @@ from wgsextract_cli.core.dbsnp import (
 )
 from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.paths import retry_windows_file_in_use
 from wgsextract_cli.core.prebuilt_indexes import MANIFEST as DEFAULT_MANIFEST
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.ref_library.catalog import get_available_genomes
@@ -198,7 +199,11 @@ def pack_reproducible_sidecars_tar_gz(
                 with source.open("rb") as fh:
                     archive.addfile(info, fh)
         digest = _sha256(tmp_path)
-        tmp_path.replace(output_path)
+        if sys.platform == "win32":
+            # A competing rename can briefly deny access to the shared output.
+            retry_windows_file_in_use(lambda: tmp_path.replace(output_path))
+        else:
+            tmp_path.replace(output_path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
