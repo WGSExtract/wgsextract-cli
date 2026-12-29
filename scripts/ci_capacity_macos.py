@@ -23,7 +23,7 @@ from scripts.ci_test_shards import LANES
 
 AREA = "pr_ci.yml"
 RELEASE = "release.yml"
-AREA_SHARDS = 1
+AREA_SHARDS = LANES["macos"].max_jobs
 MAC_JOB_STATES = {"queued", "in_progress", "pending", "requested", "waiting"}
 WORKFLOW_DIR = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 MAC_LABEL = re.compile(r"\bmacos-[a-zA-Z0-9][\w-]*")
@@ -261,18 +261,16 @@ def forecast(
             del result["glimpse2.yml"]
         cli = routes(paths)["cli"]
         affected = select_tests(paths)
-        macos_sources = [
-            file["filename"]
-            for file in files
-            if not file["filename"].endswith(".md")
-            and (
+        macos_required = macos_test_required(
+            paths,
+            affected,
+            diff_relevant=any(
                 file["status"] == "removed"
                 or "patch" not in file
                 or platform_code_relevant(file["filename"], file["patch"])
-            )
-        ]
-        macos_required = macos_test_required(
-            paths, affected, diff_relevant=bool(macos_sources)
+                for file in files
+                if not file["filename"].endswith(".md")
+            ),
         )
         tests = ready_test_selection(paths, affected)
         lanes = os_selection(
@@ -280,8 +278,6 @@ def forecast(
             tests,
             cli=cli,
             macos_required=macos_required,
-            macos_subset=True,
-            macos_sources=macos_sources,
         )
         valid = (
             certifications(repository, {"pull_request": pull}, api)
@@ -397,7 +393,7 @@ PENDING_MAC = {
     "gui-distribution.yml": unexpanded(2),
     "install_lab.yml": pending_install_lab,
     "macos_aligners.yml": unexpanded(1),
-    "macos_ci.yml": unexpanded(LANES["macos"].max_jobs),
+    "macos_ci.yml": unexpanded(AREA_SHARDS),
     "macos_clair3.yml": unexpanded(1),
     "macos_deepvariant.yml": unexpanded(1),
     "vep_rs.yml": pending_release_package,

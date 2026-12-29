@@ -200,7 +200,7 @@ jobs:
               --pull-request --repository "$GITHUB_REPOSITORY" --output-name ubuntu --github-output out/shard-timings/ubuntu.outputs &
           fi
           if [ "$MACOS" != '[]' ]; then
-            timeout 45 python3 -m scripts.ci_test_shards --os macos --pull-request --selection "$MACOS" \
+            timeout 45 python3 -m scripts.ci_test_shards --os macos --selection "$MACOS" \
               --repository "$GITHUB_REPOSITORY" --output-name macos --github-output out/shard-timings/macos.outputs &
           fi
           if [ "$WINDOWS" != '[]' ] && [ "$WINDOWS_CERTIFIED" != true ]; then

@@ -513,7 +513,7 @@ def mac_route(
     ("route", "existing_states", "admitted"),
     [
         ("linux-only", ("in_progress", "in_progress", "queued"), True),
-        ("pending", ("in_progress", "in_progress", "queued", "queued"), False),
+        ("pending", ("in_progress", "in_progress", "queued"), False),
         ("success", ("in_progress", "in_progress", "queued"), True),
         ("pending", ("in_progress",), True),
         ("priority", ("in_progress", "in_progress", "queued"), True),
@@ -540,10 +540,10 @@ def test_1929_mac_budget_uses_existing_and_unexpanded_jobs(
         # the forecast; a Linux-only route needs no certificate at all.
         assert not report["macos"]["candidate"]
     else:
-        assert report["macos"]["fan_out_pending"] == ci_capacity_macos.AREA_SHARDS
+        assert report["macos"]["fan_out_pending"] == 2
         if not admitted:
             assert "macOS runner budget" in report["reasons"][0]
-            assert "1 pending fan-out" in report["reasons"][0]
+            assert "2 pending fan-out" in report["reasons"][0]
 
 
 def test_1929_manual_macos_dispatch_waits_for_routed_work(capsys: Any) -> None:
@@ -631,9 +631,7 @@ def test_1929_install_lab_budgets_the_installer_and_two_app_jobs(
         )
     )
     code, report, _ = invoke(check, "--pr", "2", capsys=capsys)
-    # One PR job now fits beside the installer/app reservation.
-    assert code == ci_capacity.OK
-    assert report["macos"]["candidate"][ci_capacity_macos.AREA] == 1
+    assert code == (ci_capacity.OK if build_skipped else ci_capacity.HOLD)
     assert report["macos"]["fan_out_pending"] == (2 if build_skipped else 3)
 
 
@@ -886,7 +884,7 @@ def test_1929_late_certificate_does_not_release_an_active_area_reservation(
     )
     code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
     assert code == ci_capacity.HOLD
-    assert report["macos"]["fan_out_pending"] == ci_capacity_macos.AREA_SHARDS
+    assert report["macos"]["fan_out_pending"] == 2
 
 
 @pytest.mark.parametrize("batched", [True, False])

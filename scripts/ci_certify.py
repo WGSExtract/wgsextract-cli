@@ -50,7 +50,6 @@ from scripts.ci_changes import (  # noqa: E402
 from scripts.ci_optional_tools import SUITES, selected_suites  # noqa: E402
 from scripts.ci_select_tests import (  # noqa: E402
     ci_test_targets,
-    macos_pr_test_selection,
     macos_test_required,
     os_selection,
     select_tests,
@@ -808,30 +807,18 @@ def head_selection(base: str, sha: str, host: str) -> HeadSelection:
     }[host]
     from scripts.ci_macos_routes import macos_diff_relevant
 
-    macos_required = macos_test_required(
-        paths,
-        affected,
-        repository=repository,
-        diff_relevant=macos_diff_relevant(base, sha, repository=repository),
-    )
     platform_targets = os_selection(
         paths,
         affected,
         cli=cli,
         repository=repository,
-        macos_required=macos_required,
+        macos_required=macos_test_required(
+            paths,
+            affected,
+            repository=repository,
+            diff_relevant=macos_diff_relevant(base, sha, repository=repository),
+        ),
     )[lane]
-    if (
-        lane == "macos"
-        and cli
-        and macos_required
-        and isinstance(platform_targets, list)
-    ):
-        # Full local coverage must also include the fixed hosted smoke additions.
-        platform_targets = sorted(
-            set(platform_targets)
-            | set(macos_pr_test_selection(paths, affected, repository=repository))
-        )
     return HeadSelection(
         repository=repository,
         paths=paths,

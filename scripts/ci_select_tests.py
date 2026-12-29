@@ -282,7 +282,7 @@ from scripts._ci_select_verifiers import (
 from scripts._ci_select_verifiers import (
     _verified_functools_cache_bindings as _verified_functools_cache_bindings,
 )
-from scripts.ci_macos_routes import MACOS_PATH, macos_only_test, macos_platform_relevant
+from scripts.ci_macos_routes import macos_platform_relevant
 from scripts.ci_test_dependencies import (
     EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
@@ -706,51 +706,6 @@ def macos_test_required(
     return macos_platform_relevant(paths, dependents, repository=repository)
 
 
-def macos_pr_test_selection(
-    paths: list[str],
-    selection: list[str] | str,
-    *,
-    repository: Path = ROOT,
-    source_paths: list[str] | None = None,
-) -> list[str]:
-    """Keep native test files, changed platform-source dependents and fixed smoke."""
-    targets = (
-        sorted(selection_context(repository).tests)
-        if selection == "all"
-        else list(selection)
-    )
-    sources = sorted(
-        set(source_paths or [])
-        | {
-            path
-            for path in paths
-            if macos_platform_relevant([path], [], repository=repository)
-        }
-    )
-    dependents = (
-        select_tests(sources, repository=repository, known_only=True) if sources else []
-    )
-    # A deleted source has no current import graph: do not invent a narrow closure.
-    selected = (
-        set(targets)
-        if any(not (repository / path).is_file() for path in sources)
-        else set(targets).intersection(dependents)
-    )
-    for target in targets:
-        path = target.split("::", 1)[0]
-        try:
-            source = (repository / path).read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            selected.add(target)
-            continue
-        if MACOS_PATH.search(path) or macos_only_test(source, platform_guards=True):
-            selected.add(target)
-    selected.update(test for test in SMOKE_TESTS if target_exists(test, repository))
-    if not selected:
-        raise ValueError("Required macOS lane has no tests or available smoke files")
-    return sorted(selected)
-
-
 def os_selection(
     paths: list[str],
     selection: list[str] | str,
@@ -759,8 +714,6 @@ def os_selection(
     repository: Path = ROOT,
     arm64_required: bool = False,
     macos_required: bool | None = None,
-    macos_subset: bool = False,
-    macos_sources: list[str] | None = None,
 ) -> dict[str, list[str] | str]:
     remote = bool(REMOTE_CERTIFICATION_INPUTS.intersection(paths))
     if cli:
@@ -773,10 +726,6 @@ def os_selection(
             )
         if not macos_required:
             result["macos"] = []
-        elif macos_subset:
-            result["macos"] = macos_pr_test_selection(
-                paths, selection, repository=repository, source_paths=macos_sources
-            )
         needs_arm64 = (
             selection == "all"
             or arm64_required
