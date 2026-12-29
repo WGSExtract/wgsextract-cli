@@ -1080,6 +1080,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "pacbio_ambiguity": {
+          "type": "boolean"
         }
       },
       "required": [
