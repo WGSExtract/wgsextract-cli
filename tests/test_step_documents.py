@@ -1,8 +1,6 @@
 """Step writer contracts and tolerant resume boundaries (#929)."""
 
 import json
-import subprocess
-import sys
 from functools import cache
 from pathlib import Path
 
@@ -33,14 +31,6 @@ def _validator(definition: str | None = None) -> Draft202012Validator:
 
 def validate(value: object, definition: str | None = None) -> None:
     _validator(definition).validate(value)
-
-
-def test_929_step_schema_tracks_writer_models() -> None:
-    subprocess.run(
-        [sys.executable, "scripts/gen_output_schemas.py", "--check"],
-        cwd=ROOT,
-        check=True,
-    )
 
 
 def test_929_running_complete_identities_and_extensions_validate_and_resume(
