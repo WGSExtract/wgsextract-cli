@@ -826,12 +826,12 @@ function newestMtimeMs(dir) {
   return newest;
 }
 
-function readBinaryIdentity(filePath) {
+export function readBinaryIdentity(filePath) {
   try {
-    const stat = statSync(filePath);
+    const stat = statSync(filePath, { bigint: true });
     if (!stat.isFile()) return null;
     return {
-      mtimeMs: stat.mtimeMs,
+      mtimeMs: Number(stat.mtimeNs) / 1e6,
       size: stat.size,
       ino: stat.ino,
       dev: stat.dev,
