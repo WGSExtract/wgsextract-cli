@@ -413,6 +413,7 @@ def native_short_read_aligner(
         reads=reads,
         read_length=read_length,
         additional_ram_bytes=additional_ram_bytes,
+        announce=announce,
     )
     dense = bool(job.dense_suffix_array)
     if stand_in is not None:
@@ -758,6 +759,7 @@ def bwa_mem3_stand_in(
     reads: int | None,
     read_length: float | None,
     additional_ram_bytes: int = 0,
+    announce: bool = True,
 ) -> AlignerCommand | None:
     """bwa-mem3 writing bwa's or bwa-mem2's exact records (--compat) in
     place of ``tool`` (bwa_mem3_build), or None when its pipeline won't fit.
@@ -790,6 +792,7 @@ def bwa_mem3_stand_in(
         reads=reads,
         read_length=read_length,
         additional_ram_bytes=additional_ram_bytes,
+        announce=announce,
     )
 
 
@@ -804,6 +807,7 @@ def fit_mem3(
     reads: int | None,
     read_length: float | None,
     additional_ram_bytes: int,
+    announce: bool = True,
 ) -> AlignerCommand | None:
     """Keep stock when it fits; compact only implements BWA-compatible output."""
     tool = aligner.tool
@@ -877,21 +881,22 @@ def fit_mem3(
             if aligner.gpu and cpu_needed <= limit:
                 return replace(aligner, gpu=False)
             stand_in = cpu_needed
-        fallback = find_native_aligner(tool, job.native_aligners, probe=True)
-        name = fallback.binary if fallback else tool
-        message = (
-            f"Aligning with {name}: bwa-mem3's index and working pipeline need "
-            f"{stand_in / 1024**3:.2f} GiB, but the memory budget has "
-            f"{limit / 1024**3:.2f} GiB available."
-        )
-        logging.info(message)
-        current_result().warn(
-            "bwa_mem3_memory",
-            message,
-            aligner=name,
-            required_bytes=stand_in,
-            available_bytes=limit,
-        )
+        if announce:
+            fallback = find_native_aligner(tool, job.native_aligners, probe=True)
+            name = fallback.binary if fallback else tool
+            message = (
+                f"Aligning with {name} instead of bwa-mem3: bwa-mem3 needs about "
+                f"{stand_in / 1024**3:.2f} GiB of memory, but "
+                f"{limit / 1024**3:.2f} GiB is available."
+            )
+            logging.info(message)
+            current_result().warn(
+                "bwa_mem3_memory",
+                message,
+                aligner=name,
+                required_bytes=stand_in,
+                available_bytes=limit,
+            )
         return None
     if compact_only and stand_in <= limit:
         if explicit:

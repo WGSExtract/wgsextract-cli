@@ -1189,7 +1189,7 @@ time in one round and the same in the other. It peaked at 7.5 GiB against
 On the same machine and tier, bwa-mem3 0.16.0 `--compat=bwa-mem` on the CPU
 (as `wgse-bwa-mem3`, below) took 97.7 s and 761 s of CPU time, with the same records
 as BWA: faster than `wgse-bwa --cuda`. Auto mode in `reads align` and
-`reads realign` on Linux prefers usable MEM3 when installed and its index and
+`reads realign` on Linux prefers usable bwa-mem3 when installed and its index and
 working pipeline fit available memory, followed by wgse-bwa and stock bwa
 when BWA is selected. Existing automatic bwa-mem2 handling is unchanged
 ([hardware guide](../docs/hardware.md#nvidia-gpus-without-parabricks-wgse-bwa---cuda)).

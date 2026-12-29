@@ -45,6 +45,7 @@ from tests.test_native_aligners import (
     _mem3_realign_source,
     _native,
     _run_realign,
+    _sort_memory,
 )
 from tests.test_native_aligners import (
     apple_silicon as apple_silicon,
@@ -68,6 +69,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.alignment.common import AlignJob
 from wgsextract_cli.commands.alignment.short_reads import native_short_read_aligner
 from wgsextract_cli.core import native_aligners, process_registry
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import WGSExtractError
@@ -1055,3 +1057,116 @@ def test_3058_linux_auto_mem3_memory_boundary(
         assert "memory" in note.message
     else:
         assert not notes
+
+
+@pytest.mark.usefixtures("linux")
+@pytest.mark.parametrize("available_gib,expected", [(3.5, "wgse-bwa"), (5, "bwa-mem3")])
+def test_3058_realign_reports_only_final_mem3_memory_fallback(
+    tmp_path,
+    mem3_bin,
+    fake_pixi,
+    ram,
+    _realign_source_template,
+    available_gib,
+    expected,
+):
+    source, ref = _copy_realign_source(_realign_source_template, tmp_path)
+    Path(ref + ".0123").unlink()
+    _install_build(mem3_bin, "bwa", _cuda_capabilities("bwa", cuda_available=False))
+    _env_bwa_mem3(fake_pixi, mem3_bin)
+    # The initial streaming plan uses 1G per sort thread; the final plan for
+    # this small BAM uses less. Only the latter may announce the aligner.
+    ram(64 * GIB, available=int(available_gib * GIB))
+
+    result = _run_realign(source, ref, tmp_path / "out", threads=2, memory="1G")
+
+    (bam,) = (tmp_path / "out").glob("*_aligned.bam")
+    assert _mapper(str(bam)).startswith(expected + " mem ")
+    assert result.metrics["native_aligner"] == expected
+    notes = [w for w in result.warnings if w.code == "bwa_mem3_memory"]
+    if expected == "wgse-bwa":
+        (note,) = notes
+        assert note.details["aligner"] == expected
+        assert "instead of bwa-mem3" in note.message
+    else:
+        assert not notes
+
+
+@pytest.mark.usefixtures("linux")
+def test_3058_linux_auto_full_mem2_index_keeps_mem2_records(
+    tmp_path, mem3_bin, fake_pixi, ram, _upstream_baselines
+):
+    reads = _mem3_reads(tmp_path)
+    assert Path(reads.ref + ".0123").is_file()
+    _env_bwa_mem3(fake_pixi, mem3_bin)
+    _install_build(mem3_bin, "bwa", _cuda_capabilities("bwa"))
+    ram(64 * GIB)
+
+    bam, result = _align(reads, tmp_path / "out")
+
+    # Bioconda's MEM3 cannot safely produce bwa-mem2's records (#3067).
+    # Auto must not switch to BWA records merely to use MEM3.
+    assert _mapper(bam, "bwa-mem2").startswith("bwa-mem2 mem ")
+    assert result.metrics["aligner"] == "bwa-mem2"
+    assert "bwa_mem3_mode" not in result.metrics
+    assert _samtools("view", bam) == _upstream_baselines("bwa-mem2").records
+    assert not result.warnings
+
+
+@pytest.mark.usefixtures("linux_x86_64")
+def test_3058_linux_auto_mem3_uses_cpu_when_cuda_does_not_fit(tmp_path, mem3_bin, ram):
+    reads = _mem3_reads(tmp_path, **_GENOME_SIZED)
+    Path(reads.ref + ".0123").unlink()
+    _install_bwa_mem3(mem3_bin, capabilities=_linux_wgse_bwa_mem3_capabilities())
+    _install_build(mem3_bin, "bwa", _cuda_capabilities("bwa"))
+    cpu = _mem3_needed(reads, "bwa-mem3")
+    cuda = _mem3_needed(reads, "bwa-mem3", gpu_bytes=GIB // 2)
+    ram(64 * GIB, available=(cpu + cuda) // 2)
+
+    bam, result = _align(reads, tmp_path / "out")
+
+    assert _mapper(bam).startswith("wgse-bwa-mem3 mem --compat=bwa-mem ")
+    assert result.metrics["native_aligner"] == "wgse-bwa-mem3"
+    assert result.metrics["native_aligner_backend"] == "cpu"
+    assert not result.warnings
+
+
+@pytest.mark.usefixtures("linux_x86_64")
+def test_3058_linux_auto_mem2_memory_fallback_names_mem2(tmp_path, mem3_bin, ram):
+    reads = _mem3_reads(tmp_path)
+    _install_bwa_mem3(mem3_bin, capabilities=_linux_wgse_bwa_mem3_capabilities())
+    bwa_mem2 = _mem3_needed(reads, "bwa-mem2", memory="256M")
+    mem3 = _mem3_needed(reads, "bwa-mem3", memory="256M")
+    assert bwa_mem2 < mem3
+    ram(64 * GIB, available=(bwa_mem2 + mem3) // 2)
+
+    bam, result = _align(reads, tmp_path / "out")
+
+    assert _mapper(bam, "bwa-mem2").startswith("bwa-mem2 mem ")
+    assert result.metrics["aligner"] == "bwa-mem2"
+    (note,) = [w for w in result.warnings if w.code == "bwa_mem3_memory"]
+    assert note.details["aligner"] == "bwa-mem2"
+    assert "Aligning with bwa-mem2" in note.message
+
+
+@pytest.mark.usefixtures("linux")
+@pytest.mark.parametrize("memory,expected", [("256M", "bwa-mem3"), ("1G", "wgse-bwa")])
+def test_3058_linux_auto_mem3_honors_config_memory_limit(
+    tmp_path, mem3_bin, fake_pixi, ram, monkeypatch, memory, expected
+):
+    reads = _mem3_reads(tmp_path, **_GENOME_SIZED)
+    Path(reads.ref + ".0123").unlink()
+    _env_bwa_mem3(fake_pixi, mem3_bin)
+    _install_build(mem3_bin, "bwa", _cuda_capabilities("bwa", cuda_available=False))
+    low = _mem3_needed(reads, "bwa-mem3", memory="256M")
+    high = _mem3_needed(reads, "bwa-mem3", memory="1G")
+    ram(64 * GIB, available=(low + high) // 2)
+    monkeypatch.setitem(settings, "memory_limit", memory)
+
+    bam, result = _align(reads, tmp_path / "out", memory=None)
+
+    assert _mapper(bam).startswith(expected + " mem ")
+    assert result.metrics["native_aligner"] == expected
+    assert _sort_memory(bam) == memory
+    notes = [w for w in result.warnings if w.code == "bwa_mem3_memory"]
+    assert len(notes) == (1 if expected == "wgse-bwa" else 0)
