@@ -29,5 +29,11 @@ int main() {
             return 1;
         }
     }
+    // Join libgomp's idle workers before winpthreads' atexit handler frees TLS.
+    // Otherwise a worker entering sem_wait during CRT teardown can abort.
+    if (omp_pause_resource_all(omp_pause_hard) != 0) {
+        std::fputs("OpenMP worker shutdown failed\n", stderr);
+        return 1;
+    }
     std::puts("FTZ/DAZ worker state/restoration passed: 1,2,4 threads");
 }
