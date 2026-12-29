@@ -7,6 +7,11 @@ current implementation against explicit reference operations, not two
 installations of the CLI. The [audit](improvement-audit-2026-12.md) gives
 the CLI item numbers.
 
+These are measured matches for the stated inputs, not a guarantee of identical
+call confidence after arbitrary alignment tie reordering. For re-sorts and
+shard merges, see [call equivalence and overlap correction](call-equivalence.md).
+Same-ordered-input VCF-body checks remain exact.
+
 ## Public mini genome
 
 The HG00096 hg19 mini archive had SHA-256
