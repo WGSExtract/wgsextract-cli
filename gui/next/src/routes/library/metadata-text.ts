@@ -1,5 +1,6 @@
 import { destructiveDisabledCode, isDeletableOrigin, labFileProtectedCode } from "../../../../app/shared/policy.ts";
 import { LibraryError, type FileOrigin } from "../../library-edit.ts";
+import { staleLibraryMessage } from "../../library-limit.ts";
 import type { GenomeFile } from "../../library.ts";
 import { message, plural } from "../../locale.ts";
 import { text } from "../../strings.ts";
@@ -64,10 +65,9 @@ export function nextFileOrigin(origin?: FileOrigin): FileOrigin {
 }
 
 export function removeOutputsErrorMessage(reason: unknown): { stale: boolean; message: string } {
+  const stale = staleLibraryMessage(reason);
+  if (stale) return { stale: true, message: stale };
   if (reason instanceof LibraryError) {
-    if (reason.code === "library_saved_refresh_required")
-      return { stale: true, message: text.librarySavedRefreshRequired };
-    if (reason.code === "library_changed") return { stale: true, message: text.libraryChanged };
     if (reason.code === labFileProtectedCode()) return { stale: false, message: metaText.deleteOutputsLabBlocked };
     if (reason.code === "path_not_allowed") return { stale: false, message: metaText.deleteOutputsPathBlocked };
     if (reason.code === destructiveDisabledCode()) return { stale: false, message: metaText.deleteOutputsNotAllowed };

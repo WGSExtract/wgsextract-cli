@@ -177,11 +177,12 @@ func preserveOwnershipCancellation(ctx context.Context, err *error) {
 }
 
 func (inv *mutationInventory) transferOwnership(ctx context.Context, dest *MyGenomesEntry, sources []*MyGenomesEntry, rec CatalogFileRecord) error {
+	// A new destination already has a catalog to roll back if this save fails.
+	inv.ownershipTransferred = true
 	addFileToEntry(dest, rec)
 	if err := inv.saveCatalog(ctx, dest); err != nil {
 		return err
 	}
-	inv.ownershipTransferred = true
 
 	// After the first save, finish or restore even on disconnect. Each
 	// confined lock has its own timeout, including stale-lock recovery.

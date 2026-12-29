@@ -4025,6 +4025,7 @@
 "next.library.limit.added" = "Ce fichier a été ajouté, mais il ne figure pas dans cette liste incomplète. Le fichier lui-même est en sécurité et peut toujours être ouvert directement dans un outil."  # i18n-source-hash:7054ef86
 "next.library.limit.assignment" = "Impossible de vérifier à qui appartient ce fichier. Vérifiez que les dossiers de la bibliothèque sont lisibles et disponibles hors ligne."  # i18n-source-hash:51c51c7a
 "next.library.limit.bound" = "La vérification du propriétaire a atteint sa limite de temps ou de taille à %{path}. Vérifiez l’accès aux dossiers ou réduisez le nombre ou la taille des catalogues."  # i18n-source-hash:73993cc8
+"next.library.limit.catalogRestore" = "La modification n’a pas été enregistrée et ces catalogues n’ont pas pu être restaurés : %{path}. Actualisez la bibliothèque et vérifiez les modifications."  # i18n-source-hash:c2002d8a
 "next.library.limit.count.one" = "La bibliothèque s’est arrêtée après avoir répertorié %{count} fichier."  # i18n-source-hash:6412681e
 "next.library.limit.count.other" = "La bibliothèque s’est arrêtée après avoir répertorié %{count} fichiers."  # i18n-source-hash:824bd526
 "next.library.limit.link" = "Impossible de vérifier le propriétaire via le lien %{path}. Utilisez le fichier ou le dossier d’origine."  # i18n-source-hash:530ee3f9

@@ -117,7 +117,7 @@ func TestCatalogRegistryCancellation(t *testing.T) {
 			t.Fatalf("expected cancelled registry save, got %+v, %v", receipt, err)
 		}
 		if concurrent {
-			if ae, ok := AsAPIError(err); !ok || ae.Reason != "restore_failed" || ae.Path != src {
+			if ae, ok := AsAPIError(err); !ok || ae.Code != "catalog_restore_failed" || ae.Reason != "restore_failed" || ae.Path != src {
 				t.Errorf("missing recovery guidance: %v", err)
 			}
 		}
@@ -187,5 +187,89 @@ func TestCatalogRegistryAtomicReplaceFailure(t *testing.T) {
 		if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, want) {
 			t.Errorf("failed registry replacement changed %s: %s (%v)", path, data, err)
 		}
+	}
+}
+
+func TestCatalogHideSecondSaveFailure(t *testing.T) {
+	opts, root, alice, bob := ownershipFixture(t, true)
+	writeFile(t, bob, []byte("[entry]\nname = 'Bob'\n[[files]]\npath = '../sample.vcf'\nrole = 'vcf'\n"))
+	before := map[string][]byte{}
+	for _, path := range []string{alice, bob} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[path] = data
+	}
+	// The save order is unspecified. When the first writer releases its lock,
+	// block the other catalog's lock with a directory, leaving rollback possible.
+	const lock = ".genome-config.toml.lock"
+	blocked := ""
+	opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+		if filepath.Base(path) != lock || blocked != "" {
+			return false, nil
+		}
+		first, second := alice, bob
+		if filepath.Dir(path) == filepath.Dir(bob) {
+			first, second = bob, alice
+		}
+		data, err := os.ReadFile(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(data, before[first]) {
+			blocked = filepath.Join(filepath.Dir(second), lock)
+			if err := os.Mkdir(blocked, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return false, nil
+	}
+	svc := NewService(opts)
+	defer svc.Close()
+	lib, err := svc.Snapshot(t.Context(), SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetVisibility(t.Context(), PathID(filepath.Join(root, "sample.vcf")), lib.Version, true, false); err == nil || blocked == "" {
+		t.Fatalf("second catalog save not blocked: %q (%v)", blocked, err)
+	}
+	for path, want := range before {
+		if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, want) {
+			t.Errorf("failed hide changed %s: %s (%v)", path, data, err)
+		}
+	}
+}
+
+func TestCatalogMoveFailedNewFolderCleanup(t *testing.T) {
+	opts, root, _, _ := ownershipFixture(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	folder := filepath.Join(root, "Carol")
+	catalog := filepath.Join(folder, GenomeConfigFileName)
+	other := filepath.Join(folder, "other.txt")
+	opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+		// Interrupt the first file assignment after the new person was saved.
+		if path == catalog && ctx.Err() == nil {
+			writeFile(t, other, []byte("keep"))
+			cancel()
+		}
+		return false, nil
+	}
+	svc := NewService(opts)
+	defer svc.Close()
+	lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.MoveFilePerson(ctx, PathID(filepath.Join(root, "sample.vcf")), MoveFilePersonRequest{Version: lib.Version, Name: "Carol"})
+	if ae, ok := AsAPIError(err); !ok || ae.Code != "ownership_restore_failed" || ae.Path != folder || !strings.Contains(ae.Message, "The change wasn't saved") {
+		t.Errorf("expected recovery guidance for the remaining folder: %v", err)
+	}
+	if _, err := os.Stat(catalog); !os.IsNotExist(err) {
+		t.Errorf("unexpected catalog after rollback: %v", err)
+	}
+	if data, err := os.ReadFile(other); err != nil || string(data) != "keep" {
+		t.Errorf("lost unrelated file: %s (%v)", data, err)
 	}
 }

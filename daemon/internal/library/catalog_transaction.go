@@ -49,31 +49,34 @@ func (inv *mutationInventory) saveCatalog(ctx context.Context, entry *MyGenomesE
 	return nil
 }
 
-func (inv *mutationInventory) restoreCatalog(ctx context.Context, write catalogWrite) error {
+func (inv *mutationInventory) restoreCatalog(ctx context.Context, write catalogWrite) (string, error) {
+	path := filepath.Join(write.folder, GenomeConfigFileName)
 	if write.saved == nil {
-		return errLibraryChanged("")
+		return path, errLibraryChanged("")
 	}
 	entry := &MyGenomesEntry{Folder: write.folder, ConfigStamp: write.saved}
 	if err := replaceGenomeConfigConfined(ctx, entry, inv.isOnlineOnly, write.previous, nil); err != nil {
-		return err
+		return path, err
 	}
 	if write.createdFolder == nil {
-		return nil
+		return "", nil
 	}
+	// The catalog is gone. A cleanup failure now concerns the directory.
+	path = write.folder
 	parent, err := confined.OpenDirNoFollow(filepath.Dir(write.folder))
 	if err != nil {
-		return err
+		return path, err
 	}
 	defer parent.Close()
 	name := filepath.Base(write.folder)
 	meta, err := confined.StatChildNoFollow(parent, name)
 	if err != nil {
-		return err
+		return path, err
 	}
 	if !write.createdFolder.Valid() || meta.ObjectID() != *write.createdFolder {
-		return errLibraryChanged("")
+		return path, errLibraryChanged("")
 	}
-	return confined.RemoveDirChildNoFollow(parent, name)
+	return path, confined.RemoveDirChildNoFollow(parent, name)
 }
 
 func (inv *mutationInventory) rollbackCatalogs(ctx context.Context, cause error) error {
@@ -82,8 +85,7 @@ func (inv *mutationInventory) rollbackCatalogs(ctx context.Context, cause error)
 	}
 	var failed []string
 	for _, write := range slices.Backward(inv.catalogWrites) {
-		if err := inv.restoreCatalog(ctx, write); err != nil {
-			path := filepath.Join(write.folder, GenomeConfigFileName)
+		if path, err := inv.restoreCatalog(ctx, write); err != nil {
 			log.Printf("wgsextractd: library edit failed (%v); could not restore %q: %v", cause, path, err)
 			failed = append(failed, path)
 		}
@@ -93,12 +95,12 @@ func (inv *mutationInventory) rollbackCatalogs(ctx context.Context, cause error)
 		return cause
 	}
 	paths := strings.Join(failed, "; ")
-	code, advice := "catalog_restore_failed", "Refresh the Library and check the changes before trying again."
+	code, advice := "catalog_restore_failed", "Refresh the Library and check the changes."
 	if inv.ownershipTransferred {
 		code, advice = "ownership_restore_failed", "Refresh the Library, then move the file again."
 	}
 	return &APIError{
 		Status: http.StatusInternalServerError, Code: code, Reason: "restore_failed", Path: paths,
-		Message: fmt.Sprintf("Could not restore these catalogs: %s. %s", paths, advice),
+		Message: fmt.Sprintf("The change wasn't saved, and these catalogs could not be restored: %s. %s", paths, advice),
 	}
 }
