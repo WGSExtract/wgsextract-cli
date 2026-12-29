@@ -135,6 +135,7 @@ type activeWorker struct {
 	stdinLock  chan struct{}
 	worker     WorkerProcess
 	stdinGone  bool
+	cancelCh   chan struct{}
 	doneCh     chan struct{}
 	doneOnce   sync.Once
 	stopOnce   sync.Once
@@ -146,6 +147,7 @@ func newActiveWorker() *activeWorker {
 	lock <- struct{}{}
 	return &activeWorker{
 		stdinLock: lock,
+		cancelCh:  make(chan struct{}),
 		doneCh:    make(chan struct{}),
 	}
 }
@@ -674,7 +676,7 @@ func (m *Manager) HasDynamicAllowed() bool {
 func (m *Manager) ConfigPath() string { return m.opts.ConfigPath }
 
 // SetConfigFingerprint supplies the configuration identity captured when a queued job starts.
-// Launches may call capture concurrently, without holding the manager lock.
+// Calls run concurrently without the manager lock and may outlive a cancelled job or Close.
 func (m *Manager) SetConfigFingerprint(capture func() ConfigFingerprints) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1486,9 +1488,12 @@ func (m *Manager) Cancel(jobID string, strict bool) (*JobSnapshot, error) {
 			Time:   ts,
 			Status: StatusCancelling,
 		}, nil)
-		if aw := m.active[validID]; aw != nil && aw.worker != nil {
-			stopTarget = aw
-			stopWorker = aw.worker
+		if aw := m.active[validID]; aw != nil {
+			close(aw.cancelCh)
+			if aw.worker != nil {
+				stopTarget = aw
+				stopWorker = aw.worker
+			}
 		}
 	}
 	snap := m.snapshotLocked(mj)
@@ -2195,7 +2200,8 @@ func (m *Manager) terminateWorkerBounded(w WorkerProcess, grace time.Duration) {
 }
 
 // workerStartRecord captures configuration after queue admission and before spawn.
-// The active slot stays reserved while filesystem I/O runs without the manager lock.
+// The generation detects resolver rebinds, not edits between capture and the
+// worker's own configuration read. Only the worker can report what it loaded.
 func (m *Manager) workerStartRecord(mj *managedJob, aw *activeWorker) *JobRecord {
 	jobID := mj.rec.ID
 	aborted := func() bool {
@@ -2206,7 +2212,17 @@ func (m *Manager) workerStartRecord(mj *managedJob, aw *activeWorker) *JobRecord
 	for m.configFingerprint != nil && !aborted() {
 		capture, generation := m.configFingerprint, m.configFingerprintGen
 		m.mu.Unlock()
-		fingerprints = capture()
+		// A filesystem read may not be interruptible. Let it finish independently
+		// without holding up shutdown or keeping a cancelled job's slot.
+		result := make(chan ConfigFingerprints, 1)
+		go func() { result <- capture() }()
+		select {
+		case fingerprints = <-result:
+		case <-aw.cancelCh:
+			return nil
+		case <-m.spawnCtx.Done():
+			return nil
+		}
 		m.mu.Lock()
 		if generation == m.configFingerprintGen {
 			break

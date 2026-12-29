@@ -901,21 +901,38 @@ func TestInterleavingQueuedConfigFingerprint(t *testing.T) {
 				}
 				wantStatus, wantContent = StatusCancelled, ""
 			case "close":
-				go mgr.Close(context.Background())
+				done := make(chan error, 1)
+				go func() { done <- mgr.Close(context.Background()) }()
 				select {
-				case <-mgr.spawnCtx.Done():
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
 				case <-time.After(5 * time.Second):
-					t.Fatal("shutdown could not start during capture")
+					t.Fatal("Close waited for blocked config capture")
 				}
 				wantStatus, wantContent = StatusInterrupted, ""
 			}
-			release()
+			// Cancel and Close must finish before cleanup releases the stalled read.
+			if wantStatus == StatusSucceeded {
+				release()
+			}
 			final, err := mgr.Wait(context.Background(), second.ID(), 5*time.Second)
 			if err != nil || final.Status() != wantStatus || final.ConfigFingerprint() != wantContent {
 				t.Fatalf("final job = %v, %v; want %s with fingerprint %q", final, err, wantStatus, wantContent)
 			}
 			if wantStatus != StatusSucceeded && runs.Load() != 1 {
 				t.Fatal("worker ran after cancellation or shutdown during capture")
+			}
+			if action == "cancel" {
+				mgr.SetConfigFingerprint(nil)
+				next, err := mgr.Submit(SubmitRequest{Op: "bam/stats"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := mgr.Wait(context.Background(), next.ID(), 5*time.Second); err != nil || got.Status() != StatusSucceeded {
+					t.Fatalf("cancelled capture did not free the only job slot: %v, %v", got, err)
+				}
 			}
 		})
 	}
