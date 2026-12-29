@@ -129,29 +129,34 @@ func TestClassicToolsListCacheDropsRunsAcrossInvalidation(t *testing.T) {
 // panics doesn't leave its result behind, so the next caller walks again.
 func TestClassicToolsListStorageWalkFailureIsNotKept(t *testing.T) {
 	t.Parallel()
-	c := newClassicToolsListCache(t.Context())
-	owner := buildTestWorkspaceLease(t)
-	var walks atomic.Int32
-	c.walkStorage = func(context.Context, []byte) (string, error) {
-		switch walks.Add(1) {
-		case 1:
-			return "", errors.New("walk failed")
-		case 2:
-			panic("walk panicked")
-		default:
-			return "2 GB", nil
+	synctest.Test(t, func(t *testing.T) {
+		c := newClassicToolsListCache(t.Context())
+		owner := buildTestWorkspaceLease(t)
+		var walks atomic.Int32
+		c.walkStorage = func(context.Context, []byte) (string, error) {
+			assertWorkspaceRefs(t, owner.generation, 2)
+			switch walks.Add(1) {
+			case 1:
+				return "", errors.New("walk failed")
+			case 2:
+				panic("walk panicked")
+			default:
+				return "2 GB", nil
+			}
 		}
-	}
-	run := func(context.Context) (string, string, bool, error) { return "p", "{}", true, nil }
-	for i, want := range []string{"", "", "2 GB", "2 GB"} {
-		entry, err := c.get(t.Context(), owner, classicToolsListTestKey(1), false, true, run)
-		if err != nil {
-			t.Fatal(err)
+		run := func(context.Context) (string, string, bool, error) { return "p", "{}", true, nil }
+		for i, want := range []string{"", "", "2 GB", "2 GB"} {
+			entry, err := c.get(t.Context(), owner, classicToolsListTestKey(1), false, true, run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := entry.toolsStorage(t.Context())(nil); got != want || walks.Load() != min(int32(i+1), 3) {
+				t.Fatalf("request %d: storage = %q after %d walks, want %q", i, got, walks.Load(), want)
+			}
+			synctest.Wait()
+			assertWorkspaceRefs(t, owner.generation, 1)
 		}
-		if got := entry.toolsStorage(t.Context())(nil); got != want || walks.Load() != min(int32(i+1), 3) {
-			t.Fatalf("request %d: storage = %q after %d walks, want %q", i, got, walks.Load(), want)
-		}
-	}
+	})
 }
 
 func TestClassicToolsListToolStatusHitDoesNotRetryFailedStorageWalk(t *testing.T) {

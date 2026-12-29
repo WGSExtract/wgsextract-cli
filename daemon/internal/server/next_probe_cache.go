@@ -287,9 +287,9 @@ func (c *referenceProbeCache) getOrProbeLayers(
 	force bool,
 	probe func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError),
 ) (referenceProbeSnapshot, *auth.HTTPError) {
-	producer, err := owner.Retain()
-	if err != nil {
-		return referenceProbeSnapshot{}, workspaceUnavailable()
+	producer, herr := owner.retainForWork()
+	if herr != nil {
+		return referenceProbeSnapshot{}, herr
 	}
 	ws := producer.mustSnapshot()
 	cleanedLayers := normalizeWatchedConfigLayers(configLayers, "")
@@ -563,9 +563,9 @@ func (c *toolsProbeCache) getOrProbe(
 	keyFn func(epoch uint64) toolsCacheKey,
 	probe func(workspaceSnapshot) (json.RawMessage, bool, error),
 ) (json.RawMessage, error) {
-	producer, err := owner.Retain()
-	if err != nil {
-		return nil, workspaceUnavailable()
+	producer, herr := owner.retainForWork()
+	if herr != nil {
+		return nil, herr
 	}
 	ws := producer.mustSnapshot()
 	idx := toolsSlotIndex(diagnostics)

@@ -91,6 +91,7 @@ func setupUIFixtures(t *testing.T) (nextDir, classicWebDir, classicDistDir strin
 func startDesktopTestServer(t *testing.T, srv *Server) (*httptest.Server, int) {
 	t.Helper()
 	ts := httptest.NewServer(srv.Handler())
+	checkWorkspaceDrainedAtCleanup(t, srv)
 	t.Cleanup(ts.Close)
 	port := ts.Listener.Addr().(*net.TCPAddr).Port
 	srv.SetListenPort(port)

@@ -145,11 +145,13 @@ func (s *Server) runActionPreferringServer(
 
 			owner, err := s.acquireActionWorkspace(ctx, bundleGen)
 			if err != nil {
-				return runner.ActionRunResult{}, err
+				return runner.ActionRunResult{}, errJobCancelled
 			}
 			if owner != nil {
-				res, handled, serr := s.dispatchServerOperation(ctx, owner.mustSnapshot(), operation, params, action.ResultCard, resultSpec, historyJobID, registerStop, emit)
-				owner.Release()
+				res, handled, serr := func() (runner.ActionRunResult, bool, error) {
+					defer owner.Release()
+					return s.dispatchServerOperation(ctx, owner.mustSnapshot(), operation, params, action.ResultCard, resultSpec, historyJobID, registerStop, emit)
+				}()
 				if handled {
 					return res, serr
 				}

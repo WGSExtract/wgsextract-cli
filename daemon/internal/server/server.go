@@ -806,7 +806,6 @@ func (s *Server) close(httpSrv *http.Server, managers []*jobs.Manager) error {
 	}
 	s.workspaceMu.Lock()
 	s.workspaceClosed = true
-	lib := s.workspace.nativeLibrary
 	s.workspaceMu.Unlock()
 	s.serverCancel()
 	owned := s.takeOwnedNativeJobsForClose()
@@ -836,7 +835,7 @@ func (s *Server) close(httpSrv *http.Server, managers []*jobs.Manager) error {
 	if s.libraryScans != nil {
 		s.libraryScans.Close()
 	}
-	if lib != nil {
+	if lib := s.currentNativeLibrary(); lib != nil {
 		_ = lib.Close()
 	}
 	if s.comparisonSlot != nil {
@@ -1261,6 +1260,23 @@ func (s *Server) acquireWorkspace() (*workspaceLease, error) {
 
 func workspaceUnavailable() *auth.HTTPError {
 	return &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+}
+
+// A forced publication schedules cancellation even with a live owner.
+// Shutdown instead cancels the parent context without retiring the generation.
+func (l *workspaceLease) retainForWork() (*workspaceLease, *auth.HTTPError) {
+	producer, err := l.Retain()
+	if err == nil {
+		return producer, nil
+	}
+	g := l.generation
+	g.mu.Lock()
+	forced := g.cancellationScheduled
+	g.mu.Unlock()
+	if forced {
+		return nil, &auth.HTTPError{Status: http.StatusConflict, Code: "workspace_changed", Message: "The job server changed. Refresh and try again."}
+	}
+	return nil, workspaceUnavailable()
 }
 
 // A nil lease means the error response has already been written. Native

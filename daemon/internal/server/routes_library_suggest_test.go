@@ -34,6 +34,7 @@ func newSuggestTestServer(t *testing.T, libOpts library.Options) (*Server, *libr
 		t.Fatalf("server.New: %v", err)
 	}
 	srv.SetListenPort(8765)
+	checkWorkspaceDrainedAtCleanup(t, srv)
 	t.Cleanup(func() { _ = srv.Close() })
 	return srv, lib
 }

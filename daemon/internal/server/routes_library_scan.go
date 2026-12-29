@@ -178,9 +178,9 @@ type deepScanRunner func(ctx context.Context, cancelCh <-chan struct{}, onProgre
 // Retain before publishing the scan. A superseded scan can exit before
 // invoking run, so only the scheduling goroutine can guarantee cleanup.
 func (st *libraryScanStore) StartDeep(owner *workspaceLease, version string, run deepScanRunner) (*LibraryDeepScan, *auth.HTTPError) {
-	producer, err := owner.Retain()
-	if err != nil {
-		return nil, workspaceUnavailable()
+	producer, herr := owner.retainForWork()
+	if herr != nil {
+		return nil, herr
 	}
 	ws := producer.mustSnapshot()
 	st.mu.Lock()

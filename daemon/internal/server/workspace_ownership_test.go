@@ -22,6 +22,24 @@ func assertWorkspaceRefs(t *testing.T, g *workspaceGeneration, want int) {
 	}
 }
 
+// Register before the fixture's drain callbacks so both the original and
+// any replacement generation are checked after the handlers have returned.
+func checkWorkspaceDrainedAtCleanup(t *testing.T, s *Server) {
+	t.Helper()
+	s.workspaceMu.RLock()
+	initial := s.workspace
+	s.workspaceMu.RUnlock()
+	t.Cleanup(func() {
+		s.workspaceMu.RLock()
+		current := s.workspace
+		s.workspaceMu.RUnlock()
+		assertWorkspaceRefs(t, initial, 0)
+		if current != initial {
+			assertWorkspaceRefs(t, current, 0)
+		}
+	})
+}
+
 type leaseCheckedBody struct {
 	io.Reader
 	onClose func()

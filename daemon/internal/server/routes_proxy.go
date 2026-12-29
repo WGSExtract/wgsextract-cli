@@ -239,23 +239,23 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		s.handleViewerFile(w, r, info)
 		return
 	}
-	var rerunOwner *workspaceLease
 	if v1JobRerunRe.MatchString(pathname) {
 		if method == http.MethodPost {
 			s.handleV1JobRerun(w, r, info)
 			return
 		}
 		if method == http.MethodGet {
-			rerunOwner = s.acquireRequestWorkspace(w, true)
+			rerunOwner := s.acquireRequestWorkspace(w, true)
 			if rerunOwner == nil {
 				return
 			}
-			defer rerunOwner.Release()
 			ws := rerunOwner.mustSnapshot()
 			if ws.upstream == nil && ws.nativeJobs != nil && s.preflight != nil {
+				defer rerunOwner.Release()
 				s.handleV1JobRerunGet(w, r, info, ws)
 				return
 			}
+			rerunOwner.Release()
 		}
 	}
 	if !s.cfg.CLIOnly && method == http.MethodGet && pathname == "/v1/browse" && r.URL.Query().Has("picker") {
@@ -445,7 +445,6 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		allowLogTruncated:   v1JobLogRe.MatchString(pathname),
 		useAdmissionGate:    usesJobAdmissionGate(method, pathname),
 		rememberResultPaths: rememberJobPaths,
-		workspace:           rerunOwner,
 	})
 }
 

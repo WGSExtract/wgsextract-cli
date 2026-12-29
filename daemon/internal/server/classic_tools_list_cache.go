@@ -106,9 +106,9 @@ func (c *classicToolsListCache) get(
 	needStorage bool,
 	run classicToolsListRun,
 ) (*classicToolsListEntry, error) {
-	producer, err := owner.Retain()
-	if err != nil {
-		return nil, workspaceUnavailable()
+	producer, herr := owner.retainForWork()
+	if herr != nil {
+		return nil, herr
 	}
 	var retryStorage bool
 	c.mu.Lock()

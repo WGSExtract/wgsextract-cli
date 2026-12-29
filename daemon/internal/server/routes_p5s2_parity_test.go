@@ -225,6 +225,7 @@ func startParityTestServer(
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
+	checkWorkspaceDrainedAtCleanup(t, srv)
 	t.Cleanup(func() { _ = srv.Close() })
 
 	ts := httptest.NewServer(srv.Handler())
