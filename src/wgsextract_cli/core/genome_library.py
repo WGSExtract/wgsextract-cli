@@ -1,6 +1,7 @@
 import contextlib
 import logging
 import os
+import re
 import stat
 import sys
 from argparse import Namespace
@@ -27,7 +28,7 @@ from wgsextract_cli.core.read_inventory import (
     resolve_library_reads,
     saved_read_choice,
 )
-from wgsextract_cli.core.read_names import read_mate_positions
+from wgsextract_cli.core.read_names import read_mate_positions, read_name
 from wgsextract_cli.core.read_pair_inputs import SAME_READ_FILE_MESSAGE
 from wgsextract_cli.core.read_set import (
     ReadCandidate,
@@ -866,9 +867,40 @@ def _is_pacbio_reads_bam(path: Path) -> bool:
     return path.name.lower().endswith((".ccs.bam", ".subreads.bam"))
 
 
-def pair_stem(stem: str) -> str:
-    """A read file's stem without its mate marker (HG00096_R1 -> HG00096), for
-    naming what both mates produce together."""
+_LEGACY_EXPLICIT_MATE_RE = re.compile(
+    r"(?<![^._-])(?:r|read)([12])(?![^._-])", re.IGNORECASE
+)
+_LEGACY_TRAILING_MATE_RE = re.compile(r"(?<![^._-])([12])((?:[._-]\d{3})?)$")
+
+
+def _legacy_pair_stem(stem: str) -> str:
+    """Shipped naming for unverified pairs and BAM headers pending #3208."""
+    explicit = list(_LEGACY_EXPLICIT_MATE_RE.finditer(stem))
+    match = explicit[-1] if explicit else _LEGACY_TRAILING_MATE_RE.search(stem)
+    if not match:
+        return stem
+    start, end = match.span()
+    # A trailing match also covers the Illumina segment (_001), which stays.
+    kept = "" if explicit else match.group(2)
+    if start > 0 and stem[start - 1] in "._-":
+        start -= 1
+    elif end < len(stem) and stem[end] in "._-":
+        end += 1
+    return stem[:start] + kept + stem[end:] or stem
+
+
+def pair_stem(stem: str, r1: str | None = None, r2: str | None = None) -> str:
+    """Output stem, correcting mate precedence only for matching full filenames.
+
+    Keep the caller's suffix-stripped stem and shipped naming for explicit pairs
+    whose filename observations disagree; names are not read-content validation.
+    """
+    if not r1 or not r2:
+        return _legacy_pair_stem(stem)
+    role1, family1, extension1 = read_name(Path(r1))
+    role2, family2, extension2 = read_name(Path(r2))
+    if {role1, role2} != {"r1", "r2"} or family1 != family2 or extension1 != extension2:
+        return _legacy_pair_stem(stem)
     positions = read_mate_positions(stem)
     if not positions:
         return stem
@@ -883,7 +915,7 @@ def pair_stem(stem: str) -> str:
         stem = stem[:repeat] + "1" + stem[repeat + 1 :]
     if start > 0 and stem[start - 1] in "._-":
         start -= 1
-    elif end < len(stem) and stem[end] in "._-":
+    elif start < digit and end < len(stem) and stem[end] in "._-":
         end += 1
     return stem[:start] + stem[end:] or stem
 

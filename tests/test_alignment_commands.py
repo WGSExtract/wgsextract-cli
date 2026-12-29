@@ -1430,23 +1430,137 @@ def test_2787_reads_align_dry_run_and_step_resume(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("stem", "expected"),
+    ("stem", "mate", "expected"),
+    [
+        ("sample_S1_L001_R1_001", "sample_S1_L001_R2_001", "sample_S1_L001_001"),
+        ("sample_1", "sample_2", "sample"),
+        ("sample_2", "sample_1", "sample"),
+        ("sample.R1", "sample.R2", "sample"),
+        ("run.R1.sample_1", "run.R1.sample_2", "run.R1.sample"),
+        ("run.R2.sample_1", "run.R2.sample_2", "run.R2.sample"),
+        ("s_R2_001_val_2", "s_R1_001_val_1", "s_001_val_1"),
+        ("s_R1_rep_1", "s_R2_rep_1", "s_rep_1"),
+        ("s_R1_rep_2", "s_R2_rep_2", "s_rep_2"),
+        ("s_R1.trimmed_val_1", "s_R2.trimmed_val_2", "s.trimmed_val_1"),
+        ("1_001", "2_001", "_001"),
+    ],
+)
+def test_read_pair_output_paths(tmp_path, stem, mate, expected):
+    from wgsextract_cli.commands.alignment.common import aligned_output_path
+
+    for fmt, suffix in (("BAM", ".bam"), ("CRAM", ".cram")):
+        output = aligned_output_path(
+            str(tmp_path), f"{stem}.fq.gz", f"{mate}.fq.gz", fmt
+        )
+        assert Path(output) == tmp_path / f"{expected}_aligned{suffix}"
+
+
+@pytest.mark.parametrize(
+    ("stem", "sample"),
     [
         ("sample_S1_L001_R1_001", "sample_S1_L001_001"),
         ("sample_1", "sample"),
         ("sample_2", "sample"),
         ("sample.R1", "sample"),
-        ("run.R1.sample_1", "run.R1.sample"),
-        ("run.R2.sample_1", "run.R2.sample"),
-        ("s_R2_001_val_2", "s_001_val_1"),
+        ("run.R1.sample_1", "run.sample_1"),
+        ("run.R2.sample_1", "run.sample_1"),
+        ("s_R2_001_val_2", "s_001_val_2"),
+        ("1_001", "_001"),
     ],
 )
-def test_read_pair_output_paths_and_default_read_groups(tmp_path, stem, expected):
-    from wgsextract_cli.commands.alignment.common import aligned_output_path
-    from wgsextract_cli.commands.alignment.read_groups import read_group
+@pytest.mark.parametrize("kind", ["standard", "ultima"])
+def test_read_group_headers_keep_legacy_sample_names(stem, sample, kind):
+    from wgsextract_cli.commands.alignment.read_groups import (
+        read_group,
+        ultima_read_groups,
+    )
 
-    for fmt, suffix in (("BAM", ".bam"), ("CRAM", ".cram")):
-        output = aligned_output_path(str(tmp_path), f"{stem}.fq.gz", "mate.fq.gz", fmt)
-        assert Path(output) == tmp_path / f"{expected}_aligned{suffix}"
-    assert f"\\tSM:{expected}\\tLB:{expected}\\t" in read_group(stem)
-    assert "\\tSM:chosen\\tLB:chosen\\t" in read_group(stem, sample="chosen")
+    if kind == "standard":
+        assert f"\\tSM:{sample}\\tLB:{sample}\\t" in read_group(stem)
+        assert "\\tSM:chosen\\tLB:chosen\\t" in read_group(stem, sample="chosen")
+    else:
+        (group,) = ultima_read_groups("@RG\tID:original\tFO:TACG", None, stem)
+        assert f"\tSM:{sample}\t" in group
+
+
+@needs_tools("minimap2", "bwa", "samtools")
+@pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize("aligner", ["minimap2", "bwa"])
+def test_alignment_preserves_legacy_read_group_ids_and_samples(
+    tmp_path, paired, aligner
+):
+    reads = _cached_short_reads(tmp_path)
+    for side in (1, 2):
+        target = tmp_path / f"run.R1.sample_{side}.fq"
+        shutil.copyfile(getattr(reads, f"r{side}"), target)
+        setattr(reads, f"r{side}", str(target))
+    bam = _align(
+        reads,
+        tmp_path / "out",
+        "--aligner",
+        aligner,
+        "--native-aligners",
+        "off",
+        "--threads",
+        "1",
+        "--format",
+        "BAM",
+        paired=paired,
+    )
+    group = next(
+        line
+        for line in _samtools("view", "-H", bam).splitlines()
+        if line.startswith("@RG\t")
+    )
+    fields = dict(field.split(":", 1) for field in group.split("\t")[1:])
+    assert fields["ID"] == ("run.sample_1" if paired else "run.R1.sample_1")
+    assert fields["SM"] == fields["LB"] == ("run.sample" if paired else "run.sample_1")
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize("paired", [False, True])
+def test_gpu_preserves_legacy_read_group_fields(tmp_path, monkeypatch, paired):
+    from wgsextract_cli.commands.alignment import gpu
+    from wgsextract_cli.core import parabricks
+
+    reads = _cached_short_reads(tmp_path)
+    for side in (1, 2):
+        target = tmp_path / f"run.R1.sample_{side}.fq"
+        shutil.copyfile(getattr(reads, f"r{side}"), target)
+        setattr(reads, f"r{side}", str(target))
+    job = AlignJob(
+        r1=reads.r1,
+        r2=reads.r2 if paired else None,
+        ref=reads.ref,
+        outdir=str(tmp_path / "out"),
+        threads=1,
+        memory="64M",
+    )
+    monkeypatch.setattr(parabricks, "verify_parabricks", lambda: None)
+    monkeypatch.setattr(parabricks, "host_path", lambda path: path)
+    monkeypatch.setattr(parabricks, "plan_gpu_memory", lambda *args, **kwargs: [])
+    monkeypatch.setattr(gpu, "ensure_bwa_index", lambda *_: None)
+    monkeypatch.setattr(gpu, "ensure_bwa_alt_file", lambda *_: None)
+    calls = []
+
+    def capture_gpu_command(tool, options, paths):
+        calls.append((tool, options))
+        raise RuntimeError("GPU execution boundary")
+
+    monkeypatch.setattr(parabricks, "run_pbrun", capture_gpu_command)
+    if paired:
+        with pytest.raises(RuntimeError, match="GPU execution boundary"):
+            gpu._align_gpu_bwa(job)
+        options = calls[0][1]
+        group = next(arg for arg in options if arg.startswith("@RG"))
+        assert (
+            group
+            == "@RG\\tID:run.sample_1\\tSM:run.sample\\tLB:run.sample\\tPL:ILLUMINA\\tPU:run.sample_1"
+        )
+    else:
+        with pytest.raises(RuntimeError, match="GPU execution boundary"):
+            gpu._align_gpu_minimap2(job, "map-ont")
+        options = calls[0][1]
+        assert options[options.index("--read-group-sm") + 1] == "run.sample_1"
+        assert options[options.index("--read-group-lb") + 1] == "run.sample_1"
+        assert options[options.index("--read-group-id-prefix") + 1] == "run.R1.sample_1"

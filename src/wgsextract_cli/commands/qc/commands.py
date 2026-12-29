@@ -210,7 +210,7 @@ def run_fastp(params: FastpParams) -> None:
 def fastp_stem(r1: str, r2: str | None) -> str:
     """The name qc fastp gives its outputs: the reads' stem, without the mate
     marker when both mates' outputs share it."""
-    return pair_stem(reads_stem(r1)) if r2 else reads_stem(r1)
+    return pair_stem(reads_stem(r1), r1, r2) if r2 else reads_stem(r1)
 
 
 def _fastp_summary(report: str) -> dict[str, int | float]:

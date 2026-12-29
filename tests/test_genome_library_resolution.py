@@ -910,4 +910,13 @@ def test_pair_stem_shared_names(case):
     if "pair_stem" not in case:
         return
     stem = case["path"][: -len(case["extension"])]
-    assert pair_stem(stem) == case["pair_stem"]
+    assert pair_stem(stem, case["path"], case.get("mate")) == case["pair_stem"]
+
+
+def test_pair_stem_keeps_legacy_name_for_different_extensions():
+    from wgsextract_cli.commands.qc.commands import fastp_stem
+
+    assert (
+        fastp_stem("run.R1.sample_1.fastq.gz", "run.R1.sample_2.fq.gz")
+        == "run.sample_1"
+    )

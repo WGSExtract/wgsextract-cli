@@ -174,7 +174,7 @@ def align_ultima(
         if reads.lower().endswith((".bam", ".cram")):
             header = get_bam_header(reads, cram_opt)
             tagged = True
-            rg_lines = ultima_read_groups(header, job.sample, setup.stem)
+            rg_lines = ultima_read_groups(header, job.sample, setup.read_group_stem)
             tags = [*ultima.READ_TAGS, *(["RG"] if rg_lines else [])]
             stages += [
                 ["samtools", "view", "-h", "--no-PG", "-F", "0x900"]
@@ -189,11 +189,11 @@ def align_ultima(
                 )
                 bwa += ["-H", str(rg_file)]
             else:
-                bwa += ["-R", _ultima_read_group(job, setup.stem, tagged)]
+                bwa += ["-R", _ultima_read_group(job, setup.read_group_stem, tagged)]
             bwa += ["-C", setup.ref, "-"]
         else:
             tagged = ultima.fastq_has_flow_tags(reads)
-            bwa += ["-R", _ultima_read_group(job, setup.stem, tagged)]
+            bwa += ["-R", _ultima_read_group(job, setup.read_group_stem, tagged)]
             bwa += [*(["-C"] if tagged else []), setup.ref, reads]
         if not tagged:
             logging.info(
@@ -717,7 +717,9 @@ def align_minimap2(
             reads = "-"
     align_cmd += [
         "-R",
-        read_group(setup.stem, job.sample, read_group_platform(job), description),
+        read_group(
+            setup.read_group_stem, job.sample, read_group_platform(job), description
+        ),
     ]
     if job.chunks and upstream and _is_alignment_file(setup.r1):
         try:
@@ -848,8 +850,8 @@ def align_pbmm2(job: AlignJob) -> None:
     )
 
     out_bam = str(Path(setup.outdir, f"{setup.stem}_aligned.bam"))
-    sample = job.sample or setup.stem.split(".")[0]
-    validate_read_group_value("Read group file stem", setup.stem)
+    sample = job.sample or setup.read_group_stem.split(".")[0]
+    validate_read_group_value("Read group file stem", setup.read_group_stem)
     validate_read_group_value("--sample", sample)
 
     logging.info(
@@ -875,7 +877,7 @@ def align_pbmm2(job: AlignJob) -> None:
         cmd.extend(
             [
                 "--rg",
-                f"@RG\\tID:{setup.stem}\\tSM:{sample}"
+                f"@RG\\tID:{setup.read_group_stem}\\tSM:{sample}"
                 + (f"\\tDS:{read_type}" if read_type else ""),
             ]
         )

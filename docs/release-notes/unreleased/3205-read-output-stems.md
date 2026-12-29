@@ -1,12 +1,20 @@
 ## Fixes
 
 - Paired-read output names now keep run names such as `run.R1` and `run.R2`
-  separate, and use the same stem for both Trim Galore mates. This affects
+  separate, and use the same stem for both Trim Galore mates, when the two
+  filenames have opposite mate roles and the same library family and extension.
+  Explicit pairs that do not match those observations keep their old R1-derived
+  names: `s_R1_rep_1`/`s_R2_rep_1` still produces `s_rep_1`,
+  `s_R1_rep_2`/`s_R2_rep_2` produces `s_rep_2`, and
+  `s_R1.trimmed_val_1`/`s_R2.trimmed_val_2` produces `s.trimmed_val_1`. This affects
   `qc fastp` reads and reports, alignment and pet output filenames,
   and benchmark sample names. Ordinary Illumina,
   `_1`/`_2`, `.R1`/`.R2`, and R1-derived Trim Galore names are unchanged.
-  Existing files are not renamed. The changed stems in the regression tests
-  are listed below; the same rules apply to other sample/run names
+  The bare-number pair `1_001`/`2_001` still produces `_001`. BAM read-group
+  ID, PU, SM and LB derivation is unchanged, including for single-end input;
+  only output filenames change. Existing files are not renamed. The changed stems in the regression tests
+  are listed below for matching mate filenames; the same rules apply to other
+  sample/run names
   ([#3205, read naming](https://github.com/WGSExtract/wgsextract-cli/issues/3205)).
 
   | Input stem | Previous output stem | Corrected output stem |

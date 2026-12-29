@@ -27,7 +27,7 @@ from wgsextract_cli.core.atomic_output import (
     safe_output,
 )
 from wgsextract_cli.core.command_messages.align import LOG_MESSAGES
-from wgsextract_cli.core.genome_library import pair_stem
+from wgsextract_cli.core.genome_library import _legacy_pair_stem
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
     UsageError,
@@ -103,7 +103,10 @@ def _align_gpu_bwa(job: AlignJob) -> None:
     ensure_bwa_index(setup.ref)
     ensure_bwa_alt_file(setup.ref)
     # fq2bam requires a PU (platform unit) in the read group.
-    rg = read_group(setup.stem, job.sample, job.platform) + f"\\tPU:{setup.stem}"
+    rg = (
+        read_group(setup.read_group_stem, job.sample, job.platform)
+        + f"\\tPU:{setup.read_group_stem}"
+    )
     reads = [host_path(setup.r1)] + ([host_path(job.r2)] if job.r2 else [])
     fq_arg = "--in-fq" if job.r2 else "--in-se-fq"
     _gpu_align(job, setup, "fq2bam", [fq_arg, *reads, rg, *fit], reads)
@@ -127,7 +130,7 @@ def _align_gpu_minimap2(job: AlignJob, preset: str) -> None:
     setup = _validated_read_setup(job, setup)
     reads = host_path(setup.r1)
     in_arg = "--in-bam" if reads.lower().endswith(".bam") else "--in-fq"
-    sample = job.sample or pair_stem(setup.stem)
+    sample = job.sample or _legacy_pair_stem(setup.read_group_stem)
     platform = _RG_PLATFORMS.get(job.platform or "", "PACBIO")
     _gpu_align(
         job,
@@ -135,7 +138,7 @@ def _align_gpu_minimap2(job: AlignJob, preset: str) -> None:
         "minimap2",
         [in_arg, reads, "--preset", preset]
         + ["--read-group-sm", sample, "--read-group-lb", sample]
-        + ["--read-group-pl", platform, "--read-group-id-prefix", setup.stem]
+        + ["--read-group-pl", platform, "--read-group-id-prefix", setup.read_group_stem]
         + fit,
         [reads],
     )
