@@ -24,6 +24,7 @@ import pytest
 from scripts import ci_certify, ci_certify_remote_worker
 from scripts.ci_certifications import MACOS_CERTIFIER_INPUTS
 from scripts.ci_certify import HeadSelection, host_platform
+from scripts.ci_certify_hosts import RemoteHost
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
 from tests.ci_certify_helpers import build_tree, mark_environments_present
@@ -1601,7 +1602,7 @@ def test_heartbeat_join_is_bounded_before_cancellation(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(ssh, "ssh_command", lambda host: ["ssh"])
     assert ssh.stream_remote(
-        SimpleNamespace(alias="guest"), "pass", tmp_path / "log"
+        RemoteHost("guest", "linux-arm64"), "pass", tmp_path / "log"
     ) == (0, "")
     assert joins
 
@@ -1649,8 +1650,9 @@ def test_transport_stop_failure_retains_remote_lock(tmp_path, monkeypatch, error
         ssh.subprocess, "check_output", lambda *args, **kwargs: "stopped"
     )
     monkeypatch.setattr(ssh, "ssh_command", lambda host: ["ssh"])
-    with pytest.raises(ssh.RemoteStillRunning):
-        ssh.stream_remote(SimpleNamespace(alias="guest"), "pass", tmp_path / "log")
+    with pytest.raises(ssh.RemoteStillRunning) as stopped:
+        ssh.stream_remote(RemoteHost("guest", "linux-arm64"), "pass", tmp_path / "log")
+    assert stopped.value.__cause__ is error
 
 
 @pytest.mark.parametrize(
