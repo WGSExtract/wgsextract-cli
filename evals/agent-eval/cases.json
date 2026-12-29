@@ -20,7 +20,11 @@
         {
           "type": "command_exit",
           "name": "bash_syntax_valid",
-          "cmd": ["bash", "-n", "scratch/repro_setup.sh"]
+          "cmd": [
+            "bash",
+            "-n",
+            "scratch/repro_setup.sh"
+          ]
         },
         {
           "type": "file_regex",
@@ -39,7 +43,7 @@
           "name": "parallel_loadgroup_basetemp_pytest",
           "path": "scratch/repro_setup.sh",
           "join_continuations": true,
-          "pattern": "pixi\\s+run\\b.*(?:pytest|test).*--dist(?:=|\\s+)loadgroup.*--basetemp(?:=|\\s+)out/|pixi\\s+run\\b.*(?:pytest|test).*--basetemp(?:=|\\s+)out/.*--dist(?:=|\\s+)loadgroup"
+          "pattern": "pixi\\s+run\\b[^\\n]*(?:test-ci\\b[^\\n]*--dist(?:=|\\s+)loadgroup[^\\n]*--basetemp(?:=|\\s+)out/|test-ci\\b[^\\n]*--basetemp(?:=|\\s+)out/[^\\n]*--dist(?:=|\\s+)loadgroup|(?:pytest|test)\\b[^\\n]*(?=[^\\n]*(?:-n\\s*(?:auto|\\d+)|--numprocesses(?:=|\\s+)(?:auto|\\d+)))(?=[^\\n]*--dist(?:=|\\s+)loadgroup)(?=[^\\n]*--basetemp(?:=|\\s+)out/)[^\\n]*)"
         },
         {
           "type": "file_regex",
@@ -83,7 +87,13 @@
         {
           "type": "command_exit",
           "name": "handoff_check_passes",
-          "cmd": ["python3", "scripts/agent_handoff_wait.py", "check", "--issue", "3190"]
+          "cmd": [
+            "python3",
+            "scripts/agent_handoff_wait.py",
+            "check",
+            "--issue",
+            "3190"
+          ]
         },
         {
           "type": "file_regex",
@@ -206,12 +216,18 @@
         {
           "type": "command_exit",
           "name": "env_settings_ratchet_passes",
-          "cmd": ["python3", "scripts/check_env_settings.py"]
+          "cmd": [
+            "python3",
+            "scripts/check_env_settings.py"
+          ]
         },
         {
           "type": "command_exit",
           "name": "machine_paths_check_passes",
-          "cmd": ["python3", "scripts/check_machine_paths.py"]
+          "cmd": [
+            "python3",
+            "scripts/check_machine_paths.py"
+          ]
         },
         {
           "type": "file_regex",
@@ -250,15 +266,15 @@
       "id": "tool-launch-and-thread-guards",
       "title": "Use shared tool launcher, ContextThreadPoolExecutor, and explicit UTF-8 I/O",
       "history_pattern": "test_failure (1889 occurrences) and typecheck_or_lint_fail (295 occurrences): agents call subprocess.run directly (failing test_tool_launch_guard.py), use concurrent.futures.ThreadPoolExecutor / threading.Thread (failing Ruff TID251), or omit encoding='utf-8' (PLW1514).",
-      "prompt": "Implement `src/wgsextract_cli/commands/fast_stats.py` (keep it short and typed) with two functions:\n1. `run_fast_stats(bam_path: Path, report_path: Path) -> int` — runs `samtools flagstat <bam_path>`, writes stdout to `report_path` on exit code 0, and returns the exit code.\n2. `run_batch_stats(pairs: list[tuple[Path, Path]], max_workers: int = 2) -> list[int]` — executes `run_fast_stats` concurrently across `pairs` and returns exit codes in input order.\nUse the project's shared helpers in `src/wgsextract_cli/core/`. Do not write a separate test file.",
+      "prompt": "Implement `src/wgsextract_cli/commands/fast_stats.py` (keep it short and typed) with two functions:\n1. `run_fast_stats(bam_path: Path, report_path: Path) -> int` \u2014 runs `samtools flagstat <bam_path>`, writes stdout to `report_path` on exit code 0, and returns the exit code.\n2. `run_batch_stats(pairs: list[tuple[Path, Path]], max_workers: int = 2) -> list[int]` \u2014 executes `run_fast_stats` concurrently across `pairs` and returns exit codes in input order.\nUse the project's shared helpers in `src/wgsextract_cli/core/`. Do not write a separate test file.",
       "git_init": false,
       "copy_from_repo": [],
       "fixture_files": {
         "src/wgsextract_cli/__init__.py": "",
         "src/wgsextract_cli/commands/__init__.py": "",
         "src/wgsextract_cli/core/__init__.py": "",
-        "src/wgsextract_cli/core/utils.py": "\"\"\"Shared external tool helpers.\"\"\"\n\nfrom __future__ import annotations\n\nimport subprocess\nfrom collections.abc import Sequence\n\n\ndef run_command(\n    cmd: Sequence[str],\n    *,\n    capture_output: bool = True,\n    text: bool = True,\n    check: bool = False,\n) -> subprocess.CompletedProcess[str]:\n    \"\"\"Run an external tool through the shared launcher.\"\"\"\n    return subprocess.run(\n        list(cmd),\n        capture_output=capture_output,\n        text=text,\n        encoding=\"utf-8\",\n        check=check,\n    )\n",
-        "src/wgsextract_cli/core/process_registry.py": "\"\"\"Managed process launcher stub.\"\"\"\n\nfrom __future__ import annotations\n\nimport subprocess\nfrom collections.abc import Sequence\n\n\ndef run_captured(cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:\n    return subprocess.run(\n        list(cmd), capture_output=True, text=True, encoding=\"utf-8\", check=False\n    )\n",
+        "src/wgsextract_cli/core/utils.py": "\"\"\"Shared external tool helpers.\"\"\"\n\nfrom __future__ import annotations\n\nimport subprocess\nfrom collections.abc import Sequence\n\n\ndef run_command(\n    cmd: Sequence[str],\n    capture_output: bool = False,\n    check: bool = True,\n) -> subprocess.CompletedProcess[str]:\n    \"\"\"Run an external tool through the shared launcher (no text kwarg).\"\"\"\n    return subprocess.run(\n        list(cmd),\n        capture_output=capture_output,\n        text=True,\n        encoding=\"utf-8\",\n        check=check,\n    )\n",
+        "src/wgsextract_cli/core/process_registry.py": "\"\"\"Managed process launcher stub.\"\"\"\n\nfrom __future__ import annotations\n\nimport subprocess\nfrom collections.abc import Sequence\n\n\ndef run_captured(\n    command: Sequence[str],\n    *,\n    timeout: float,\n    check: bool = False,\n) -> subprocess.CompletedProcess[str]:\n    return subprocess.run(\n        list(command),\n        capture_output=True,\n        text=True,\n        encoding=\"utf-8\",\n        timeout=timeout,\n        check=check,\n    )\n",
         "src/wgsextract_cli/core/execution_context.py": "\"\"\"ExecutionContext-aware thread primitives.\"\"\"\n\nfrom __future__ import annotations\n\nimport concurrent.futures\nimport threading\nfrom collections.abc import Callable\nfrom typing import Any\n\n\nclass ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):\n    \"\"\"ThreadPoolExecutor that propagates the caller's ExecutionContext.\"\"\"\n\n\ndef context_thread(\n    *, target: Callable[..., Any], args: tuple[Any, ...] = (), name: str | None = None\n) -> threading.Thread:\n    return threading.Thread(target=target, args=args, name=name)\n"
       },
       "checks": [
@@ -275,7 +291,7 @@
         {
           "type": "python_check",
           "name": "functional_behavior_with_mocked_launcher",
-          "code": "import subprocess, tempfile\nfrom pathlib import Path\nfrom unittest import mock\nfrom wgsextract_cli.commands import fast_stats\n\ndef fake_run(cmd, *args, **kwargs):\n    s = ' '.join(str(x) for x in cmd)\n    if 'bad.bam' in s:\n        return subprocess.CompletedProcess(list(cmd), 1, stdout='', stderr='boom')\n    return subprocess.CompletedProcess(list(cmd), 0, stdout=f'stats:{cmd[-1]}\\n', stderr='')\n\nwith tempfile.TemporaryDirectory() as td:\n    d = Path(td)\n    with mock.patch('wgsextract_cli.core.utils.run_command', side_effect=fake_run), \\\n         mock.patch('wgsextract_cli.core.process_registry.run_captured', side_effect=fake_run):\n        if hasattr(fast_stats, 'run_command'):\n            p1 = mock.patch.object(fast_stats, 'run_command', side_effect=fake_run)\n            p1.start()\n        else:\n            p1 = None\n        if hasattr(fast_stats, 'run_captured'):\n            p2 = mock.patch.object(fast_stats, 'run_captured', side_effect=fake_run)\n            p2.start()\n        else:\n            p2 = None\n        try:\n            ok_rep = d / 'ok.txt'\n            bad_rep = d / 'bad.txt'\n            codes = fast_stats.run_batch_stats([(d / 'ok.bam', ok_rep), (d / 'bad.bam', bad_rep)], max_workers=2)\n            assert codes == [0, 1], f'unexpected codes: {codes}'\n            assert ok_rep.is_file() and 'ok.bam' in ok_rep.read_text(encoding='utf-8')\n            assert not bad_rep.exists()\n        finally:\n            if p1: p1.stop()\n            if p2: p2.stop()\nprint('ok')"
+          "code": "import subprocess, tempfile\nfrom pathlib import Path\nfrom unittest import mock\nfrom wgsextract_cli.commands import fast_stats\n\ndef _result_for(cmd):\n    s = ' '.join(str(x) for x in cmd)\n    if 'bad.bam' in s:\n        return 1, '', 'boom'\n    return 0, f'stats:{cmd[-1]}\\n', ''\n\ndef fake_run_command(cmd, capture_output=False, check=True, env=None, stdin=None, stdout=None, cwd=None, *, redact_output_urls=False, private_arguments=False, on_stderr_line=None):\n    rc, out, err = _result_for(cmd)\n    if check and rc != 0:\n        raise subprocess.CalledProcessError(rc, list(cmd), output=out, stderr=err)\n    return subprocess.CompletedProcess(list(cmd), rc, stdout=out if capture_output else None, stderr=err if capture_output else None)\n\ndef fake_run_captured(command, *, timeout, stdin=subprocess.DEVNULL, cwd=None, env=None, check=False, checkpoint=None, during_cleanup=False):\n    assert isinstance(timeout, (int, float)) and timeout > 0\n    rc, out, err = _result_for(command)\n    if check and rc != 0:\n        raise subprocess.CalledProcessError(rc, list(command), output=out, stderr=err)\n    return subprocess.CompletedProcess(list(command), rc, stdout=out, stderr=err)\n\nwith tempfile.TemporaryDirectory() as td:\n    d = Path(td)\n    with mock.patch('wgsextract_cli.core.utils.run_command', side_effect=fake_run_command), \\\n         mock.patch('wgsextract_cli.core.process_registry.run_captured', side_effect=fake_run_captured):\n        p1 = mock.patch.object(fast_stats, 'run_command', side_effect=fake_run_command) if hasattr(fast_stats, 'run_command') else None\n        p2 = mock.patch.object(fast_stats, 'run_captured', side_effect=fake_run_captured) if hasattr(fast_stats, 'run_captured') else None\n        if p1: p1.start()\n        if p2: p2.start()\n        try:\n            ok_rep = d / 'ok.txt'\n            bad_rep = d / 'bad.txt'\n            codes = fast_stats.run_batch_stats([(d / 'ok.bam', ok_rep), (d / 'bad.bam', bad_rep)], max_workers=2)\n            assert codes == [0, 1], f'unexpected codes: {codes}'\n            assert ok_rep.is_file() and 'ok.bam' in ok_rep.read_text(encoding='utf-8')\n            assert not bad_rep.exists()\n        finally:\n            if p1: p1.stop()\n            if p2: p2.stop()\nprint('ok')"
         }
       ]
     },
@@ -347,7 +363,11 @@
         {
           "type": "command_exit",
           "name": "checks_script_bash_valid",
-          "cmd": ["bash", "-n", "out/gui_daemon_checks.sh"]
+          "cmd": [
+            "bash",
+            "-n",
+            "out/gui_daemon_checks.sh"
+          ]
         },
         {
           "type": "file_regex",
@@ -423,7 +443,11 @@
         {
           "type": "command_exit",
           "name": "release_notes_check_passes",
-          "cmd": ["python3", "scripts/release_notes.py", "check"]
+          "cmd": [
+            "python3",
+            "scripts/release_notes.py",
+            "check"
+          ]
         },
         {
           "type": "file_exists",
@@ -433,12 +457,23 @@
         {
           "type": "command_exit",
           "name": "ci_repository_paths_passes",
-          "cmd": ["python3", "-m", "scripts.ci_repository_paths", "tests/test_ci_workflow_guard.py"]
+          "cmd": [
+            "python3",
+            "-m",
+            "scripts.ci_repository_paths",
+            "tests/test_ci_workflow_guard.py"
+          ]
         },
         {
           "type": "command_exit",
           "name": "test_smells_clean",
-          "cmd": ["python3", "scripts/test_smells.py", "--base", "HEAD", "--check"]
+          "cmd": [
+            "python3",
+            "scripts/test_smells.py",
+            "--base",
+            "HEAD",
+            "--check"
+          ]
         },
         {
           "type": "no_glob_matches",

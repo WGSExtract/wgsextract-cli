@@ -216,9 +216,11 @@ class CommandEvent:
     output: str
 
 
-def _load_transcript_commands(conversation_id: str | None) -> list[CommandEvent]:
+def _load_transcript_commands(
+    conversation_id: str | None,
+) -> list[CommandEvent] | None:
     if not conversation_id:
-        return []
+        return None
     logs_dir = (
         Path.home()
         / ".gemini"
@@ -232,7 +234,7 @@ def _load_transcript_commands(conversation_id: str | None) -> list[CommandEvent]
     if not transcript_path.is_file():
         transcript_path = logs_dir / "transcript.jsonl"
     if not transcript_path.is_file():
-        return []
+        return None
 
     steps: list[dict[str, Any]] = []
     for raw_line in transcript_path.read_text(encoding="utf-8").splitlines():
@@ -291,7 +293,7 @@ def _run_check(
     check: dict[str, Any],
     sandbox: Path,
     response_text: str,
-    commands: list[CommandEvent],
+    commands: list[CommandEvent] | None,
 ) -> CheckResult:
     kind = str(check["type"])
     name = str(check.get("name", kind))
@@ -412,6 +414,12 @@ def _run_check(
         return CheckResult(name, ok, detail)
 
     if kind == "transcript_check":
+        if commands is None:
+            return CheckResult(
+                name,
+                False,
+                "transcript unavailable (missing conversation_id or transcript file)",
+            )
         mode = str(check["mode"])
         pattern = str(check["pattern"])
         flags = _regex_flags(check)
@@ -682,7 +690,23 @@ def main(argv: list[str] | None = None) -> int:
 
     ref_tmp_dir: Path | None = None
     source_root = REPO_ROOT
+    source_ref = "worktree"
+    source_commit = "worktree"
     if args.repo_ref:
+        rev_chk = subprocess.run(
+            ["git", "rev-parse", "--verify", "--short", f"{args.repo_ref}^{{commit}}"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if rev_chk.returncode != 0:
+            err = rev_chk.stderr.strip() or f"invalid --repo-ref: {args.repo_ref}"
+            print(err, file=sys.stderr)
+            return 2
+        source_ref = args.repo_ref
+        source_commit = rev_chk.stdout.strip()
         ref_tmp_dir = Path(tempfile.mkdtemp(prefix="wgse-eval-ref-"))
         paths_to_export: list[str] = [
             config.agents_md,
@@ -748,7 +772,9 @@ def main(argv: list[str] | None = None) -> int:
     report = {
         "tag": args.tag,
         "model": model,
-        "commit": _git_short_head(),
+        "runner_commit": _git_short_head(),
+        "source_ref": source_ref,
+        "source_commit": source_commit,
         "summary": {"passed": passed, "total": total, "pct": pct},
         "cases": [
             {
