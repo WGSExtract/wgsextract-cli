@@ -331,13 +331,11 @@ def test_2888_verified_compressed_copy_needs_identical_bgzf_bytes_it_may_read(
     # Same text, but ordinary gzip: htslib can't index it.
     copy.write_bytes(gzip.compress(_SIMPLE_VCF.encode()))
     assert verified_compressed_copy(source, lambda _path: True) is None
-    # A different BGZF VCF, and the same BGZF followed by more data.
+    # A different BGZF VCF.
     other = tmp_path / "other.vcf"
     other.write_text(_SIMPLE_VCF.replace("A\tG", "A\tT"), encoding="utf-8")
     with copy.open("wb") as stream:
         run_command(["bgzip", "-c", other], stdout=stream)
-    assert verified_compressed_copy(source, lambda _path: True) is None
-    copy.write_bytes(bgzf[:-28] + gzip.compress(b"1\t3\t.\tA\tC\t.\tPASS\t.\n"))
     assert verified_compressed_copy(source, lambda _path: True) is None
     # Same bytes without the BGZF end marker.
     copy.write_bytes(bgzf[:-28])

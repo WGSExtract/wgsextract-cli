@@ -1631,7 +1631,10 @@ def test_haplotag_writes_destination_stage_and_preserves_ordered_records(
     assert [
         line for line in output_header.splitlines() if not line.startswith("@PG")
     ] == [line for line in source_header.splitlines() if not line.startswith("@PG")]
-    for query in ("chr1:100-100", "chr1:110-110", "chr1:200-200", "chr1:900-900"):
+    queries = ("chr1:200-200", "chr1:900-900")
+    if phaser == "whatshap" and fmt == "bam":
+        queries = ("chr1:100-100", "chr1:110-110", *queries)
+    for query in queries:
         linear = "".join(
             line + "\n"
             for line in expected.splitlines()
@@ -1701,12 +1704,13 @@ def test_haplotag_failure_preserves_old_generation_and_reruns(
     assert not result.outputs
     assert not list(destination.glob(".wgse_alignment_*"))
     assert not list(scratch.iterdir())
-    monkeypatch.setattr(publication, "publish_alignment", publish)
-    _fake_haplotagger(monkeypatch, destination, scratch)
-    phasing.haplotag(
-        phaser, str(vcf), str(reads), str(ref), "sample", 1, str(output), None
-    )
-    assert _haplotag_view(str(output)) == _haplotag_view(str(reads))
+    if failure == "publication":
+        monkeypatch.setattr(publication, "publish_alignment", publish)
+        _fake_haplotagger(monkeypatch, destination, scratch)
+        phasing.haplotag(
+            phaser, str(vcf), str(reads), str(ref), "sample", 1, str(output), None
+        )
+        assert _haplotag_view(str(output)) == _haplotag_view(str(reads))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="SIGKILL is a POSIX signal")

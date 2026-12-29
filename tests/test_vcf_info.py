@@ -669,12 +669,6 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
         process_registry.ProcessRegistry, "spawn", _dispatch_fake_qc_tools
     )
 
-    vqc_result = api.qc.vcf(
-        QcVcfParams(engine="variantqc", vcf_input=vcf, ref=ref, outdir=tmp_path)
-    )
-    assert (tmp_path / "sample.variantqc.html").is_file()
-    assert any(o.role == "variantqc_report" for o in vqc_result.outputs)
-
     # Multi-VCF VariantQC passes every selected VCF with -V.
     vcf2 = _write_vcf(
         tmp_path / "sample2.vcf",
@@ -695,6 +689,8 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
             outdir=tmp_path,
         )
     )
+    assert (tmp_path / "sample.variantqc.html").is_file()
+    assert any(o.role == "variantqc_report" for o in multi_result.outputs)
     assert multi_result.metrics["vcfs"] == 2
     assert any(o.role == "extra_vcf" for o in multi_result.inputs)
 
