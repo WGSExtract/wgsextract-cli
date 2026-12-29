@@ -3857,37 +3857,15 @@ def test_2836_reference_dataset_guard_rejects_former_import_from_aliases(
 @pytest.mark.parametrize(
     ("module", "relative", "reference"),
     [
-        (
-            "acmg_data",
-            "scripts/dispatcher.py",
-            "import wgsextract_cli.commands.ref.{module}\n",
-        ),
-        (
-            "cytobands",
-            "scripts/dispatcher.py",
-            "import wgsextract_cli.commands.ref.{module}\n",
-        ),
-        (
-            "gtex",
-            "scripts/dispatcher.py",
-            "import wgsextract_cli.commands.ref.{module}\n",
-        ),
-        (
-            "regulatory",
-            "scripts/dispatcher.py",
-            "import wgsextract_cli.commands.ref.{module}\n",
-        ),
-        (
-            "acmg_data",
-            "tests/dispatcher.py",
-            "from wgsextract_cli.commands.ref.{module} import run\n",
-        ),
-        (
-            "acmg_data",
-            "docs/dataset.md",
-            "src/wgsextract_cli/commands/ref/{module}.py\n",
-        ),
-        ("acmg_data", "paths.lock", "wgsextract_cli/commands/ref/{module}.py\n"),
+        (module, relative, reference)
+        for module in ("acmg_data", "cytobands", "gtex", "regulatory")
+        for relative, reference in {
+            "scripts/dispatcher.py": "import wgsextract_cli.commands.ref.{module}\n",
+            "tests/dispatcher.py": "from wgsextract_cli.commands.ref.{module} import run\n",
+            "docs/dataset.md": "src/wgsextract_cli/commands/ref/{module}.py\n",
+            "paths.lock": "wgsextract_cli/commands/ref/{module}.py\n",
+        }.items()
+        if module == "acmg_data" or relative == "scripts/dispatcher.py"
     ],
 )
 def test_2836_reference_dataset_guard_rejects_former_text_references(
