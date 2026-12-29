@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from wgsextract_cli.core.read_names import read_name
 from wgsextract_cli.core.read_set import (
@@ -20,6 +20,7 @@ class ReadDiagnostics(TypedDict):
     alternative_sets: int
     choice: str
     warnings: list[str]
+    pacbio_ambiguity: NotRequired[bool]
 
 
 def read_diagnostics(
@@ -30,7 +31,7 @@ def read_diagnostics(
     if result.status == "none":
         return None
     selected = result.selected
-    return {
+    diagnostic: ReadDiagnostics = {
         "status": result.status,
         "selected": [f.path for f in (selected.r1, selected.r2) if f]
         if selected
@@ -39,13 +40,22 @@ def read_diagnostics(
         "choice": choice,
         "warnings": list(result.warnings),
     }
+    if (
+        selected is None
+        and result.candidates
+        and all(c.r1 and c.r1.role == "pacbio_reads" for c in result.candidates)
+    ):
+        diagnostic["pacbio_ambiguity"] = True
+    return diagnostic
 
 
 def read_warnings(diagnostic: ReadDiagnostics | None) -> list[ResultWarning]:
     if not diagnostic:
         return []
     change = "Choose another with 'wgsextract library set ENTRY --r1 PATH --r2 PATH' for a pair, or 'wgsextract library set ENTRY --primary PATH' to choose by one file."
-    if any(
+    if diagnostic.get("pacbio_ambiguity"):
+        change = "To choose a PacBio read BAM, edit fastq_r1 in genome-config.toml."
+    elif any(
         read_name(Path(path))[0] == "pacbio_reads" for path in diagnostic["selected"]
     ):
         change = (

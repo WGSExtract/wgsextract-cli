@@ -604,6 +604,37 @@ def test_read_consumers_report_selection_without_changing_it(
     assert result.warnings[0].details["read_choice"] == "default"
 
 
+@pytest.mark.parametrize("command", ["align", "fastp"])
+def test_read_consumers_label_unsaved_lab_choice_automatic(sample, command):
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    lab = reads(sample, "lab.fq")
+    generated = reads(sample, "generated.fq")
+    generated.origin = "generated"
+    sample.files = [lab, generated]
+    sample = reload(sample)
+    assert not sample.primary
+    args = Namespace(
+        genome=sample.id,
+        command="reads" if command == "align" else "qc",
+        reads_cmd="align" if command == "align" else None,
+        qc_cmd="fastp" if command == "fastp" else None,
+        r1=None,
+        r2=None,
+        outdir=None,
+    )
+    result = CommandResult("reads align" if command == "align" else "qc fastp")
+    with collecting(result):
+        apply_genome_selection(args, set())
+    assert (args.r1, args.r2) == (str(lab.path), None)
+    (warning,) = result.warnings
+    assert warning.code == "read_selection"
+    assert warning.details["read_choice"] == "automatic"
+    assert warning.details["alternative_sets"] == 1
+    assert warning.message.startswith("Automatically picked read set:")
+    assert entry(sample.id, sample.folder.parent).primary == {"fastq_r1": lab.path}
+
+
 def test_summary_keeps_bad_read_problem_local_and_single_choice_quiet(sample):
     file = reads(sample, "a_R1.fq")
     sample.files = [file]
@@ -654,6 +685,21 @@ def test_explicit_run_reads_do_not_report_saved_selection(sample, flags, command
     assert (args.r1, args.r2) == (str(a1.path), str(a2.path))
     assert not result.warnings
     assert sample.config_path.read_bytes() == before
+
+
+def test_summary_ambiguous_pacbio_points_to_read_config(sample):
+    for name in ("one.ccs.bam", "two.subreads.bam"):
+        path = sample.folder / name
+        path.write_bytes(b"read BAM")
+        sample.files.append(CatalogFile(path, "alignment", "lab"))
+    row = summary(reload(sample))
+    assert row["read_diagnostics"]["status"] == "ambiguous"
+    assert row["read_diagnostics"]["selected"] == []
+    (note,) = row["read_messages"]
+    assert "fastq_r1" in note
+    assert "genome-config.toml" in note
+    assert "--r1" not in note
+    assert "--primary" not in note
 
 
 def test_pacbio_ambiguity_names_only_read_1_config_key(sample):

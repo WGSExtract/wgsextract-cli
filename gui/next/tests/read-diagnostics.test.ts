@@ -144,3 +144,33 @@ test("PacBio choices never suggest the app alignment-default control", () => {
     setLocale("en");
   }
 });
+
+test("ambiguous PacBio diagnostics show no alignment-default instruction in any language", () => {
+  const diagnostic = {
+    status: "ambiguous",
+    selected: [],
+    alternative_sets: 0,
+    choice: "automatic",
+    warnings: [],
+    pacbio_ambiguity: true,
+  };
+  try {
+    for (const locale of Object.keys(languages) as (keyof typeof languages)[]) {
+      setLocale(locale);
+      for (const unresolved of [false, true]) {
+        assert.deepEqual(
+          readDiagnostics({
+            id: "sample",
+            name: "Sample",
+            files: [],
+            read_defaults_unresolved: unresolved,
+            read_diagnostics: diagnostic,
+          }),
+          [...(unresolved ? [message("next.reads.unresolved")] : []), message("next.reads.ambiguous")]
+        );
+      }
+    }
+  } finally {
+    setLocale("en");
+  }
+});
