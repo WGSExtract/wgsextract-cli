@@ -526,9 +526,8 @@ type upstreamForwardSpec struct {
 }
 
 func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec upstreamForwardSpec) {
-	// Snapshot workspace state under RLock and RELEASE IMMEDIATELY before proxying.
-	// This prevents long-lived SSE streams (/v1/jobs/{id}/events or /api/next/jobs/{id}/events)
-	// from ever holding the workspace lock (#2648).
+	// Drop workspaceMu before proxying so long-lived streams don't block workspace changes (#2648).
+	// Keep the workspace lease until the upstream response body closes.
 	var ws workspaceSnapshot
 	if spec.workspace != nil {
 		ws = spec.workspace.mustSnapshot()
