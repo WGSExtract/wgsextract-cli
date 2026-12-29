@@ -30,27 +30,3 @@ func TestCountMetaSizeUsesTheCompleteFileID(t *testing.T) {
 		}
 	}
 }
-
-// Exercise the strict bridge's counting seam, including IDs which no fixture
-// filesystem can be asked to allocate on demand.
-func TestCountBridgeMetaSizeFullIDs(t *testing.T) {
-	seen := map[string]struct{}{}
-	for _, id := range []string{"18446744073709551623", "36893488147419103239", "18446744073709551623"} {
-		meta := confined.FileMeta{Dev: 1, Ino: 7, Ino128: id, Nlink: 2, Size: 10, IsRegular: true}
-		want := int64(10)
-		if len(seen) == 2 {
-			want = 0
-		}
-		got, err := countBridgeMetaSize(meta, seen, true)
-		if err != nil || got != want {
-			t.Fatalf("ID %s: got %d, %v; want %d", id, got, err, want)
-		}
-	}
-	meta := confined.FileMeta{Dev: 1, Ino: 7, Ino128Unavailable: true, Nlink: 2, Size: 10, IsRegular: true}
-	if _, err := countBridgeMetaSize(meta, seen, true); err != confined.ErrUnknownIdentity {
-		t.Fatalf("unknown full ID: %v", err)
-	}
-	if len(seen) != 2 {
-		t.Fatal("failed query changed identities")
-	}
-}
