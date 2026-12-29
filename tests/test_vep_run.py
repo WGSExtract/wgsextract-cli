@@ -975,6 +975,42 @@ def test_bam_input_calls_variants_in_region_then_annotates(
 
 
 @pytest.mark.parametrize(
+    ("name", "vcf_type", "structural"),
+    [
+        ("sample_sv.bam", "auto", False),
+        ("sample_cnv.bam", "auto", False),
+        ("sample_sv.bam", "sv", True),
+    ],
+)
+def test_vep_bam_auto_mode_uses_called_variant_type(
+    tmp_path, fake_vep, _shared_bam_with_snps, name, vcf_type, structural
+):
+    fasta, source = _shared_bam_with_snps
+    bam = tmp_path / name
+    shutil.copy2(source, bam)
+    shutil.copy2(f"{source}.bai", f"{bam}.bai")
+
+    result = api.annotate.vep(
+        AnnotateVepParams(
+            input=bam,
+            ref=Path(fasta),
+            region="chr1:250-350",
+            ploidy="1",
+            threads=1,
+            vep_cache=tmp_path,
+            vcf_type=vcf_type,
+        )
+    )
+
+    assert result.metrics["succeeded"] == 1
+    [cmd] = fake_vep()
+    assert ("--overlaps" in cmd) is structural
+    assert ("--buffer_size" in cmd) is structural
+    if structural:
+        assert _value(cmd, "--buffer_size") == "500"
+
+
+@pytest.mark.parametrize(
     ("iupac", "region"),
     [(False, None), (True, "chr1:1-150")],
     ids=["False-None", "True-chr1:1-150"],

@@ -95,9 +95,16 @@ def _score_rows(vcf: str, bw: Any, label: str) -> Iterator[str]:
                 chrom, pos, ref, alt = line.rstrip("\n").split("\t")
                 bw_chrom = to_bw.get(chrom)
                 # One row per ALT (annotate_vcf matches biallelic records),
-                # skipping gVCF reference blocks and symbolic (structural) alleles.
+                # Skip gVCF reference blocks and structural alleles, including
+                # paired breakends ([ or ]) and single breakends (leading/trailing .).
                 alts = [
-                    a for a in alt.split(",") if a not in (".", "*") and a[0] != "<"
+                    a
+                    for a in alt.split(",")
+                    if a != "*"
+                    and not a.startswith(("<", "."))
+                    and not a.endswith(".")
+                    and "[" not in a
+                    and "]" not in a
                 ]
                 if not bw_chrom or not alts:
                     continue
