@@ -175,7 +175,7 @@ func TestLibraryScanConstraintsMatchSchema(t *testing.T) {
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		t.Fatal(err)
 	}
-	enums, minimums := map[scanField][]string{}, map[scanField]float64{}
+	enums, minimums := map[responseField][]string{}, map[responseField]float64{}
 	for _, name := range []string{"LibraryScanFile", "LibraryScanProposal", "LibraryScanLimited", "LibraryScanResult", "LibraryScanProgress", "LibraryImportItem"} {
 		var definition struct {
 			Properties map[string]property `json:"properties"`
@@ -189,10 +189,10 @@ func TestLibraryScanConstraintsMatchSchema(t *testing.T) {
 		}
 		for field, prop := range definition.Properties {
 			if prop.Enum != nil {
-				enums[scanField{name, field}] = prop.Enum
+				enums[responseField{name, field}] = prop.Enum
 			}
 			if prop.Minimum != nil {
-				minimums[scanField{name, field}] = *prop.Minimum
+				minimums[responseField{name, field}] = *prop.Minimum
 			}
 			if prop.Maximum != nil || prop.Pattern != "" || prop.MinLength != nil {
 				t.Errorf("%s.%s has a constraint the decoder doesn't check", name, field)

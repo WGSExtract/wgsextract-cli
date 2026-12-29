@@ -114,8 +114,8 @@ func (f *fakePreflight) ListOperations(_ context.Context, _ jobs.PreflightContex
 func (f *fakePreflight) DescribeOperation(_ context.Context, opName string, _ jobs.PreflightContext) (*jobs.OperationDescription, error) {
 	return &jobs.OperationDescription{Op: opName, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
-func (f *fakePreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {
-	return map[string]any{"ready": true}, nil
+func (f *fakePreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (*jobs.Estimate, error) {
+	return &jobs.Estimate{Ready: true, Params: map[string]any{}, Diagnostics: []jobs.Diagnostic{}, Steps: []string{}, Unknown: []string{}, Uncertainty: []string{}}, nil
 }
 func (f *fakePreflight) PrepareSubmission(ctx context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
 	if f.prepare != nil {

@@ -430,8 +430,8 @@ func (b *blockingStubPreflight) DescribeOperation(context.Context, string, Prefl
 	return &OperationDescription{Kind: KindQuery, Certification: "Tested", Params: map[string]any{}}, nil
 }
 
-func (b *blockingStubPreflight) Estimate(context.Context, EstimateRequest) (map[string]any, error) {
-	return map[string]any{"ready": true}, nil
+func (b *blockingStubPreflight) Estimate(context.Context, EstimateRequest) (*Estimate, error) {
+	return &Estimate{Ready: true, Params: map[string]any{}, Diagnostics: []Diagnostic{}, Steps: []string{}, Unknown: []string{}, Uncertainty: []string{}}, nil
 }
 
 func (b *blockingStubPreflight) PrepareSubmission(context.Context, PrepareRequest) (*PreparedSubmission, error) {

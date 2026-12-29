@@ -37,7 +37,7 @@ type stubWorkflowPreflight struct {
 	coverageFn       func(ctx context.Context, req jobs.JobCoverageRequest) (*jobs.CoverageOutcome, error)
 	lastBatchCtx     jobs.PreflightContext
 	batchFn          func(ctx context.Context, body map[string]any, allowOnlineOnly bool, digest string, pctx jobs.PreflightContext) (*jobs.PreparedAnalysisBatch, error)
-	describeRerunFn  func(ctx context.Context, req jobs.RerunPlanRequest) (map[string]any, error)
+	describeRerunFn  func(ctx context.Context, req jobs.RerunPlanRequest) (jobs.RerunDescription, error)
 	lastPrepRerunReq jobs.PrepareRerunRequest
 	prepareRerunFn   func(ctx context.Context, req jobs.PrepareRerunRequest) (*jobs.PreparedSubmission, error)
 	lastAltReq       jobs.AlternateOutputRequest
@@ -52,8 +52,8 @@ func (s *stubWorkflowPreflight) DescribeOperation(_ context.Context, op string, 
 	return &jobs.OperationDescription{Op: op, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
 
-func (s *stubWorkflowPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {
-	return map[string]any{"ready": true}, nil
+func (s *stubWorkflowPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (*jobs.Estimate, error) {
+	return readyEstimate(map[string]any{}), nil
 }
 
 func (s *stubWorkflowPreflight) PrepareSubmission(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
@@ -98,14 +98,14 @@ func (s *stubWorkflowPreflight) PrepareAnalysisBatch(
 	return &jobs.PreparedAnalysisBatch{}, nil
 }
 
-func (s *stubWorkflowPreflight) DescribeRerun(ctx context.Context, req jobs.RerunPlanRequest) (map[string]any, error) {
+func (s *stubWorkflowPreflight) DescribeRerun(ctx context.Context, req jobs.RerunPlanRequest) (jobs.RerunDescription, error) {
 	s.mu.Lock()
 	fn := s.describeRerunFn
 	s.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, req)
 	}
-	return map[string]any{"kind": "offline"}, nil
+	return &jobs.OfflineRerun{Kind: "offline"}, nil
 }
 
 func (s *stubWorkflowPreflight) PrepareRerun(ctx context.Context, req jobs.PrepareRerunRequest) (*jobs.PreparedSubmission, error) {
@@ -129,7 +129,7 @@ func (s *stubWorkflowPreflight) PrepareAlternateOutput(ctx context.Context, req 
 	if fn != nil {
 		return fn(ctx, req)
 	}
-	return &jobs.AlternateOutputResult{Check: true, Estimate: map[string]any{"ready": true}}, nil
+	return &jobs.AlternateOutputResult{Check: true, Estimate: readyEstimate(map[string]any{})}, nil
 }
 
 func setupP4S4ServerWithRemote(
@@ -882,19 +882,18 @@ func TestNativeGuardedRerunAndAlternateOutputConsentAndDenial(t *testing.T) {
 	)
 
 	wf := &stubWorkflowPreflight{
-		describeRerunFn: func(_ context.Context, _ jobs.RerunPlanRequest) (map[string]any, error) {
+		describeRerunFn: func(_ context.Context, _ jobs.RerunPlanRequest) (jobs.RerunDescription, error) {
 			planKindMu.Lock()
 			pk := planKind
 			planKindMu.Unlock()
 			switch pk {
 			case "public-download":
-				return map[string]any{
-					"kind":           "public-download",
-					"plan":           planHash,
-					"origins":        []any{"https://downloads.example.org"},
-					"files":          []any{"ref.fa.gz"},
-					"folders":        []any{origOut},
-					"download_bytes": float64(1024),
+				return &jobs.DownloadRerun{Kind: "public-download",
+					Plan:          planHash,
+					Origins:       []string{"https://downloads.example.org"},
+					Files:         []string{"ref.fa.gz"},
+					Folders:       []string{origOut},
+					DownloadBytes: new(float64(1024)),
 				}, nil
 			case "online-only":
 				return nil, &jobs.RequestError{
@@ -908,7 +907,7 @@ func TestNativeGuardedRerunAndAlternateOutputConsentAndDenial(t *testing.T) {
 					},
 				}
 			default:
-				return map[string]any{"kind": "offline"}, nil
+				return &jobs.OfflineRerun{Kind: "offline"}, nil
 			}
 		},
 		prepareRerunFn: func(_ context.Context, req jobs.PrepareRerunRequest) (*jobs.PreparedSubmission, error) {
@@ -937,7 +936,7 @@ func TestNativeGuardedRerunAndAlternateOutputConsentAndDenial(t *testing.T) {
 			if req.Check {
 				return &jobs.AlternateOutputResult{
 					Check:    true,
-					Estimate: map[string]any{"ready": true, "outdir": req.Outdir},
+					Estimate: readyEstimate(map[string]any{"outdir": req.Outdir}),
 				}, nil
 			}
 			return &jobs.AlternateOutputResult{

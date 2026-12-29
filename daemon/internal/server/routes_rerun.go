@@ -612,7 +612,7 @@ func (s *Server) readNativeRerunPlan(
 		}
 		return rerunPlan{}, badPlan
 	}
-	return parseRerunPlanMap(parsed, badPlan)
+	return nativeRerunPlan(parsed, badPlan)
 }
 
 func (s *Server) dispatchNativeRerun(
@@ -708,36 +708,26 @@ func (s *Server) dispatchNativeRerun(
 	writeJSON(w, http.StatusAccepted, snap.View(jobs.ViewOptions{}))
 }
 
-func parseRerunPlanMap(parsed map[string]any, badPlan error) (rerunPlan, error) {
-	kind, _ := parsed["kind"].(string)
-	if kind == "offline" {
-		return rerunPlan{kind: "offline"}, nil
-	}
-	if kind == "public-download" {
-		planHash, _ := parsed["plan"].(string)
-		origins, okO := nonEmptyStringList(parsed["origins"])
-		files, okF := nonEmptyStringList(parsed["files"])
-		folders, okD := nonEmptyStringList(parsed["folders"])
-		if sha256LowerHexRe.MatchString(planHash) && okO && okF && okD {
-			var dlBytes *int64
-			if rawBytes, ok := parsed["download_bytes"].(float64); ok && rawBytes > 0 {
-				v := int64(rawBytes)
-				dlBytes = &v
-			} else if rawInt, ok := parsed["download_bytes"].(int64); ok && rawInt > 0 {
-				v := rawInt
-				dlBytes = &v
-			}
-			licences, _ := nonEmptyStringList(parsed["licences"])
-			return rerunPlan{
-				kind:          "public-download",
-				plan:          planHash,
-				origins:       origins,
-				files:         files,
-				folders:       folders,
-				downloadBytes: dlBytes,
-				licences:      licences,
-			}, nil
+func nativeRerunPlan(description jobs.RerunDescription, badPlan error) (rerunPlan, error) {
+	switch plan := description.(type) {
+	case *jobs.OfflineRerun:
+		if plan == nil || plan.Kind != "offline" {
+			return rerunPlan{}, badPlan
 		}
+		return rerunPlan{kind: "offline"}, nil
+	case *jobs.DownloadRerun:
+		if plan == nil || plan.Kind != "public-download" || !sha256LowerHexRe.MatchString(plan.Plan) ||
+			len(plan.Origins) == 0 || len(plan.Files) == 0 || len(plan.Folders) == 0 {
+			return rerunPlan{}, badPlan
+		}
+		out := rerunPlan{kind: plan.Kind, plan: plan.Plan, origins: plan.Origins, files: plan.Files, folders: plan.Folders}
+		if plan.DownloadBytes != nil && *plan.DownloadBytes > 0 {
+			out.downloadBytes = new(int64(*plan.DownloadBytes))
+		}
+		if plan.Licences != nil {
+			out.licences = *plan.Licences
+		}
+		return out, nil
 	}
 	return rerunPlan{}, badPlan
 }
@@ -803,48 +793,31 @@ func (s *Server) readUpstreamRerunPlan(ctx context.Context, ws workspaceSnapshot
 		return rerunPlan{}, badPlan
 	}
 
+	if resp.StatusCode == http.StatusOK {
+		description, err := jobs.DecodeRerunDescription(data)
+		if err != nil {
+			return rerunPlan{}, badPlan
+		}
+		return nativeRerunPlan(description, badPlan)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return rerunPlan{}, &auth.HTTPError{Status: http.StatusNotFound, Message: "Job not found.", Code: "unknown_job"}
+	}
 	var parsed map[string]any
 	if err := json.Unmarshal(data, &parsed); err != nil || parsed == nil {
-		if resp.StatusCode == http.StatusNotFound {
-			return rerunPlan{}, &auth.HTTPError{Status: http.StatusNotFound, Message: "Job not found.", Code: "unknown_job"}
-		}
 		return rerunPlan{}, badPlan
 	}
-
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusNotFound {
-			return rerunPlan{}, &auth.HTTPError{Status: http.StatusNotFound, Message: "Job not found.", Code: "unknown_job"}
-		}
-		if resp.StatusCode == defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus() {
-			if errObj, ok := parsed["error"].(map[string]any); ok {
-				if code, _ := errObj["code"].(string); defaultDesktopPolicy.IsOnlineOnlyRefusalCode(code) {
-					return rerunPlan{kind: "online-only", disclosure: parsed}, nil
-				}
+	if resp.StatusCode == defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus() {
+		if errObj, ok := parsed["error"].(map[string]any); ok {
+			if code, _ := errObj["code"].(string); defaultDesktopPolicy.IsOnlineOnlyRefusalCode(code) {
+				return rerunPlan{kind: "online-only", disclosure: parsed}, nil
 			}
 		}
-		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusConflict {
-			return rerunPlan{}, &auth.HTTPError{Status: resp.StatusCode, Message: "Open the original tool to review this job.", Code: "job_rerun_original_tool"}
-		}
-		return rerunPlan{}, badPlan
 	}
-
-	return parseRerunPlanMap(parsed, badPlan)
-}
-
-func nonEmptyStringList(v any) ([]string, bool) {
-	raw, ok := v.([]any)
-	if !ok || len(raw) == 0 {
-		return nil, false
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusConflict {
+		return rerunPlan{}, &auth.HTTPError{Status: resp.StatusCode, Message: "Open the original tool to review this job.", Code: "job_rerun_original_tool"}
 	}
-	out := make([]string, len(raw))
-	for i, item := range raw {
-		s, ok := item.(string)
-		if !ok {
-			return nil, false
-		}
-		out[i] = s
-	}
-	return out, true
+	return rerunPlan{}, badPlan
 }
 
 func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any, detectedCost string) string {

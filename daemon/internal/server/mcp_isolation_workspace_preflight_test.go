@@ -656,13 +656,13 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 	estRelease := make(chan struct{})
 	pf := &stubPreflightEvaluator{
 		ops: []jobs.OperationSpec{{Op: "tools/list", ToolName: "tools_list", Kind: jobs.KindQuery}},
-		estimate: func(context.Context, jobs.EstimateRequest) (map[string]any, error) {
+		estimate: func(context.Context, jobs.EstimateRequest) (*jobs.Estimate, error) {
 			select {
 			case estEntered <- struct{}{}:
 			default:
 			}
 			<-estRelease
-			return map[string]any{"ready": true}, nil
+			return readyEstimate(map[string]any{}), nil
 		},
 	}
 

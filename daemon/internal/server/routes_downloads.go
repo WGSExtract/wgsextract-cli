@@ -363,21 +363,15 @@ func (s *Server) handleNativeV1Downloads(
 				}, true)
 				return nil
 			}
-			resp := make(map[string]any, len(res.Plan)+2)
-			for k, v := range res.Plan {
-				resp[k] = v
-			}
 			if mode == "off" {
-				resp["mode"] = "blocked"
-				writeJSON(w, http.StatusOK, resp)
+				writeJSON(w, http.StatusOK, desktopDownloadReview(res.Plan, "blocked", ""))
 				return nil
 			}
-			reviewedDigest, _ := res.Plan["plan"].(string)
 			ticket, terr := s.downloadApprovals.put(downloadApproval{
 				generation: ws.generation,
 				kind:       kind,
 				id:         identifier,
-				plan:       reviewedDigest,
+				plan:       res.Plan.Plan,
 				mode:       mode,
 				expires:    s.downloadApprovals.now().Add(downloadApprovalLifetime),
 			})
@@ -389,9 +383,7 @@ func (s *Server) handleNativeV1Downloads(
 				}, true)
 				return nil
 			}
-			resp["mode"] = mode
-			resp["approval"] = ticket
-			writeJSON(w, http.StatusOK, resp)
+			writeJSON(w, http.StatusOK, desktopDownloadReview(res.Plan, mode, ticket))
 			return nil
 		}); err != nil && callCtx.Err() == nil {
 			writeHTTPError(w, &auth.HTTPError{
@@ -575,4 +567,20 @@ func (s *Server) handleNativeV1Downloads(
 			Message: "Could not verify current network settings.",
 		}, true)
 	}
+}
+
+// The desktop approval reply extends the public plan and retains map key order.
+func desktopDownloadReview(plan *jobs.DownloadRerun, mode, approval string) map[string]any {
+	review := map[string]any{
+		"kind": plan.Kind, "plan": plan.Plan, "mode": mode,
+		"origins": plan.Origins, "files": plan.Files, "folders": plan.Folders,
+		"download_bytes": plan.DownloadBytes,
+	}
+	if plan.Licences != nil {
+		review["licences"] = *plan.Licences
+	}
+	if approval != "" {
+		review["approval"] = approval
+	}
+	return review
 }
