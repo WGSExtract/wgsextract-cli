@@ -18,10 +18,6 @@ export function renderWorkspaceLocationRows() {
     const workspaceBytes = state.storageSummary?.workspace?.bytes;
     const workspaceSize = ` <span class="storage-size-badge" data-workspace-storage-size${typeof workspaceBytes === "number" ? "" : " hidden"}>${typeof workspaceBytes === "number" ? escapeHTML(formatStorageBytes(workspaceBytes)) : ""}</span>`;
     return `
-        <div class="form-row">
-          <span class="row-label">${escapeHTML(state.labels.workspaceLocationCurrentLabel)}</span>
-          <span class="workspace-current-value"><code data-workspace-location-current>${escapeHTML(location.workspaceRoot)}</code>${workspaceSize}</span>
-        </div>
         <label class="form-row">
           <span class="row-label">${escapeHTML(label)}</span>
           <span>
@@ -29,7 +25,7 @@ export function renderWorkspaceLocationRows() {
               <input type="text" data-workspace-location-input aria-label="${escapeAttribute(label)}" placeholder="${escapeAttribute(location.defaultRoot)}" value="${escapeAttribute(draft)}" ${locked}>
               <button type="button" class="secondary-button" data-workspace-location-choose ${locked}>${escapeHTML(state.labels.chooseButtonTitle)}</button>
               <button type="button" class="secondary-button" data-workspace-location-move ${locked || !changed ? "disabled" : ""}>${escapeHTML(state.labels.workspaceLocationMoveTitle)}</button>
-              <button type="button" class="secondary-button" data-workspace-location-reset ${locked || location.usingDefault ? "disabled" : ""}>${escapeHTML(state.labels.workspaceLocationUseDefaultTitle)}</button>
+              <button type="button" class="secondary-button" data-workspace-location-reset ${locked || location.usingDefault ? "disabled" : ""}>${escapeHTML(state.labels.workspaceLocationUseDefaultTitle)}</button>${workspaceSize}
             </span>
             <span class="field-note">${escapeHTML(state.labels.workspaceLocationNote)}</span>
           </span>

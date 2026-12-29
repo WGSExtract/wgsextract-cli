@@ -187,6 +187,7 @@ type ConfigSetting struct {
 	Kind         string          `json:"kind,omitempty"`
 	Label        string          `json:"label,omitempty"`
 	Value        any             `json:"value,omitempty"`
+	DefaultValue *string         `json:"defaultValue,omitempty"`
 	MoveContents bool            `json:"moveContents,omitempty"`
 	Options      []ControlOption `json:"options,omitempty"`
 	DataSource   *DataSourceSpec `json:"dataSource,omitempty"`

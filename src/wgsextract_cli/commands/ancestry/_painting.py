@@ -28,13 +28,15 @@ import numpy as np
 
 from wgsextract_cli.core import ancestry, ancestry_reference, painting
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.results import current_result, human_output
 
 if TYPE_CHECKING:
     from .admixture import Genotypes
 
 CONTINENTAL: Final = "continental"
-CHOICES: Final = (CONTINENTAL,)
+SUBCONTINENTAL: Final = "subcontinental"
+CHOICES: Final = (CONTINENTAL, SUBCONTINENTAL)
 # Inputs covering less than this share of the base sites are chip-density:
 # whole genomes cover over 90%, chips 12-20%.
 CHIP_DENSITY: Final = 0.5
@@ -184,10 +186,26 @@ def card_html(
         f"{escape(components[j].name)} {result.shares[j]:.1%}</span>"
         for j, colour in colours.items()
     )
-    title = "Continental"
+    if view == SUBCONTINENTAL:
+        title = "Sub-continental (K=12)"
+        model_note = (
+            "Uses the K=12 reference frequencies in a local-ancestry HMM "
+            "(whole-genome density only), a different model from the "
+            "genome-wide K=7 and K=12 ADMIXTURE projections above, so painted "
+            "shares may differ from those percentages."
+        )
+    else:
+        title = "Continental"
+        model_note = (
+            "Uses the seven gnomAD continental genetic-region frequencies in "
+            "a local-ancestry HMM, a different model and reference grouping "
+            "from the K=7 and K=12 ADMIXTURE tables above, so painted shares "
+            "may not match those percentages."
+        )
     return (
         f"<section><h2>Chromosome painting: {escape(title)}</h2>"
-        '<p class="muted-note">Each autosome has two tracks, one per copy. The '
+        f'<p class="muted-note">{model_note} '
+        "Each autosome has two tracks, one per copy. The "
         "input isn't phased, so a track is not one parent's chromosome: where "
         "the copies differ, which colour sits on which track is arbitrary. "
         f"Faded stretches have a posterior below {CONFIDENT:.0%}. "
@@ -206,28 +224,60 @@ def run(
     view: str,
     genotypes: Genotypes,
     reference: ancestry_reference.AncestryReference,
-    groups: ancestry_reference.PaintingReference,
+    groups: ancestry_reference.PaintingReference | None,
     path: Path,
     chip: Genotypes | None = None,
+    proportions: np.ndarray | None = None,
 ) -> str:
-    """Paint with the continental groups of ``groups``, the painting file,
-    write the segment table at ``path``, record its metrics and return the
-    card section. ``chip`` is the sample's genotypes at the painting file's
-    chip sites: painting uses them, and the global shares that are its prior
-    still come from the base sites."""
-    components = groups.components()
-    base = groups.base_frequencies()
-    proportions = ancestry.project(
-        base[genotypes.rows], genotypes.likelihoods, bootstrap=0
-    ).proportions
-    if chip is None:
-        result = paint_sample(view, genotypes, reference, base, proportions)
+    """Paint chromosomes using either the continental groups of ``groups``
+    (``continental``) or the K=12 sub-continental components of ``reference``
+    (``subcontinental``, whole-genome density only), write the segment table
+    at ``path``, record its metrics and return the card section. ``chip`` is
+    the sample's genotypes at the painting file's chip sites: continental
+    painting uses them on chip-density inputs, with the global prior still
+    from the base sites."""
+    if view == SUBCONTINENTAL:
+        if chip_density(genotypes):
+            raise WGSExtractError(
+                "--paint subcontinental requires whole-genome site density "
+                "(BAM/CRAM, consensus FASTA, or whole-genome VCF). Microarray "
+                "or sparse inputs cover too few base sites for sub-continental "
+                "painting; use --paint continental instead."
+            )
+        components = reference.components(12)
+        base = reference.frequencies(12)
+        prior = (
+            proportions
+            if proportions is not None
+            else ancestry.project(
+                base[genotypes.rows], genotypes.likelihoods, bootstrap=0
+            ).proportions
+        )
+        result = paint_sample(view, genotypes, reference, base, prior)
         sites = "base"
     else:
-        result = paint_sample(
-            view, chip, groups, groups.frequencies(), proportions, groups.temper
+        if groups is None:
+            raise WGSExtractError(
+                "--paint continental needs the chromosome painting reference; "
+                "run 'wgsextract data get ancestry' (or add --download) to add it."
+            )
+        components = groups.components()
+        base = groups.base_frequencies()
+        prior = (
+            proportions
+            if proportions is not None
+            else ancestry.project(
+                base[genotypes.rows], genotypes.likelihoods, bootstrap=0
+            ).proportions
         )
-        sites = "chip"
+        if chip is None:
+            result = paint_sample(view, genotypes, reference, base, prior)
+            sites = "base"
+        else:
+            result = paint_sample(
+                view, chip, groups, groups.frequencies(), prior, groups.temper
+            )
+            sites = "chip"
     write_segments(path, result, components)
     current = current_result()
     current.add_output(path, "ancestry_painting", kind="tsv")

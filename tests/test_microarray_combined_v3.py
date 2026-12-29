@@ -252,3 +252,55 @@ def test_combined_v3_rejects_incomplete_template_installation(tmp_path):
     with pytest.raises(WGSExtractError, match=r"LDNA_V2.*data get bootstrap"):
         convert_to_combined_v3(str(kit_v5), str(out_v3), str(tmp_path), chain)
     assert not out_v3.exists()
+
+
+def test_sort_within_chromosomes_orders_coordinates_and_preserves_ties():
+    """_sort_within_chromosomes() yields coordinate-sorted rows within each
+    chromosome while preserving chromosome order and relative order of ties."""
+    from wgsextract_cli.core.microarray.templates import _sort_within_chromosomes
+
+    unsorted = [
+        ("rs_a", "1", "200"),
+        ("rs_b", "1", "100"),
+        ("rs_x1", "X", "10000"),
+        ("rs_x2", "X", "2000"),
+        ("rs_mt1", "MT", "10007"),
+        ("rs_mt2", "MT", "1002"),
+        ("rs_mt3", "MT", "10007"),
+        ("rs_mt4", "MT", "10"),
+    ]
+    assert list(_sort_within_chromosomes(unsorted)) == [
+        ("rs_b", "1", "100"),
+        ("rs_a", "1", "200"),
+        ("rs_x2", "X", "2000"),
+        ("rs_x1", "X", "10000"),
+        ("rs_mt4", "MT", "10"),
+        ("rs_mt2", "MT", "1002"),
+        ("rs_mt1", "MT", "10007"),
+        ("rs_mt3", "MT", "10007"),
+    ]
+
+
+def test_packaged_templates_are_coordinate_sorted_within_chromosomes():
+    """Every packaged template body (including deltas) is coordinate-sorted
+    within each chromosome."""
+    from wgsextract_cli.core.microarray.templates import _PACKAGED_TEMPLATES, _body_rows
+
+    for path in sorted((_PACKAGED_TEMPLATES / "body").iterdir()):
+        if not path.is_file():
+            continue
+        fmt = path.name.split(".")[0]
+        prev_chr = None
+        prev_pos = -1
+        for _, chrom, pos_s in _body_rows(fmt, str(path), stream=True):
+            if not pos_s.isdigit():
+                continue
+            pos = int(pos_s)
+            if chrom != prev_chr:
+                prev_chr = chrom
+                prev_pos = pos
+            else:
+                assert pos >= prev_pos, (
+                    f"{path.name} has out-of-order position on {chrom}: {pos} < {prev_pos}"
+                )
+                prev_pos = pos

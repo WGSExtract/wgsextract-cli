@@ -226,7 +226,7 @@ export async function items(document) {
         if (genome.y_par_masked === true) {
             tags.push({ id: "y-par-masked", title: "Y PAR masked", style: "secondary" });
         } else if (genome.y_par_masked === false) {
-            tags.push({ id: "y-par-unmasked", title: "Y PAR unmasked", style: "warning" });
+            tags.push({ id: "y-par-unmasked", title: "Y PAR unmasked", style: "danger" });
         }
         if (typeof genome.source === "string" && genome.source.endsWith("-Alt")) {
             tags.push({ id: "alt-site", title: "Alt site", style: "secondary" });

@@ -52,11 +52,42 @@
         ]
       },
       {
+        "id": "admixture_paint",
+        "label": "controls.admixture.paint.label",
+        "kind": "dropdown",
+        "options": [
+          {
+            "id": "",
+            "title": "controls.admixture.paint.none.title"
+          },
+          {
+            "id": "continental",
+            "title": "controls.admixture.paint.continental.title"
+          },
+          {
+            "id": "subcontinental",
+            "title": "controls.admixture.paint.subcontinental.title"
+          }
+        ],
+        "tooltip": "controls.admixture.paint.tooltip"
+      },
+      {
         "id": "admixture_bootstrap",
         "label": "controls.admixture.bootstrap.label",
         "kind": "text",
         "tooltip": "controls.admixture.bootstrap.tooltip",
         "advancedOnly": true
+      },
+      {
+        "id": "admixture_bam_time_warning",
+        "kind": "heading",
+        "label": "controls.admixture.bam-time-warning",
+        "visibleWhen": [
+          {
+            "placeholder": "{{@KIT_SOURCE}}",
+            "equals": "bam_path"
+          }
+        ]
       }
     ],
     "actions": [
@@ -89,6 +120,10 @@
             [
               "--bootstrap",
               "{{admixture_bootstrap}}"
+            ],
+            [
+              "--paint",
+              "{{admixture_paint}}"
             ],
             [
               "--sample",
@@ -138,6 +173,7 @@
         "id": "yleaf_option_group",
         "label": "controls.ancestry.yleaf_option_group.label",
         "kind": "radio",
+        "layout": "tabs",
         "value": "build",
         "tooltip": "controls.ancestry.yleaf_option_group.tooltip",
         "advancedOnly": true,

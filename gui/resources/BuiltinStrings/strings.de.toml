@@ -48,7 +48,7 @@
 "app.desktop.allowedFolders.loading" = "Erlaubte Ordner werden geladen..."  # i18n-source-hash:c5ee9787
 "app.desktop.allowedFolders.remove" = "Entfernen"  # i18n-source-hash:e963907d
 "app.desktop.allowedFolders.restartNote" = "Warten Sie, bis laufende Aufgaben beendet sind, und klicken Sie dann auf Änderungen anwenden."  # i18n-source-hash:b01b9c0e
-"app.desktop.allowedFolders.title" = "Erlaubte Ordner"  # i18n-source-hash:411c5fa2
+"app.desktop.allowedFolders.title" = "Erlaubte Ordner für den Zugriff"  # i18n-source-hash:5cc5f94e
 "app.desktop.bundleLoadFailed" = "Paket konnte nicht geladen werden"  # i18n-source-hash:4d90c515
 "app.desktop.bundleLoaded" = "[Paket] %{name} geladen"  # i18n-source-hash:14d82116
 "app.desktop.cancel" = "Abbrechen"  # i18n-source-hash:77dfd213
@@ -199,7 +199,7 @@
 "app.network.confirmSetup" = "Der sparsame Netzwerkmodus ist aktiv. Einrichtung starten und große Downloads zulassen?"  # i18n-source-hash:7c11dab5
 "app.network.consentDetail" = "Mit OK erlauben Sie den Download von Werkzeugen und öffentlichen Referenzdaten sowie die Suche nach Updates. Bei eingeschränkten Verbindungen starten Sie die Einrichtung selbst. Mit „Nicht jetzt“ startet die App offline und sucht nicht nach Updates. Sie können weiterhin Downloads starten oder den Netzwerkzugriff in den Einstellungen sperren."  # i18n-source-hash:3089edd2
 "app.network.consentQuestion" = "Für die Einrichtung online gehen?"  # i18n-source-hash:4049404d
-"app.network.mode" = "Netzwerkmodus"  # i18n-source-hash:31348016
+"app.network.mode" = "Erlaubter Netzwerkzugriff"  # i18n-source-hash:9bb96a7e
 "app.network.modeAutomatic" = "Automatisch"  # i18n-source-hash:ac9041e7
 "app.network.modeFull" = "Uneingeschränkt"  # i18n-source-hash:10b28a8c
 "app.network.modeLow" = "Sparsam"  # i18n-source-hash:a124947c
@@ -2639,6 +2639,8 @@
 "next.files.view" = "Ansehen"  # i18n-source-hash:69bd4ef9
 "next.files.viewCompressedCopy" = "Komprimierte Kopie ansehen"  # i18n-source-hash:c217abfa
 "next.gene.unavailable" = "Die Genseite ist nicht verfügbar."  # i18n-source-hash:98af3b15
+"next.guided.ancestry.bamNote" = "Dauert bei einer BAM-Datei deutlich länger."  # i18n-source-hash:3d566dbe
+"next.guided.ancestry.bamTimeWarning" = "Die Ausführung aus einer BAM-/CRAM-Datei dauert mehr als 10 Minuten (mit einer Konsensus-FASTA- oder VCF-Datei deutlich schneller)."  # i18n-source-hash:d998e9c1
 "next.guided.ancestry.component.k12_central_and_southern_african_forager" = "Zentral- und südafrikanische Jäger und Sammler"  # i18n-source-hash:af8b85e9
 "next.guided.ancestry.component.k12_central_asian_and_iranian_plateau" = "Zentralasiatisch und iranisches Hochland"  # i18n-source-hash:2a30a71e
 "next.guided.ancestry.component.k12_indigenous_american_amazonian" = "Indigen-amerikanisch (Amazonien)"  # i18n-source-hash:ca228399
@@ -2660,6 +2662,12 @@
 "next.guided.ancestry.component.k7_sub_saharan_african" = "Subsahara-afrikanisch"  # i18n-source-hash:ba6f88ec
 "next.guided.ancestry.confidence" = "Gemeldetes Vertrauen: %{confidence}"  # i18n-source-hash:1d048723
 "next.guided.ancestry.continental" = "Kontinental"  # i18n-source-hash:7b1081b0
+"next.guided.ancestry.paint" = "Chromosomen-Painting"  # i18n-source-hash:021785df
+"next.guided.ancestry.paintContinental" = "Kontinental"  # i18n-source-hash:7b1081b0
+"next.guided.ancestry.paintHelp" = "Fügt der Ergebniskarte ein lokales Herkunfts-Karyogramm hinzu. Verwendet ein lokales Herkunfts-HMM statt der K=7-/K=12-Tabellen oben, sodass Anteile abweichen können. Subkontinental (K=12) erfordert Vollgenom-Dichte."  # i18n-source-hash:9f2566c5
+"next.guided.ancestry.paintOff" = "Aus"  # i18n-source-hash:e3de5ab0
+"next.guided.ancestry.paintSubcontinental" = "Subkontinental (WGS)"  # i18n-source-hash:22a31448
+"next.guided.ancestry.paintSummary" = "%{segments} Segmente über %{sites} Positionen eingefärbt"  # i18n-source-hash:48474dd2
 "next.guided.ancestry.panelVersion" = "Version des Referenzpanels: %{version}"  # i18n-source-hash:147dbd02
 "next.guided.ancestry.regional" = "Subkontinental"  # i18n-source-hash:07657681
 "next.guided.ancestry.regions" = "Regionen"  # i18n-source-hash:03971123

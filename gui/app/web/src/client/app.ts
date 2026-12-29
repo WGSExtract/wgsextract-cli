@@ -159,10 +159,12 @@ async function bootstrap(locale?: string): Promise<boolean> {
         state.sectionExpansion = bundle.bundleState?.sectionExpansion ?? {};
         state.fieldValues = bundle.fieldValues ?? initialFieldValues(bundle.manifest);
         state.autoFilledFieldIDs = new Set(bundle.bundleState?.autoFilledFieldIDs);
-        state.checkedOptions = Object.fromEntries(Object.entries(bundle.checkedOptions ?? {}).map(([key, value]) => [
-            key,
-            new Set(Array.isArray(value) ? value : []),
-        ]));
+        const fieldControlIDs = new Set(Object.keys(initialFieldValues(bundle.manifest)));
+        state.checkedOptions = Object.fromEntries(
+            Object.entries(bundle.checkedOptions ?? {})
+                .filter(([key]) => !fieldControlIDs.has(key))
+                .map(([key, value]) => [key, new Set(Array.isArray(value) ? value : [])]),
+        );
         for (const [key, value] of Object.entries(initialCheckedOptions(bundle.manifest))) {
             state.checkedOptions[key] ??= value as Set<string>;
         }

@@ -338,7 +338,7 @@ func ReferenceGenomesItems(doc map[string]any) (map[string]any, error) {
 			if yPar {
 				tags = append(tags, makeTag("y-par-masked", "Y PAR masked", "secondary"))
 			} else {
-				tags = append(tags, makeTag("y-par-unmasked", "Y PAR unmasked", "warning"))
+				tags = append(tags, makeTag("y-par-unmasked", "Y PAR unmasked", "danger"))
 			}
 		}
 		if strings.HasSuffix(source, "-Alt") {

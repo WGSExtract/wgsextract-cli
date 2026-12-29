@@ -159,7 +159,7 @@
 "options.ancestry.ancestry-inputs.yleaf_tree.theytree.title" = "TheYtree"  # i18n-ignore
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title" = "FamilyTreeDNA"  # i18n-ignore i18n-source-hash:e754b9d6
 "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title" = "ISOGG"  # i18n-ignore i18n-source-hash:3958bc7f
-"controls.ancestry.yleaf_option_group.label" = "Options détaillées"  # i18n-source-hash:50041db7
+"controls.ancestry.yleaf_option_group.label" = "Onglets d’options :"  # i18n-source-hash:ec0e7464
 "controls.ancestry.yleaf_option_group.tooltip" = "Choisissez le groupe d’options ADN-Y avancées à afficher."  # i18n-source-hash:cc7a0a20
 "options.ancestry.yleaf_option_group.build.title" = "Build et fichiers"  # i18n-source-hash:c1fc2ec3
 "options.ancestry.yleaf_option_group.markers.title" = "ADN ancien et VCF"  # i18n-source-hash:27a6cbd8
@@ -1619,10 +1619,16 @@
 "controls.admixture.build.tooltip" = "Forcer le build de référence de l'entrée pour Ancestral Roots, pour un fichier dont l'en-tête ne l'indique pas. Par défaut : lu dans le fichier."  # i18n-source-hash:fb0f16ba
 "controls.admixture.sample.label" = "Échantillon du VCF"  # i18n-source-hash:6e3c1189
 "controls.admixture.sample.tooltip" = "L'échantillon à utiliser dans un VCF multi-échantillons. Par défaut : le seul échantillon du VCF."  # i18n-source-hash:d46d4a36
+"controls.admixture.bam-time-warning" = "L’exécution depuis un fichier BAM/CRAM prend plus de 10 minutes (beaucoup plus rapide depuis un FASTA consensus ou un VCF)."  # i18n-source-hash:d998e9c1
 "controls.admixture.bootstrap.label" = "Réplicats bootstrap"  # i18n-source-hash:0dfea926
 "controls.admixture.bootstrap.tooltip" = "Réplicats pour les intervalles à 95 % (100 par défaut). 0 omet les intervalles et va plus vite."  # i18n-source-hash:a96cd238
+"controls.admixture.paint.label" = "Peinture chromosomique"  # i18n-source-hash:021785df
+"controls.admixture.paint.none.title" = "Désactivée"  # i18n-source-hash:e3de5ab0
+"controls.admixture.paint.continental.title" = "Continental (7 régions)"  # i18n-source-hash:b32bcf41
+"controls.admixture.paint.subcontinental.title" = "Sous-continental (K=12, WGS uniquement)"  # i18n-source-hash:800662e5
+"controls.admixture.paint.tooltip" = "Peint également chaque chromosome selon son ascendance locale, en ajoutant un caryogramme à la carte de résultats. Utilise un HMM d’ascendance locale différent des tableaux K=7/K=12 ci-dessus, les parts peuvent donc différer. Continental nécessite la référence de peinture ; sous-continental (K=12) exige un génome complet."  # i18n-source-hash:4f0cfab8
 "sections.admixture.calculator.title" = "Ancestral Roots (un calculateur d'admixture)"  # i18n-source-hash:9617823a
-"sections.admixture.calculator.subtitle" = "Parts de mélange de référence à K=7 (continental) et K=12 (sous-continental) issues de HGDP + 1000 Genomes dans gnomAD. Utilise les chromosomes autosomiques (chr1–chr22), qui doivent être présents dans le fichier d’entrée."  # i18n-source-hash:06977f07
+"sections.admixture.calculator.subtitle" = "Parts de mélange de référence à K=7 (continental) et K=12 (sous-continental) issues de HGDP + 1000 Genomes dans gnomAD. Utilise les chromosomes autosomiques (chr1–chr22), qui doivent être présents dans le fichier d’entrée. Prend beaucoup plus de temps à partir d’un fichier BAM."  # i18n-source-hash:fbbe7f83
 "actions.admixture.run.title" = "Trouver vos Ancestral Roots"  # i18n-source-hash:1fa4c551
 "actions.admixture.run.advancedTitle" = "Lancer Ancestral Roots"  # i18n-source-hash:b2f10a43
 "actions.admixture.run.tooltip" = "Ancestral Roots, un calculateur d'admixture : estime la part de votre génome qui correspond le mieux à chacune de 7 composantes de référence continentales et 12 sous-continentales, avec des intervalles à 95 % (wgsextract ancestry admixture). Les composantes ont été apprises avec le modèle d'ADMIXTURE à partir de 3 129 échantillons HGDP et 1000 Genomes de 80 populations ; vos parts sont ajustées sur environ 187 000 SNP. C'est la méthode des calculateurs d'admixture de GEDmatch, mais avec une autre référence, donc les chiffres diffèrent des leurs. Ce sont des parts de mélange de référence, pas une ethnicité. Le résultat s'ouvre dans une carte ; le tableau est enregistré sous <nom>.ancestry.tsv."  # i18n-source-hash:28e47f4c

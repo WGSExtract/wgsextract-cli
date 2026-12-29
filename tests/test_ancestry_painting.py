@@ -820,3 +820,48 @@ def test_empty_chip_overlap_uses_base_painting_sites(
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_painting_reference"] == "base"
     assert result.metrics["ancestry_painting_sites"] > 0
+
+
+@needs_htslib
+def test_continental_painting_card_notes_different_model(_painted_cfasta_run):
+    result, _ = _painted_cfasta_run
+    assert result.exit_code == 0, result.error
+    html = render_card(result)
+    assert "different model and reference grouping" in html
+    assert "K=7 and K=12" in html
+
+
+@needs_htslib
+def test_subcontinental_painting_paints_k12_on_whole_genome_without_painting_file(
+    tmp_path, sample, person_cfasta, monkeypatch, run_admixture
+):
+    # Sub-continental painting uses the base K=12 reference directly and does
+    # not require the separate continental painting reference file.
+    monkeypatch.setattr(ancestry_reference, "load_painting", lambda *a, **kw: None)
+    path = _copy_cfasta(person_cfasta, tmp_path / "person.cfa.gz")
+    result = run_admixture(sample, path, tmp_path / "out", paint="subcontinental")
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_view"] == "subcontinental"
+    assert result.metrics["ancestry_painting_reference"] == "base"
+    html = render_card(result)
+    assert "Chromosome painting: Sub-continental (K=12)" in html
+    assert "different model from the genome-wide K=7 and K=12" in html
+
+
+@needs_htslib
+def test_subcontinental_painting_rejects_microarray_and_sparse_inputs(
+    tmp_path, sample, raw_kit, person_cfasta, monkeypatch, run_admixture
+):
+    raw = Path(shutil.copyfile(raw_kit, tmp_path / "kit.txt"))
+    kit_res = run_admixture(sample, raw, tmp_path / "kit_out", paint="subcontinental")
+    assert kit_res.exit_code != 0
+    assert "whole-genome site density" in str(kit_res.error)
+
+    # Also reject a non-microarray input that covers fewer sites than CHIP_DENSITY.
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 1.01)
+    path = _copy_cfasta(person_cfasta, tmp_path / "sparse.cfa.gz")
+    sparse_res = run_admixture(
+        sample, path, tmp_path / "sparse_out", paint="subcontinental"
+    )
+    assert sparse_res.exit_code != 0
+    assert "whole-genome site density" in str(sparse_res.error)

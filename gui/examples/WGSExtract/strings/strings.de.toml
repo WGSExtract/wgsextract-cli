@@ -159,7 +159,7 @@
 "options.ancestry.ancestry-inputs.yleaf_tree.theytree.title" = "TheYtree"  # i18n-ignore
 "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title" = "FamilyTreeDNA"  # i18n-ignore i18n-source-hash:e754b9d6
 "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title" = "ISOGG"  # i18n-ignore i18n-source-hash:3958bc7f
-"controls.ancestry.yleaf_option_group.label" = "Detailoptionen"  # i18n-source-hash:50041db7
+"controls.ancestry.yleaf_option_group.label" = "Options-Tabs:"  # i18n-source-hash:ec0e7464
 "controls.ancestry.yleaf_option_group.tooltip" = "Wählen Sie, welche Gruppe erweiterter Y-DNA-Optionen angezeigt wird."  # i18n-source-hash:cc7a0a20
 "options.ancestry.yleaf_option_group.build.title" = "Build & Dateien"  # i18n-source-hash:c1fc2ec3
 "options.ancestry.yleaf_option_group.markers.title" = "Antike DNA & VCF"  # i18n-source-hash:27a6cbd8
@@ -1619,10 +1619,16 @@
 "controls.admixture.build.tooltip" = "Den Referenz-Build der Eingabe für Ancestral Roots festlegen, wenn der Header ihn nicht angibt. Standard: aus der Datei gelesen."  # i18n-source-hash:fb0f16ba
 "controls.admixture.sample.label" = "VCF-Probe"  # i18n-source-hash:6e3c1189
 "controls.admixture.sample.tooltip" = "Die Probe aus einer VCF mit mehreren Proben. Standard: die einzige Probe der VCF."  # i18n-source-hash:d46d4a36
+"controls.admixture.bam-time-warning" = "Die Ausführung aus einer BAM-/CRAM-Datei dauert mehr als 10 Minuten (mit einer Konsensus-FASTA- oder VCF-Datei deutlich schneller)."  # i18n-source-hash:d998e9c1
 "controls.admixture.bootstrap.label" = "Bootstrap-Wiederholungen"  # i18n-source-hash:0dfea926
 "controls.admixture.bootstrap.tooltip" = "Wiederholungen für die 95-%-Intervalle (Standard 100). 0 lässt die Intervalle weg und ist schneller."  # i18n-source-hash:a96cd238
+"controls.admixture.paint.label" = "Chromosomen-Painting"  # i18n-source-hash:021785df
+"controls.admixture.paint.none.title" = "Aus"  # i18n-source-hash:e3de5ab0
+"controls.admixture.paint.continental.title" = "Kontinental (7 Regionen)"  # i18n-source-hash:b32bcf41
+"controls.admixture.paint.subcontinental.title" = "Subkontinental (K=12, nur WGS)"  # i18n-source-hash:800662e5
+"controls.admixture.paint.tooltip" = "Färbt zusätzlich jedes Chromosom nach lokaler Herkunft ein und fügt der Ergebniskarte ein Karyogramm hinzu. Verwendet ein lokales Herkunfts-HMM statt der K=7-/K=12-Tabellen oben, sodass Anteile abweichen können. Kontinental erfordert die Painting-Referenz; subkontinental (K=12) erfordert Vollgenom-Dichte."  # i18n-source-hash:4f0cfab8
 "sections.admixture.calculator.title" = "Ancestral Roots (ein Admixture-Rechner)"  # i18n-source-hash:9617823a
-"sections.admixture.calculator.subtitle" = "Referenz-Mischungsanteile bei K=7 (kontinental) und K=12 (subkontinental) aus HGDP + 1000 Genomes in gnomAD. Verwendet autosomale Chromosomen (chr1–chr22), die in der Eingabedatei vorhanden sein müssen."  # i18n-source-hash:06977f07
+"sections.admixture.calculator.subtitle" = "Referenz-Mischungsanteile bei K=7 (kontinental) und K=12 (subkontinental) aus HGDP + 1000 Genomes in gnomAD. Verwendet autosomale Chromosomen (chr1–chr22), die in der Eingabedatei vorhanden sein müssen. Dauert bei einer BAM-Datei deutlich länger."  # i18n-source-hash:fbbe7f83
 "actions.admixture.run.title" = "Ihre Ancestral Roots finden"  # i18n-source-hash:1fa4c551
 "actions.admixture.run.advancedTitle" = "Ancestral Roots ausführen"  # i18n-source-hash:b2f10a43
 "actions.admixture.run.tooltip" = "Ancestral Roots, ein Admixture-Rechner: schätzt, welcher Anteil Ihres Genoms am besten zu jeder von 7 kontinentalen und 12 subkontinentalen Referenzkomponenten passt, mit 95-%-Intervallen (wgsextract ancestry admixture). Die Komponenten wurden mit dem ADMIXTURE-Modell aus 3.129 HGDP- und 1000-Genomes-Proben von 80 Populationen gelernt; Ihre Anteile werden an etwa 187.000 SNPs angepasst. Dies ist die Methode der Admixture-Rechner von GEDmatch, aber mit einer anderen Referenz, daher weichen die Zahlen von deren ab. Es sind Referenzanteile, keine Ethnie. Das Ergebnis öffnet sich als Karte; die Tabelle wird als <Name>.ancestry.tsv gespeichert."  # i18n-source-hash:28e47f4c

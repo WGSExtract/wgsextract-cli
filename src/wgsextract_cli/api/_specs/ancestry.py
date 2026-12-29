@@ -191,9 +191,11 @@ class AncestryAdmixtureParams(DownloadParams):
     paint: str | None = param(
         None,
         help="Also paint each chromosome with local ancestry, by the seven "
-        "continental genetic regions. A BAM/CRAM or gVCF is read through its consensus FASTA, "
-        "made first when missing; a BAM/CRAM too shallow for diploid calls is read directly",
-        choices=("continental",),
+        "continental genetic regions ('continental') or the 12 sub-continental "
+        "components ('subcontinental', whole-genome density only). A BAM/CRAM "
+        "or gVCF is read through its consensus FASTA, made first when missing; "
+        "a BAM/CRAM too shallow for diploid calls is read directly",
+        choices=("continental", "subcontinental"),
     )
 
     def __post_init__(self) -> None:

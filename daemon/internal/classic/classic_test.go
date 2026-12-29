@@ -395,8 +395,8 @@ func TestReferenceGenomesTransformsParity(t *testing.T) {
 	if len(items[2]["tags"].([]map[string]any)) < 2 || items[2]["tags"].([]map[string]any)[1]["id"] != "y-par-masked" {
 		t.Fatalf("expected y-par-masked tag on T2Tv20: %+v", items[2]["tags"])
 	}
-	if items[3]["tags"].([]map[string]any)[0]["id"] != "y-par-unmasked" {
-		t.Fatalf("expected y-par-unmasked tag: %+v", items[3]["tags"])
+	if items[3]["tags"].([]map[string]any)[0]["id"] != "y-par-unmasked" || items[3]["tags"].([]map[string]any)[0]["style"] != "danger" {
+		t.Fatalf("expected y-par-unmasked danger tag: %+v", items[3]["tags"])
 	}
 	for _, row := range items {
 		tip := row["tooltip"].(string)

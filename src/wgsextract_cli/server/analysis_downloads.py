@@ -202,7 +202,7 @@ def _ancestry_reference_files(
         (ancestry_reference.URL, ancestry_reference.path(library)),
         (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
     ]
-    if params.paint:
+    if params.paint == "continental":
         files += [
             (
                 ancestry_reference.PAINTING_URL,

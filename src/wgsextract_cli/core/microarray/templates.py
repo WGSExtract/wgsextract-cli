@@ -396,6 +396,43 @@ def _template_corrections() -> Mapping[tuple[str, str, str], str]:
     return _cached_template_corrections(CORRECTIONS_TABLE.read_bytes())
 
 
+def _position_sort_key(row: tuple[str, str, str]) -> tuple[int, int]:
+    pos = row[2]
+    return (0, int(pos)) if pos.isdigit() else (1, 0)
+
+
+def _sort_within_chromosomes(
+    rows: Iterable[tuple[str, str, str]],
+) -> Iterator[tuple[str, str, str]]:
+    """Yield rows in coordinate order within each chromosome block, preserving
+    chromosome order and relative order of ties."""
+    current_chrom: str | None = None
+    bucket: list[tuple[str, str, str]] = []
+    prev_key: tuple[int, int] | None = None
+    unsorted = False
+    for row in rows:
+        chrom = row[1]
+        key = _position_sort_key(row)
+        if chrom != current_chrom:
+            if bucket:
+                if unsorted:
+                    bucket.sort(key=_position_sort_key)
+                yield from bucket
+            current_chrom = chrom
+            bucket = [row]
+            prev_key = key
+            unsorted = False
+        else:
+            if prev_key is not None and key < prev_key:
+                unsorted = True
+            prev_key = key
+            bucket.append(row)
+    if bucket:
+        if unsorted:
+            bucket.sort(key=_position_sort_key)
+        yield from bucket
+
+
 def template_rows(
     format_name: str, path: str, *, stream: bool | None = None
 ) -> Iterator[tuple[str, str, str]]:
@@ -910,7 +947,9 @@ def convert_to_vendor_format(
             if not head_fields:
                 f_out.write(head)
             for body_template in body_templates:
-                for t_id, t_chrom, t_pos in template_rows(format_name, body_template):
+                for t_id, t_chrom, t_pos in _sort_within_chromosomes(
+                    template_rows(format_name, body_template)
+                ):
                     target_id = t_id
                     excluded = False
                     if check_rsids:

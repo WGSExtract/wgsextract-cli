@@ -1,7 +1,7 @@
 import { setupRepairMessage } from "./setup.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { allowedFoldersState, ensureAllowedFoldersLoaded } from "../allowed-folders.js";
-import { renderIcon, renderIconTitle } from "../model.js";
+import { renderIcon, renderIconTitle, renderTooltip } from "../model.js";
 import { state } from "../state.js";
 import { desktopText } from "../desktop-text.js";
 import { canReportSetupProblem } from "../setup-report.js";
@@ -12,6 +12,7 @@ import { renderDisclosureHeader } from "./section-header.js";
 import { explicitSectionExpansion } from "../section-expansion.js";
 import { configEditorControls, configValueKey, formatDurationMs, formatStorageBytes } from "../../../../shared/rendering.js";
 import { ensureStorageSummary } from "../operations.js";
+import { useTypesPolicy, type PolicyUseType } from "../../../../shared/policy.js";
 import { setupStepsForPlatform } from "../../../../shared/setup-platforms.js";
 import { isSetupStepKind, setupStepKindLabelKeys } from "../../../../shared/setup-step-kinds.js";
 import type { LocalizedOption, SetupRun, SetupStep, SetupStepResult } from "../../../../shared/types.js";
@@ -122,6 +123,7 @@ export function renderAllowedFoldersSection() {
       ${body}
       ${restartNote}
       ${errorLine}
+      ${renderSetupNetworkControls()}
     </section>
   `;
 }
@@ -161,6 +163,19 @@ function storageSummaryCacheKey(): string {
   return JSON.stringify([state.usersWorkspacePath, entries]);
 }
 
+export function isSetupSectionCollapsible() {
+  const steps = setupStepsForPlatform(state.manifest?.setup?.steps ?? []);
+  return steps.length > 0 && state.setupRun?.status !== "running";
+}
+
+export function isSetupSectionExpanded() {
+  const steps = setupStepsForPlatform(state.manifest?.setup?.steps ?? []);
+  const setupRun = state.setupRun ?? {};
+  const isRunning = setupRun.status === "running";
+  const hasRun = setupRun.status === "ok" || setupRun.status === "warning";
+  return steps.length > 0 && (isRunning || (state.setupExpanded ?? !hasRun));
+}
+
 export function renderSetupStatusSection() {
   const steps = setupStepsForPlatform(state.manifest?.setup?.steps ?? []);
   const setupRun = state.setupRun ?? {};
@@ -173,7 +188,7 @@ export function renderSetupStatusSection() {
     ? state.labels.setupRerunButtonTitle ?? "Rerun Setup"
     : state.labels.setupRunButtonTitle ?? "Run Setup";
   // The steps start hidden once setup has run, and show while it runs, before it has run or after it failed.
-  const expanded = hasSteps && (isRunning || (state.setupExpanded ?? !hasRun));
+  const expanded = isSetupSectionExpanded();
   const toggleVerb = expanded ? state.labels.sectionCollapseLabel ?? "Collapse Section" : state.labels.sectionExpandLabel ?? "Expand Section";
   const toggleTitle = escapeAttribute(toggleVerb);
   const toggleName = escapeAttribute(`${toggleVerb}: ${state.labels.setupTitle ?? "Setup"}`);
@@ -208,9 +223,33 @@ export function renderSetupStatusSection() {
           ${steps.map((step) => renderSetupStepStatus(step, resultsByID.get(step.id), setupRun.currentStepID === step.id)).join("")}
         </ol>`
         : ""}
-      ${renderSetupNetworkControls()}
+      ${renderSetupIntendedUseControl()}
     </section>
   `;
+}
+
+function renderSetupIntendedUseControl() {
+  ensureAllowedFoldersLoaded();
+  const af = allowedFoldersState();
+  const options = useTypesPolicy().ordered_use_types;
+  const optionLabels: Record<PolicyUseType, string> = {
+    personal: state.labels.useTypePersonal ?? "Personal",
+    academic: state.labels.useTypeAcademic ?? "Academic",
+    commercial: state.labels.useTypeCommercial ?? "Commercial",
+  };
+  const label = state.labels.useTypeLabel ?? "Intended use";
+  const tooltip = state.labels.useTypeTooltip
+    ?? "Some optional third-party programs and reference datasets are licensed only for personal or academic use. This is your own statement, stays on this computer, and takes effect right away.";
+  return `
+    <div class="controls setup-network-controls" data-use-type-settings>
+      <div class="form-row">
+        <label class="row-label" for="setup-use-type-picker">${escapeHTML(label)}${renderTooltip(tooltip)}</label>
+        <select id="setup-use-type-picker" data-use-type-picker${af.useTypeSaving ? " disabled" : ""}>
+          ${options.map((option) => `<option value="${option}" ${af.useType === option ? "selected" : ""}>${escapeHTML(optionLabels[option])}</option>`).join("")}
+        </select>
+      </div>
+      <p class="inline-error" data-use-type-error role="alert"${af.useTypeError ? "" : " hidden"}>${escapeHTML(af.useTypeError)}</p>
+    </div>`;
 }
 
 function renderSetupStepStatus(step: SetupStep, result: SetupStepResult | undefined, isRunning: boolean) {
@@ -287,8 +326,12 @@ function setupStatusGlyph(status: string) {
 /** Standard UI Options starts collapsed; the key, once toggled, holds it open like a bundle section's. */
 const standardOptionsToggleKey = "settings/standard-ui-options";
 
+export function isStandardOptionsExpanded() {
+  return explicitSectionExpansion(standardOptionsToggleKey) === true;
+}
+
 export function renderStandardOptionsAccessory() {
-  const expanded = explicitSectionExpansion(standardOptionsToggleKey) === true;
+  const expanded = isStandardOptionsExpanded();
   const title = state.labels.standardOptionsSectionTitle ?? "";
   const header = renderDisclosureHeader("standard-options-title", renderIconTitle(title, "slider.horizontal.3", undefined, "⚙️"), "standard-options-body", standardOptionsToggleKey, expanded);
   return `

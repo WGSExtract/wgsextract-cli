@@ -3,12 +3,13 @@ import type { ConfigSetting, ControlSpec } from "../../../shared/types.js";
 import { disableActionButtonsUntilRender } from "./action-invocations.js";
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { invalidateAfterFieldChange } from "./list-cache.js";
-import { findControl } from "./model.js";
+import { findControl, workspaceRoots } from "./model.js";
 import { captureBundleToken, checkedOptionGroupsChanged, checkedOptionsChanged, clearDataSourceCache, clearFileStateCache, configSettingChanged, fieldValueChanged, isBundleTokenCurrent, loadConfig, persistBundleState, saveConfig, type BundleToken } from "./operations.js";
 import { setFieldValues } from "./field-selection.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
+import { configSettingRestoreDefaultValue, normalizeConfigSettingInput } from "./view/config-editor.js";
 
 type FieldInput = HTMLInputElement | HTMLSelectElement;
 
@@ -104,7 +105,7 @@ export function bindFieldEvents(root: HTMLElement) {
             if (!isBundleTokenCurrent(bundle)) return;
             const control = findControl(requiredDataset(input, "configControl"));
             const setting = findSetting(control, requiredDataset(input, "configSetting"));
-            await configSettingChanged(inputValue(input), setting, control, bundle);
+            await configSettingChanged(normalizeConfigSettingInput(setting, inputValue(input)), setting, control, bundle);
         },
     });
     delegateControls(root, "click", {
@@ -196,6 +197,16 @@ export function bindFieldEvents(root: HTMLElement) {
             if (value && isBundleTokenCurrent(bundle)) {
                 await configSettingChanged(value, setting, control, bundle);
             }
+        },
+        "[data-config-path-default]": async (button, event) => {
+            consumeClick(event);
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
+            const [controlID, settingID] = requiredDataset(button, "configPathDefault").split(":");
+            const control = findControl(controlID ?? "");
+            const setting = findSetting(control, settingID ?? "");
+            const restored = configSettingRestoreDefaultValue(setting, workspaceRoots());
+            await configSettingChanged(restored, setting, control, bundle);
         },
         "[data-load-config]": async (button) => {
             const bundle = captureBundleToken();

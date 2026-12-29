@@ -130,7 +130,7 @@ test("Reference Genomes shows Y PAR masked/unmasked tags when y_par_masked is re
         { id: "y-par-masked", title: "Y PAR masked", style: "secondary" },
     ]);
     assert.deepEqual(payload.items[1].tags, [
-        { id: "y-par-unmasked", title: "Y PAR unmasked", style: "warning" },
+        { id: "y-par-unmasked", title: "Y PAR unmasked", style: "danger" },
     ]);
     assert.deepEqual(payload.items[2].tags, []);
 });

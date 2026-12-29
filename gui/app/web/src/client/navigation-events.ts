@@ -1,5 +1,5 @@
 import { normalizeUIMode } from "../../../shared/ui-mode.js";
-import { addAllowedFolder, applyAllowedFolders, removeAllowedFolder } from "./allowed-folders.js";
+import { addAllowedFolder, applyAllowedFolders, removeAllowedFolder, saveIntendedUse } from "./allowed-folders.js";
 import { api } from "./api.js";
 import { installGlobalBundleLoadHandler, loadBundleFromPicker, type Bootstrap } from "./bundle-loading.js";
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
@@ -83,8 +83,13 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             const bundle = captureBundleToken();
             if (!isBundleTokenCurrent(bundle)) return;
             const toggles = [...root.querySelectorAll<HTMLElement>("[data-section-toggle]")];
+            const setupToggle = root.querySelector<HTMLElement>("[data-setup-toggle]");
             const shouldExpand = button.dataset.expandAllMode !== "collapse"
-                && toggles.some((toggle) => toggle.getAttribute("aria-expanded") !== "true");
+                && (toggles.some((toggle) => toggle.getAttribute("aria-expanded") !== "true")
+                    || (setupToggle != null && setupToggle.getAttribute("aria-expanded") !== "true"));
+            if (setupToggle) {
+                state.setupExpanded = shouldExpand;
+            }
             const expanded = Object.fromEntries(toggles
                 .map((toggle) => [requiredDataset(toggle, "sectionToggle"), shouldExpand]));
             const save = persistSectionExpansion(expanded, bundle);
@@ -152,6 +157,9 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             if (!isBundleTokenCurrent(bundle)) return;
             state.webUIFont = picker.value === "sfPro" ? "sfPro" : "system";
             await persistAndRender(bundle);
+        },
+        "[data-use-type-picker]": async (picker) => {
+            await saveIntendedUse(picker.value);
         },
     });
 }

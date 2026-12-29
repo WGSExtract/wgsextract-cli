@@ -48,7 +48,7 @@
 "app.desktop.allowedFolders.loading" = "Carregando pastas permitidas..."  # i18n-source-hash:c5ee9787
 "app.desktop.allowedFolders.remove" = "Remover"  # i18n-source-hash:e963907d
 "app.desktop.allowedFolders.restartNote" = "Aguarde as tarefas em execução terminarem e clique em Aplicar alterações."  # i18n-source-hash:b01b9c0e
-"app.desktop.allowedFolders.title" = "Pastas permitidas"  # i18n-source-hash:411c5fa2
+"app.desktop.allowedFolders.title" = "Pastas permitidas para acesso"  # i18n-source-hash:5cc5f94e
 "app.desktop.bundleLoadFailed" = "Não foi possível carregar o pacote"  # i18n-source-hash:4d90c515
 "app.desktop.bundleLoaded" = "[pacote] %{name} carregado"  # i18n-source-hash:14d82116
 "app.desktop.cancel" = "Cancelar"  # i18n-source-hash:77dfd213
@@ -199,7 +199,7 @@
 "app.network.confirmSetup" = "O modo de economia de dados está ativo. Executar a configuração e permitir downloads grandes?"  # i18n-source-hash:7c11dab5
 "app.network.consentDetail" = "OK permite baixar ferramentas e dados de referência públicos e verificar atualizações. Em conexões limitadas, inicie a configuração manualmente. «Agora não» mantém a inicialização offline e desativa a verificação de atualizações. Você ainda pode iniciar downloads ou bloquear o acesso à rede nas Configurações."  # i18n-source-hash:3089edd2
 "app.network.consentQuestion" = "Acessar a rede para configurar o aplicativo?"  # i18n-source-hash:4049404d
-"app.network.mode" = "Modo de rede"  # i18n-source-hash:31348016
+"app.network.mode" = "Acesso à rede permitido"  # i18n-source-hash:9bb96a7e
 "app.network.modeAutomatic" = "Automático"  # i18n-source-hash:ac9041e7
 "app.network.modeFull" = "Completo"  # i18n-source-hash:10b28a8c
 "app.network.modeLow" = "Econômico"  # i18n-source-hash:a124947c
@@ -2639,6 +2639,8 @@
 "next.files.view" = "Visualizar"  # i18n-source-hash:69bd4ef9
 "next.files.viewCompressedCopy" = "Ver cópia compactada"  # i18n-source-hash:c217abfa
 "next.gene.unavailable" = "A página do gene não está disponível."  # i18n-source-hash:98af3b15
+"next.guided.ancestry.bamNote" = "Leva consideravelmente mais tempo a partir de um arquivo BAM."  # i18n-source-hash:3d566dbe
+"next.guided.ancestry.bamTimeWarning" = "A execução a partir de um arquivo BAM/CRAM leva mais de 10 minutos (muito mais rápida com um FASTA de consenso ou VCF)."  # i18n-source-hash:d998e9c1
 "next.guided.ancestry.component.k12_central_and_southern_african_forager" = "Caçador-coletor da África central e austral"  # i18n-source-hash:af8b85e9
 "next.guided.ancestry.component.k12_central_asian_and_iranian_plateau" = "Asiático central e planalto iraniano"  # i18n-source-hash:2a30a71e
 "next.guided.ancestry.component.k12_indigenous_american_amazonian" = "Indígena americano (amazônico)"  # i18n-source-hash:ca228399
@@ -2660,6 +2662,12 @@
 "next.guided.ancestry.component.k7_sub_saharan_african" = "Africano subsaariano"  # i18n-source-hash:ba6f88ec
 "next.guided.ancestry.confidence" = "Confidencialidade declarada: %{confidence}"  # i18n-source-hash:1d048723
 "next.guided.ancestry.continental" = "Continental"  # i18n-ignore
+"next.guided.ancestry.paint" = "Pintura cromossômica"  # i18n-source-hash:021785df
+"next.guided.ancestry.paintContinental" = "Continental"  # i18n-ignore
+"next.guided.ancestry.paintHelp" = "Adiciona um cariograma de ancestralidade local ao cartão de resultados. Usa um HMM de ancestralidade local diferente das tabelas K=7/K=12 acima, portanto as proporções podem diferir. Subcontinental (K=12) requer densidade de genoma completo."  # i18n-source-hash:9f2566c5
+"next.guided.ancestry.paintOff" = "Desativada"  # i18n-source-hash:e3de5ab0
+"next.guided.ancestry.paintSubcontinental" = "Subcontinental (WGS)"  # i18n-source-hash:22a31448
+"next.guided.ancestry.paintSummary" = "%{segments} segmentos pintados em %{sites} posições"  # i18n-source-hash:48474dd2
 "next.guided.ancestry.panelVersion" = "Versão do painel de referência: %{version}"  # i18n-source-hash:147dbd02
 "next.guided.ancestry.regional" = "Subcontinental"  # i18n-source-hash:07657681
 "next.guided.ancestry.regions" = "Regiões"  # i18n-source-hash:03971123
