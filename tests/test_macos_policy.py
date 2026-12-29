@@ -26,22 +26,17 @@ def policy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize(
-    "updates",
-    [
+def test_master_switch_alone_does_not_prove_normal_policy(policy: ModuleType) -> None:
+    state = dict.fromkeys(policy.POLICY_KEYS, True)
+    assert policy.standard_policy(state)
+    for updates in [
         {"assessments_enabled": False},
         {"developer_id_enabled": False, "notarized_developer_id_enabled": False},
         {"notarized_developer_id_enabled": False},
         {"developer_id_enabled": "true"},
         {"developer_id_enabled": 1},
-    ],
-)
-def test_master_switch_alone_does_not_prove_normal_policy(
-    policy: ModuleType, updates: dict[str, object]
-) -> None:
-    state = dict.fromkeys(policy.POLICY_KEYS, True)
-    assert policy.standard_policy(state)
-    assert not policy.standard_policy({**state, **updates})
+    ]:
+        assert not policy.standard_policy({**state, **updates}), updates
     assert not policy.standard_policy({})
 
 

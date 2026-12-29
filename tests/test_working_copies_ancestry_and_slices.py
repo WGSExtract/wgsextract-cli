@@ -601,10 +601,10 @@ def test_working_alignment_slice_aborts_and_discards_on_oversized_overflow(
     disks,
 ) -> None:
     archive, ssd, *_ = disks
-    # Pack 4,000 high-entropy reads onto chrY (~4% of contig length, >200 KiB BAM)
-    # so the extracted BAM exceeds the admitted ~64 KiB budget mid-stream.
+    # Both fixture writers produce over 150 KiB of chrY BAM from these reads,
+    # exceeding the admitted 64 KiB budget mid-stream.
     cram, ref, lengths = _write_multi_contig_cram(
-        archive, name="dense", chry_reads=4_000
+        archive, name="dense", chry_reads=1_000
     )
     with (
         working_copies.working_copy_options(
@@ -665,11 +665,11 @@ def test_working_alignment_slice_aborts_on_index_overflow_without_exceeding_budg
 
     def oversized_index_popen(cmd: list[str], *args: Any, **kwargs: Any):
         if len(cmd) >= 2 and Path(cmd[0]).name == "samtools" and cmd[1] == "index":
-            # Stream 208 KiB of index bytes in 16 KiB chunks to exceed the 64 KiB cap.
+            # Stream 80 KiB of index bytes in 16 KiB chunks to exceed the 64 KiB cap.
             script = (
                 "import sys\n"
                 "chunk = b'X' * 16384\n"
-                "for _ in range(13):\n"
+                "for _ in range(5):\n"
                 "    sys.stdout.buffer.write(chunk)\n"
                 "    sys.stdout.buffer.flush()\n"
             )
