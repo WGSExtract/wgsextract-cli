@@ -1,8 +1,10 @@
 # Public four-read overlap-order reproduction (#3173)
 
 `reads.sam` contains two overlapping pairs from public GIAB HG002, not a
-private sample. Provenance was traced through #3052's retained
-`scratch/3052/minipc/prepare.py` (`CheckedSource`) and `fastq.json`:
+private sample. Provenance was traced through untracked evidence retained for
+[#3052 (BWA-MEM3 qualification)](https://github.com/WGSExtract/wgsextract-cli/issues/3052):
+`scratch/3052/minipc/prepare.py` (`CheckedSource`) and `fastq.json` (not shipped
+in a fresh checkout):
 
 - Base URL: `https://storage.googleapis.com/brain-genomics-public/`
 - R1: `research/sequencing/fastq/novaseq/wgs_pcr_free/30x/HG002.novaseq.pcr-free.30x.R1.fastq.gz`
@@ -28,6 +30,11 @@ Run with locked bcftools 1.25 / HTSlib 1.25 and samtools 1.25:
 ```sh
 bash tests/fixtures/bcftools_overlap_order/reproduce.sh "$PWD/out/3173/repro"
 ```
+
+Verified on Linux x86-64 and macOS Apple silicon, including the system Bash
+3.2.57. The empty-array expansion is compatible with Bash 3.2 under `set -u`.
+The native reproduction test skips Windows (where `bash` may launch WSL).
+Upstream report: [samtools/bcftools#2644](https://github.com/samtools/bcftools/issues/2644).
 
 The script swaps only the two second mates tied at position 396. With overlap
 correction enabled, original versus swapped QUAL is 73.0009 versus 61.0008,

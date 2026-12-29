@@ -15,10 +15,22 @@ from pathlib import Path
 from typing import TextIO
 
 
-def _records(source: TextIO) -> Iterator[str]:
-    for line in source:
-        if not line.startswith("##"):
-            yield line.rstrip("\r\n")
+def _records(source: TextIO, metadata: list[str]) -> Iterator[str]:
+    seen_header = False
+    for raw in source:
+        line = raw.rstrip("\r\n")
+        if line.startswith("##"):
+            metadata.append(line)
+            continue
+        if line.startswith("#CHROM\t"):
+            if seen_header:
+                raise ValueError("Expected exactly one #CHROM header")
+            seen_header = True
+        elif line.startswith("#") or not seen_header:
+            raise ValueError("Expected a #CHROM header before VCF records")
+        yield line
+    if not seen_header:
+        raise ValueError("Missing #CHROM header")
 
 
 def _without_confidence(line: str) -> tuple[list[str], dict[str, object]]:
@@ -41,8 +53,7 @@ def _without_confidence(line: str) -> tuple[list[str], dict[str, object]]:
                 values += ["."] * (len(keys) - len(values))
                 likelihoods.append(values.pop(index))
                 fields[sample] = ":".join(values)
-            keys.pop(index)
-            fields[8] = ":".join(keys)
+            # Keep FORMAT itself exact: dropping or moving PL is not a value change.
             confidence["PL"] = likelihoods
     return fields, confidence
 
@@ -60,8 +71,17 @@ def compare_vcfs(
     FORMAT/PL in the acceptance decision, never in the evidence. Sample names,
     alleles, GT, INFO/DP, FORMAT/DP, AD and all other fields remain exact.
     """
-    differences = confidence_differences = rejected = 0
-    for row, (a, b) in enumerate(zip_longest(_records(left), _records(right)), 1):
+    differences = confidence_differences = rejected = compared_records = 0
+    left_metadata: list[str] = []
+    right_metadata: list[str] = []
+    pairs = zip_longest(_records(left, left_metadata), _records(right, right_metadata))
+    for row, (a, b) in enumerate(pairs, 1):
+        if (
+            a is not None
+            and b is not None
+            and not (a.startswith("#") or b.startswith("#"))
+        ):
+            compared_records += 1
         if a == b:
             continue
         differences += 1
@@ -86,6 +106,8 @@ def compare_vcfs(
             {
                 "summary": {
                     "mode": "reordered-alignments" if reordered_alignments else "exact",
+                    "compared_records": compared_records,
+                    "metadata_differs": left_metadata != right_metadata,
                     "differing_rows": differences,
                     "confidence_differing_rows": confidence_differences,
                     "rejected_rows": rejected,

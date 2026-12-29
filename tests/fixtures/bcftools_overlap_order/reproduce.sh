@@ -16,7 +16,7 @@ for order in original swapped; do
     for correction in on off; do
         options=()
         if [[ $correction == off ]]; then options=(-x); fi
-        bcftools mpileup -B -a FORMAT/AD,FORMAT/DP -C 50 "${options[@]}" \
+        bcftools mpileup -B -a FORMAT/AD,FORMAT/DP -C 50 ${options[@]+"${options[@]}"} \
             -f ref.fa -r ref -Ou "$order.bam" |
             bcftools call -P 0 -v -m -V snps -Ou |
             bcftools norm -f ref.fa -Ov -o "$order.$correction.vcf"

@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -31,6 +32,7 @@ def test_compare_reordered_calls_confidence_is_reported_not_silently_dropped(reo
         "left": {"QUAL": "73.0009", "PL": ["73,6,0"]},
         "right": {"QUAL": "61.0008", "PL": ["61,6,0"]},
     }
+    assert summary["summary"]["compared_records"] == 1
     assert summary["summary"]["confidence_differing_rows"] == 1
     assert summary["summary"]["equivalent"] is reordered
 
@@ -98,15 +100,87 @@ def test_compare_reordered_calls_checks_every_sample_and_reports_missing_pl():
 
 
 @pytest.mark.parametrize("reordered", [False, True])
-def test_compare_reordered_calls_identical_body_ignores_only_metadata(reordered):
+@pytest.mark.parametrize("different_metadata", [False, True])
+def test_compare_reordered_calls_identical_body_reports_metadata(
+    reordered, different_metadata
+):
     report = io.StringIO()
     assert compare_vcfs(
         io.StringIO("##source=one\n" + HEADER + ROW),
-        io.StringIO("##source=two\n" + HEADER + ROW),
+        io.StringIO(
+            f"##source={'two' if different_metadata else 'one'}\n" + HEADER + ROW
+        ),
         report,
         reordered_alignments=reordered,
     )
-    assert json.loads(report.getvalue())["summary"]["differing_rows"] == 0
+    summary = json.loads(report.getvalue())["summary"]
+    assert summary["differing_rows"] == 0
+    assert summary["metadata_differs"] is different_metadata
+    assert summary["compared_records"] == 1
+
+
+@pytest.mark.parametrize("reordered", [False, True])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "",
+        "##fileformat=VCFv4.2\n",
+        ROW,
+        ROW + HEADER,
+        HEADER + HEADER,
+        HEADER + ROW + HEADER,
+    ],
+)
+@pytest.mark.parametrize("side", ["left", "right", "both"])
+def test_compare_reordered_calls_requires_one_header_before_records(
+    reordered, invalid, side
+):
+    left = invalid if side in {"left", "both"} else HEADER + ROW
+    right = invalid if side in {"right", "both"} else HEADER + ROW
+    report = io.StringIO()
+    with pytest.raises(ValueError, match="#CHROM"):
+        compare_vcfs(
+            io.StringIO(left),
+            io.StringIO(right),
+            report,
+            reordered_alignments=reordered,
+        )
+    assert not any(
+        "summary" in json.loads(line) for line in report.getvalue().splitlines()
+    )
+
+
+@pytest.mark.parametrize("reordered", [False, True])
+def test_compare_reordered_calls_valid_zero_call_vcfs_report_zero_records(reordered):
+    report = io.StringIO()
+    assert compare_vcfs(
+        io.StringIO(HEADER), io.StringIO(HEADER), report, reordered_alignments=reordered
+    )
+    summary = json.loads(report.getvalue())["summary"]
+    assert summary["compared_records"] == 0
+    assert summary["metadata_differs"] is False
+
+
+@pytest.mark.parametrize(
+    "right_row",
+    [
+        ROW.replace("GT:PL:DP:AD", "GT:DP:AD").replace("1/1:73,6,0:2:0,2", "1/1:2:0,2"),
+        ROW.replace("GT:PL:DP:AD", "GT:DP:AD:PL").replace(
+            "1/1:73,6,0:2:0,2", "1/1:2:0,2:73,6,0"
+        ),
+    ],
+)
+def test_compare_reordered_calls_format_keys_remain_exact(right_row):
+    report = io.StringIO()
+    assert not compare_vcfs(
+        io.StringIO(HEADER + ROW),
+        io.StringIO(HEADER + right_row),
+        report,
+        reordered_alignments=True,
+    )
+    assert (
+        json.loads(report.getvalue().splitlines()[-1])["summary"]["rejected_rows"] == 1
+    )
 
 
 @pytest.mark.parametrize("reordered,expected", [(False, 1), (True, 0)])
@@ -131,7 +205,8 @@ def test_compare_reordered_calls_cli_requires_explicit_opt_in(
 
 @needs_tools("samtools", "bcftools")
 @pytest.mark.skipif(
-    shutil.which("bash") is None, reason="The upstream reproduction uses Bash"
+    os.name == "nt" or shutil.which("bash") is None,
+    reason="The upstream reproduction needs native POSIX Bash, not the Windows WSL launcher",
 )
 def test_compare_reordered_calls_public_four_read_reproduction(tmp_path):
     fixture = Path(__file__).parent / "fixtures/bcftools_overlap_order"
