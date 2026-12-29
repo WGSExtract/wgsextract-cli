@@ -98,9 +98,29 @@ func loadVendorNonRsCache(path string) (*cachedVendorIndex, error) {
 
 // loadVendorNonRsHandle only reads an already verified, resident table handle.
 func loadVendorNonRsHandle(path string, f *os.File, meta confined.FileMeta) (*cachedVendorIndex, error) {
+	entry, err := readVendorNonRsEntry(path, f, meta.Size)
+	if err != nil {
+		return nil, err
+	}
+	after, err := confined.FileHandleMeta(f)
+	if err != nil {
+		return nil, err
+	}
+	if !meta.SameObject(after) || meta.Size != after.Size || meta.MtimeNs != after.MtimeNs || meta.CtimeNs != after.CtimeNs || after.IsOnlineOnly {
+		return nil, confined.ErrFileBusy
+	}
+	vendorCacheMu.Lock()
+	vendorCache[path] = entry
+	vendorCacheMu.Unlock()
+	return entry, nil
+}
+
+// readVendorNonRsEntry verifies the bytes before the caller checks the handle
+// stamp and publishes the entry. Both passes cover the same compressed range.
+func readVendorNonRsEntry(path string, f io.ReaderAt, size int64) (*cachedVendorIndex, error) {
 	var entry *cachedVendorIndex
 	h := sha256.New()
-	if _, err := io.CopyN(h, f, meta.Size); err != nil {
+	if _, err := io.CopyN(h, io.NewSectionReader(f, 0, size), size); err != nil {
 		return nil, err
 	}
 	var digest [sha256.Size]byte
@@ -114,7 +134,7 @@ func loadVendorNonRsHandle(path string, f *os.File, meta confined.FileMeta) (*ca
 		// Hash the compressed bytes consumed by the parser too: a same-stamp
 		// edit between these passes must not publish a map under the first hash.
 		h.Reset()
-		raw := io.TeeReader(io.NewSectionReader(f, 0, meta.Size), h)
+		raw := io.TeeReader(io.NewSectionReader(f, 0, size), h)
 		nonRs, err := readVendorNonRsIndex(raw)
 		if err != nil {
 			return nil, err
@@ -129,16 +149,6 @@ func loadVendorNonRsHandle(path string, f *os.File, meta confined.FileMeta) (*ca
 		}
 		entry = &cachedVendorIndex{digest: digest, nonRs: nonRs}
 	}
-	after, err := confined.FileHandleMeta(f)
-	if err != nil {
-		return nil, err
-	}
-	if !meta.SameObject(after) || meta.Size != after.Size || meta.MtimeNs != after.MtimeNs || meta.CtimeNs != after.CtimeNs || after.IsOnlineOnly {
-		return nil, confined.ErrFileBusy
-	}
-	vendorCacheMu.Lock()
-	vendorCache[path] = entry
-	vendorCacheMu.Unlock()
 	return entry, nil
 }
 
@@ -245,7 +255,7 @@ func LookupMicroarrayID(build string, reference map[string]int64, query string, 
 	} else {
 		cache, err := loadVendorNonRsCache(allSites)
 		if err != nil {
-			return RsidLookupResult{Problem: "rsidNotFound"}
+			return RsidLookupResult{Problem: "rsidSearchUnavailable"}
 		}
 		hit, found = cache.nonRs[lower]
 	}

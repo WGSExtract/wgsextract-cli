@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 func vendorTableBytes(t *testing.T, text string) []byte {
@@ -153,5 +154,79 @@ func BenchmarkVendorNonRsCacheWarm(b *testing.B) {
 		if _, err := loadVendorNonRsCache(path); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func microarrayLookupTable(t *testing.T) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	path := filepath.Join(root, "microarray", "all_sites", "All_SNPs_GRCh37_chr.tab.gz")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, vendorTableBytes(t, "chr1\t123\ti12345\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return root, path
+}
+
+func TestLookupMicroarrayIDUnavailableTable(t *testing.T) {
+	for _, failure := range []error{confined.ErrOnlineOnly, confined.ErrFileBusy} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			root, _ := microarrayLookupTable(t)
+			reference := map[string]int64{"chr1": 1000}
+			if got := LookupMicroarrayID("hg19", reference, "i12345", []string{root}); got.Locus != "chr1:73-173" || got.Problem != "" {
+				t.Fatalf("resident lookup: %+v", got)
+			}
+			if got := LookupMicroarrayID("hg19", reference, "i99999", []string{root}); got.Problem != "rsidNotFound" {
+				t.Fatalf("missing marker: %+v", got)
+			}
+			// Inject a platform read failure at the existing no-recall boundary, not
+			// at the loader, so the public lookup must distinguish failure from absence.
+			defer dataless.SetThreadPolicyHookForTest(func(_ int32, _ func() error) error {
+				return fmt.Errorf("read table: %w", failure)
+			})()
+			if got := LookupMicroarrayID("hg19", reference, "i12345", []string{root}); got.Problem != "rsidSearchUnavailable" || got.Locus != "" {
+				t.Fatalf("failed table load reported as marker absence: %+v", got)
+			}
+		})
+	}
+}
+
+// secondPassVendorTable models a same-stamp edit between the fingerprint and
+// parse reads without changing a real handle's metadata or requiring a race.
+type secondPassVendorTable struct {
+	before, after *bytes.Reader
+	passes        int
+}
+
+func (r *secondPassVendorTable) ReadAt(p []byte, off int64) (int, error) {
+	if off == 0 {
+		r.passes++
+	}
+	if r.passes == 1 {
+		return r.before.ReadAt(p, off)
+	}
+	return r.after.ReadAt(p, off)
+}
+
+func TestVendorNonRsEntryRejectsDifferentParseBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "table.gz")
+	before := vendorTableBytes(t, "chr1\t123\ti12345\n")
+	after := vendorTableBytes(t, "chr1\t789\ti12345\n")
+	if len(before) != len(after) {
+		t.Fatal("fixture sizes differ")
+	}
+	stable, err := readVendorNonRsEntry(path, bytes.NewReader(before), int64(len(before)))
+	if err != nil || stable.nonRs["i12345"].pos != 123 {
+		t.Fatalf("unchanged bytes: %v, %v", stable, err)
+	}
+	changing := &secondPassVendorTable{before: bytes.NewReader(before), after: bytes.NewReader(after)}
+	got, err := readVendorNonRsEntry(path, changing, int64(len(before)))
+	if changing.passes != 2 {
+		t.Fatalf("expected fingerprint then parse, got %d passes", changing.passes)
+	}
+	if !errors.Is(err, confined.ErrFileBusy) || got != nil {
+		t.Fatalf("different parse bytes accepted under first digest: %v, %v", got, err)
 	}
 }
