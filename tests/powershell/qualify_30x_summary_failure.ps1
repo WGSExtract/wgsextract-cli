@@ -1,29 +1,36 @@
 #requires -Version 7.2
-param([string]$Script, [string]$Root, [string]$InstallDir, [switch]$ResumeSuccess)
+param([string]$Script, [string]$Root, [string]$InstallDir, [string]$ChildPython, [switch]$ResumeSuccess)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 'fixture' | Set-Content (Join-Path $InstallDir 'pixi.lock')
 'fixture' | Set-Content (Join-Path $InstallDir 'pixi.toml')
 $FakePixi = Join-Path $InstallDir 'pixi.cmd'
-$Child = Join-Path $InstallDir 'pixi.ps1'
+$Child = Join-Path $InstallDir 'pixi.py'
 @'
-param([string]$Root, [string]$ResumeSuccess)
-$Evidence = Join-Path $Root 'evidence'
-foreach ($Name in @('deps_check','samtools_version','bcftools_version','download_bam','download_bai','reference_bootstrap','reference_install','input_check','slice_extract','slice_index','input_records','slice_records')) {
-    @{ status = 'complete'; outputs = @(); step = $Name; started_utc = '2026-01-01' } | ConvertTo-Json | Set-Content (Join-Path $Evidence "$Name.step.json")
-}
-if ($ResumeSuccess -eq 'True') {
-    'stale failure from previous attempt' | Set-Content (Join-Path $Evidence 'failure.txt')
-} else {
-    New-Item -ItemType Directory -Force (Join-Path $Root 'evidence.zip') | Out-Null
-}
-(Get-Process -Id $PID).Path
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+evidence = root / 'evidence'
+for name in ('deps_check', 'samtools_version', 'bcftools_version', 'download_bam', 'download_bai', 'reference_bootstrap', 'reference_install', 'input_check', 'slice_extract', 'slice_index', 'input_records', 'slice_records'):
+    (evidence / f'{name}.step.json').write_text(json.dumps({
+        'status': 'complete', 'outputs': [], 'step': name, 'started_utc': '2026-01-01',
+    }), encoding='utf-8')
+if sys.argv[2] == 'True':
+    (evidence / 'failure.txt').write_text('stale failure from previous attempt', encoding='utf-8')
+else:
+    (root / 'evidence.zip').mkdir(exist_ok=True)
+print(sys.executable)
 '@ | Set-Content $Child
-"@echo off`r`npwsh -NoProfile -File `"$Child`" `"$Root`" $ResumeSuccess" | Set-Content $FakePixi
+# cmd.exe cannot launch the installed Store pwsh with pytest's isolated home.
+# Keep the fake Pixi a native child without depending on another PowerShell launch.
+"@echo off`r`n`"$ChildPython`" `"$Child`" `"$Root`" $ResumeSuccess" | Set-Content $FakePixi
 function Get-Command {
+    [CmdletBinding()]
     param([string]$Name)
     if ($Name -eq 'pixi.exe') { return [pscustomobject]@{ Source = $FakePixi } }
-    Microsoft.PowerShell.Core\Get-Command $Name
+    Microsoft.PowerShell.Core\Get-Command @PSBoundParameters
 }
 function Get-CimInstance {
     param([string]$ClassName, $Filter)

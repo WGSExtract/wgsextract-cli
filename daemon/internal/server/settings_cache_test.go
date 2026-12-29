@@ -29,7 +29,7 @@ func TestViewerSettingsCacheHitsAndInvalidatesImmediately(t *testing.T) {
 
 	ctx := context.Background()
 
-	// 1. First read misses cache and reads disk once.
+	// 1. First read parses once.
 	s1, exists, err := srv.readViewerSettingsTOMLCached(ctx, cfgPath)
 	if err != nil || !exists {
 		t.Fatalf("cold readViewerSettingsTOMLCached: exists=%v err=%v", exists, err)
@@ -44,7 +44,7 @@ func TestViewerSettingsCacheHitsAndInvalidatesImmediately(t *testing.T) {
 	// Mutate caller slice to verify cached copy is isolated.
 	s1.ServerAllowedPaths[0] = "/mutated"
 
-	// 2. Repeated reads (simulating hot IGV byte-range streams) hit cache with 0 disk reads.
+	// 2. Repeated reads (simulating hot IGV byte-range streams) reuse the parsed value after content validation.
 	for i := 0; i < 10; i++ {
 		s2, exists2, err2 := srv.readViewerSettingsTOMLCached(ctx, cfgPath)
 		if err2 != nil || !exists2 {
