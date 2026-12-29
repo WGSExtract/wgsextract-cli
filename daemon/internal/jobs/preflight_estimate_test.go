@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -178,5 +180,69 @@ func TestRerunAndDownloadBridges(t *testing.T) {
 		} else {
 			assertRequestError(t, err, http.StatusInternalServerError, "internal")
 		}
+	}
+}
+
+var estimateModels = []string{"Diagnostic", "PublicDownloadTarget", "Estimate", "DownloadRerun", "OfflineRerun"}
+
+func TestEstimateConstraintsMatchSchema(t *testing.T) {
+	// Check both directions: the decoder must implement every constraint,
+	// and it must not impose one the schema has removed.
+	literal := func(value any) preflightProperty {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return preflightProperty{Const: raw}
+	}
+	integerOrNull := preflightProperty{AnyOf: []preflightProperty{{Type: "integer"}, {Type: "null"}}}
+	options := preflightProperty{Type: "object", Additional: &preflightProperty{AnyOf: []preflightProperty{{Type: "boolean"}, {Type: "string"}}}}
+	expected := map[responseField]preflightProperty{
+		{"Diagnostic", "severity"}:          {Enum: diagnosticSeverities},
+		{"Diagnostic", "repair_op"}:         {Enum: repairOps},
+		{"RepairHint", "op"}:                {Enum: repairOps},
+		{"RepairHint", "requires_consent"}:  literal(repairRequiresConsent),
+		{"RepairHint", "params"}:            options,
+		{"RepairHint", "path"}:              {Type: "string"},
+		{"PublicDownloadTarget", "kind"}:    {Enum: publicDownloadKinds},
+		{"PublicDownloadTarget", "options"}: options,
+		{"Estimate", "online_only_digest"}:  {Type: "string", Pattern: new(estimateDigest.String())},
+		{"Estimate", "wall_time_class"}:     {AnyOf: []preflightProperty{{Enum: wallTimeClasses}, {Type: "null"}}},
+		{"Estimate", "unknown"}:             {Type: "array", Items: &preflightProperty{Enum: estimateDimensions}},
+		{"Estimate", "params"}:              {Type: "object", Additional: &preflightProperty{}},
+		{"Estimate", "disk"}:                {AnyOf: []preflightProperty{{Type: "array", Items: &preflightProperty{Ref: "#/$defs/DiskEstimate"}}, {Type: "null"}}},
+		{"Estimate", "threads"}:             integerOrNull,
+		{"Estimate", "output_bytes"}:        integerOrNull,
+		{"Estimate", "memory_bytes"}:        integerOrNull,
+		{"Estimate", "temp_bytes"}:          integerOrNull,
+		{"Estimate", "download_bytes"}:      integerOrNull,
+		{"DownloadRerun", "download_bytes"}: integerOrNull,
+		{"DownloadRerun", "kind"}:           literal(downloadRerunKind),
+		{"OfflineRerun", "kind"}:            literal(offlineRerunKind),
+	}
+	defs := preflightDefinitions(t, slices.Concat(estimateModels, []string{"RepairHint"}))
+	// validRepairHint checks the open map directly, not generated struct tags.
+	hint := defs["RepairHint"]
+	if (hint.Additional != nil && !*hint.Additional) || !slices.Equal(slices.Sorted(slices.Values(hint.Required)), []string{"op", "params", "path"}) {
+		t.Error("RepairHint must stay open with required op, params and path")
+	}
+	for name, def := range defs {
+		for field, prop := range def.Properties {
+			key := responseField{name, field}
+			want, ok := expected[key]
+			if !ok {
+				if !prop.structural() {
+					t.Errorf("%s.%s: unhandled constraint: %s", name, field, prop)
+				}
+				continue
+			}
+			if !reflect.DeepEqual(prop.normalized(), want.normalized()) {
+				t.Errorf("%s.%s: schema %s does not match decoder %s", name, field, prop, want)
+			}
+			delete(expected, key)
+		}
+	}
+	for key := range expected {
+		t.Errorf("missing constrained field %s.%s", key.definition, key.field)
 	}
 }

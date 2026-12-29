@@ -9,15 +9,22 @@ import (
 	"slices"
 )
 
-var estimateDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+// TestEstimateConstraintsMatchSchema checks these decoder rules against the
+// response definitions, including the open RepairHint nested in a diagnostic.
+const (
+	downloadRerunKind     = "public-download"
+	offlineRerunKind      = "offline"
+	repairRequiresConsent = true
+)
 
-func validRepairOp(op string) bool {
-	switch op {
-	case "reads/index", "reads/sort", "vcf/index", "vcf/compress", "vcf/sort", "ref/index", "ref/list", "ref/get":
-		return true
-	}
-	return false
-}
+var (
+	repairOps            = []string{"reads/index", "reads/sort", "vcf/index", "vcf/compress", "vcf/sort", "ref/index", "ref/list", "ref/get"}
+	diagnosticSeverities = []string{"error", "warning"}
+	publicDownloadKinds  = []string{"analysis", "resource", "reference"}
+	wallTimeClasses      = []string{"under_hour", "one_to_four_hours", "over_four_hours"}
+	estimateDimensions   = []string{"disk", "memory_bytes", "output_bytes", "temp_bytes", "download_bytes", "threads", "wall_time_class"}
+	estimateDigest       = regexp.MustCompile(`^[a-f0-9]{64}$`)
+)
 
 func stringOrBoolValues(options map[string]any) bool {
 	for _, v := range options {
@@ -36,23 +43,23 @@ func validRepairHint(hint map[string]any) bool {
 	_, path := hint["path"].(string)
 	params, ok := hint["params"].(map[string]any)
 	consent, present := hint["requires_consent"]
-	return validRepairOp(op) && path && ok && stringOrBoolValues(params) && (!present || consent == true)
+	return slices.Contains(repairOps, op) && path && ok && stringOrBoolValues(params) && (!present || consent == repairRequiresConsent)
 }
 
 func validatePreflightFields(value any) error {
 	switch v := value.(type) {
 	case *Diagnostic:
-		if v.Severity != "error" && v.Severity != "warning" {
+		if !slices.Contains(diagnosticSeverities, v.Severity) {
 			return errors.New("invalid severity")
 		}
-		if v.RepairOp != nil && !validRepairOp(*v.RepairOp) {
+		if v.RepairOp != nil && !slices.Contains(repairOps, *v.RepairOp) {
 			return errors.New("invalid repair_op")
 		}
 		if v.Repair != nil && !validRepairHint(v.Repair) {
 			return errors.New("invalid repair hint")
 		}
 	case *PublicDownloadTarget:
-		if !slices.Contains([]string{"analysis", "resource", "reference"}, v.Kind) {
+		if !slices.Contains(publicDownloadKinds, v.Kind) {
 			return errors.New("invalid download kind")
 		}
 		if v.Options != nil && !stringOrBoolValues(*v.Options) {
@@ -62,22 +69,20 @@ func validatePreflightFields(value any) error {
 		if v.OnlineOnlyDigest != nil && !estimateDigest.MatchString(*v.OnlineOnlyDigest) {
 			return errors.New("invalid online_only_digest")
 		}
-		if v.WallTimeClass != nil && !slices.Contains([]string{"under_hour", "one_to_four_hours", "over_four_hours"}, *v.WallTimeClass) {
+		if v.WallTimeClass != nil && !slices.Contains(wallTimeClasses, *v.WallTimeClass) {
 			return errors.New("invalid wall_time_class")
 		}
 		for _, dim := range v.Unknown {
-			switch dim {
-			case "disk", "memory_bytes", "output_bytes", "temp_bytes", "download_bytes", "threads", "wall_time_class":
-			default:
+			if !slices.Contains(estimateDimensions, dim) {
 				return errors.New("invalid unknown dimension")
 			}
 		}
 	case *DownloadRerun:
-		if v.Kind != "public-download" {
+		if v.Kind != downloadRerunKind {
 			return errors.New("expected public-download kind")
 		}
 	case *OfflineRerun:
-		if v.Kind != "offline" {
+		if v.Kind != offlineRerunKind {
 			return errors.New("expected offline kind")
 		}
 	}
@@ -114,9 +119,9 @@ func DecodeRerunDescription(raw []byte) (RerunDescription, error) {
 	}
 	var out RerunDescription
 	switch kind {
-	case "offline":
+	case offlineRerunKind:
 		out = &OfflineRerun{}
-	case "public-download":
+	case downloadRerunKind:
 		out = &DownloadRerun{}
 	default:
 		return nil, invalidPreflightReply("rerun plan", errors.New("unknown kind"))
