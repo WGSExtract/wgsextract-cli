@@ -254,20 +254,35 @@ def test_fastp_arguments_and_output_names_keep_symlink_spelling(tmp_path, monkey
 
     def capture(command):
         commands.append(command)
-        raise RuntimeError("stop before fastp execution")
+        for flag in ("-o", "-O", "-h"):
+            Path(command[command.index(flag) + 1]).write_bytes(b"result")
+        Path(command[command.index("-j") + 1]).write_text(
+            json.dumps(
+                {
+                    "summary": {
+                        "before_filtering": {"total_reads": 2},
+                        "after_filtering": {"total_reads": 2, "q30_rate": 1.0},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
 
     monkeypatch.setattr(qc, "verify_dependencies", lambda *_: None)
     monkeypatch.setattr(qc, "log_dependency_info", lambda *_: None)
     monkeypatch.setattr(qc, "run_command", capture)
     out = tmp_path / "trimmed"
-    with pytest.raises(RuntimeError, match="stop before fastp execution"):
-        qc.run_fastp(api.FastpParams(r1=alias, r2=second, outdir=out, threads=1))
+    qc.run_fastp(api.FastpParams(r1=alias, r2=second, outdir=out, threads=1))
     assert len(commands) == 1
     command = commands[0]
     assert command[command.index("-i") + 1] == str(alias)
     assert command[command.index("-I") + 1] == str(second)
-    assert command[command.index("-o") + 1] == str(out / "chosen_fp_1.fastq.gz")
-    assert command[command.index("-O") + 1] == str(out / "chosen_fp_2.fastq.gz")
+    for flag, name in (("-o", "chosen_fp_1.fastq.gz"), ("-O", "chosen_fp_2.fastq.gz")):
+        staged = Path(command[command.index(flag) + 1])
+        assert staged.name == name
+        assert staged != out / name
+        assert not staged.exists()
+        assert (out / name).read_bytes() == b"result"
     assert command[command.index("--thread") + 1] == "1"
 
 

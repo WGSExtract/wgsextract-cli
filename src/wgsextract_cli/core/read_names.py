@@ -46,23 +46,24 @@ def read_name(path: Path) -> tuple[ReadRole, str, str]:
     markers = [
         m for m in _TOKENS.finditer(stem) if m.group() in {"r1", "r2", "read1", "read2"}
     ]
-    if markers:
-        role: ReadRole = "r1" if markers[-1].group()[-1] == "1" else "r2"
-        family = _TOKENS.sub(
-            lambda m: (
-                m.group()[:-1] + "#"
-                if m.group() in {"r1", "r2", "read1", "read2"}
-                else m.group()
-            ),
-            stem,
-        )
-        family = _TRAILING.sub(lambda m: m[1] + "#" + (m[3] or ""), family)
+    marker = markers[-1] if markers else None
+    trailing = _TRAILING.search(stem)
+    if trailing:
+        role: ReadRole = "r1" if trailing[2] == "1" else "r2"
+        family = stem[: trailing.start(2)] + "#" + stem[trailing.end(2) :]
+        # Trim Galore repeats the same mate in R1_val_1 / R2_val_2.
+        # Earlier run tokens are not mate markers and must remain distinct.
+        if (
+            marker
+            and stem[marker.end() : trailing.start(2)] == "_val_"
+            and marker.group()[-1] == trailing[2]
+        ):
+            family = family[: marker.end() - 1] + "#" + family[marker.end() :]
         return role, family, extension
-    match = _TRAILING.search(stem)
-    if match:
+    if marker:
         return (
-            "r1" if match[2] == "1" else "r2",
-            stem[: match.start(2)] + "#" + stem[match.end(2) :],
+            "r1" if marker.group()[-1] == "1" else "r2",
+            stem[: marker.end() - 1] + "#" + stem[marker.end() :],
             extension,
         )
     return "unlabelled", stem, extension

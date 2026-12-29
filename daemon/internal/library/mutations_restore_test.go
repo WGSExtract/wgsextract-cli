@@ -20,7 +20,8 @@ func TestRestoreRegistryFastqMate(t *testing.T) {
 		{"read2First", []string{"12"}, []string{"2", "1"}, ""},
 		{"separate", []string{"1", "2"}, []string{"1", "2"}, ""},
 		{"reverseSeparate", []string{"2", "1"}, []string{"2", "1"}, ""},
-		{"differentRead1", []string{"12"}, []string{"2", "1"}, "single"},
+		{"differentRead1", []string{"12"}, []string{"2", "1"}, "anchor"},
+		{"differentSingleRead1", []string{"12"}, []string{"2", "1"}, "single"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -28,6 +29,9 @@ func TestRestoreRegistryFastqMate(t *testing.T) {
 			folder := filepath.Join(root, "Alice")
 			var ids []string
 			for _, name := range []string{"a_R1.fastq", "a_R2.fastq", "b_R1.fastq", "b_R2.fastq"} {
+				if tc.replace == "single" && name == "b_R2.fastq" {
+					continue
+				}
 				path := filepath.Join(folder, name)
 				writeFile(t, path, []byte("@read\nACGT\n+\n!!!!\n"))
 				ids = append(ids, PathID(path))
@@ -64,9 +68,19 @@ func TestRestoreRegistryFastqMate(t *testing.T) {
 			if tc.replace == "pair" {
 				setPrimary(ids[2], ids[3])
 				want = map[string]bool{ids[2]: true, ids[3]: true}
-			} else if tc.replace == "single" {
+			} else if tc.replace == "single" || tc.replace == "anchor" {
 				setPrimary(ids[2], "")
 				want = map[string]bool{ids[2]: true}
+				if tc.replace == "anchor" {
+					want[ids[3]] = true
+				}
+			}
+			if tc.replace != "" {
+				for _, f := range findPersonByName(t, snapshot(), "Alice").Files {
+					if f.Primary != want[f.ID] {
+						t.Errorf("%s primary=%v before restore", f.Name, f.Primary)
+					}
+				}
 			}
 			for _, batch := range tc.restore {
 				visibility(batch, true)
@@ -77,7 +91,7 @@ func TestRestoreRegistryFastqMate(t *testing.T) {
 				}
 			}
 			p := findPersonByName(t, snapshot(), "Alice")
-			if len(p.Files) != 4 {
+			if len(p.Files) != len(ids) {
 				t.Fatalf("restored files: %v", p.Files)
 			}
 			for _, f := range p.Files {

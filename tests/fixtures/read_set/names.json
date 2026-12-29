@@ -13,5 +13,21 @@
  {"path":"sample2.fastq.gz","role":"unlabelled","family":"sample2","extension":".fastq.gz"},
  {"path":"single.fastq.gz","role":"unlabelled","family":"single","extension":".fastq.gz"},
  {"path":"reads.ccs.bam","role":"pacbio_reads","family":"reads","extension":".ccs.bam"},
- {"path":"reads.cram","role":"alignment","family":"reads","extension":".cram"}
+ {"path":"reads.cram","role":"alignment","family":"reads","extension":".cram"},
+ {"path":"run.R1.sample.R1.fastq.gz","role":"r1","family":"run.r1.sample.r#","extension":".fastq.gz"},
+ {"path":"run.R1.sample_R1.fastq.gz","role":"r1","family":"run.r1.sample_r#","extension":".fastq.gz"},
+ {"path":"run.R1.sample.R2.fastq.gz","role":"r2","family":"run.r1.sample.r#","extension":".fastq.gz"},
+ {"path":"run.R1.sample_R2.fastq.gz","role":"r2","family":"run.r1.sample_r#","extension":".fastq.gz"},
+ {"path":"run.R1.sample_R1_001.fastq.gz","role":"r1","family":"run.r1.sample_r#_001","extension":".fastq.gz"},
+ {"path":"run.R1.sample_R2_001.fastq.gz","role":"r2","family":"run.r1.sample_r#_001","extension":".fastq.gz"},
+ {"path":"run.R1.sample_1.fastq.gz","role":"r1","family":"run.r1.sample_#","extension":".fastq.gz"},
+ {"path":"run.R1.sample_2.fastq.gz","role":"r2","family":"run.r1.sample_#","extension":".fastq.gz"},
+ {"path":"run.R2.sample.R1.fastq.gz","role":"r1","family":"run.r2.sample.r#","extension":".fastq.gz"},
+ {"path":"run.R2.sample_R1.fastq.gz","role":"r1","family":"run.r2.sample_r#","extension":".fastq.gz"},
+ {"path":"run.R2.sample.R2.fastq.gz","role":"r2","family":"run.r2.sample.r#","extension":".fastq.gz"},
+ {"path":"run.R2.sample_R2.fastq.gz","role":"r2","family":"run.r2.sample_r#","extension":".fastq.gz"},
+ {"path":"run.R2.sample_R1_001.fastq.gz","role":"r1","family":"run.r2.sample_r#_001","extension":".fastq.gz"},
+ {"path":"run.R2.sample_R2_001.fastq.gz","role":"r2","family":"run.r2.sample_r#_001","extension":".fastq.gz"},
+ {"path":"run.R2.sample_1.fastq.gz","role":"r1","family":"run.r2.sample_#","extension":".fastq.gz"},
+ {"path":"run.R2.sample_2.fastq.gz","role":"r2","family":"run.r2.sample_#","extension":".fastq.gz"}
 ]

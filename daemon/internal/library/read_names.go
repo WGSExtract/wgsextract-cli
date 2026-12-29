@@ -25,23 +25,25 @@ func readNameParts(filePath string) (role, family, extension string) {
 	if extension == ".bam" || extension == ".cram" || extension == ".sam" {
 		return "alignment", stem, extension
 	}
-	role = "unlabelled"
-	family = readTokens.ReplaceAllStringFunc(stem, func(token string) string {
-		if token == "r1" || token == "read1" {
-			role = "r1"
-			return token[:len(token)-1] + "#"
+	markerEnd := -1
+	for _, bounds := range readTokens.FindAllStringIndex(stem, -1) {
+		token := stem[bounds[0]:bounds[1]]
+		if token == "r1" || token == "r2" || token == "read1" || token == "read2" {
+			markerEnd = bounds[1]
 		}
-		if token == "r2" || token == "read2" {
-			role = "r2"
-			return token[:len(token)-1] + "#"
-		}
-		return token
-	})
-	if match := trailingReadMate.FindStringSubmatchIndex(family); match != nil {
-		if role == "unlabelled" {
-			role = "r" + family[match[4]:match[5]]
-		}
-		family = family[:match[4]] + "#" + family[match[5]:]
 	}
-	return role, family, extension
+	if match := trailingReadMate.FindStringSubmatchIndex(stem); match != nil {
+		role = "r" + stem[match[4]:match[5]]
+		family = stem[:match[4]] + "#" + stem[match[5]:]
+		// Trim Galore repeats the same mate in R1_val_1 / R2_val_2.
+		// Earlier run tokens remain part of the family.
+		if markerEnd >= 0 && markerEnd <= match[4] && stem[markerEnd:match[4]] == "_val_" && stem[markerEnd-1] == stem[match[4]] {
+			family = family[:markerEnd-1] + "#" + family[markerEnd:]
+		}
+		return role, family, extension
+	}
+	if markerEnd >= 0 {
+		return "r" + stem[markerEnd-1:markerEnd], stem[:markerEnd-1] + "#" + stem[markerEnd:], extension
+	}
+	return "unlabelled", stem, extension
 }
