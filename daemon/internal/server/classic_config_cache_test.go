@@ -80,7 +80,7 @@ func TestClassicConfigDocumentCache(t *testing.T) {
 	}
 	load("first")
 	if reads.Load() != 1 {
-		t.Fatalf("Classic load did not populate shared document cache: reads=%d, want 1", reads.Load())
+		t.Fatalf("initial Classic load: content reads=%d, want 1", reads.Load())
 	}
 	for range 5 {
 		load("first")

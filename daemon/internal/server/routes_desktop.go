@@ -2152,28 +2152,38 @@ func (s *Server) readCachedConfigTOMLDoc(resolved string) (map[string]any, error
 		return readConfigTOMLDoc(clean)
 	}
 	stamp := stampFromMeta(meta)
+	f, openedMeta, err := confined.OpenRegularInDirNoFollow(parent, base, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		if s.onSettingsDiskRead != nil {
+			s.onSettingsDiskRead("config_toml", clean)
+		}
+		return readConfigTOMLDoc(clean)
+	}
+	defer f.Close()
 	if s.onSettingsDiskRead != nil {
 		s.onSettingsDiskRead("config_toml", clean)
 	}
 	// ReFS can retain the entire metadata stamp across an in-place edit.
 	// Validate bytes on every read, but reuse the parsed document when unchanged.
-	raw, err := os.ReadFile(clean)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]any{}, nil
-	}
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(raw)
-	if doc, ok := s.settingsCache.getConfigDoc(clean, stamp, digest); ok {
-		return doc, nil
+	if stampFromMeta(openedMeta) == stamp {
+		if doc, ok := s.settingsCache.getConfigDoc(clean, stamp, digest); ok {
+			return doc, nil
+		}
 	}
 	doc, err := parseConfigTOMLDoc(raw)
 	if err != nil {
 		return nil, err
 	}
-	if after, aerr := confined.StatInDirNoFollow(parent, base); aerr == nil &&
-		after.IsRegular && !after.IsSymlink && !after.IsOnlineOnly && stampFromMeta(after) == stamp {
+	if after, aerr := confined.FileHandleMeta(f); aerr == nil &&
+		stampFromMeta(openedMeta) == stamp && stampFromMeta(after) == stamp {
 		s.settingsCache.putConfigDoc(clean, stamp, digest, doc)
 	}
 	return doc, nil
