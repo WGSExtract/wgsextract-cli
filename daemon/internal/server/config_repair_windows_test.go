@@ -29,8 +29,13 @@ func configRepairFixture(t *testing.T) (Config, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	appData := filepath.Join(root, "app")
+	bundle, _, err = runner.PrepareDesktopWorkspace(t.Context(), bundle, appData, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return Config{APIToken: "test-token", BundleRoot: bundle, WorkspaceDir: workspace,
-		ConfigFilePath: path, AppSupportDir: filepath.Join(root, "app"),
+		ConfigFilePath: path, AppSupportDir: appData,
 		AppSettingsFilePath: filepath.Join(root, "settings.json")}, path
 }
 
@@ -79,6 +84,15 @@ func TestStartupConfigReadOnlyRepairWindows(t *testing.T) {
 		runner.SetupRunOptions{UsersWorkspace: cfg.WorkspaceDir, AppDataDir: cfg.AppSupportDir})
 	if err != nil || summary.Status != "ok" {
 		t.Fatalf("Setup: %+v (%v)", summary, err)
+	}
+	doc, err := readConfigTOMLDoc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs, _ := doc["log_dir"].(string)
+	rel, err := filepath.Rel(cfg.AppSupportDir, logs)
+	if err != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("Setup wrote logs outside the fixture's app data: %q (%v)", logs, err)
 	}
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
