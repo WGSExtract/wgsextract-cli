@@ -93,7 +93,11 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
     if not hasattr(args, "func"):
         raise RuntimeError("No command function is registered for parsed arguments.")
 
-    working_directory = Path.cwd()
+    working_directory: Path | None
+    try:
+        working_directory = Path.cwd()
+    except OSError:
+        working_directory = None
     as_json = bool(getattr(args, "json", False))
     result = CommandResult(
         command=getattr(args, "_command", None)

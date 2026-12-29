@@ -1274,3 +1274,115 @@ def test_legacy_relative_batch_does_not_trust_report_folder_namesake(
     )
     report = issue_report.build_report(run=record)
     assert report.to_dict().get("privacy_warnings")
+
+
+def test_legacy_relative_batch_collects_current_candidate_but_keeps_warning(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "people.csv").write_text(
+        "name,input\nKim Lee,missing.bam\n", encoding="utf-8"
+    )
+    record = issue_report.RunRecord(
+        "old run",
+        {"command": "workflow run", "provenance": {"params": {"batch": "people.csv"}}},
+        ["ERROR Batch analysis failed for sample(s): Kim Lee"],
+    )
+    report = issue_report.build_report(run=record)
+    assert report.privacy_warnings
+    assert "Lee" not in _report_text(report)
+
+
+@pytest.mark.parametrize(
+    ("params", "warns"),
+    [
+        ({"input": "/data/one.bam"}, False),
+        ({"vcf_inputs": ["/data/one.vcf"]}, False),
+        ({"entry": "one"}, False),
+        ({}, True),
+    ],
+    ids=["input", "vcfs", "entry", "batch-only"],
+)
+def test_unused_configured_batch_does_not_warn(tmp_path, monkeypatch, params, warns):
+    from wgsextract_cli.core.config import settings
+
+    monkeypatch.setitem(settings, "batch_file_path", str(tmp_path / "absent.csv"))
+    record = issue_report.RunRecord(
+        "run", {"command": "workflow run", "provenance": {"params": params}}
+    )
+    assert bool(issue_report.build_report(run=record).privacy_warnings) is warns
+
+
+def test_unused_readable_configured_batch_still_collects_names(tmp_path, monkeypatch):
+    from wgsextract_cli.core.config import settings
+
+    batch = tmp_path / "people.csv"
+    batch.write_text("name,input\nKim Lee,missing.bam\n", encoding="utf-8")
+    monkeypatch.setitem(settings, "batch_file_path", str(batch))
+    record = issue_report.RunRecord(
+        "run",
+        {
+            "command": "workflow run",
+            "provenance": {"params": {"input": "/data/one.bam"}},
+        },
+        ["ERROR Earlier evidence from Kim Lee"],
+    )
+    report = issue_report.build_report(run=record)
+    assert not report.privacy_warnings
+    assert "Lee" not in _report_text(report)
+
+
+@pytest.mark.parametrize("option", ["--entry", "--vcf-input"])
+def test_log_single_sample_override_does_not_warn_about_configured_batch(
+    tmp_path, monkeypatch, option
+):
+    from wgsextract_cli.core.config import settings
+
+    monkeypatch.setitem(settings, "batch_file_path", str(tmp_path / "absent.csv"))
+    log = tmp_path / "workflow.log"
+    log.write_text("ERROR Missing single-sample input\n", encoding="utf-8")
+    Path(f"{log}.provenance.json").write_text(
+        json.dumps({"argv": ["workflow", "run", option, "one"], "status": "failed"}),
+        encoding="utf-8",
+    )
+    report = api.support.build_issue_report(api.ReportIssueParams(run=log))
+    assert not report.privacy_warnings
+
+
+def test_log_only_report_redacts_working_directory_with_spaces(tmp_path, monkeypatch):
+    import argparse
+    import logging
+
+    from wgsextract_cli.core.run_log import run_logging
+
+    folder = tmp_path / "Jane Doe"
+    folder.mkdir()
+    log = tmp_path / "run.log"
+    with monkeypatch.context() as context:
+        context.chdir(folder)
+        with run_logging(
+            argparse.Namespace(log_file=str(log), log_dir=None, ref=None), ["inspect"]
+        ):
+            logging.info("Keep this diagnostic")
+    Path(f"{log}.provenance.json").unlink()
+    report = api.support.build_issue_report(api.ReportIssueParams(run=log))
+    assert "Keep this diagnostic" in report.diagnostics
+    assert "Doe" not in _report_text(report)
+
+
+def test_record_last_run_keeps_unknown_working_directory_null(tmp_path, monkeypatch):
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.last_run import record_last_run
+    from wgsextract_cli.core.results import CommandResult
+
+    monkeypatch.setitem(settings, "state_directory", str(tmp_path / "state"))
+    record_last_run(
+        CommandResult(command="workflow run"),
+        log_tail=[],
+        log_file=None,
+        working_directory=None,
+    )
+    assert (
+        json.loads(last_run_path().read_text(encoding="utf-8"))["working_directory"]
+        is None
+    )

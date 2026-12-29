@@ -175,8 +175,8 @@ pixi run wgsextract inspect --input sample.bam --log-file out/run.log
 Or set `log_dir = "~/wgse_logs"` in `config.toml` for unique per-run logs.
 The directory keeps its newest 100 generated logs and removes older ones.
 The UTF-8 DEBUG log contains Python diagnostics and pipeline/scatter messages.
-`run.log.provenance.json` records argv, CLI/platform versions, tool commands
-and versions, and small reference-index signatures. It is available during
+`run.log.provenance.json` records argv, the starting working directory,
+CLI/platform versions, tool commands and versions, and small reference-index signatures. It is available during
 the run and finalized on normal exit or handled failure; a hard kill may leave
 `running`. Existing logs are never truncated. `--quiet` suppresses console
 information, not file logging.
@@ -271,6 +271,9 @@ Local redaction removes home/user/computer names, sample/file/read names
 (including Parquet and SQLite variant-table filenames), genotypes, VCF records,
 sequences, emails, tokens and secrets; paths become
 placeholders such as `<path>/<file>.cram`. Sex and haplogroups are never included.
+If batch names cannot be collected reliably, a warning asks you to check the
+report before sharing it; readable current-folder candidates still contribute
+names to redact.
 
 Nothing is uploaded. The report and link are printed, and the complete report
 is saved as `issue-report-<time>.md` in the data folder's `state/reports`,

@@ -228,3 +228,31 @@ def test_private_provenance_omits_working_directory(tmp_path):
         is None
     )
     assert "Run working directory:" not in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps the current directory open")
+def test_run_log_records_null_when_working_directory_was_deleted(tmp_path):
+    original = Path.cwd()
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    path = tmp_path / "run.log"
+    try:
+        os.chdir(gone)
+        gone.rmdir()
+        with pytest.raises(OSError):
+            Path.cwd()
+        with run_logging(
+            argparse.Namespace(log_file=str(path), log_dir=None, ref=None), ["inspect"]
+        ):
+            metadata = json.loads(
+                Path(f"{path}.provenance.json").read_text(encoding="utf-8")
+            )
+            assert metadata["working_directory"] is None
+        assert (
+            json.loads(Path(f"{path}.provenance.json").read_text(encoding="utf-8"))[
+                "working_directory"
+            ]
+            is None
+        )
+    finally:
+        os.chdir(original)

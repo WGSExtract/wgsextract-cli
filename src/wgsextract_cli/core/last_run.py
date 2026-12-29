@@ -86,9 +86,9 @@ def record_last_run(
 
     document = {
         "schema": SCHEMA_ID,
-        "working_directory": None
-        if private_provenance
-        else str(working_directory or Path.cwd()),
+        "working_directory": str(working_directory)
+        if working_directory is not None and not private_provenance
+        else None,
         "result": result.to_dict(),
         "log_file": str(log_file) if log_file else None,
         "log_tail": log_tail[-LOG_TAIL_LINES:],

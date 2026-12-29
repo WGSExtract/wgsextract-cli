@@ -190,6 +190,7 @@ def _tail_lines(path: Path, limit: int = 400) -> list[str]:
 # Options naming files or samples, in run-log argv, by params key.
 _INPUT_OPTIONS = {
     "--batch": "batch",
+    "--entry": "entry",
     "--input": "input",
     "-i": "input",
     "--vcf-input": "vcf_input",
@@ -421,8 +422,13 @@ def _sensitive_names(
     provenance = manifest.get("provenance") or {}
     params = provenance.get("params") or {}
     batch_path = params.get("batch")
+    used_batch = bool(batch_path)
     if not batch_path and manifest.get("command") == "workflow run":
         batch_path = settings.get("batch_file_path")
+        # Run-log provenance retains the singular --vcf-input spelling.
+        used_batch = not any(
+            params.get(key) for key in ("input", "vcf_inputs", "vcf_input", "entry")
+        )
     unreadable_batches: list[str] = []
     if isinstance(batch_path, str):
         resolved = Path(batch_path).expanduser()
@@ -432,11 +438,16 @@ def _sensitive_names(
                     not isinstance(working_directory, str)
                     or not Path(working_directory).is_absolute()
                 ):
-                    raise UsageError("The run's working directory was not recorded.")
-                resolved = Path(working_directory) / resolved
+                    if used_batch:
+                        unreadable_batches.append(str(resolved))
+                    # A current-folder candidate can only add redaction; it
+                    # cannot establish that all of the original names were found.
+                else:
+                    resolved = Path(working_directory) / resolved
             sensitive |= batch_names(str(resolved))
         except (OSError, UnicodeError, UsageError):
-            unreadable_batches.append(str(resolved))
+            if used_batch and str(resolved) not in unreadable_batches:
+                unreadable_batches.append(str(resolved))
     for key in ("input", "vcf_input", "r1", "r2", "mother_vcf", "father_vcf"):
         if isinstance(params.get(key), str):
             sensitive |= file_stems(params[key])

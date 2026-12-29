@@ -59,7 +59,11 @@ class RunLogError(OSError):
 
 class RunLog:
     def __init__(self, path: Path) -> None:
-        self.working_directory = str(Path.cwd())
+        self.working_directory: str | None
+        try:
+            self.working_directory = str(Path.cwd())
+        except OSError:
+            self.working_directory = None
         self.commands: list[list[str]] = []
         self._lock = threading.Lock()
         self.path = path
@@ -252,8 +256,11 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
         except OSError as error:
             raise RunLogError(str(error)) from error
         logging.info("Persistent run log: %s", session.path)
-        if not getattr(args, "_private_provenance", False):
-            logging.info("Run working directory: %s", session.working_directory)
+        if (
+            not getattr(args, "_private_provenance", False)
+            and session.working_directory is not None
+        ):
+            logging.info('Run working directory: "%s"', session.working_directory)
         yield
         status = "success"
     finally:
