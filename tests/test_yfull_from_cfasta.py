@@ -132,6 +132,7 @@ def test_y_mt_from_gvcf_fills_uncalled_with_n_and_preserves_coordinates(
         assert m_reg.sequence == "TTTCNNNN"
 
 
+@needs_tools("samtools", "bgzip")
 def test_unindexed_ln_header_does_not_hide_y_mt(tmp_path):
     src = tmp_path / "sample.cfa"
     src.write_text(

@@ -1,6 +1,7 @@
 """`call sv` (Delly, pbsv, Sniffles) and `call cnv` (Delly): Delly runs for real
 on a tiny genome with a 2 kb deletion; pbsv and Sniffles are stood in for."""
 
+import errno
 import gzip
 import json
 import logging
@@ -1592,6 +1593,16 @@ def test_call_all_routes_cnv_caller(tmp_path: Path, request: pytest.FixtureReque
 
 
 def test_delly_safe_paths_resolves_relative_symlink_targets(tmp_path, monkeypatch):
+    probe = tmp_path / "symlink-probe"
+    try:
+        probe.symlink_to(tmp_path / "absent")
+    except OSError as error:
+        if error.errno in {errno.ENOSYS, errno.ENOTSUP} or (
+            os.name == "nt" and getattr(error, "winerror", None) == 1314
+        ):
+            pytest.skip(f"Symlinks unavailable: {error}")
+        raise
+    probe.unlink()
     monkeypatch.chdir(tmp_path)
     folder = Path("data set")
     folder.mkdir()

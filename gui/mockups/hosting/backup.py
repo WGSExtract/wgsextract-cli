@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import sqlite3
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +33,13 @@ def backup(root: Path) -> Path:
                 dest.close()
         finally:
             source.close()
-        staging.replace(target)
+        if sys.platform == "win32":
+            # A competing rename can briefly deny access to the dated target.
+            from wgsextract_cli.core.paths import retry_windows_file_in_use
+
+            retry_windows_file_in_use(lambda: staging.replace(target))
+        else:
+            staging.replace(target)
     finally:
         staging.unlink(missing_ok=True)
     for old in sorted(folder.glob("notes-????????.db"), reverse=True)[14:]:
@@ -42,6 +49,9 @@ def backup(root: Path) -> Path:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        # Standalone backups run from the checkout without installing the CLI.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.home() / "mockup-server")
     backup(parser.parse_args().root)
