@@ -402,6 +402,7 @@ class _Context:
     superseded: dict[str, Source] = field(default_factory=dict)
     # Each PharmCAT gene's result and evidence, from the pharmacogenomics section.
     pgx_genes: dict[str, PgxGene] = field(default_factory=dict)
+    pgx_source: Source | None = None
 
     def matches_alignment(self, path: Path) -> bool:
         return self.sample is None or alignment_matches(path, self.sample, self.sources)
@@ -714,7 +715,7 @@ def _labelled_calls(
             for row in rows:
                 row["reasons"] = [r for r in (row.get("reasons") or "").split("|") if r]
             return rows, True
-        except (OSError, csv.Error):
+        except (OSError, UnicodeError, csv.Error):
             pass
     for entry in source.details.get("confidence") or []:
         if isinstance(entry, Mapping) and entry.get("role") == role:
@@ -731,7 +732,7 @@ def _worst(labels: Iterable[str]) -> str:
 def _int(value: Any) -> int | None:
     try:
         return int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

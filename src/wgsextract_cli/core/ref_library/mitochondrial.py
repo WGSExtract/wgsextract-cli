@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.vcf_header import attributes
 
 RCRS_MD5 = "c68f52674c9fb33aef52dcf399755519"
 CHM13_CHRM_MD5 = "ec493a132ac4823aa696e37109f64972"
@@ -34,9 +35,7 @@ def header_md5(header: str, contig: str) -> str | None:
             if tags.get("SN") == contig:
                 return tags.get("M5", "").lower() or None
         elif line.startswith("##contig=<"):
-            fields = dict(
-                f.split("=", 1) for f in line[10:].rstrip(">").split(",") if "=" in f
-            )
+            fields = attributes(line[10:].rstrip(">"))
             if fields.get("ID") == contig:
                 return fields.get("md5", "").strip("\"'").lower() or None
     return None

@@ -1,9 +1,12 @@
 import json
 import os
 import plistlib
+import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -15,6 +18,7 @@ from scripts.installlab import (
     macos_policy,
 )
 from scripts.installlab.app_contract import load_contract
+from scripts.safe_kill import safe_killpg
 
 LAB_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "installlab"
 PLIST = "/Users/runner/Library/Preferences/dev.guiforcli.embed.wgsextract.plist"
@@ -435,18 +439,35 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
         "APP_MAIN": str(app),
         "APP_TREE": f"{root}/app/|{root}/ws/",
     }
-    run = subprocess.run(
-        ["sh", str(driver)],
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
-    )
-    assert run.returncode == 1, run.stdout + run.stderr
-    assert "the app exited during setup (exit status 3)" in run.stdout
-    found = subprocess.run(["pgrep", "-f", f"{root}/ws/"], capture_output=True)
-    assert found.stdout == b""
+    with (
+        tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stdout_file,
+        tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stderr_file,
+    ):
+        process = subprocess.Popen(
+            ["sh", str(driver)],
+            env=env,
+            stdout=stdout_file,
+            stderr=stderr_file,
+            start_new_session=True,
+        )
+        try:
+            process.wait(timeout=120)
+            stdout_file.seek(0)
+            stderr_file.seek(0)
+            stdout, stderr = stdout_file.read(), stderr_file.read()
+            assert process.returncode == 1, stdout + stderr
+            assert "the app exited during setup (exit status 3)" in stdout
+            found = subprocess.run(
+                ["pgrep", "-f", re.escape(f"{root}/ws/")],
+                capture_output=True,
+            )
+            assert found.returncode == 1, (found.returncode, found.stdout, found.stderr)
+        finally:
+            try:
+                safe_killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=10)
     timeline = [
         line.split("\t", 1)[1]
         for line in (root / "timeline.tsv").read_text(encoding="utf-8").splitlines()

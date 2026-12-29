@@ -634,35 +634,44 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         tmp_path / "idx_kid.cfa.gz",
         {"chr1": "AAaAA"},
         sample="IKID",
-        insertions=[("chr1", 3, "VV")],
+        insertions=[("chr1", 3, "KK")],
         compress=True,
     )
     unidx_mom = _write_cfa(
         tmp_path / "unidx_mom.cfa",
         {"chr1": "AAaAA"},
         sample="UMOM",
-        insertions=[("chr1", 3, "VV")],
+        insertions=[("chr1", 3, "TT")],
         compress=False,
     )
     unidx_dad = _write_cfa(
         tmp_path / "unidx_dad.cfa",
-        {"chr1": "AAAAA"},
+        {"chr1": "AAaAA"},
         sample="UDAD",
+        insertions=[("chr1", 3, "GG")],
         compress=False,
     )
-    res_mix = api.consensus.phase(
-        api.ConsensusPhaseParams(
-            input=idx_kid,
-            mother=unidx_mom,
-            father=unidx_dad,
-            compress=False,
-            outdir=tmp_path / "mix_out",
-        )
+    for parent in (unidx_mom, unidx_dad):
+        Path(f"{parent}.fai").unlink()
+        with ConsensusFastaReader(parent) as reader:
+            assert not reader.indexed
+    with ConsensusFastaReader(idx_kid) as reader:
+        assert reader.indexed
+    # The API prepares private indexes; call the engine to cover streaming parents.
+    mix_out = tmp_path / "mix_out"
+    mix_out.mkdir()
+    res_mix = phase_cfasta_trio(
+        idx_kid,
+        mother_path=unidx_mom,
+        father_path=unidx_dad,
+        maternal_out=mix_out / "idx_kid_maternal.hfna",
+        paternal_out=mix_out / "idx_kid_paternal.hfna",
+        compress=False,
     )
-    assert res_mix.metrics["ins_phased"] == 1
-    mix_mat = _read_hfna(tmp_path / "mix_out/idx_kid_maternal.cfa")
-    mix_pat = _read_hfna(tmp_path / "mix_out/idx_kid_paternal.cfa")
-    assert mix_mat["chr1_3"] == "TT" and "chr1_3" not in mix_pat
+    assert res_mix.totals.ins_phased == 1
+    mix_mat = _read_hfna(tmp_path / "mix_out/idx_kid_maternal.hfna")
+    mix_pat = _read_hfna(tmp_path / "mix_out/idx_kid_paternal.hfna")
+    assert mix_mat["chr1_3"] == "TT" and mix_pat["chr1_3"] == "GG"
 
     # 4. --region preserves coordinate slice in output header & insertion anchor stays in bounds.
     region_kid = _write_cfa(

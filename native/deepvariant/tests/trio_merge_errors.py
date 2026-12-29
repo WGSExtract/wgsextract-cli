@@ -57,7 +57,8 @@ def main() -> None:
                 timeout=10,
                 check=False,
             )
-        injections = (root / f"{fault}.log").read_text().count("INJECTED_ONE_")
+        log = (root / f"{fault}.log").read_text()
+        injections = log.count("INJECTED_ONE_")
         try:
             count: int | str = record_count(destination)
         except (OSError, AssertionError) as exc:
@@ -73,6 +74,10 @@ def main() -> None:
         if fault == "control":
             if child.returncode or destination.read_bytes() != original:
                 raise AssertionError("merge control bytes/order differ")
+        elif fault == "prefix" and (
+            count != 1 or "WROTE_COMPLETE_RECORD_PREFIX" not in log
+        ):
+            raise AssertionError("no complete record prefix before ENOSPC")
         elif child.returncode == 0 or (
             fault in ("write", "close", "prefix") and injections != 1
         ):

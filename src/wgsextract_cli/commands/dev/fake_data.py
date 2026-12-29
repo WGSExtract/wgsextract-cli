@@ -134,96 +134,22 @@ def generate_fake_genomics_data(
             # Wrap around
             return noise_buffer[start:] + noise_buffer[: length - (noise_size - start)]
 
-    # Chromosome lengths
+    need_bam = any(t in types for t in ["bam", "cram", "fastq"])
+    # Chromosome lengths come from the same assembly dictionary as real inputs.
     if full_size:
-        if is_t2t_build(build):
-            chroms = {
-                "chr1": 248387328,
-                "chr2": 242696752,
-                "chr3": 201105948,
-                "chr4": 193574945,
-                "chr5": 182045439,
-                "chr6": 172126628,
-                "chr7": 160567428,
-                "chr8": 146259331,
-                "chr9": 150617247,
-                "chr10": 134758134,
-                "chr11": 135127769,
-                "chr12": 133324548,
-                "chr13": 113566686,
-                "chr14": 101161492,
-                "chr15": 99753195,
-                "chr16": 96330374,
-                "chr17": 84276017,
-                "chr18": 80542538,
-                "chr19": 61707364,
-                "chr20": 66210255,
-                "chr21": 45090682,
-                "chr22": 57938617,
-                "chrX": 154259566,
-                "chrY": 62460029,
-                "chrM": 16569,
-            }
-        elif is_hg19:
-            chroms = {
-                "1": 249250621,
-                "2": 243199373,
-                "3": 198022430,
-                "4": 191154276,
-                "5": 180915260,
-                "6": 171115067,
-                "7": 159138663,
-                "8": 146364022,
-                "9": 141213431,
-                "10": 135534747,
-                "11": 135006516,
-                "12": 133851895,
-                "13": 115169878,
-                "14": 107349540,
-                "15": 102531392,
-                "16": 90354753,
-                "17": 81195210,
-                "18": 78077248,
-                "19": 59128983,
-                "20": 63025520,
-                "21": 48129895,
-                "22": 51304566,
-                "X": 155270560,
-                "Y": 59373566,
-                "MT": 16569,
-            }
-        else:
-            chroms = {
-                "chr1": 248956422,
-                "chr2": 242193529,
-                "chr3": 198295559,
-                "chr4": 190214555,
-                "chr5": 181538259,
-                "chr6": 170805979,
-                "chr7": 159345973,
-                "chr8": 145138636,
-                "chr9": 138394717,
-                "chr10": 133797422,
-                "chr11": 135086622,
-                "chr12": 133275309,
-                "chr13": 114364328,
-                "chr14": 107043718,
-                "chr15": 101991189,
-                "chr16": 90338345,
-                "chr17": 83257441,
-                "chr18": 80373285,
-                "chr19": 58617616,
-                "chr20": 64444167,
-                "chr21": 46709983,
-                "chr22": 50818468,
-                "chrX": 156040895,
-                "chrY": 57227415,
-                "chrM": 16569,
-            }
+        from wgsextract_cli.core.chromosomes import assembly_lengths
+
+        canonical_build = (
+            "t2t" if is_t2t_build(build) else "hg19" if is_hg19 else "hg38"
+        )
+        chroms = {
+            fake_contig_name(name, build): length
+            for name, length in assembly_lengths(canonical_build).items()
+        }
 
         # Calculate estimated BAM size to warn user
         # 1x WGS BAM is roughly 3GB.
-        est_bam_gb = 3 * coverage
+        est_bam_gb = 3 * coverage if need_bam else 0
         if est_bam_gb > 1:
             logging.warning(
                 f"Generating {est_bam_gb:.1f}GB of fake data. This will take significant time and disk space."
@@ -251,7 +177,6 @@ def generate_fake_genomics_data(
     # 0. Pre-generate consistent variants only for the legacy scaled BAM path.
     # The default streaming path applies deterministic SNPs in-flight without a
     # chromosome-wide variant map so it works at full-genome scale.
-    need_bam = any(t in types for t in ["bam", "cram", "fastq"])
     use_streaming_bam = need_bam and not legacy_bam
     consistent_variants = {}
     if need_bam and not use_streaming_bam:
@@ -470,31 +395,36 @@ def generate_fake_genomics_data(
         # BAM mates do not keep pair order at high coverage; collate first so
         # R1 and R2 come out in step.
         collated_path = str(Path(outdir, "fake.collated.bam"))
-        run_command(
-            [
-                "samtools",
-                "collate",
-                "-T",
-                str(Path(outdir, "fake.collate")),
-                "-o",
-                collated_path,
-                bam_path,
-            ]
-        )
-        run_command(
-            [
-                "samtools",
-                "fastq",
-                "-1",
-                r1_path,
-                "-2",
-                r2_path,
-                collated_path,
-            ],
-            # Fake reads are all properly paired; discard anything else.
-            stdout=subprocess.DEVNULL,
-        )
-        Path(collated_path).unlink()
+        try:
+            run_command(
+                [
+                    "samtools",
+                    "collate",
+                    "-T",
+                    str(Path(outdir, "fake.collate")),
+                    "-o",
+                    collated_path,
+                    bam_path,
+                ]
+            )
+            run_command(
+                [
+                    "samtools",
+                    "fastq",
+                    "-1",
+                    r1_path,
+                    "-2",
+                    r2_path,
+                    collated_path,
+                ],
+                # Fake reads are all properly paired; discard anything else.
+                stdout=subprocess.DEVNULL,
+            )
+        finally:
+            Path(collated_path).unlink(missing_ok=True)
+            if "bam" not in types:
+                Path(bam_path).unlink(missing_ok=True)
+                Path(bam_path + ".bai").unlink(missing_ok=True)
         current_result().add_output(r1_path, "fastq_r1")
         current_result().add_output(r2_path, "fastq_r2")
         logging.info(f"Created {r1_path}")

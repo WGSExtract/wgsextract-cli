@@ -89,7 +89,12 @@ def panel_audit(ctx: _Context) -> ReportPanelAuditDocument | None:
     )
     assert source is not None
     section: ReportPanelAuditDocument = {
-        **_section("panel_audit", [source], ctx),
+        **_section(
+            "panel_audit",
+            [source],
+            ctx,
+            newer_attempt_matches=lambda run: _panel_key(run) == panel_key,
+        ),
         "research_only": True,
         "disclaimer": DISCLAIMER,
     }

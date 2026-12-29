@@ -25,8 +25,9 @@ type DeleteOutputsRequest struct {
 
 // DeleteOutputsResult is the response for POST /v1/library/outputs/delete.
 type DeleteOutputsResult struct {
-	Version string   `json:"version"`
-	Deleted []string `json:"deleted"`
+	Version         string   `json:"version"`
+	Deleted         []string `json:"deleted"`
+	RefreshRequired bool     `json:"refresh_required,omitempty"`
 }
 
 type sidecarStamp struct {
@@ -613,16 +614,22 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 	if len(deleted) == 0 {
 		return nil, err
 	}
-	res := &DeleteOutputsResult{Deleted: deleted}
+	res := &DeleteOutputsResult{Deleted: deleted, Version: inv.lib.Version, RefreshRequired: true}
 	catalogErr := inv.reconcileDeletedOutputs(ctx, deleted)
-	if err := errors.Join(err, catalogErr, s.persistOutputDeletion(ctx, inv)); err != nil {
-		return res, err
+	persistErr := s.persistOutputDeletion(ctx, inv)
+	if err != nil {
+		return res, errors.Join(err, catalogErr, persistErr)
+	}
+	// All requested unlinks committed; cleanup or refresh failure must not invite a retry.
+	if catalogErr != nil || persistErr != nil {
+		return res, nil
 	}
 	fresh, err := s.scanForMutationLocked(ctx)
 	if err != nil {
-		return res, err
+		return res, nil
 	}
 	res.Version = fresh.lib.Version
+	res.RefreshRequired = false
 	return res, nil
 }
 

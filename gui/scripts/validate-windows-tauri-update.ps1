@@ -304,17 +304,40 @@ function Resolve-UpdaterPublicKey {
 function Get-TargetProcesses {
     param([string]$AppName = "", [string]$AppIdentifier = "")
 
-    $needles = @($AppName, $AppIdentifier, "wgsextract-gui","\wgs-extract\", "/wgs-extract/") |
-        Where-Object { $_ } |
-        Select-Object -Unique
-    Get-CimInstance Win32_Process | Where-Object {
-        $processCommandLine = $_.CommandLine
-        $processName = $_.Name
-        $_.ProcessId -ne $PID `
-            -and $processCommandLine `
-            -and $processName -notmatch '(?i)(setup|installer|uninstall)' `
-            -and $processCommandLine -notmatch '(?i)(setup|installer|updater|uninstall)\.exe' `
-            -and ($needles | Where-Object { $processCommandLine -like "*$_*" })
+    $processes = @(Get-CimInstance Win32_Process)
+    $ancestors = [System.Collections.Generic.HashSet[int]]::new()
+    $ancestor = $PID
+    while ($ancestor -gt 0 -and $ancestors.Add($ancestor)) {
+        $parent = $processes | Where-Object { $_.ProcessId -eq $ancestor } | Select-Object -First 1
+        if (-not $parent) { break }
+        $ancestor = [int]$parent.ParentProcessId
+    }
+    $names = @("wgsextract-gui.exe", "wgsextractd.exe")
+    if ($AppName) { $names += "$AppName.exe" }
+    $installDirectories = @()
+    $appNames = @($AppName, "WGSExtract", "WGSExtract Web", "WGSExtract Windows WebUI") |
+        Where-Object { $_ } | Select-Object -Unique
+    foreach ($name in $appNames) {
+        if ($env:LOCALAPPDATA) { $installDirectories += Join-Path $env:LOCALAPPDATA $name }
+        foreach ($hive in "HKCU:", "HKLM:") {
+            $key = Get-ItemProperty -LiteralPath "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\$name" -ErrorAction SilentlyContinue
+            if ($key -and $key.InstallLocation) { $installDirectories += $key.InstallLocation.Trim().Trim('"') }
+        }
+    }
+    $installPrefixes = @($installDirectories | ForEach-Object {
+        [IO.Path]::GetFullPath($_).TrimEnd('\') + '\'
+    } | Select-Object -Unique)
+    $processes | Where-Object {
+        $inInstall = $false
+        if ($_.ExecutablePath) {
+            $executable = [IO.Path]::GetFullPath($_.ExecutablePath)
+            $inInstall = @($installPrefixes | Where-Object {
+                $executable.StartsWith($_, [StringComparison]::OrdinalIgnoreCase)
+            }).Count -gt 0
+        }
+        -not $ancestors.Contains([int]$_.ProcessId) `
+            -and $_.Name -notmatch '(?i)(setup|installer|uninstall)' `
+            -and ($_.Name -in $names -or $inInstall)
     } | Select-Object ProcessId, ParentProcessId, Name, CommandLine
 }
 

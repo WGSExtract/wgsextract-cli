@@ -74,6 +74,8 @@ def load_run(
         )
     schema = document.get("schema")
     if schema == "wgsextract.last-run/1":
+        if not isinstance(document.get("result"), dict):
+            raise UsageError("--run: recorded run must contain a result object.")
         return RunRecord(
             "recorded run (--run)", document["result"], _log_tail_of(document)
         )
@@ -360,6 +362,8 @@ def batch_names(path: str) -> set[str]:
             except csv.Error:
                 dialect = csv.excel
             rows = list(itertools.islice(csv.reader(f, dialect=dialect), 100_000))
+    except csv.Error:
+        raise UsageError("Cannot read batch CSV for report redaction.") from None
     except OSError:
         return set()
     if not rows:

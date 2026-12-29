@@ -159,14 +159,17 @@ func (aw *activeWorker) markDone() {
 // Manager schedules, runs, tracks, persists, and cancels jobs with native Go concurrency
 // and real-time SSE fan-out via EventHub.
 type Manager struct {
-	opts      ManagerOptions
-	jobsDir   string
-	now       func() time.Time
-	spawner   WorkerSpawner
-	ownerLock *ownerLock
-	history   *HistoryStore
-	hub       *EventHub
+	opts        ManagerOptions
+	jobsDir     string
+	now         func() time.Time
+	spawner     WorkerSpawner
+	spawnCtx    context.Context
+	spawnCancel context.CancelFunc
+	ownerLock   *ownerLock
+	history     *HistoryStore
+	hub         *EventHub
 
+	configFingerprint    func() ConfigFingerprints
 	mu                   sync.Mutex
 	cond                 *sync.Cond
 	closing              bool
@@ -299,9 +302,10 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		unsavedSexIndex:      make(map[coverageIndexKey]map[string]*SexReceipt),
 		seq:                  history.MaxSeq(),
 	}
+	m.spawnCtx, m.spawnCancel = context.WithCancel(context.Background())
 	m.cond = sync.NewCond(&m.mu)
 	// Run an initial history retention pass on startup.
-	m.history.Prune(m.canReleaseHistory)
+	m.history.Prune(m.canReleaseHistory, m.historyRemoved)
 	return m, nil
 }
 
@@ -667,6 +671,14 @@ func (m *Manager) HasDynamicAllowed() bool {
 
 // ConfigPath returns the configured config.toml path forwarded to workers and preflight.
 func (m *Manager) ConfigPath() string { return m.opts.ConfigPath }
+
+// SetConfigFingerprint supplies the configuration identity captured when a queued job starts.
+// The callback runs under the manager lock and must not call back into the manager.
+func (m *Manager) SetConfigFingerprint(capture func() ConfigFingerprints) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.configFingerprint = capture
+}
 
 // CheckJobIDAvailable validates that id is a valid UUIDv4 not currently in use in memory or disk history.
 func (m *Manager) CheckJobIDAvailable(id string) error {
@@ -1407,6 +1419,10 @@ func (m *Manager) Cancel(jobID string, strict bool) (*JobSnapshot, error) {
 	)
 
 	m.mu.Lock()
+	if _, submitting := m.submitting[validID]; submitting {
+		m.mu.Unlock()
+		return nil, &RequestError{Status: http.StatusConflict, Code: "job_submitting", Message: "Job submission is still in progress."}
+	}
 	mj, ok := m.jobs[validID]
 	if !ok {
 		m.mu.Unlock()
@@ -1420,6 +1436,9 @@ func (m *Manager) Cancel(jobID string, strict bool) (*JobSnapshot, error) {
 				return nil, &RequestError{Status: http.StatusNotFound, Code: "unknown_job", Message: fmt.Sprintf("No job %q.", jobID)}
 			}
 			return nil, nil
+		}
+		if !rec.Done() {
+			return nil, &RequestError{Status: http.StatusConflict, Code: "job_submitting", Message: "Job submission is still in progress."}
 		}
 		if strict {
 			return nil, &RequestError{Status: http.StatusConflict, Code: "finished", Message: fmt.Sprintf("Job %s already finished (%s).", rec.ID, rec.Status)}
@@ -1819,6 +1838,7 @@ func (m *Manager) Close(ctx context.Context) error {
 
 		m.mu.Lock()
 		m.closing = true
+		m.spawnCancel()
 		m.cond.Broadcast()
 		code := "server_stopped"
 		for _, id := range m.queue {
@@ -2088,6 +2108,16 @@ func (m *Manager) startLocked(mj *managedJob) {
 	mj.rec.Status = StatusRunning
 	mj.rec.Started = &ts
 	mj.rec.StartedNs = now.UnixNano()
+	if m.configFingerprint != nil {
+		fingerprints := m.configFingerprint()
+		mj.rec.ConfigFingerprint = fingerprints.Content
+		mj.rec.ConfigMetadataFingerprint = fingerprints.Metadata
+		mj.rec.ConfigAllLocal = fingerprints.AllLocal
+		if mj.rec.ConfigFingerprint == "" {
+			// Distinguish a failed capture from a legacy record without metadata.
+			mj.rec.ConfigFingerprint = "unavailable"
+		}
+	}
 	aw := newActiveWorker()
 	m.active[mj.rec.ID] = aw
 	m.publishLocked(mj.rec, JobEvent{
@@ -2229,7 +2259,7 @@ func (m *Manager) launchWorker(mj *managedJob, aw *activeWorker, recSnapshot *Jo
 	}
 	writeJobLogHeader(logWriter, recSnapshot)
 
-	worker, err = m.spawner.Spawn(context.Background(), WorkerLaunchSpec{
+	worker, err = m.spawner.Spawn(m.spawnCtx, WorkerLaunchSpec{
 		JobID:   jobID,
 		Request: req,
 		Stderr:  logWriter,
@@ -2615,16 +2645,11 @@ func (m *Manager) saveOneRecord(rec *JobRecord) error {
 	return m.history.Save(rec)
 }
 
-// A nil record retries only pending writes, after the last worker has stopped.
-func (m *Manager) persistFinished(rec *JobRecord) error {
+// Always claim the current pending snapshot, not a caller clone that another
+// writer may already have saved and history removal may already have retired.
+func (m *Manager) persistFinished(_ *JobRecord) error {
 	m.mu.Lock()
-	batch := make([]*JobRecord, 0, len(m.unsaved)+1)
-	if rec != nil {
-		if _, alreadySaving := m.saving[rec.ID]; !alreadySaving {
-			m.saving[rec.ID] = struct{}{}
-			batch = append(batch, rec)
-		}
-	}
+	batch := make([]*JobRecord, 0, len(m.unsaved))
 	for id, pending := range m.unsaved {
 		if _, alreadySaving := m.saving[id]; alreadySaving {
 			continue
@@ -2666,7 +2691,7 @@ func (m *Manager) persistFinished(rec *JobRecord) error {
 	}
 
 	if anySaved {
-		if m.history.Prune(m.canReleaseHistory) > 0 {
+		if m.history.Prune(m.canReleaseHistory, m.historyRemoved) > 0 {
 			m.finishedGen.Add(1)
 		}
 	}
@@ -2679,15 +2704,18 @@ func (m *Manager) canReleaseHistory(jobID string, removeRecord bool) bool {
 	if m.isActiveLocked(jobID) || m.isRemovingOrUnsavedBusyLocked(jobID) {
 		return false
 	}
-	if removeRecord {
-		if idx := indexOfString(m.finished, jobID); idx >= 0 {
-			m.finished = append(m.finished[:idx], m.finished[idx+1:]...)
-		}
-		delete(m.jobs, jobID)
-		m.hub.ForgetJob(jobID)
-		m.hub.PublishRemoved(jobID)
-	}
 	return true
+}
+
+func (m *Manager) historyRemoved(jobID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if idx := indexOfString(m.finished, jobID); idx >= 0 {
+		m.finished = append(m.finished[:idx], m.finished[idx+1:]...)
+	}
+	delete(m.jobs, jobID)
+	m.hub.ForgetJob(jobID)
+	m.hub.PublishRemoved(jobID)
 }
 
 func (m *Manager) publishLocked(rec *JobRecord, ev JobEvent, errRec *JobError) {

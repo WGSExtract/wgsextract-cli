@@ -13,6 +13,7 @@ import json
 import os
 import signal
 import sys
+import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -843,17 +844,18 @@ _ACTION_HANDLERS: dict[str, _ActionHandler] = {
 
 def handle_request(req: Mapping[str, Any]) -> HelperResponse:
     """Dispatch one decoded JSON preflight request and return the response envelope."""
+    action = None
     try:
-        ctx = parse_context(req.get("context"))
-        if ctx.config_path or ctx.workspace_dir:
-            use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
-        guard = _make_guard(ctx)
         raw_action = req.get("action")
         action = (
             _ACTION_ALIASES.get(raw_action, raw_action)
             if isinstance(raw_action, str)
             else None
         )
+        ctx = parse_context(req.get("context"))
+        if ctx.config_path or ctx.workspace_dir:
+            use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
+        guard = _make_guard(ctx)
         handler = _ACTION_HANDLERS.get(action) if action is not None else None
         if handler is None:
             raise RequestError(
@@ -875,6 +877,9 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
             response["error"]["admitted_folder"] = err.admitted_folder
         return response
     except Exception as exc:
+        if action == ACTION_LOOKUP:
+            traceback.print_exc(file=sys.stderr)
+            return _error_response(500, "internal", "Lookup failed.")
         return _error_response(500, "internal", f"Preflight failed: {exc}")
 
 
@@ -922,7 +927,10 @@ def run_stream(
         )
         return 0
 
-    if allowed_actions is not None and decoded.get("action") not in allowed_actions:
+    if allowed_actions is not None and (
+        not isinstance(decoded.get("action"), str)
+        or decoded.get("action") not in allowed_actions
+    ):
         _write_response(
             out_stream,
             _error_response(
@@ -1002,7 +1010,24 @@ def run_scan_stream(
         out_stream.flush()
         return 0
 
-    ctx = parse_context(decoded.get("context"))
+    try:
+        ctx = parse_context(decoded.get("context"))
+    except RequestError as exc:
+        out_stream.write(
+            json.dumps(
+                {
+                    "event": "error",
+                    "error": {
+                        "status": exc.status,
+                        "code": exc.code,
+                        "message": str(exc),
+                    },
+                }
+            )
+            + "\n"
+        )
+        out_stream.flush()
+        return 0
     if ctx.config_path or ctx.workspace_dir:
         use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
     library_scan_helper.run_library_scan_stream(decoded, in_stream, out_stream)

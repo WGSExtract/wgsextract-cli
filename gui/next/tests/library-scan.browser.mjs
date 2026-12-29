@@ -105,6 +105,8 @@ function createFixture({ people = [], onLibraryGet, onQuickScan, onDeepScan } = 
     conflicts: 0,
     importRefusals: [],
     importedItems: [],
+    refreshRequired: false,
+    libraryFailures: 0,
     truncated: false,
     race: undefined,
     raceHeld: false,
@@ -139,6 +141,10 @@ async function handleFixtureRequest(fixture, request, response) {
   if (request.method === "GET" && url.pathname === "/v1/") return send(200, { name: "wgsextract", version: "fixture" });
   if (request.method === "GET" && url.pathname === "/v1/library") {
     onLibraryGet?.();
+    if (state.libraryFailures > 0) {
+      state.libraryFailures--;
+      return send(500, { error: { code: "internal" } });
+    }
     return send(200, { people, unassigned: [], unlisted: [], truncated: state.truncated, version: version() });
   }
   if (request.method === "GET" && url.pathname === "/v1/disks") return send(200, { disks: [] });
@@ -163,6 +169,7 @@ async function handleFixtureRequest(fixture, request, response) {
       });
     if (request.method === "GET" && state.race && !state.raceHeld) {
       state.raceHeld = true;
+      state.raceStarted?.resolve();
       await new Promise((resolve) => (state.releaseHeld = resolve));
       done();
       state.raceAnswered = true;
@@ -247,7 +254,11 @@ async function handleFixtureRequest(fixture, request, response) {
           })),
         });
     }
-    return send(200, { version: version(), imported: state.importedItems });
+    return send(200, {
+      version: state.refreshRequired ? data.version : version(),
+      imported: state.importedItems,
+      refresh_required: state.refreshRequired,
+    });
   }
   if (request.method === "POST" && url.pathname === "/v1/library/people") {
     if (data.version !== version()) return send(409, { error: { code: "library_changed" } });
@@ -326,38 +337,29 @@ async function startFixtureServer(t, options = {}) {
   return { discovery, previewUrl, state: fixture.state, changeLibrary: fixture.changeLibrary };
 }
 
-async function advanceUntilCount(page, getCount, target, tickMs, maxBudgetMs) {
-  let advanced = 0;
-  while (getCount() < target && advanced < maxBudgetMs) {
-    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-    if (getCount() >= target) break;
-    const step = Math.min(tickMs, maxBudgetMs - advanced);
-    await page.clock.fastForward(step);
-    advanced += step;
-  }
-  assert.ok(
-    getCount() >= target,
-    `Expected count >= ${target} within ${maxBudgetMs}ms of fake time (got ${getCount()})`
-  );
-}
-
 async function advanceDeepPoll(page, state, count = 1, { awaitResponse = !state.race } = {}) {
-  if (!awaitResponse) {
-    await advanceUntilCount(page, () => state.progressChecks, state.progressChecks + count, 250, count * 500 + 1_000);
-    return;
-  }
   for (let poll = 0; poll < count; poll++) {
-    const progress = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === `/v1/library/scan/${scanId}` && response.request().method() === "GET"
-    );
-    try {
-      await advanceUntilCount(page, () => state.progressChecks, state.progressChecks + 1, 250, 1_500);
-      await (await progress).finished();
-    } catch (error) {
-      void progress.catch(() => undefined);
-      throw error;
+    const matches = (request) =>
+      new URL(request.url()).pathname === `/v1/library/scan/${scanId}` && request.method() === "GET";
+    if (awaitResponse) {
+      await advancePoll(page, () => state.progressChecks, matches, 500);
+      continue;
     }
+    // Crossing-cancel tests deliberately hold the response. Wait for the request,
+    // not a fixture counter which changes only after real HTTP delivery.
+    let sent = false;
+    const requested = page.waitForRequest(matches).then(() => {
+      sent = true;
+    });
+    void requested.catch(() => undefined);
+    await withPausedPollClock(page, 1_500, async (advanced) => {
+      while (!sent && advanced < 1_500) {
+        const step = Math.min(250, 1_500 - advanced);
+        await page.clock.fastForward(step);
+        advanced += step;
+      }
+      await requested;
+    });
   }
 }
 
@@ -678,6 +680,41 @@ test("#2251: a library refresh while a folder scan is pending blocks import unti
   assert.equal(state.imports[1].version, state.scanVersions.at(-1));
 });
 
+for (const refreshRequired of [true, false]) {
+  test(`#3171: saved folder import keeps retrying reads (refresh_required=${refreshRequired})`, async (t) => {
+    const fixture = await startFixtureServer(t);
+    const { state } = fixture;
+    state.refreshRequired = refreshRequired;
+    state.importedItems = [{ id: "a".repeat(64), name: "Saved", created: true, added: ["/data/family/alice.bam"] }];
+    const page = await openScan(t, fixture);
+    if (!refreshRequired) state.libraryFailures = 1;
+    await page.getByRole("button", { name: "Import selected (1)" }).click();
+    await page
+      .getByText(
+        "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
+      )
+      .waitFor();
+    await page.getByText("Imported 1 file(s) into the library.").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Import selected (1)" }).count(), 0);
+    state.libraryFailures = 1;
+    const failedRefresh = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/v1/library" && response.status() === 500
+    );
+    await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+    await failedRefresh;
+    await page.waitForFunction(() => !document.querySelector(".scan-done button")?.disabled);
+    assert.equal(await page.getByRole("button", { name: "Refresh library", exact: true }).count(), 1);
+    await page
+      .getByText(
+        "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
+      )
+      .waitFor();
+    await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh library", exact: true }).waitFor({ state: "hidden" });
+    assert.equal(state.imports.length, 1);
+  });
+}
+
 test("#2309: an import refused as stale scans again instead of resending its decisions", async (t) => {
   const fixture = await startFixtureServer(t);
   const { state } = fixture;
@@ -740,7 +777,15 @@ test("#2309: a progress check that crosses a cancel never shows the discarded de
 
   for (const race of ["get-first", "delete-first"]) {
     const secondReplyGate = Promise.withResolvers();
-    Object.assign(state, { deepState: undefined, race, raceHeld: false, raceAnswered: false, secondReplyGate });
+    const raceStarted = Promise.withResolvers();
+    Object.assign(state, {
+      deepState: undefined,
+      race,
+      raceHeld: false,
+      raceAnswered: false,
+      secondReplyGate,
+      raceStarted,
+    });
     const crossingGet = page.waitForResponse(
       (response) => response.url().endsWith(`/v1/library/scan/${scanId}`) && response.request().method() === "GET"
     );
@@ -749,8 +794,12 @@ test("#2309: a progress check that crosses a cancel never shows the discarded de
     );
     try {
       await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
-      const deadline = Date.now() + 10_000;
-      while (!state.raceHeld && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+      const raceTimeout = setTimeout(() => raceStarted.reject(new Error("Expected held scan within 10000ms")), 10_000);
+      try {
+        await raceStarted.promise;
+      } finally {
+        clearTimeout(raceTimeout);
+      }
       assert.ok(state.raceHeld, race);
       await page.getByRole("button", { name: "Cancel scan" }).click();
       if (race === "get-first") {
@@ -822,10 +871,14 @@ test("#2309: a failed progress check keeps the deep scan, with Check again and C
   state.statusFailures = 1;
   await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
   await stalled.waitFor();
+  const cancelled = page.waitForResponse(
+    (response) => response.url().endsWith(`/v1/library/scan/${scanId}`) && response.request().method() === "DELETE",
+    { timeout: 10_000 }
+  );
+  void cancelled.catch(() => undefined);
   await page.getByRole("button", { name: "Choose files" }).click();
   await page.getByRole("heading", { name: "Scan a folder of genome files" }).waitFor({ state: "detached" });
-  const deadline = Date.now() + 10_000;
-  while (state.cancelled < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  await cancelled;
   assert.equal(state.cancelled, 2);
 });
 
@@ -1102,3 +1155,100 @@ for (const incomplete of [true, false]) {
     }
   });
 }
+
+for (const supersededStatus of [200, 500]) {
+  test(`#3171: a superseded saved-import refresh waits for the newer job refresh (${supersededStatus})`, async (t) => {
+    const fixture = await startFixtureServer(t);
+    fixture.state.refreshRequired = true;
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    const job = { id: "import-refresh-3171", op: "file/info", status: "running", created: "2026-01-01T00:00:00Z" };
+    await page.route("**/v1/jobs?detail=1*", (route) => route.fulfill({ json: { complete: true, jobs: [job] } }));
+    await page.goto(`${fixture.previewUrl}/next/add`);
+    await page.getByRole("button", { name: "Scan a folder" }).click();
+    await page.getByLabel("Results folder").fill("/data/family");
+    await page.getByRole("button", { name: "Scan folder" }).click();
+    await page.getByRole("button", { name: "Import selected (1)" }).click();
+    const refresh = page.getByRole("button", { name: "Refresh library", exact: true });
+    await refresh.waitFor();
+    const firstStarted = Promise.withResolvers();
+    const firstRelease = Promise.withResolvers();
+    const newerStarted = Promise.withResolvers();
+    const newerRelease = Promise.withResolvers();
+    t.after(() => {
+      firstRelease.resolve();
+      newerRelease.resolve();
+    });
+    let reads = 0;
+    const refreshedName = "Latest inventory";
+    await page.route("**/v1/library?*", async (route) => {
+      const first = ++reads === 1;
+      (first ? firstStarted : newerStarted).resolve();
+      await (first ? firstRelease : newerRelease).promise;
+      await route.fulfill({
+        status: first ? supersededStatus : 200,
+        json: {
+          version: (first ? "a" : "b").repeat(64),
+          people: first ? [] : [{ id: "c".repeat(32), name: refreshedName, files: [] }],
+          unassigned: [],
+          unlisted: [],
+          truncated: false,
+        },
+      });
+    });
+    await refresh.click();
+    await firstStarted.promise;
+    job.status = "succeeded";
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await newerStarted.promise;
+    const oldResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/v1/library");
+    firstRelease.resolve();
+    await (await oldResponse).finished();
+    newerRelease.resolve();
+    await page.locator(".scan-done").getByRole("link", { name: refreshedName, exact: true }).waitFor();
+    assert.equal(await refresh.count(), 0);
+    assert.equal(fixture.state.imports.length, 1);
+  });
+}
+
+test("#2294: deep scan polling waits for a delayed status request to reach the fixture", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture, { installClock: true });
+  const gate = Promise.withResolvers();
+  t.after(gate.resolve);
+  const isStatus = (request) =>
+    new URL(request.url()).pathname === `/v1/library/scan/${scanId}` && request.method() === "GET";
+  let sent = false;
+  page.on("request", (request) => {
+    if (isStatus(request)) sent = true;
+  });
+  await page.route(`**/v1/library/scan/${scanId}`, async (route) => {
+    if (isStatus(route.request())) await gate.promise;
+    await route.continue();
+  });
+  let clockMoved = false;
+  const pauseAt = page.clock.pauseAt.bind(page.clock);
+  page.clock.pauseAt = async (target) => {
+    clockMoved = true;
+    await pauseAt(target);
+  };
+  const fastForward = page.clock.fastForward.bind(page.clock);
+  page.clock.fastForward = async (step) => {
+    assert.ok(!sent || state.progressChecks > 0, "Advanced fake time before the scan fixture received its poll");
+    clockMoved = true;
+    await fastForward(step);
+  };
+  const waitForResponse = page.waitForResponse.bind(page);
+  page.waitForResponse = (...args) => {
+    const response = waitForResponse(...args);
+    if (clockMoved) gate.resolve();
+    return response;
+  };
+  try {
+    await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
+    await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+  } finally {
+    gate.resolve();
+  }
+});

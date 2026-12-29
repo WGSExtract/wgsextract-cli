@@ -839,3 +839,134 @@ def test_2269_catalog_save_retry_still_refuses_an_edit_made_meanwhile(
     assert [p.name for p in created.folder.iterdir()] == [
         genome_library.GENOME_CONFIG_NAME
     ]
+
+
+def test_mtdna_fasta_invalid_deflate_is_unavailable(tmp_path):
+    from wgsextract_cli.core.mygenomes.facts import mtdna_fasta_build
+
+    path = tmp_path / "sample.fa.gz"
+    path.write_bytes(bytes.fromhex("1f8b0800000000000003ff") + b"\0" * 8)
+    assert mtdna_fasta_build(path) is None
+
+
+@pytest.mark.parametrize("newline", ["\n", ""])
+def test_microarray_three_complete_rows(tmp_path, newline):
+    from wgsextract_cli.core.mygenomes.files import classify
+
+    path = tmp_path / "sample.txt"
+    path.write_text(
+        "# 23andMe\nrs1\t1\t10\tAG\nrs2\t1\t20\tAA\nrs3\t1\t30\tGG" + newline
+    )
+    assert classify(path) == ("microarray", False)
+
+
+def test_gvcf_bgz_classification_and_primary(tmp_path, monkeypatch):
+    from wgsextract_cli.core.mygenomes import catalog, library
+    from wgsextract_cli.core.mygenomes.files import classify, classify_subtype
+
+    path = tmp_path / "sample.gvcf.bgz"
+    path.touch()
+    assert classify(path) == ("vcf", False)
+    assert classify_subtype(path, "vcf", peek=False) == "vcf_gvcf"
+    entry = catalog.Entry(
+        id="sample", folder=tmp_path, name="Sample", raw={"vcf": str(path)}
+    )
+    monkeypatch.setattr(catalog, "entry", lambda _: entry)
+    assert library.resolve_entry_inputs("sample")[1] == []
+
+
+def test_pin_missing_library_closes_ancestors(tmp_path, monkeypatch):
+    from wgsextract_cli.core.mygenomes.catalog import _pin_library_root
+    from wgsextract_cli.core.pinned_folder import PinnedFolder
+
+    opened = []
+    original = PinnedFolder.__init__
+
+    def record(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        opened.append(self)
+
+    monkeypatch.setattr(PinnedFolder, "__init__", record)
+    with _pin_library_root(tmp_path / "nested" / "library", create=True):
+        pass
+    try:
+        assert all(pin.fd is None and not pin.handles for pin in opened)
+    finally:
+        for pin in opened:
+            pin.close()
+
+
+def test_summary_tolerates_disappeared_index(tmp_path):
+    from wgsextract_cli.core.mygenomes.catalog import CatalogFile, Entry
+    from wgsextract_cli.core.mygenomes.library import FileView, summary
+
+    bam = tmp_path / "sample.bam"
+    bam.touch()
+    entry = Entry(id="sample", folder=tmp_path, name="Sample")
+    view = FileView(
+        CatalogFile(bam, "alignment", "lab", size=123),
+        True,
+        True,
+        [tmp_path / "sample.bam.bai"],
+    )
+    assert summary(entry, [view])["size"] == 123
+
+
+def test_confined_scan_ignores_encrypted_zip_and_closes_once(tmp_path, monkeypatch):
+    import zipfile
+
+    from wgsextract_cli.core.mygenomes.library import _has_data_confined
+    from wgsextract_cli.core.pinned_folder import pin_folder
+
+    archive = tmp_path / "sample.zip"
+    with zipfile.ZipFile(archive, "w") as stream:
+        stream.writestr("sample.txt", "# 23andMe\n")
+    data = bytearray(archive.read_bytes())
+    # Encryption is declared in both ZIP headers; opening without a password
+    # raises zipfile's real RuntimeError before attempting to read the payload.
+    data[6] |= 1
+    central = data.index(b"PK\x01\x02")
+    data[central + 8] |= 1
+    archive.write_bytes(data)
+    import io
+
+    streams = []
+    closes = []
+
+    class TrackedStream(io.BufferedReader):
+        def close(self):
+            closes.append(self)
+            super().close()
+
+    def fdopen(fd, mode):
+        stream = TrackedStream(io.FileIO(fd, mode))
+        streams.append(stream)
+        return stream
+
+    monkeypatch.setattr(os, "fdopen", fdopen)
+    with pin_folder(tmp_path) as folder:
+        assert _has_data_confined(folder) is False
+    assert len(streams) == 1
+    assert closes == streams
+    assert streams[0].closed
+
+
+def test_unsupported_zip_version_is_not_data(tmp_path):
+    import zipfile
+
+    from wgsextract_cli.core.mygenomes.files import classify
+    from wgsextract_cli.core.mygenomes.library import _has_data_confined
+    from wgsextract_cli.core.pinned_folder import pin_folder
+
+    path = tmp_path / "unsupported.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("sample.txt", "# 23andMe\n")
+    data = bytearray(path.read_bytes())
+    central = data.index(b"PK\x01\x02")
+    data[4:6] = data[central + 6 : central + 8] = b"\x64\x00"
+    path.write_bytes(data)
+    with pytest.raises(NotImplementedError, match="zip file version"):
+        zipfile.ZipFile(path)
+    assert classify(path) == ("other", False)
+    with pin_folder(tmp_path) as folder:
+        assert _has_data_confined(folder) is False

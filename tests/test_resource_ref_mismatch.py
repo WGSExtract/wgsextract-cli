@@ -477,3 +477,16 @@ def test_1325_analyze_reports_the_clinvar_ref_warning_once(tmp_path):
             ]
             == 1
         )
+
+
+@pytest.mark.parametrize("tail", ["\n", "broken\n", "chr2\tx\n", "chr2\t-1\n"])
+def test_3161_reference_index_rows(tmp_path, tail):
+    from wgsextract_cli.commands.annotate.resource_ref_check import reference_lengths
+
+    ref = tmp_path / "ref.fa"
+    Path(str(ref) + ".fai").write_text("chr1\t10\t0\t10\t11\n" + tail, encoding="utf-8")
+    if tail == "\n":
+        assert reference_lengths(str(ref)) == {"chr1": 10}
+    else:
+        with pytest.raises(WGSExtractError, match="index"):
+            reference_lengths(str(ref))

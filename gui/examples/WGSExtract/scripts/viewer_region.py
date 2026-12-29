@@ -467,7 +467,8 @@ def _score_probe(
         )
 
     if span <= WINDOW_BP:
-        return ((1, 1, 0), p_start, p_end)
+        no_n = len(ref_seq) == span and "N" not in ref_seq
+        return ((int(no_n), int(no_n), 0), p_start, p_end)
 
     offsets = list(range(0, span - WINDOW_BP + 1, STEP_BP))
     last_offset = span - WINDOW_BP
@@ -489,7 +490,7 @@ def _score_probe(
             if len(ref_seq) >= offset + WINDOW_BP
             else ""
         )
-        no_n = "N" not in ref_slice
+        no_n = len(ref_slice) == WINDOW_BP and "N" not in ref_slice
         variants = 0
         for idx in range(offset, offset + WINDOW_BP):
             depth = hq_depth[idx]

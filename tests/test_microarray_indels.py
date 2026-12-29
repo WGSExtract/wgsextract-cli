@@ -791,3 +791,17 @@ def test_2638_padded_multiallelic_indels_normalize_and_reject_other_alts(
         threads="1",
     )
     assert calls == {"23andMe_V4": {("rsProbe", "1", "700"): expected}}
+
+
+def test_m28_manifest_whitespace_shared_with_exclusions(tmp_path):
+    from wgsextract_cli.core.microarray.chm13_markers import manifest_exclusions
+
+    path = tmp_path / "manifest.csv"
+    path.write_text(
+        " Name , SNP , GenomeBuild , Chr , MapInfo , SourceSeq \n rsProbe , [I/D] , 37 , 1 , 700 , "
+        + CONTEXT
+        + " \n [Controls] \n"
+    )
+    ids, _ = manifest_exclusions({"chip": str(path)})
+    assert ids == {"rsProbe"}
+    assert ("rsProbe", "1", 700) in read_indel_manifest(str(path))

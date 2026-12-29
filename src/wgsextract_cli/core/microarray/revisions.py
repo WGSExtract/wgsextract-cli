@@ -769,11 +769,14 @@ def _margin(candidate: Candidate) -> float:
     return max(_EXACT_MARGIN, 2 * math.sqrt(max(p * (1 - p), 0.01) / SKETCH_SIZE))
 
 
-def _rank(candidate: Candidate) -> tuple[float, bool, bool, str]:
+def _rank(
+    candidate: Candidate, marker_count: int
+) -> tuple[float, bool, bool, int, str]:
     return (
         -candidate.score,
         not candidate.exact_score,
         candidate.match != "exact",
+        abs(candidate.revision.markers - marker_count),
         candidate.revision.id,
     )
 
@@ -806,12 +809,21 @@ def detect(
             match = "exact" if revision.sites_sha256 == fp.sites_sha256 else "markers"
             scored.append(Candidate(revision, 1.0, True, match))
         else:
-            # Different ID sets cannot reach the size ratio, nor 1.
-            small, large = sorted((len(fp.ids), revision.markers))
-            bound = min(small / large, (large - 1) / (large + 1))
-            estimate = min(estimate_jaccard(fp.sketch, revision.sketch), bound)
+            # A multiset hash mismatch does not establish unequal ID sets.
+            # Only a complete sketch gives the revision's distinct count.
+            estimate = estimate_jaccard(fp.sketch, revision.sketch)
+            # Row count is an upper bound on the revision's distinct IDs.
+            if fp.ids:
+                estimate = min(estimate, revision.markers / len(fp.ids))
+            if len(revision.sketch) < SKETCH_SIZE:
+                small, large = sorted((len(fp.ids), len(revision.sketch)))
+                if large:
+                    bound = small / large
+                    if small == large and fp.sketch != revision.sketch:
+                        bound = (large - 1) / (large + 1)
+                    estimate = min(estimate, bound)
             scored.append(Candidate(revision, estimate, False, "closest"))
-    scored.sort(key=_rank)
+    scored.sort(key=lambda candidate: _rank(candidate, fp.markers))
     if scored and not scored[0].exact_score and template_roots:
         refined: list[Candidate] = []
         cutoff = scored[0].score - 2 * _margin(scored[0])
@@ -829,7 +841,7 @@ def detect(
                 continue
             score = len(fp.ids & ids) / len(fp.ids | ids)
             refined.append(Candidate(revision, score, True, "closest"))
-        scored = sorted(refined, key=_rank)
+        scored = sorted(refined, key=lambda candidate: _rank(candidate, fp.markers))
     # An identical marker list is decisive, whatever its coordinates, unless
     # another revision has that list on other coordinates too.
     ambiguous = len(scored) > 1 and (

@@ -1025,7 +1025,8 @@ def test_617_percentile_is_adjusted_for_the_samples_ancestry(
     assert "pgs_uncalibrated" not in {w.code for w in result.warnings}
     assert "pgs_research_only" in {w.code for w in result.warnings}
     table = next(Path(f.path) for f in result.outputs if f.role == "pgs_table")
-    row = next(csv.DictReader(table.open(encoding="utf-8"), delimiter="\t"))
+    with table.open(encoding="utf-8") as stream:
+        row = next(csv.DictReader(stream, delimiter="\t"))
     assert row["percentile_status"] == "calibrated"
     assert row["disclaimer"].startswith("Research use only; not a diagnosis.")
 

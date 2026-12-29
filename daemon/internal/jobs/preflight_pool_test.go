@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -714,4 +715,53 @@ func TestWarmPreflightPoolRecoversFromUnexpectedExitAndHandshakeRace(t *testing.
 			t.Fatalf("cancelled/expired context must not spawn any worker: spawn count = %d, want 0", got)
 		}
 	})
+}
+
+func TestSupersededReaperDoesNotReplaceNewTimer(t *testing.T) {
+	started, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	p := &preflightWorkerPool{idleTTL: time.Millisecond, testBeforeReap: func() { close(started); <-resume }, testAfterReap: func() { close(done) }}
+	// Only pool bookkeeping is exercised; no process is launched or terminated.
+	w := &warmPreflightWorker{key: "test", exited: make(chan struct{}), done: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(resume) })
+	defer func() {
+		release()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("reaper cleanup did not finish")
+		}
+		p.mu.Lock()
+		if p.reaper != nil {
+			p.reaper.Stop()
+		}
+		p.mu.Unlock()
+	}()
+	p.checkin(w)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reaper did not start")
+	}
+	p.setIdleTTL(time.Hour)
+	got, _ := p.checkout("test")
+	if got != w {
+		t.Fatal("checkout lost idle worker")
+	}
+	p.checkin(w)
+	p.mu.Lock()
+	current := p.reaper
+	p.mu.Unlock()
+	release()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reaper did not finish")
+	}
+	p.mu.Lock()
+	unchanged := p.reaper == current
+	p.mu.Unlock()
+	if !unchanged {
+		current.Stop()
+		t.Fatal("superseded callback replaced newer timer")
+	}
 }

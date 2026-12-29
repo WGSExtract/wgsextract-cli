@@ -65,4 +65,6 @@ def strip_json_comments(source: str) -> str:
             output.append(char)
         index += 1
 
+    if in_block_comment:
+        raise json.JSONDecodeError("Unterminated block comment", source, len(source))
     return "".join(output)

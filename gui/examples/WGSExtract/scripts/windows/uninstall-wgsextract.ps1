@@ -308,26 +308,50 @@ function Test-MsysRootSafeToRemove {
         (Test-Path -LiteralPath $pacman -PathType Leaf) -and (Test-Path -LiteralPath $bash -PathType Leaf)
 }
 
+function Test-MsysRootAbsent([string]$Root) {
+    try {
+        # Attributes inspect the directory entry, including a dangling link.
+        $null = [IO.File]::GetAttributes($Root)
+        return $false
+    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Invoke-Msys2Uninstall {
     param([Parameter(Mandatory = $true)][string]$Root, [string]$InstallId, [switch]$Legacy)
 
-    if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+    $rootPresent = Test-Path -LiteralPath $Root -PathType Container
+    if (-not $rootPresent) {
         Write-Output "MSYS2 root not present, nothing to remove: $Root"
-        return
-    }
-    if (-not (Test-MsysRootSafeToRemove -Root $Root)) {
-        Write-Incomplete "Kept ${Root}: could not identify an MSYS2 installation."
-        return
-    }
-
-    try {
-        $files = Get-MsysInstallFiles $Root
-        if (Remove-TreeWithRetry -LiteralPath $Root -Kind indexed -InstallId $InstallId -InstalledFiles $files) {
-            Write-Output "Removed MSYS2 directory: $Root"
+        if ((Test-MsysRootAbsent $Root) -and
+            (Test-SetupDirectoryOwner (Get-WGSExtractMsys2StartMenu) $InstallId)) {
+            Invoke-Msys2StartMenuUninstall -InstallId $InstallId
         }
-    } catch {
-        Write-RemovalError "Could not fully remove MSYS2 root $Root" $_
+        return
+    } else {
+        if (-not (Test-MsysRootSafeToRemove -Root $Root)) {
+            Write-Incomplete "Kept ${Root}: could not identify an MSYS2 installation."
+            return
+        }
+
+        try {
+            $files = Get-MsysInstallFiles $Root
+            if (Remove-TreeWithRetry -LiteralPath $Root -Kind indexed -InstallId $InstallId -InstalledFiles $files) {
+                Write-Output "Removed MSYS2 directory: $Root"
+            }
+        } catch {
+            Write-RemovalError "Could not fully remove MSYS2 root $Root" $_
+        }
     }
+    Invoke-Msys2StartMenuUninstall -InstallId $InstallId -Legacy:($Legacy -and $rootPresent)
+}
+
+function Invoke-Msys2StartMenuUninstall {
+    param([string]$InstallId, [switch]$Legacy)
+
     $startMenu = Resolve-InstallPath -Path (Get-WGSExtractMsys2StartMenu)
     if ($startMenu -and (Test-Path -LiteralPath $startMenu -PathType Container)) {
         if (-not (Test-SetupDirectoryOwner $startMenu $InstallId) -and
@@ -394,7 +418,16 @@ function Invoke-ManifestItems {
             default { $item.path }
         }
         $path = Resolve-InstallPath -Path $rawPath -InstallRoot $installRoot -ItemType $item.type -InstallId $installId -Legacy:$legacy
-        if (-not $path) { continue }
+        if (-not $path) {
+            if ($item.type -eq "msys2Install" -and $installId -and
+                (Test-MsysRootAbsent $rawPath) -and
+                (Test-SetupDirectoryOwner (Get-WGSExtractMsys2StartMenu) $installId)) {
+                # The root's marker disappears with its directory. The Start
+                # Menu has its own marker and must remain retryable separately.
+                Invoke-Msys2StartMenuUninstall -InstallId $installId
+            }
+            continue
+        }
         # The runtime pass below decides which of its contents are known.
         if ($path.StartsWith($installRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal)) { continue }
         switch ($item.type) {

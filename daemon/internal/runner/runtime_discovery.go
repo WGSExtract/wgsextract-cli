@@ -25,6 +25,7 @@ type runtimeProbeResult struct {
 }
 
 var runtimeProbes sync.Map
+var runtimeProbesMu sync.Mutex
 
 // FindRuntime preserves PATH priority on slow starts. Only a failed launch or
 // nonzero exit justifies switching interpreters.
@@ -82,6 +83,16 @@ func runtimeStarts(parent context.Context, path string, args []string) (ok, inco
 		return false, false
 	}
 	key := runtimeProbeKey{path, info.Size(), info.ModTime().UnixNano(), strings.Join(args, "\x00"), strings.Join(os.Environ(), "\x00")}
+	runtimeProbesMu.Lock()
+	now := time.Now()
+	runtimeProbes.Range(func(k, v any) bool {
+		old := k.(runtimeProbeKey)
+		if !now.Before(v.(runtimeProbeResult).expires) || (old.path == path && old != key) {
+			runtimeProbes.Delete(k)
+		}
+		return true
+	})
+	runtimeProbesMu.Unlock()
 	if cached, ok := runtimeProbes.Load(key); ok {
 		result := cached.(runtimeProbeResult)
 		if time.Now().Before(result.expires) {
@@ -124,6 +135,13 @@ func runtimeStarts(parent context.Context, path string, args []string) (ok, inco
 	if inconclusive || ctx.Err() != nil {
 		return false, true
 	}
+	runtimeProbesMu.Lock()
+	count := 0
+	runtimeProbes.Range(func(k, v any) bool { count++; return true })
+	if count >= 128 {
+		runtimeProbes.Range(func(k, v any) bool { runtimeProbes.Delete(k); return false })
+	}
 	runtimeProbes.Store(key, runtimeProbeResult{ok, time.Now().Add(time.Minute)})
+	runtimeProbesMu.Unlock()
 	return ok, false
 }

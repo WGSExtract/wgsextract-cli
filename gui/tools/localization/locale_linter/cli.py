@@ -45,38 +45,57 @@ def main() -> int:
         ),
     )
     parser.add_argument(
-        "paths", nargs="*", help="Bundle directories, strings folders, or strings.<code>.toml files."
+        "paths",
+        nargs="*",
+        help="Bundle directories, strings folders, or strings.<code>.toml files.",
     )
     args = parser.parse_args()
 
-    bundles = discover_bundles(args.paths)
-    if not bundles:
+    errors: list[str] = []
+    bundles = discover_bundles(args.paths, errors)
+    for error in errors:
+        sys.stderr.write(error + "\n")
+    if not bundles and not errors:
         sys.stderr.write(
             "No bundles found. Pass a bundle path or run from a directory with examples/.\n"
         )
         return 2
 
     if args.update_source_hashes:
-        return update_hashes(bundles)
+        return max(update_hashes(bundles), int(bool(errors)))
 
     bundle_results = lint_bundles(bundles)
-    had_error = emit_json(bundle_results, args.strict) if args.json else print_text_report(
-        bundle_results, args.strict
+    had_error = (
+        emit_json(bundle_results, args.strict, errors)
+        if args.json
+        else print_text_report(bundle_results, args.strict)
     )
-    return 1 if had_error else 0
+    return 1 if had_error or errors else 0
 
 
 def update_hashes(bundles: list[BundleTarget]) -> int:
     total_updated = 0
+    failed = False
     for bundle in bundles:
         source = parse_toml_file(bundle.source_path)
+        if source.parse_errors or source.duplicate_keys:
+            sys.stderr.write(
+                f"Cannot refresh hashes from malformed source: {bundle.source_path}\n"
+            )
+            failed = True
+            continue
         for code, path in bundle.locales:
-            count = update_source_hashes(source, path)
+            try:
+                count = update_source_hashes(source, path)
+            except (OSError, ValueError) as error:
+                sys.stderr.write(f"Cannot refresh hashes for {path}: {error}\n")
+                failed = True
+                continue
             if count:
                 print(f"{bundle.name}/{code}: updated {count} line(s)")
                 total_updated += count
     print(f"Updated {total_updated} line(s) total.")
-    return 0
+    return int(failed)
 
 
 def lint_bundles(

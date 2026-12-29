@@ -231,8 +231,8 @@ def _match_root_for_path(
     verified_roots: tuple[Path, ...],
     replaced_roots: tuple[Path, ...],
 ) -> tuple[Path, tuple[str, ...]]:
-    cleaned = raw_path.strip()
-    if not cleaned or "\0" in cleaned or is_network_path(cleaned):
+    cleaned = raw_path
+    if not cleaned.strip() or "\0" in cleaned or is_network_path(cleaned):
         raise RequestError(403, "path_not_allowed", "Choose an allowed local path.")
     expanded = os.path.expanduser(cleaned)
     if not os.path.isabs(expanded):

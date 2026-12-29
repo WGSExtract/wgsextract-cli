@@ -255,6 +255,9 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 		return StartupMigrationOutcome{}, fmt.Errorf("startup command migration %w", err)
 	}
 
+	if isNetworkRootPath(expandUserPath(strings.TrimSpace(opts.JobsDir))) {
+		return StartupMigrationOutcome{Skipped: "network_path"}, nil
+	}
 	jobsDir := cleanNonEmptyPath(opts.JobsDir)
 	if jobsDir == "" {
 		return StartupMigrationOutcome{Skipped: "no_jobs_dir"}, nil
@@ -263,6 +266,9 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 		return StartupMigrationOutcome{Skipped: "network_path"}, nil
 	}
 
+	if isNetworkRootPath(expandUserPath(strings.TrimSpace(opts.StateDir))) {
+		return StartupMigrationOutcome{Skipped: "no_state_dir"}, nil
+	}
 	stateDir := cleanNonEmptyPath(opts.StateDir)
 	if stateDir == "" {
 		stateDir = ResolveMigrationStateDir(jobsDir, opts.WorkspaceDir, opts.AppSupportDir)
@@ -277,7 +283,7 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	}
 
 	workspaceDir := cleanNonEmptyPath(opts.WorkspaceDir)
-	if isNetworkRootPath(workspaceDir) {
+	if isNetworkRootPath(expandUserPath(strings.TrimSpace(opts.WorkspaceDir))) {
 		workspaceDir = ""
 	}
 	configPath := strings.TrimSpace(opts.ConfigPath)
@@ -321,9 +327,10 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if err := runCtx.Err(); err != nil {
 		return out, fmt.Errorf("startup command migration discovery %w", err)
 	}
+	hasPendingRecovery := pathExists(filepath.Join(stateDir, MigrationInProgressFilename)) || pathExists(filepath.Join(stateDir, MigrationDigestJournalFilename))
 	jobsExists := isExistingDir(jobsDir) && !isPathExcluded(jobsDir, excludedRoots)
 	wsExists := workspaceDir != "" && isExistingDir(workspaceDir) && !isPathExcluded(workspaceDir, excludedRoots)
-	if !jobsExists && !wsExists && len(extraRoots) == 0 && len(configRoots) == 0 && len(stateManifests) == 0 {
+	if !hasPendingRecovery && !jobsExists && !wsExists && len(extraRoots) == 0 && len(configRoots) == 0 && len(stateManifests) == 0 {
 		out.Skipped = "no_candidates"
 		return out, nil
 	}
@@ -359,9 +366,6 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if err := runCtx.Err(); err != nil {
 		return out, fmt.Errorf("startup command migration discovery %w", err)
 	}
-	inProgressPath := filepath.Join(stateDir, MigrationInProgressFilename)
-	digestJournalPath := filepath.Join(stateDir, MigrationDigestJournalFilename)
-	hasPendingRecovery := pathExists(inProgressPath) || pathExists(digestJournalPath)
 
 	if !hasPendingRecovery {
 		markerPath := filepath.Join(stateDir, MigrationMarkerFilename)
@@ -473,6 +477,8 @@ func (w *limitedDiscardWriter) String() string {
 	return w.buf.String()
 }
 
+var migrationStartPython = StartHardenedPython // test seam for real subprocess timing
+
 func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions, args []string) (string, error) {
 	executable := strings.TrimSpace(opts.Executable)
 	effectiveEnv := opts.Env
@@ -496,7 +502,7 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 		}
 	}
 
-	proc, err := StartHardenedPython(ctx, PythonLaunchOptions{
+	proc, err := migrationStartPython(ctx, PythonLaunchOptions{
 		Executable:         executable,
 		Args:               args,
 		Env:                effectiveEnv,
@@ -577,11 +583,18 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 	termErr := proc.TerminateErr()
 	scrubbedStderr := strings.TrimSpace(jobserver.ScrubToken(stderrWriter.String()))
 
+	return scrubbedStderr, migrationProcessError(ctx, waitErr, termErr, scrubbedStderr)
+}
+
+func migrationProcessError(ctx context.Context, waitErr, termErr error, scrubbedStderr string) error {
 	if ctx.Err() != nil {
 		if termErr != nil {
-			return scrubbedStderr, fmt.Errorf("python command migration %w (terminate process tree: %v)", ctx.Err(), termErr)
+			return fmt.Errorf("python command migration %w (terminate process tree: %v)", ctx.Err(), termErr)
 		}
-		return scrubbedStderr, fmt.Errorf("python command migration %w", ctx.Err())
+		return fmt.Errorf("python command migration %w", ctx.Err())
+	}
+	if termErr != nil {
+		return fmt.Errorf("python command migration failed to terminate process tree: %w", errors.Join(termErr, waitErr))
 	}
 	if waitErr != nil {
 		detail := scrubbedStderr
@@ -589,11 +602,11 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 			detail = detail[:256]
 		}
 		if detail != "" {
-			return scrubbedStderr, fmt.Errorf("python command migration failed: %s", detail)
+			return fmt.Errorf("python command migration failed: %s", detail)
 		}
-		return scrubbedStderr, fmt.Errorf("python command migration failed: %w", waitErr)
+		return fmt.Errorf("python command migration failed: %w", waitErr)
 	}
-	return scrubbedStderr, nil
+	return nil
 }
 
 func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte, error) {

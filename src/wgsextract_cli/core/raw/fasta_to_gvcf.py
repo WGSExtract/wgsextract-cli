@@ -959,6 +959,8 @@ def consensus_fasta_to_gvcf(
         if filter_chrom and ref_chrom != filter_chrom:
             continue
 
+        if seq_end1 is None and header.name != raw_chrom:
+            seq_end1 = seq_start1 + len(cons_seq) - 1
         target = (
             f"{ref_chrom}:{seq_start1}-{seq_end1}"
             if seq_end1 is not None

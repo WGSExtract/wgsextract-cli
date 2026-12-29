@@ -186,7 +186,9 @@ finally:
 	_ = mgr.Close(context.Background())
 
 	// Direction 2: Python holds owner.guard -> Go NewManager MUST be rejected until Python exits!
-	pyHold := exec.Command(python, "-c", `
+	holdCtx, cancelHold := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelHold()
+	pyHold := exec.CommandContext(holdCtx, python, "-c", `
 import fcntl, os, sys
 fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600)
 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -205,6 +207,13 @@ sys.stdin.read()
 	if err := pyHold.Start(); err != nil {
 		t.Fatal(err)
 	}
+	waited := false
+	t.Cleanup(func() {
+		if !waited {
+			_ = pyHold.Process.Kill()
+			_ = pyHold.Wait()
+		}
+	})
 	ready, err := bufio.NewReader(pyOut).ReadString('\n')
 	if err != nil || strings.TrimSpace(ready) != "HELD" {
 		_ = pyHold.Process.Kill()
@@ -218,6 +227,7 @@ sys.stdin.read()
 
 	_ = pyIn.Close()
 	_ = pyHold.Wait()
+	waited = true
 
 	mgr2, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir}))
 	if err != nil {

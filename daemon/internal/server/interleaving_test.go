@@ -2717,7 +2717,7 @@ func TestWorkspaceMoveRelocatesConcurrentFinishedJob(t *testing.T) {
 }
 
 func TestRootPublicationAllowsWorkspaceCheckDuringLibraryMutation(t *testing.T) {
-	lib := library.NewService(library.Options{AllowedRoots: []string{realServerTempDir(t)}})
+	lib := library.NewService(library.Options{AllowedRoots: []string{realServerTempDir(t)}, RegistryPath: filepath.Join(realServerTempDir(t), "library.json")})
 	defer lib.Close()
 	srv, err := New(Config{APIToken: testDesktopToken, NativeLibrary: lib})
 	if err != nil {
@@ -2727,7 +2727,11 @@ func TestRootPublicationAllowsWorkspaceCheckDuringLibraryMutation(t *testing.T) 
 	gen := srv.currentWorkspaceGen()
 	published := make(chan bool, 1)
 	swapped := make(chan struct{})
-	_, err = lib.RunExternalMutation(t.Context(), library.SnapshotOptions{}, func(library.ExternalMutationContext) error {
+	snap, err := lib.Snapshot(t.Context(), library.SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = lib.RunExternalMutation(t.Context(), snap.Version, library.SnapshotOptions{}, func(library.ExternalMutationContext) error {
 		go func() { published <- srv.publishNativeAllowedRootsIfGen(gen, nil) }()
 		deadline := time.Now().Add(5 * time.Second)
 		for {

@@ -120,7 +120,7 @@ def _index_reference(ref: str, aligner: str, params: RefIndexParams) -> None:
         logging.info("Indexing FASTA with samtools faidx...")
         build_fasta_indexes(ref)
 
-        out_dict = reference_dict_path(ref)
+        out_dict = fasta_prefix(ref) + ".dict"
         logging.info(LOG_MESSAGES["ref_creating_dict"].format(path=out_dict))
         with atomic_output(out_dict, retire_indexes=False) as staged_dict:
             run_command(["samtools", "dict", ref, "-o", staged_dict])

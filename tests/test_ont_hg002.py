@@ -63,6 +63,7 @@ def test_align_detects_ont_and_keeps_reads_and_modification_tags(aligned):
     header = subprocess.run(
         [samtools, "view", "-H", str(bam)],
         capture_output=True,
+        check=True,
         text=True,
         encoding="utf-8",
     ).stdout
@@ -75,6 +76,7 @@ def test_align_detects_ont_and_keeps_reads_and_modification_tags(aligned):
     records = subprocess.run(
         [samtools, "view", "-F", "0x900", str(bam)],
         capture_output=True,
+        check=True,
         text=True,
         encoding="utf-8",
     ).stdout.splitlines()

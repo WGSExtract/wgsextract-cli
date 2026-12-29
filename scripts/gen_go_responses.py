@@ -65,7 +65,7 @@ LIBRARY = {
         "LibraryBrowse",
         "LibraryDisk",
         "LibraryDisks",
-        "LibraryRevision",
+        "LibraryMutationResult",
         "LibraryPersonCreated",
         "LibraryPersonRemoved",
         "LibraryRegistration",
@@ -86,6 +86,8 @@ LIBRARY = {
         "CoverageSummary",
     )
 }
+
+LIBRARY["LibraryMutationResult"] = "LibraryRevision"
 
 SERVER = {
     name: name
@@ -108,6 +110,7 @@ SERVER = {
 
 # See the exclusions in docs/development/go-response-models.md.
 NON_RESPONSES = {
+    "LibraryRevision",
     "LibraryBatchVisibility",
     "LibraryConfirmation",
     "LibraryFileMove",

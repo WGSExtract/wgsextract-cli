@@ -94,7 +94,7 @@ async function withFileDetailApp(
       const matches = getSaved().filter((item) => item.source === source);
       return route.fulfill({ json: { jobs: matches.map(({ summary }) => summary) } });
     });
-    await page.route(/\/v1\/jobs\/[^/?]+$/, (route) => {
+    await page.route(/\/v1\/jobs\/(?!events$)[^/?]+$/, (route) => {
       const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
       const saved = getSaved().find((item) => item.summary.id === id);
       if (saved) return route.fulfill({ json: { ...saved.summary, result: saved.result } });

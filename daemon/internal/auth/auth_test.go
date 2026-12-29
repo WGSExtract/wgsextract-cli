@@ -816,3 +816,22 @@ func TestSessionDelayedLastSeenDoesNotMoveBackwards(t *testing.T) {
 		t.Fatalf("last seen moved backwards: %+v", listed)
 	}
 }
+
+func TestM28ReclaimsAbsentClients(t *testing.T) {
+	now := time.Unix(10000, 0)
+	store := NewSessionStore(SessionStoreOptions{Now: func() time.Time { return now }})
+	finish, _, ok := store.ReserveLoginAttempt("old")
+	if !ok {
+		t.Fatal("first attempt rejected")
+	}
+	finish(LoginFailed)
+	now = now.Add(24 * time.Hour)
+	finish, _, ok = store.ReserveLoginAttempt("new")
+	if !ok {
+		t.Fatal("new attempt rejected")
+	}
+	finish(LoginSucceeded)
+	if len(store.failedByClient) != 0 {
+		t.Fatalf("expired client histories retained: %v", store.failedByClient)
+	}
+}

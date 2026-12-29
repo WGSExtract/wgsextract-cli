@@ -12,6 +12,13 @@ import tasks  # noqa: E402
 
 
 class TaskResolutionTests(unittest.TestCase):
+    def test_lint_runs_standalone_ruff_from_the_locked_environment(self):
+        commands = tasks.lint("")
+        self.assertIn(["ruff", "check", "tools", "scripts", "tests"], commands)
+        self.assertFalse(
+            any(command[:3] == [tasks.PYTHON, "-m", "ruff"] for command in commands)
+        )
+
     def test_explicit_test_concurrency_keeps_both_ui_suites_and_python_tests(
         self,
     ) -> None:

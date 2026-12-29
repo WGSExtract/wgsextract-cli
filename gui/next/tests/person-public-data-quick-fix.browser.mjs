@@ -42,7 +42,7 @@ async function setupRoutes(page, { people, getJobs, getSaved, onEstimate, onStar
     const matches = (getSaved?.() ?? []).filter((item) => item.source === source);
     return route.fulfill({ json: { jobs: matches.map(({ summary }) => summary) } });
   });
-  await page.route(/\/(?:api\/next|v1)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+  await page.route(/\/(?:api\/next|v1)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
     const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
     const saved = (getSaved?.() ?? []).find((item) => item.summary.id === id);
     if (saved) return route.fulfill({ json: { ...saved.summary, result: saved.result } });
@@ -1071,7 +1071,7 @@ test(
 
     // Inject one transient 503 on the first status GET for fileA's repair job to prove
     // InlineRepairAction keeps the reservation, retries on focus, and finishes without a second POST.
-    await page.route(/\/(?:api\/next|v1)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:api\/next|v1)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
       if (id && id === fileARepairJobId && fileARepairGetCount === 0) {
         fileARepairGetCount += 1;

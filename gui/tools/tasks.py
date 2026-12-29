@@ -93,7 +93,7 @@ def lint(_: str) -> list[Command]:
         python("tools/localization/lint_locales.py", "--strict"),
         python("tools/localization/lint_next_locales.py"),
         python("scripts/gen_classic_labels.py", "--check"),
-        python("-m", "ruff", "check", "tools", "scripts", "tests"),
+        ["ruff", "check", "tools", "scripts", "tests"],
         [
             "npx",
             "--prefix",

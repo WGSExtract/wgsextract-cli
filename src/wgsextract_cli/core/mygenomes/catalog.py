@@ -408,13 +408,14 @@ def _pin_library_root(root: Path, *, create: bool = False) -> PinnedFolder:
             missing.append(cur.name)
             cur = cur.parent
     missing.reverse()
+    if not missing:
+        return pin_folder(root, resolve=False)
     with ExitStack() as stack:
         pinned = stack.enter_context(pin_folder(cur, resolve=False))
-        for part in missing:
+        for part in missing[:-1]:
             pinned = stack.enter_context(pinned.child(part, create=True))
-        # Detach the final pinned folder from ExitStack so the caller owns it.
-        stack.pop_all()
-        return pinned
+        # The caller owns only the final pin; close the ancestor pins here.
+        return pinned.child(missing[-1], create=True)
 
 
 def _pin_entry_folder(root: Path, entry_id: str) -> PinnedFolder:

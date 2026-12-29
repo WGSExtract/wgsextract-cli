@@ -769,7 +769,8 @@ func (h *HistoryStore) Remove(jobIDs []string) ([]string, error) {
 }
 
 // Prune enforces policy.MinJobs and policy.MaxBytes by reclaiming oldest prunable jobs.
-func (h *HistoryStore) Prune(release func(jobID string, removeRecord bool) bool) int {
+// release checks eligibility only; removed callbacks run after durable retirement.
+func (h *HistoryStore) Prune(release func(jobID string, removeRecord bool) bool, removed ...func(string)) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -812,7 +813,7 @@ func (h *HistoryStore) Prune(release func(jobID string, removeRecord bool) bool)
 		if release != nil && !release(e.id, removeRecord) {
 			continue
 		}
-		_ = removeInRootIfExists(h.root, e.id+".log")
+		logRemoved := removeInRootIfExists(h.root, e.id+".log")
 		if removeRecord {
 			recName := e.id + ".json"
 			retName := recName + ".retired"
@@ -821,9 +822,12 @@ func (h *HistoryStore) Prune(release func(jobID string, removeRecord bool) bool)
 			}
 			h.deleteIndexLocked(e.id)
 			h.cleanupRetiredJobLocked(e.id)
+			for _, notify := range removed {
+				notify(e.id)
+			}
 			pruned++
 		} else {
-			if e.logBytes > 0 {
+			if logRemoved && e.logBytes > 0 {
 				h.totalBytes -= e.logBytes
 				e.logBytes = 0
 				pruned++

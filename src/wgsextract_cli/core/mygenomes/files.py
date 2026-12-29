@@ -42,7 +42,8 @@ ORIGIN_MODES: tuple[OriginMode, ...] = (
 )
 
 _FASTQ = (*FASTQ_SUFFIXES, ".fastq.bz2", ".fq.bz2", ".fastq.ora")
-_VCF = (*VCF_SUFFIXES, ".bcf", ".gvcf", ".gvcf.gz")
+GVCF_SUFFIXES = (".g.vcf", ".g.vcf.gz", ".g.vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz")
+_VCF = (*VCF_SUFFIXES, *GVCF_SUFFIXES, ".bcf")
 _FASTA = (
     ".fa",
     ".fasta",
@@ -184,7 +185,7 @@ def _zip_member_stream(stream: BinaryIO, name: str) -> str | None:
                 and "__MACOSX" not in info.filename
                 and not _ends(info.filename, INDEX_SUFFIXES)
             ]
-    except (OSError, zipfile.BadZipFile) as error:
+    except (OSError, zipfile.BadZipFile, RuntimeError) as error:
         _propagate_dataless_zip_read(error)
         return None
     return names[0] if len(names) == 1 else None
@@ -197,28 +198,35 @@ def _prefix_from_stream(stream: BinaryIO, name: str) -> str:
         if member is not None:
             stream.seek(0)
             with zipfile.ZipFile(stream) as archive, archive.open(member) as inner:
-                data = inner.read(_SNIFF_BYTES)
+                data = inner.read(_SNIFF_BYTES + 1)
             if member.lower().endswith(".gz"):
                 return ""
         else:
             stream.seek(0)
-            data = stream.read(_SNIFF_BYTES)
+            data = stream.read(_SNIFF_BYTES + 1)
             if data[:2] == b"\x1f\x8b":
                 stream.seek(0)
-                with _gzip_reader(stream, _SNIFF_BYTES) as unzipped:
-                    data = unzipped.read(_SNIFF_BYTES)
+                with _gzip_reader(stream, _SNIFF_BYTES + 1) as unzipped:
+                    data = unzipped.read(_SNIFF_BYTES + 1)
     except (
         OSError,
         EOFError,
         zipfile.BadZipFile,
         gzip.BadGzipFile,
         zlib.error,
+        RuntimeError,
     ) as error:
         _propagate_dataless_zip_read(error)
         return ""
+    truncated = len(data) > _SNIFF_BYTES
+    data = data[:_SNIFF_BYTES]
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return data.decode("utf-16", "replace")
-    return data.decode("utf-8", "replace").lstrip("\ufeff")
+        text = data.decode("utf-16", "replace")
+    else:
+        text = data.decode("utf-8", "replace").lstrip("\ufeff")
+    if truncated and not text.endswith(("\n", "\r")):
+        text = "\n".join(text.splitlines()[:-1])
+    return text
 
 
 def _prefix(path: Path) -> str:
@@ -235,7 +243,7 @@ def _prefix(path: Path) -> str:
 
 
 def _vendor_from_prefix(prefix: str) -> str | None:
-    lines = prefix.splitlines()[:-1] or []
+    lines = prefix.splitlines()
     comments = [line for line in lines if _COMMENT.match(line)]
     body = [line for line in lines if line.strip() and not _COMMENT.match(line)]
     if body and _LABELS.match(body[0]):
@@ -404,7 +412,7 @@ def classify_subtype(
     if role != "vcf":
         return ""
 
-    if ".g.vcf" in lower or lower.endswith((".gvcf", ".gvcf.gz")):
+    if lower.endswith(GVCF_SUFFIXES):
         return "vcf_gvcf"
 
     # v4/v5 region-specific & chrY_annotated VCF naming

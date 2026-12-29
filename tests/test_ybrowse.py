@@ -536,3 +536,23 @@ def test_concurrent_snapshot_publication_reuses_destination(tmp_path, monkeypatc
     assert json.loads((tmp_path / "current.json").read_text(encoding="utf-8")) == {
         "version": "snapshot"
     }
+
+
+def test_faidx_read_error_reaps_child(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from wgsextract_cli.commands.reads import _ybrowse
+
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], stdout=subprocess.PIPE
+    )
+    proc.stdout.close()
+    monkeypatch.setattr(_ybrowse, "popen", lambda *a, **kw: proc)
+    try:
+        with pytest.raises(ValueError):
+            _ybrowse._n_runs("ref.fa", "chrY", tmp_path)
+        assert proc.poll() is not None
+    finally:
+        proc.kill() if proc.poll() is None else None
+        proc.wait()

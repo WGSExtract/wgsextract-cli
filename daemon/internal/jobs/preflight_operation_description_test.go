@@ -106,3 +106,14 @@ print(json.dumps({"ok": True, "data": {"op": False}}))
 		t.Fatalf("invalid bridge response error = %v", err)
 	}
 }
+
+func TestOperationDescriptionDuplicateParamsLastWins(t *testing.T) {
+	raw := []byte(`{"op":"inspect","kind":"query","summary":"","certification":"Tested","command":"inspect","params":{"stale":true},"params":{"current":true}}`)
+	got, err := parseOperationDescription(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, stale := got.Params["stale"]; stale {
+		t.Fatalf("earlier params resurrected: %+v", got.Params)
+	}
+}

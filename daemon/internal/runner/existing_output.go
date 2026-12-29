@@ -329,7 +329,7 @@ func evaluateExistingManifest(
 	isOnlineOnly OnlineOnlyCheckFunc,
 ) (ExistingOutputResult, int64, bool) {
 	rel, err := filepath.Rel(realOutdir, manifestPath)
-	if err != nil || strings.HasPrefix(rel, "..") {
+	if err != nil || (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 		return ExistingOutputResult{}, 0, false
 	}
 	rawBytes, err := confined.ReadRegularInRootNoFollow(ctx, realOutdir, filepath.ToSlash(rel), maxExistingManifestSz, isOnlineOnly)
@@ -571,7 +571,7 @@ func checkExistingFreshnessAndContainment(
 
 func isStrictlyInsideDir(candidate, parent string) bool {
 	rel, err := filepath.Rel(parent, candidate)
-	if err != nil || rel == "" || rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+	if err != nil || rel == "" || rel == "." || (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))) || filepath.IsAbs(rel) {
 		return false
 	}
 	return true

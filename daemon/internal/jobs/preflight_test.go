@@ -360,6 +360,7 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 		Executable: pyExec,
 		Timeout:    15 * time.Second,
 	}
+	t.Cleanup(eval.Close)
 	pctx := PreflightContext{Allowed: []string{}}
 
 	ops, err := eval.ListOperations(context.Background(), pctx)
@@ -621,5 +622,15 @@ func assertRequestError(t *testing.T, err error, wantStatus int, wantCode string
 	}
 	if reqErr.Status != wantStatus || reqErr.Code != wantCode {
 		t.Fatalf("got RequestError(%d, %q, %q), want (%d, %q)", reqErr.Status, reqErr.Code, reqErr.Message, wantStatus, wantCode)
+	}
+}
+
+func TestOneShotPreflightRejectsSuccessfulJSONWithFailedExit(t *testing.T) {
+	py, script := writeFakeStaticPreflightScript(t, "import sys\nprint('{\"ok\":true,\"data\":{}}', flush=True)\nsys.exit(3)\n")
+	eval := &PythonPreflightEvaluator{Executable: py, Args: []string{script}, Timeout: 10 * time.Second}
+	defer eval.Close()
+	_, err := eval.invoke(context.Background(), preflightBridgeRequest{})
+	if err == nil {
+		t.Fatal("successful JSON hid failed helper exit")
 	}
 }

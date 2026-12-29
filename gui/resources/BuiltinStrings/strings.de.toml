@@ -5293,6 +5293,7 @@
 "next.shell.libraryCounts" = "%{people}, %{files}."  # i18n-ignore
 "next.shell.libraryEditFailed" = "Konnte die Änderung nicht speichern. Überprüfen Sie, ob die Bibliothek noch verfügbar ist, und versuchen Sie es erneut."  # i18n-source-hash:2b119010
 "next.shell.libraryHelp" = "Sie bleiben dort, wo sie sich auf Ihren Festplatten befinden; nichts wird kopiert oder hochgeladen."  # i18n-source-hash:e3fd09bb
+"next.shell.librarySavedRefreshRequired" = "Deine Änderung wurde gespeichert, aber die Bibliothek konnte nicht aktualisiert werden. Aktualisiere die Bibliothek; sende die Änderung nicht erneut."  # i18n-source-hash:c43bd227
 "next.shell.librarySource" = "Bibliotheksquelle"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marker: %{marker}"  # i18n-ignore
 "next.shell.lineageQuality" = "Gemeldete Qualität: %{quality}"  # i18n-source-hash:319a7ccf

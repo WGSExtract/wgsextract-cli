@@ -88,9 +88,18 @@ type cachedPhotoCandidate struct {
 	Stamp FileStamp
 }
 
+type childStatFailure struct {
+	Name  string
+	IsDir bool
+	Err   error
+}
+
 type cachedDirEntry struct {
+	inspectionFailed bool
 	// A failed listing can still carry separately probed catalog metadata, but is never cached.
 	listingErr         error
+	childStatFailures  []childStatFailure
+	deniedStatNames    []string
 	Path               string
 	Root               string
 	Stamp              FileStamp
@@ -149,14 +158,16 @@ func (e *cachedDirEntry) hasRacilyCleanStamp(observedAtNs int64) bool {
 }
 
 type externalDepCheck struct {
-	Path        string
-	Exists      bool
-	OnlineOnly  bool
-	Stamp       FileStamp
-	IsAlias     bool
-	AliasRoot   string
-	AliasRel    string
-	AliasTarget string
+	ProbeErr        error // Failed metadata probes must not become cached missing targets.
+	RetryInspection bool
+	Path            string
+	Exists          bool
+	OnlineOnly      bool
+	Stamp           FileStamp
+	IsAlias         bool
+	AliasRoot       string
+	AliasRel        string
+	AliasTarget     string
 }
 
 // publishedFileStamp is an immutable snapshot of one scanned genomic file's validation
@@ -173,6 +184,7 @@ type publishedFileStamp struct {
 // and locked snapshot reuse validate against publishedSnapshot.dirs rather than live
 // mutable scanCache.dirs.
 type publishedDirStamp struct {
+	DeniedStatNames    []string
 	Path               string
 	Stamp              FileStamp
 	Subdirs            []string
@@ -189,6 +201,7 @@ type publishedDirStamp struct {
 	HitEntryLimit      bool
 	IsRefFolder        bool
 	RacilyClean        bool
+	RetryInspection    bool
 }
 
 // publishedSnapshot bundles a published Library snapshot with its immutable lookup and
@@ -204,7 +217,8 @@ type publishedSnapshot struct {
 	dirs         map[string]publishedDirStamp
 	truncated    bool
 	// racilyClean disables stamp-only reuse of this snapshot; see publishedStampsRacilyClean.
-	racilyClean bool
+	racilyClean      bool
+	checksIncomplete bool
 }
 
 // publishedStampsRacilyClean reports whether a snapshot built from these stamps could miss
@@ -380,7 +394,7 @@ func (c *scanCache) getHeader(path string, stamp FileStamp) (inspectedFile, bool
 func (c *scanCache) putHeader(path string, stamp FileStamp, info inspectedFile, observedAtNs int64) {
 	c.mu.Lock()
 	c.stats.HeaderCacheMisses++
-	if stampRacilyClean(stamp, observedAtNs) {
+	if info.RetryInspection || stampRacilyClean(stamp, observedAtNs) {
 		c.mu.Unlock()
 		return
 	}
@@ -512,4 +526,16 @@ func sameOptionalStamp(a, b *FileStamp) bool {
 
 func sameDirStamp(a, b FileStamp) bool {
 	return a.metaIdentity().SameObject(b.metaIdentity()) && a.MtimeNs == b.MtimeNs && a.CtimeNs == b.CtimeNs
+}
+
+func (e *cachedDirEntry) retryInspection() bool {
+	if e.inspectionFailed {
+		return true
+	}
+	for _, f := range e.Files {
+		if f.Inspected.RetryInspection {
+			return true
+		}
+	}
+	return false
 }

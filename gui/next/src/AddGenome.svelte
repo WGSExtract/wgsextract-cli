@@ -305,6 +305,10 @@
               if (!other.personId && other.name.trim() === name) other.personId = receipt.person_id;
             }
           }
+          if (receipt.refresh_required) {
+            requiresReview = text.librarySavedRefreshRequired;
+            break;
+          }
           if (receipt.version) selectionVersion = receipt.version;
           else if (index + 1 < batch.length) {
             requiresReview = text.addReviewRequired;

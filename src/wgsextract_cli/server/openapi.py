@@ -108,23 +108,20 @@ _CARD = _boolean_query(
 _RESUME = _boolean_query(
     "resume", "Resume an interrupted workflow or an explicitly confirmed download."
 )
-_OFFLINE = _boolean_query("offline", "Restrict the rerun to offline operation.")
-_DOWNLOAD = _boolean_query("download", "Confirm a new attempt to resume a download.")
-_LARGE_DOWNLOAD = _boolean_query(
-    "allow_large_download", "Confirm a bulk download in low network mode."
+_OFFLINE = _boolean_query(
+    "offline",
+    "Compatibility flag; dispatch is offline regardless of its value. "
+    "Public downloads still require the separate approval exchange.",
 )
-_DOWNLOAD_PLAN: dict[str, Any] = {
-    "name": "plan",
-    "in": "query",
-    "schema": {"type": "string"},
-    "description": "Approved public download plan returned by GET.",
-}
-_NETWORK: dict[str, Any] = {
-    "name": "network",
-    "in": "query",
-    "schema": {"enum": ["low", "full"]},
-    "description": "Current network mode for the approved public download.",
-}
+_RERUN_REVIEW = _boolean_query(
+    "review",
+    "Review public data for a failed or interrupted analysis; excludes resume.",
+)
+# POST rerun flags accept only literal 0 and 1, unlike other boolean queries.
+_RERUN_QUERY_FLAGS = [
+    {**parameter, "schema": {"type": "string", "enum": ["0", "1"]}}
+    for parameter in (_RESUME, _OFFLINE, _RERUN_REVIEW, _ALLOW_ONLINE_ONLY)
+]
 _PLAN_RESPONSE: dict[str, Any] = {
     "description": "Offline rerun or public download disclosure; no job is started.",
     "content": {
@@ -336,7 +333,7 @@ def _library_paths(
         summary: str,
         payload: str,
         pattern: str | None = None,
-        result_schema: str = "LibraryRevision",
+        result_schema: str = "LibraryMutationResult",
     ) -> dict[str, Any]:
         entry: dict[str, Any] = {
             "operationId": operation,
@@ -1175,18 +1172,49 @@ def openapi_document(
                     "operationId": "rerun_job",
                     "summary": "Run a job's params again; long workflows resume "
                     "from their completed steps",
-                    "description": "Send an empty request body.",
+                    "description": "CLI-only query options require an empty body. "
+                    "Flags accept 0 or 1, once each. Alternatively send a JSON body "
+                    "without query options; desktop reruns require this form. "
+                    "Public downloads return 409 with a consent disclosure and "
+                    "single-use ticket in consent.approval (403 when network "
+                    "settings block the transfer, with no ticket). After consent, "
+                    "copy consent.approval to approval in the JSON request body. "
+                    "Query options full, download, allow_large_download, "
+                    "plan and network are not supported.",
                     "parameters": [
-                        _FULL,
-                        _RESUME,
-                        _OFFLINE,
-                        _DOWNLOAD,
-                        _LARGE_DOWNLOAD,
-                        _DOWNLOAD_PLAN,
-                        _NETWORK,
-                        _ALLOW_ONLINE_ONLY,
+                        *_RERUN_QUERY_FLAGS,
                         _ONLINE_ONLY_DIGEST,
                     ],
+                    "requestBody": {
+                        "required": False,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["resume"],
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "resume": {"type": "boolean"},
+                                        "review": {
+                                            "type": "boolean",
+                                            "description": "Cannot be true with resume.",
+                                        },
+                                        "approval": {
+                                            "type": "string",
+                                            "description": "Single-use ticket from the "
+                                            "consent response; requires resume or review.",
+                                        },
+                                        "allowOnlineOnly": {"type": "boolean"},
+                                        "onlineOnlyDigest": {
+                                            "type": "string",
+                                            "pattern": "^[a-f0-9]{64}$",
+                                            "description": "Requires allowOnlineOnly.",
+                                        },
+                                    },
+                                }
+                            }
+                        },
+                    },
                     "responses": {
                         "202": _response("The new job", "Job"),
                         **_errors(400, 401, 403, 404, 409, 413),

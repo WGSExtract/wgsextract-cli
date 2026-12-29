@@ -94,6 +94,7 @@ def _pharmcat_findings(
 ) -> None:
     from wgsextract_cli.core.pharmcat_calls import summarize
 
+    ctx.pgx_source = source
     phenotypes = source.output("pharmcat_phenotypes")
     try:
         rows = summarize(str(phenotypes)) if phenotypes else []

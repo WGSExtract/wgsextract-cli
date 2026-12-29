@@ -298,6 +298,9 @@ export function beginActionStatusRender() {
 }
 
 export function actionStatusRefKey(reference: ActionReference): string {
+    if (reference.controlID) {
+        return `${reference.pageID}/${reference.sectionID}/${reference.controlID}/${reference.actionID}`;
+    }
     return `${reference.pageID}/${reference.sectionID}/${reference.actionID}`;
 }
 

@@ -329,8 +329,9 @@ def test_2609_v1_targets_come_from_the_archived_templates(
     assert roots[0][0] == chosen
 
 
+@pytest.mark.parametrize("manifest_format", ["mapping", "list"])
 def test_2609_ref_bootstrap_repairs_a_missing_target_or_chain(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest_format: str
 ) -> None:
     """Review: with the v1 marker present, `data get bootstrap` returned early, so
     the fix it recommends for a missing target or chain repaired nothing."""
@@ -356,7 +357,13 @@ def test_2609_ref_bootstrap_repairs_a_missing_target_or_chain(
         f"reference/microarray/all_sites/{n}" for n in sites
     ]
     (library / "bootstrap_manifest.json").write_text(
-        json.dumps({"files": dict.fromkeys([*listed, "reference/00README.txt"], "0")}),
+        json.dumps(
+            {
+                "files": dict.fromkeys([*listed, "reference/00README.txt"], "0")
+                if manifest_format == "mapping"
+                else [*listed, "reference/00README.txt"]
+            }
+        ),
         encoding="utf-8",
     )
     assert processing.missing_shipped_resources(str(library)) == []

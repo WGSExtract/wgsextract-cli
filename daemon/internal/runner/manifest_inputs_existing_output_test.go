@@ -486,7 +486,7 @@ func TestFindExistingOutputAllowsReusedOutputsOlderThanConfigWhenManifestIsNewer
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifestPath := filepath.Join(outDir, "manifests", "sample.cram_coverage.tsv.manifest.json")
+	manifestPath := filepath.Join(outDir, "..sample.cram_coverage.tsv.manifest.json")
 	if err := os.WriteFile(manifestPath, manifestJSON, 0o600); err != nil {
 		t.Fatal(err)
 	}

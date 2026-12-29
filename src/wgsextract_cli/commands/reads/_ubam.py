@@ -93,7 +93,7 @@ def _first_fastq_name(path: str) -> str:
             line = handle.readline()
     except (OSError, UnicodeDecodeError) as e:
         raise WGSExtractError(f"Could not read FASTQ {path}: {e}") from e
-    if not line.startswith("@"):
+    if not line.startswith("@") or not line[1:].split():
         raise WGSExtractError(f"{path} does not look like a FASTQ file.")
     return line[1:].split()[0].removesuffix("/1").removesuffix("/2")
 

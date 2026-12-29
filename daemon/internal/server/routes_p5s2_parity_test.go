@@ -730,6 +730,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 	}
 
 	// 4. Valid import forwards retained fingerprint to evaluator and releases scan_id.
+	// The stale attempt must leave the original reviewed scan usable.
 	snap, err := lib.Snapshot(context.Background(), library.SnapshotOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -1238,11 +1239,11 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 		t.Fatalf("old deep scan cancel after workspace change: got %d %v, want 404", st, body)
 	}
 
-	newSnap, err := newLib.Snapshot(context.Background(), library.SnapshotOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, oldID := range []string{quickID, deepID} {
+		newSnap, err := newLib.Snapshot(context.Background(), library.SnapshotOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
 		st, body := doParityRequest(t, http.MethodPost, ts.URL+"/v1/library/import", map[string]any{
 			"version":   newSnap.Version,
 			"scan_id":   oldID,

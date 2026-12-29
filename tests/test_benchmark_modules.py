@@ -1793,3 +1793,52 @@ def test_2969_benchmark_unknown_version_text_and_markdown(tmp_path, monkeypatch)
         in report.read_text().splitlines()
     )
     assert _report(tmp_path)["metadata"]["external_tools"][0]["version"] == "Unknown"
+
+
+def test_manifest_requires_both_mates(tmp_path):
+    _write_dataset(tmp_path, {"ref": "ref.fa", "bam": "in.bam", "fastq_r2": "r2.fq"})
+    with pytest.raises(WGSExtractError, match="both|without"):
+        datasets._load_real_benchmark_dataset(tmp_path)
+
+
+@pytest.mark.parametrize("root", [[], None, 1, "manifest"])
+def test_manifest_requires_object(tmp_path, root):
+    (tmp_path / "manifest.json").write_text(json.dumps(root))
+    with pytest.raises(WGSExtractError, match="object"):
+        datasets._load_real_benchmark_dataset(tmp_path)
+
+
+def test_failure_excerpt_bounds_bytes(tmp_path, capsys):
+    log = tmp_path / "stderr"
+    log.write_text("x" * 200000 + "\nlast line\n")
+    environment._print_failure_log_excerpt(SimpleNamespace(stderr_log=str(log)))
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == "  last line"
+    assert sum(map(len, lines)) < 70000
+
+
+def test_single_base_target(tmp_path, monkeypatch):
+    ref = tmp_path / "ref.fa"
+    Path(str(ref) + ".fai").write_text("chrM\t20\t6\t20\t21\n", encoding="utf-8")
+    monkeypatch.setattr(fixtures, "run_command", lambda *a, **k: None)
+    fixtures._create_target_snp_tab(ref, tmp_path / "targets.tsv.gz", 1, "chrM:10-10")
+    assert (tmp_path / "targets.tsv").read_text().splitlines()[1].split("\t")[:2] == [
+        "chrM",
+        "10",
+    ]
+
+
+def test_unsafe_heavy_dataset_has_no_profile_region(tmp_path, monkeypatch):
+    _steps(monkeypatch, tmp_path, noop=True)
+    asset = _dataset_zip(tmp_path / "asset.zip")
+    _run(
+        tmp_path / "o",
+        dataset="real",
+        dataset_zip=asset,
+        dataset_sha256=_sha256(asset),
+        suite="heavy",
+        keep_going=True,
+    )
+    results = _report(tmp_path / "o")["results"]
+    filtered = next(r for r in results if r["slug"] == "16a-vcf-filter")
+    assert "--region" not in filtered["command"]

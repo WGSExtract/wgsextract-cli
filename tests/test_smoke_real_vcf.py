@@ -12,6 +12,7 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.smoke_utils import check_tool, ensure_fake_data
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.utils import run_command
 
 pytestmark = [
     pytest.mark.shared_fake_data,
@@ -203,31 +204,33 @@ class TestVcfTrioSmoke:
         pysam = _get_pysam()
         bgzip_tool = get_tool_path("bgzip")
         tabix_tool = get_tool_path("tabix")
+        if pysam is None and bgzip_tool is None:
+            self.child_vcf, self.mom_vcf, self.dad_vcf = (
+                p.removesuffix(".gz")
+                for p in (self.child_vcf, self.mom_vcf, self.dad_vcf)
+            )
         for n, gt, p in [
             ("PROBAND", "0/1", self.child_vcf),
             ("MOTHER", "0/0", self.mom_vcf),
             ("FATHER", "0/0", self.dad_vcf),
         ]:
-            raw = p.replace(".gz", "")
+            raw = p.removesuffix(".gz")
             content = f"{vcf_header}\t{n}\nchrM\t100\t.\tA\tG\t100\tPASS\t.\tGT\t{gt}\n"
-            if bgzip_tool is not None:
-                if pysam is not None:
-                    with _PYSAM_LOCK:
-                        with pysam.BGZFile(p, "wb") as sink:
-                            sink.write(content.encode("utf-8"))
-                        if tabix_tool is not None:
-                            prev = pysam.set_verbosity(0)
-                            try:
-                                pysam.tabix_index(p, preset="vcf", force=True)
-                            finally:
-                                pysam.set_verbosity(prev)
-                else:
-                    Path(raw).write_bytes(content.encode("utf-8"))
-                    subprocess.run(["bgzip", "-f", raw], check=True)
-                    if tabix_tool is not None:
-                        subprocess.run(["tabix", "-f", "-p", "vcf", p], check=True)
+            if pysam is not None:
+                with _PYSAM_LOCK:
+                    with pysam.BGZFile(p, "wb") as sink:
+                        sink.write(content.encode("utf-8"))
+                    prev = pysam.set_verbosity(0)
+                    try:
+                        pysam.tabix_index(p, preset="vcf", force=True)
+                    finally:
+                        pysam.set_verbosity(prev)
             else:
                 Path(raw).write_bytes(content.encode("utf-8"))
+                if bgzip_tool is not None:
+                    run_command(["bgzip", "-f", raw], check=True)
+                    if tabix_tool is not None:
+                        run_command(["tabix", "-f", "-p", "vcf", p], check=True)
 
     @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_trio_denovo(self):
@@ -250,3 +253,31 @@ class TestVcfTrioSmoke:
         assert _verify_vcf(
             os.path.join(self.outdir, "trio_denovo.vcf.gz"), allow_empty=True
         )
+
+
+@pytest.mark.parametrize("use_pysam", [False, True], ids=["plain", "pysam"])
+def test_trio_fixture_without_bgzip_uses_existing_input_paths(
+    tmp_path, monkeypatch, use_pysam
+):
+    if use_pysam and _get_pysam() is None:
+        pytest.skip("pysam missing")
+    if not use_pysam:
+        monkeypatch.setattr("tests.test_smoke_real_vcf._get_pysam", lambda: None)
+    resolve = get_tool_path
+    monkeypatch.setattr(
+        "tests.test_smoke_real_vcf.get_tool_path",
+        lambda tool: None if tool == "bgzip" else resolve(tool),
+    )
+    case = TestVcfTrioSmoke()
+    TestVcfTrioSmoke.setup_trio_data.__wrapped__(case, tmp_path)
+    for name in (case.child_vcf, case.mom_vcf, case.dad_vcf):
+        path = Path(name)
+        assert path.is_file()
+        if use_pysam:
+            with gzip.open(path, "rt", encoding="utf-8") as stream:
+                content = stream.read()
+            assert Path(str(path) + ".tbi").is_file()
+        else:
+            content = path.read_text(encoding="utf-8")
+        assert content.startswith("##fileformat=VCFv4.2\n")
+        assert "chrM\t100\t.\tA\tG" in content

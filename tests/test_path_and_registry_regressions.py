@@ -541,16 +541,29 @@ class TestPathNormalizationAndProcessRegistry(unittest.TestCase):
                 self.assertEqual(get_jar_dir(), tmp_dir)
 
     def test_popen_unregisters_finished_processes_for_same_command(self):
-        cmd = [sys.executable, "-c", "import time; time.sleep(0.1)"]
+        cmd = [sys.executable, "-c", "import sys; sys.stdin.read()"]
         cmd_key = " ".join(cmd)
-
-        proc1 = popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        proc2 = popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-        self.assertEqual(len(proc_registry.processes[cmd_key]), 2)
-
-        proc1.wait()
-        proc2.wait()
+        children = []
+        try:
+            for _ in range(2):
+                children.append(
+                    popen(
+                        cmd,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                )
+            self.assertEqual(len(proc_registry.processes[cmd_key]), 2)
+        finally:
+            for proc in children:
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=10)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
         # Registry cleanup happens on a watcher thread; poll with a deadline.
         deadline = time.monotonic() + 10
         while cmd_key in proc_registry.processes and time.monotonic() < deadline:
@@ -559,7 +572,7 @@ class TestPathNormalizationAndProcessRegistry(unittest.TestCase):
         self.assertNotIn(cmd_key, proc_registry.processes)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree regression")
+@pytest.mark.skipif(os.name != "nt", reason="Windows process-tree regression")
 def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp_path):
     start = tmp_path / "start"
 
@@ -606,6 +619,7 @@ def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp
             parents.append(parent)
             pid_files.extend(files)
             registry.register_process("launcher", parent)
+            assert registry.has_live_windows_job(parent)
         start.touch()
         deadline = time.monotonic() + 15
         while not all(path.exists() and path.stat().st_size > 0 for path in pid_files):
@@ -627,6 +641,7 @@ def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp
             )
         descendants.clear()
     finally:
+        registry.cleanup()
         remaining = [child.pid for child in descendants if child.is_running()] + [
             parent.pid for parent in parents if parent.poll() is None
         ]
@@ -641,7 +656,7 @@ def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp
             parent.wait(timeout=5)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree regression")
+@pytest.mark.skipif(os.name != "nt", reason="Windows process-tree regression")
 def test_1699_windows_cleanup_drains_stderr_after_launcher_exits(tmp_path):
     start = tmp_path / "start"
     child_pid = tmp_path / "child.pid"
@@ -702,7 +717,7 @@ Path(sys.argv[2]).write_text(str(child.pid))
             parent.stderr.close()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree regression")
+@pytest.mark.skipif(os.name != "nt", reason="Windows process-tree regression")
 def test_797_windows_benchmark_launcher_cannot_spawn_before_job_assignment(
     tmp_path, monkeypatch
 ):

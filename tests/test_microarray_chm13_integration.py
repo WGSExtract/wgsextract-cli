@@ -321,7 +321,14 @@ def test_2609_chm13_marker_ids_come_from_the_bootstrap_not_chains(
 
     _native_library(tmp_path, monkeypatch, tmp_path_factory)
     catalogue = command.load_chm13_catalogue(cache_dir=None)
-    ids = command._marker_ids(catalogue, SimpleNamespace(root=str(tmp_path)))
+    (tmp_path / "All_SNPs_GRCh37_chr.tab.gz").write_bytes(
+        gzip.compress(
+            "".join(f"1\t{p}\trs{p}\n" for p in range(10, 15)).encode(), mtime=0
+        )
+    )
+    ids = command._marker_ids(
+        catalogue, SimpleNamespace(root=str(tmp_path)), include_aadr=False
+    )
     assert ids == {("chr1", p): f"rs{p}" for p in range(10, 15)}
 
     with pytest.raises(UsageError, match="data get bootstrap"):

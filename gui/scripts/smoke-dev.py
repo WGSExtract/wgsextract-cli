@@ -4,7 +4,7 @@
 import argparse
 import sys
 
-from dev_setup import ROOT, smoke
+from dev_setup import ROOT, ensure_daemon_runtime, smoke
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
@@ -33,5 +33,6 @@ smoke(
         "PORT=0",
     ]
     if sys.platform == "win32"
-    else ["make", "dev", "BUNDLE=examples/GitHelper", "PORT=0"]
+    else ["make", "dev", "BUNDLE=examples/GitHelper", "PORT=0"],
+    prebuilt_daemon=ensure_daemon_runtime(),
 )

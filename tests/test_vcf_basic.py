@@ -22,6 +22,7 @@ from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import (
     needs_htslib,
+    needs_tools,
     sam_to_bam,
     vcf_body,
     write_fasta,
@@ -1532,3 +1533,25 @@ def test_2969_baq_gate_explains_unreported_version(sample, tmp_path, monkeypatch
         "--baq requires bcftools 1.13 or newer for heuristic BAQ "
         "(detected: version not reported). Use --no-baq otherwise."
     )
+
+
+@pytest.mark.parametrize(
+    "suffix", [".TAB.GZ", pytest.param(".vcf.bgz", marks=needs_tools("bcftools"))]
+)
+def test_3161_custom_columns_compressed_suffixes(tmp_path, suffix):
+    from wgsextract_cli.commands.annotate.custom import _annotation_columns
+
+    path = tmp_path / ("scores" + suffix)
+    if suffix == ".TAB.GZ":
+        path.write_bytes(gzip.compress(b"#CHROM\tPOS\tHG\n", mtime=0))
+        expected = "CHROM,POS,INFO/HG"
+    else:
+        path.write_bytes(
+            gzip.compress(
+                b'##fileformat=VCFv4.2\n##INFO=<ID=HG,Number=1,Type=String,Description="Score">\n'
+                b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+                mtime=0,
+            )
+        )
+        expected = "ID,INFO/HG"
+    assert _annotation_columns(str(path)) == expected

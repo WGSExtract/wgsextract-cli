@@ -27,6 +27,7 @@ def main() -> None:
         "--java",
         str(args.java),
     ]
+    (args.output / "arm236_fastqc/fastqc_data.txt").unlink(missing_ok=True)
     completed = subprocess.run(
         [
             *command,

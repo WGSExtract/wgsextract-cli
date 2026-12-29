@@ -69,6 +69,7 @@ samtools index reads.bam
 
 # PL is Number=G: one value per diploid genotype of REF and every ALT, <*>
 # included, in reference blocks and in variant records alike (#999).
+gzip -t calls.g.vcf.gz
 gzip -dc calls.g.vcf.gz | awk -F '\t' '
     !/^#/ {
         n = split($5, alt, ",") + 1
@@ -84,6 +85,7 @@ gzip -dc calls.g.vcf.gz | awk -F '\t' '
         exit (bad > 0)
     }'
 
+gzip -t calls.vcf.gz
 gzip -dc calls.vcf.gz | awk -F '\t' '!/^#/ && $7 == "PASS" { split($10, f, ":"); print $1 "\t" $2 "\t" $4 "\t" $5 "\t" f[1] }' > called.tsv
 if ! diff truth.tsv called.tsv; then
     echo "smoke: PASS calls differ from the planted SNPs" >&2
@@ -101,7 +103,9 @@ awk '/^\*\*\*\*\* Running the command:\*\*\*\*\*$/ { getline; print }' plan.txt 
 test "$(wc -l < stages.sh)" -eq 3
 mkdir -p staged
 sh -e stages.sh > staged.log 2>&1 || { tail -20 staged.log; exit 1; }
+gzip -t calls.vcf.gz
 gzip -dc calls.vcf.gz | grep -v '^##' > calls.body
+gzip -t staged.vcf.gz
 gzip -dc staged.vcf.gz | grep -v '^##' > staged.body
 if ! cmp -s calls.body staged.body; then
     echo "smoke: the staged commands called differently from run" >&2
@@ -109,7 +113,9 @@ if ! cmp -s calls.body staged.body; then
 fi
 # #1116: the small-model SIMD path and per-worker realigner cache must retain
 # calls and reference blocks across worker counts, including the empty contig.
+gzip -t calls.g.vcf.gz
 gzip -dc calls.g.vcf.gz | grep -v '^##' > calls.g.body
+gzip -t staged.g.vcf.gz
 gzip -dc staged.g.vcf.gz | grep -v '^##' > staged.g.body
 if ! cmp -s calls.g.body staged.g.body; then
     echo "smoke: changing worker count changed the gVCF" >&2
@@ -130,6 +136,7 @@ awk '/^\*\*\*\*\* Running the command:\*\*\*\*\*$/ { getline; print }' haploid-p
 test "$(wc -l < haploid-stages.sh)" -eq 3
 mkdir -p haploid
 sh -e haploid-stages.sh > haploid.log 2>&1 || { tail -20 haploid.log; exit 1; }
+gzip -t haploid.vcf.gz
 gzip -dc haploid.vcf.gz | awk -F '\t' '
     !/^#/ {
         split($10, f, ":"); gt = f[1]; gsub(/\|/, "/", gt)
@@ -142,6 +149,7 @@ gzip -dc haploid.vcf.gz | awk -F '\t' '
         if ($1 == "chr2" && $2 == 3000 && gt == "0/1" && $7 == "PASS") diploid++
     }
     END { exit (bad || haploid != 1 || par != 1 || diploid != 1) }'
+gzip -t haploid.g.vcf.gz
 gzip -dc haploid.g.vcf.gz | awk -F '\t' '
     !/^#/ {
         end = $2 + length($4) - 1
@@ -195,6 +203,7 @@ samtools index ont.bam
     --checkpoint="$weights/ont_r104.dvw" --small_model_path="$weights/ont_r104_small_weights" \
     --output_vcf=ont.vcf.gz --intermediate_results_dir=ont --num_shards=2 > ont.log 2>&1 ||
     { tail -20 ont.log; exit 1; }
+gzip -t ont.vcf.gz
 gzip -dc ont.vcf.gz | awk -F '\t' '!/^#/ && $7 == "PASS" {
     split($9, k, ":"); split($10, v, ":")
     delete f

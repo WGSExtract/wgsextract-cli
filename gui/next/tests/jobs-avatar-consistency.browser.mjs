@@ -236,7 +236,7 @@ test(
       }
       return route.fulfill({ status: 404, json: { error: "not_found" } });
     });
-    await page.route("**/api/next/jobs/*", (route) => {
+    await page.route(/\/api\/next\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const job = id ? jobsById.get(id) : undefined;
       return job ? route.fulfill({ json: job }) : route.fulfill({ status: 404, json: { error: "not_found" } });
