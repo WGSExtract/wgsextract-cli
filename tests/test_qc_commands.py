@@ -878,11 +878,12 @@ def test_fastp_command_repair_does_not_accept_truncated_reports(tmp_path, report
 
 
 @needs_tools("fastp")
-def test_fastp_run_local_pairs_publish_distinct_outputs(tmp_path):
+@pytest.mark.parametrize("extension", [".fastq", ".fastq.bgz", ".fq.bgzf"])
+def test_fastp_run_local_pairs_publish_distinct_outputs(tmp_path, extension):
     outdir = tmp_path / "out"
     for run in ("R1", "R2"):
-        r1 = _fastq(tmp_path / f"run.{run}.sample_1.fastq", NAMES, 1)
-        r2 = _fastq(tmp_path / f"run.{run}.sample_2.fastq", NAMES, 2)
+        r1 = _fastq(tmp_path / f"run.{run}.sample_1{extension}", NAMES, 1)
+        r2 = _fastq(tmp_path / f"run.{run}.sample_2{extension}", NAMES, 2)
         run_wgsextract(
             "qc",
             "fastp",

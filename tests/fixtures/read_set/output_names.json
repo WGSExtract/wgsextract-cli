@@ -72,12 +72,12 @@
   {
     "r1": "run.R1.sample_1.fastq.bgz",
     "r2": "run.R1.sample_2.fastq.bgz",
-    "pair_stem": "run.sample_1.fastq"
+    "pair_stem": "run.R1.sample"
   },
   {
     "r1": "run.R2.sample_1.fastq.bgz",
     "r2": "run.R2.sample_2.fastq.bgz",
-    "pair_stem": "run.sample_1.fastq"
+    "pair_stem": "run.R2.sample"
   },
   {
     "r1": "run.R1.sample_1.fastq.gz",
@@ -98,5 +98,415 @@
     "r1": "sample_R1.fastq.gz",
     "r2": "sample_R2.fastq.gz",
     "pair_stem": "sample"
+  },
+  {
+    "r1": "run.R1.sample_2.fastq.bgz",
+    "r2": "run.R1.sample_1.fastq.bgz",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R2.sample_2.fastq.bgz",
+    "r2": "run.R2.sample_1.fastq.bgz",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "sample_R1.fastq.bgz",
+    "r2": "sample_R2.fastq.bgz",
+    "pair_stem": "sample.fastq"
+  },
+  {
+    "r1": "sample_1.fastq.bgz",
+    "r2": "sample_2.fastq.bgz",
+    "pair_stem": "sample_1.fastq"
+  },
+  {
+    "r1": "sample_R1_001.fastq.bgz",
+    "r2": "sample_R2_001.fastq.bgz",
+    "pair_stem": "sample_001.fastq"
+  },
+  {
+    "r1": "sample_R1_val_1.fastq.bgz",
+    "r2": "sample_R2_val_2.fastq.bgz",
+    "pair_stem": "sample_val_1.fastq"
+  },
+  {
+    "r1": "sample_R2_val_2.fastq.bgz",
+    "r2": "sample_R1_val_1.fastq.bgz",
+    "pair_stem": "sample_val_2.fastq"
+  },
+  {
+    "r1": "s_R1_rep_1.fastq.bgz",
+    "r2": "s_R2_rep_1.fastq.bgz",
+    "pair_stem": "s_rep_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bgz",
+    "r2": null,
+    "pair_stem": "run.R1.sample_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bgz",
+    "r2": "run.R1.sample_2.fq.gz",
+    "pair_stem": "run.sample_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bgz",
+    "r2": "run.R1.sample_2.fq.bgz",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R1.sample_2.fq.bgz",
+    "r2": "run.R1.sample_1.fq.bgz",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R2.sample_1.fq.bgz",
+    "r2": "run.R2.sample_2.fq.bgz",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "run.R2.sample_2.fq.bgz",
+    "r2": "run.R2.sample_1.fq.bgz",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "sample_R1.fq.bgz",
+    "r2": "sample_R2.fq.bgz",
+    "pair_stem": "sample.fq"
+  },
+  {
+    "r1": "sample_1.fq.bgz",
+    "r2": "sample_2.fq.bgz",
+    "pair_stem": "sample_1.fq"
+  },
+  {
+    "r1": "sample_R1_001.fq.bgz",
+    "r2": "sample_R2_001.fq.bgz",
+    "pair_stem": "sample_001.fq"
+  },
+  {
+    "r1": "sample_R1_val_1.fq.bgz",
+    "r2": "sample_R2_val_2.fq.bgz",
+    "pair_stem": "sample_val_1.fq"
+  },
+  {
+    "r1": "sample_R2_val_2.fq.bgz",
+    "r2": "sample_R1_val_1.fq.bgz",
+    "pair_stem": "sample_val_2.fq"
+  },
+  {
+    "r1": "s_R1_rep_1.fq.bgz",
+    "r2": "s_R2_rep_1.fq.bgz",
+    "pair_stem": "s_rep_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bgz",
+    "r2": null,
+    "pair_stem": "run.R1.sample_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bgz",
+    "r2": "run.R1.sample_2.fq.gz",
+    "pair_stem": "run.sample_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bgzf",
+    "r2": "run.R1.sample_2.fastq.bgzf",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R1.sample_2.fastq.bgzf",
+    "r2": "run.R1.sample_1.fastq.bgzf",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R2.sample_1.fastq.bgzf",
+    "r2": "run.R2.sample_2.fastq.bgzf",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "run.R2.sample_2.fastq.bgzf",
+    "r2": "run.R2.sample_1.fastq.bgzf",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "sample_R1.fastq.bgzf",
+    "r2": "sample_R2.fastq.bgzf",
+    "pair_stem": "sample.fastq"
+  },
+  {
+    "r1": "sample_1.fastq.bgzf",
+    "r2": "sample_2.fastq.bgzf",
+    "pair_stem": "sample_1.fastq"
+  },
+  {
+    "r1": "sample_R1_001.fastq.bgzf",
+    "r2": "sample_R2_001.fastq.bgzf",
+    "pair_stem": "sample_001.fastq"
+  },
+  {
+    "r1": "sample_R1_val_1.fastq.bgzf",
+    "r2": "sample_R2_val_2.fastq.bgzf",
+    "pair_stem": "sample_val_1.fastq"
+  },
+  {
+    "r1": "sample_R2_val_2.fastq.bgzf",
+    "r2": "sample_R1_val_1.fastq.bgzf",
+    "pair_stem": "sample_val_2.fastq"
+  },
+  {
+    "r1": "s_R1_rep_1.fastq.bgzf",
+    "r2": "s_R2_rep_1.fastq.bgzf",
+    "pair_stem": "s_rep_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bgzf",
+    "r2": null,
+    "pair_stem": "run.R1.sample_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bgzf",
+    "r2": "run.R1.sample_2.fq.gz",
+    "pair_stem": "run.sample_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bgzf",
+    "r2": "run.R1.sample_2.fq.bgzf",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R1.sample_2.fq.bgzf",
+    "r2": "run.R1.sample_1.fq.bgzf",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R2.sample_1.fq.bgzf",
+    "r2": "run.R2.sample_2.fq.bgzf",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "run.R2.sample_2.fq.bgzf",
+    "r2": "run.R2.sample_1.fq.bgzf",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "sample_R1.fq.bgzf",
+    "r2": "sample_R2.fq.bgzf",
+    "pair_stem": "sample.fq"
+  },
+  {
+    "r1": "sample_1.fq.bgzf",
+    "r2": "sample_2.fq.bgzf",
+    "pair_stem": "sample_1.fq"
+  },
+  {
+    "r1": "sample_R1_001.fq.bgzf",
+    "r2": "sample_R2_001.fq.bgzf",
+    "pair_stem": "sample_001.fq"
+  },
+  {
+    "r1": "sample_R1_val_1.fq.bgzf",
+    "r2": "sample_R2_val_2.fq.bgzf",
+    "pair_stem": "sample_val_1.fq"
+  },
+  {
+    "r1": "sample_R2_val_2.fq.bgzf",
+    "r2": "sample_R1_val_1.fq.bgzf",
+    "pair_stem": "sample_val_2.fq"
+  },
+  {
+    "r1": "s_R1_rep_1.fq.bgzf",
+    "r2": "s_R2_rep_1.fq.bgzf",
+    "pair_stem": "s_rep_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bgzf",
+    "r2": null,
+    "pair_stem": "run.R1.sample_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bgzf",
+    "r2": "run.R1.sample_2.fq.gz",
+    "pair_stem": "run.sample_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bz2",
+    "r2": "run.R1.sample_2.fastq.bz2",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R1.sample_2.fastq.bz2",
+    "r2": "run.R1.sample_1.fastq.bz2",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R2.sample_1.fastq.bz2",
+    "r2": "run.R2.sample_2.fastq.bz2",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "run.R2.sample_2.fastq.bz2",
+    "r2": "run.R2.sample_1.fastq.bz2",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "sample_R1.fastq.bz2",
+    "r2": "sample_R2.fastq.bz2",
+    "pair_stem": "sample.fastq"
+  },
+  {
+    "r1": "sample_1.fastq.bz2",
+    "r2": "sample_2.fastq.bz2",
+    "pair_stem": "sample_1.fastq"
+  },
+  {
+    "r1": "sample_R1_001.fastq.bz2",
+    "r2": "sample_R2_001.fastq.bz2",
+    "pair_stem": "sample_001.fastq"
+  },
+  {
+    "r1": "sample_R1_val_1.fastq.bz2",
+    "r2": "sample_R2_val_2.fastq.bz2",
+    "pair_stem": "sample_val_1.fastq"
+  },
+  {
+    "r1": "sample_R2_val_2.fastq.bz2",
+    "r2": "sample_R1_val_1.fastq.bz2",
+    "pair_stem": "sample_val_2.fastq"
+  },
+  {
+    "r1": "s_R1_rep_1.fastq.bz2",
+    "r2": "s_R2_rep_1.fastq.bz2",
+    "pair_stem": "s_rep_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bz2",
+    "r2": null,
+    "pair_stem": "run.R1.sample_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bz2",
+    "r2": "run.R1.sample_2.fq.gz",
+    "pair_stem": "run.sample_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bz2",
+    "r2": "run.R1.sample_2.fq.bz2",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R1.sample_2.fq.bz2",
+    "r2": "run.R1.sample_1.fq.bz2",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R2.sample_1.fq.bz2",
+    "r2": "run.R2.sample_2.fq.bz2",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "run.R2.sample_2.fq.bz2",
+    "r2": "run.R2.sample_1.fq.bz2",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "sample_R1.fq.bz2",
+    "r2": "sample_R2.fq.bz2",
+    "pair_stem": "sample.fq"
+  },
+  {
+    "r1": "sample_1.fq.bz2",
+    "r2": "sample_2.fq.bz2",
+    "pair_stem": "sample_1.fq"
+  },
+  {
+    "r1": "sample_R1_001.fq.bz2",
+    "r2": "sample_R2_001.fq.bz2",
+    "pair_stem": "sample_001.fq"
+  },
+  {
+    "r1": "sample_R1_val_1.fq.bz2",
+    "r2": "sample_R2_val_2.fq.bz2",
+    "pair_stem": "sample_val_1.fq"
+  },
+  {
+    "r1": "sample_R2_val_2.fq.bz2",
+    "r2": "sample_R1_val_1.fq.bz2",
+    "pair_stem": "sample_val_2.fq"
+  },
+  {
+    "r1": "s_R1_rep_1.fq.bz2",
+    "r2": "s_R2_rep_1.fq.bz2",
+    "pair_stem": "s_rep_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bz2",
+    "r2": null,
+    "pair_stem": "run.R1.sample_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fq.bz2",
+    "r2": "run.R1.sample_2.fq.gz",
+    "pair_stem": "run.sample_1.fq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.ora",
+    "r2": "run.R1.sample_2.fastq.ora",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R1.sample_2.fastq.ora",
+    "r2": "run.R1.sample_1.fastq.ora",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R2.sample_1.fastq.ora",
+    "r2": "run.R2.sample_2.fastq.ora",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "run.R2.sample_2.fastq.ora",
+    "r2": "run.R2.sample_1.fastq.ora",
+    "pair_stem": "run.R2.sample"
+  },
+  {
+    "r1": "sample_R1.fastq.ora",
+    "r2": "sample_R2.fastq.ora",
+    "pair_stem": "sample.fastq"
+  },
+  {
+    "r1": "sample_1.fastq.ora",
+    "r2": "sample_2.fastq.ora",
+    "pair_stem": "sample_1.fastq"
+  },
+  {
+    "r1": "sample_R1_001.fastq.ora",
+    "r2": "sample_R2_001.fastq.ora",
+    "pair_stem": "sample_001.fastq"
+  },
+  {
+    "r1": "sample_R1_val_1.fastq.ora",
+    "r2": "sample_R2_val_2.fastq.ora",
+    "pair_stem": "sample_val_1.fastq"
+  },
+  {
+    "r1": "sample_R2_val_2.fastq.ora",
+    "r2": "sample_R1_val_1.fastq.ora",
+    "pair_stem": "sample_val_2.fastq"
+  },
+  {
+    "r1": "s_R1_rep_1.fastq.ora",
+    "r2": "s_R2_rep_1.fastq.ora",
+    "pair_stem": "s_rep_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.ora",
+    "r2": null,
+    "pair_stem": "run.R1.sample_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.ora",
+    "r2": "run.R1.sample_2.fq.gz",
+    "pair_stem": "run.sample_1.fastq"
   }
 ]

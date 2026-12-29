@@ -142,10 +142,11 @@ None of this changes content validation or explicit read selection.
 
 `output_names.json` tests the actual Python output-name consumers, including
 `reads_stem` suffix stripping, through `fastp_stem` and `aligned_output_path`.
-Each row supplies explicit `r1` and `r2` filenames and the expected `pair_stem`.
-It covers distinct replicate names with unrecognised extensions, the unchanged
-`.fastq.bgz` behavior, and alternative numeric/explicit mate spellings that share
-one output stem. Unlike the direct helper cases in `names.json`, these cases do
+Each row supplies `r1` and `r2` filenames (or `null` for single-end input) and
+the expected `pair_stem`. It covers distinct replicate names with unrecognised
+extensions, corrected run collisions across recognised compressed FASTQ suffixes,
+unchanged ordinary paired and single-end stems, and alternative numeric/explicit
+mate spellings that share one output stem. Unlike the direct helper cases in `names.json`, these cases do
 not assume the whole recognised extension has already been stripped.
 
 The filename observation rules remain unchanged: A number directly after an R1/R2 token is a chunk (including
