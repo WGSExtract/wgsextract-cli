@@ -294,7 +294,12 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 	}
 
 	// Capture ONE workspace snapshot for the entire authorization + dispatch sequence.
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, jobServerErrorShape)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	useUpstream := ws.upstream != nil && ws.upstreamToken != ""
 	if !useUpstream && (ws.nativeJobs == nil || s.preflight == nil) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}, jobServerErrorShape)
@@ -382,7 +387,7 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 			headers:             make(http.Header),
 			jobServerErrorShape: jobServerErrorShape,
 			useAdmissionGate:    false, // already holding admissionGate above
-			workspace:           &ws,   // pinned to the same workspace snapshot & generation
+			workspace:           owner, // pinned to the same workspace snapshot & generation
 		})
 		return
 	}
@@ -436,7 +441,7 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 				headers:             make(http.Header),
 				jobServerErrorShape: jobServerErrorShape,
 				useAdmissionGate:    false, // already holding admissionGate above
-				workspace:           &ws,   // pinned to the same workspace snapshot & generation
+				workspace:           owner, // pinned to the same workspace snapshot & generation
 			})
 			return nil
 		}

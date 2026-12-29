@@ -256,7 +256,12 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 			return
 		}
-		ws := s.snapshotWorkspace()
+		owner := s.acquireRequestWorkspace(w, false)
+		if owner == nil {
+			return
+		}
+		defer owner.Release()
+		ws := owner.mustSnapshot()
 		if ws.upstream == nil && ws.nativeLibrary != nil {
 			switch method {
 			case http.MethodGet, http.MethodHead:
@@ -304,7 +309,7 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			headers:             headers,
 			jobServerErrorShape: false,
 			photoRead:           true,
-			workspace:           &ws,
+			workspace:           owner,
 		})
 		return
 	}
@@ -387,7 +392,12 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 	}
 
 	// Pin ONE workspace snapshot for the full file/log authorization + save/stream operation.
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, false)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	hasBackend := ws.upstream != nil && ws.upstreamToken != ""
 	if logID != "" || jobID != "" {
 		hasBackend = hasBackend || ws.nativeJobs != nil

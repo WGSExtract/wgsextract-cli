@@ -173,12 +173,20 @@ func (st *libraryScanStore) RetainQuick(generation uint64, plan *jobs.LibrarySca
 	return quickScanResponse(q.id, plan), nil
 }
 
-type deepScanRunner func(cancelCh <-chan struct{}, onProgress func(jobs.LibraryScanProgress)) (plan *jobs.LibraryScanPlan, progress *jobs.LibraryScanProgress, cancelled bool, errPayload *ErrorDetail)
+type deepScanRunner func(ctx context.Context, cancelCh <-chan struct{}, onProgress func(jobs.LibraryScanProgress)) (plan *jobs.LibraryScanPlan, progress *jobs.LibraryScanProgress, cancelled bool, errPayload *ErrorDetail)
 
-func (st *libraryScanStore) StartDeep(generation uint64, version string, run deepScanRunner) (*LibraryDeepScan, *auth.HTTPError) {
+// Retain before publishing the scan. A superseded scan can exit before
+// invoking run, so only the scheduling goroutine can guarantee cleanup.
+func (st *libraryScanStore) StartDeep(owner *workspaceLease, version string, run deepScanRunner) (*LibraryDeepScan, *auth.HTTPError) {
+	producer, err := owner.Retain()
+	if err != nil {
+		return nil, workspaceUnavailable()
+	}
+	ws := producer.mustSnapshot()
 	st.mu.Lock()
 	if st.closing {
 		st.mu.Unlock()
+		producer.Release()
 		return nil, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
 	}
 	st.expireLocked()
@@ -189,7 +197,7 @@ func (st *libraryScanStore) StartDeep(generation uint64, version string, run dee
 	}
 	scan := &activeDeepScan{
 		id:         newScanHexID(),
-		generation: generation,
+		generation: ws.generation,
 		version:    version,
 		state:      "running",
 		cancelCh:   make(chan struct{}),
@@ -203,16 +211,17 @@ func (st *libraryScanStore) StartDeep(generation uint64, version string, run dee
 	go func() {
 		defer st.activeWg.Done()
 		defer close(scan.doneCh)
+		defer producer.Release()
 		if prevDone != nil {
 			<-prevDone
 		}
-		if scan.isCancelled() {
+		if scan.isCancelled() || ws.ctx.Err() != nil {
 			st.mu.Lock()
 			scan.state = "cancelled"
 			st.mu.Unlock()
 			return
 		}
-		plan, progress, cancelled, errPayload := run(scan.cancelCh, func(p jobs.LibraryScanProgress) {
+		plan, progress, cancelled, errPayload := run(ws.ctx, scan.cancelCh, func(p jobs.LibraryScanProgress) {
 			st.mu.Lock()
 			scan.progress = p
 			st.mu.Unlock()
@@ -598,7 +607,8 @@ func (s *Server) readRegistryOriginsForScan(ctx context.Context, lib *library.Se
 	}
 }
 
-func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request, ws workspaceSnapshot, lib *library.Service) {
+func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request, owner *workspaceLease, lib *library.Service) {
+	ws := owner.mustSnapshot()
 	if r.URL.RawQuery != "" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Folder scans do not accept query parameters."}, true)
 		return
@@ -752,10 +762,12 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 	pyEval := jobs.UnwrapPythonPreflight(s.preflight)
 	if pyEval == nil {
 		// In unit tests with a fake LibraryScanEvaluator (no real Python), run synchronously in background via LibraryScanQuick.
-		view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
-			runCtx, cancel := context.WithCancel(ws.ctx)
-			defer cancel()
+		view, sherr := s.libraryScans.StartDeep(owner, version, func(parent context.Context, cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
+			runCtx, cancel := context.WithCancel(parent)
+			watcherDone := make(chan struct{})
+			defer func() { cancel(); <-watcherDone }()
 			go func() {
+				defer close(watcherDone)
 				select {
 				case <-cancelCh:
 					cancel()
@@ -789,8 +801,8 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 		writeJobsError(w, runtimeErr, true)
 		return
 	}
-	view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, onProgress func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
-		return runDeepScanSubprocessWithRuntime(ws.ctx, pyExec, pyEnv, pyCwd, scanReq, cancelCh, onProgress)
+	view, sherr := s.libraryScans.StartDeep(owner, version, func(parent context.Context, cancelCh <-chan struct{}, onProgress func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
+		return runDeepScanSubprocessWithRuntime(parent, pyExec, pyEnv, pyCwd, scanReq, cancelCh, onProgress)
 	})
 	if sherr != nil {
 		writeHTTPError(w, sherr, true)

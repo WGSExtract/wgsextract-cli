@@ -16,6 +16,26 @@ func buildTestWorkspaceGeneration(t *testing.T) *workspaceGeneration {
 	return newWorkspaceGeneration(parent, workspaceSnapshot{generation: 1})
 }
 
+func testWorkspaceLease(t *testing.T, g *workspaceGeneration) *workspaceLease {
+	t.Helper()
+	owner, err := g.acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Release)
+	return owner
+}
+
+func buildTestWorkspaceLease(t *testing.T) *workspaceLease {
+	t.Helper()
+	return testWorkspaceLease(t, buildTestWorkspaceGeneration(t))
+}
+
+func testWorkspaceView(t *testing.T, data workspaceSnapshot) workspaceSnapshot {
+	t.Helper()
+	return testWorkspaceLease(t, newWorkspaceGeneration(t.Context(), data)).mustSnapshot()
+}
+
 func TestWorkspaceGenerationRetiresWithoutReaders(t *testing.T) {
 	g := buildTestWorkspaceGeneration(t)
 	cancel := g.retire(false)

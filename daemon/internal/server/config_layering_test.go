@@ -515,10 +515,10 @@ func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
 	}
 
 	cache := newReferenceProbeCache()
-	ws := workspaceSnapshot{generation: 1}
+	owner := buildTestWorkspaceLease(t)
 	layers := []string{legacyCfg, wsCfg}
 	probes := 0
-	probeFn := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	probeFn := func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		probes++
 		return referenceProbeSnapshot{
 			StatusJSON: json.RawMessage(`{"ok":true}`),
@@ -526,10 +526,10 @@ func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
 		}, nil
 	}
 
-	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+	if _, herr := cache.getOrProbeLayers(context.Background(), owner, layers, false, probeFn); herr != nil {
 		t.Fatalf("first probe failed: %v", herr)
 	}
-	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+	if _, herr := cache.getOrProbeLayers(context.Background(), owner, layers, false, probeFn); herr != nil {
 		t.Fatalf("cached probe failed: %v", herr)
 	}
 	waitReferenceConfirmation(t, cache)
@@ -544,7 +544,7 @@ func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(legacyCfg, future, future)
 
-	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+	if _, herr := cache.getOrProbeLayers(context.Background(), owner, layers, false, probeFn); herr != nil {
 		t.Fatalf("post-edit probe failed: %v", herr)
 	}
 	if probes != 3 {

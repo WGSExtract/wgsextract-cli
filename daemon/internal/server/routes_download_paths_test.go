@@ -71,7 +71,7 @@ func TestDesktopDownloadUpstreamResourcePaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := &Server{upstreamClient: upstream.Client()}
-			_, herr := s.callUpstreamDownload(context.Background(), workspaceSnapshot{upstream: u}, map[string]any{"kind": kind}, "", "")
+			_, herr := s.callUpstreamDownload(context.Background(), testWorkspaceView(t, workspaceSnapshot{upstream: u}), map[string]any{"kind": kind}, "", "")
 			if herr != nil {
 				t.Fatal(herr)
 			}

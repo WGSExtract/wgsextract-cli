@@ -15,22 +15,23 @@ import (
 
 func TestReferenceProbeConfirmsColdSnapshotInBackground(t *testing.T) {
 	cache := newReferenceProbeCache()
+	owner := buildTestWorkspaceLease(t)
 	paths := referenceWatchedPaths{ConfigPath: filepath.Join(t.TempDir(), "config.toml")}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if _, err := cache.getOrProbe(ctx, workspaceSnapshot{}, paths.ConfigPath, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	if _, err := cache.getOrProbe(ctx, owner, paths.ConfigPath, false, func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		return referenceProbeSnapshot{StatusJSON: json.RawMessage(`"first"`), Paths: paths}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
-	probe := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	probe := func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		close(entered)
 		<-release
 		return referenceProbeSnapshot{StatusJSON: json.RawMessage(`"confirmed"`), Paths: paths}, nil
 	}
-	got, err := cache.getOrProbe(ctx, workspaceSnapshot{}, paths.ConfigPath, false, probe)
+	got, err := cache.getOrProbe(ctx, owner, paths.ConfigPath, false, probe)
 	if err != nil || string(got.StatusJSON) != `"first"` {
 		t.Fatalf("second request waited for confirmation: %s, %v", got.StatusJSON, err)
 	}
@@ -39,7 +40,7 @@ func TestReferenceProbeConfirmsColdSnapshotInBackground(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("confirmation did not start")
 	}
-	got, err = cache.getOrProbe(ctx, workspaceSnapshot{}, paths.ConfigPath, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	got, err = cache.getOrProbe(ctx, owner, paths.ConfigPath, false, func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		t.Error("duplicate confirmation")
 		return referenceProbeSnapshot{}, nil
 	})
@@ -70,14 +71,15 @@ func TestReferenceConfirmationReplacesOrDropsSnapshot(t *testing.T) {
 				t.Fatal(err)
 			}
 			cache := newReferenceProbeCache()
+			owner := buildTestWorkspaceLease(t)
 			paths := referenceWatchedPaths{ConfigPath: cfg}
-			probe := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+			probe := func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 				return referenceProbeSnapshot{StatusJSON: json.RawMessage(`"first"`), Paths: paths}, nil
 			}
-			if _, err := cache.getOrProbe(context.Background(), workspaceSnapshot{}, cfg, false, probe); err != nil {
+			if _, err := cache.getOrProbe(context.Background(), owner, cfg, false, probe); err != nil {
 				t.Fatal(err)
 			}
-			_, err := cache.getOrProbe(context.Background(), workspaceSnapshot{}, cfg, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+			_, err := cache.getOrProbe(context.Background(), owner, cfg, false, func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 				if outcome == "error" {
 					return referenceProbeSnapshot{}, &auth.HTTPError{Message: "injected"}
 				}
@@ -128,8 +130,9 @@ func TestReferenceProbeDoesNotCacheAcrossMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := newReferenceProbeCache()
+	owner := buildTestWorkspaceLease(t)
 	calls := 0
-	probe := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	probe := func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		calls++
 		if calls == 2 {
 			if err := os.WriteFile(cfg, []byte("changed during inventory"), 0o600); err != nil {
@@ -139,7 +142,7 @@ func TestReferenceProbeDoesNotCacheAcrossMutation(t *testing.T) {
 		return referenceProbeSnapshot{Paths: referenceWatchedPaths{ConfigLayers: []string{cfg}}}, nil
 	}
 	for i := 0; i < 3; i++ {
-		if _, err := cache.getOrProbeLayers(context.Background(), workspaceSnapshot{}, []string{cfg}, i == 1, probe); err != nil {
+		if _, err := cache.getOrProbeLayers(context.Background(), owner, []string{cfg}, i == 1, probe); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,11 +153,12 @@ func TestReferenceProbeDoesNotCacheAcrossMutation(t *testing.T) {
 
 func TestToolsProbeDoesNotCacheAcrossMutation(t *testing.T) {
 	cache := newToolsProbeCache()
+	owner := buildTestWorkspaceLease(t)
 	key := toolsCacheKey{}
 	calls := 0
 	keyFn := func(uint64) toolsCacheKey { return key }
 	for i := 0; i < 2; i++ {
-		_, err := cache.getOrProbe(context.Background(), workspaceSnapshot{}, false, false, keyFn, func(context.Context) (json.RawMessage, bool, error) {
+		_, err := cache.getOrProbe(context.Background(), owner, false, false, keyFn, func(workspaceSnapshot) (json.RawMessage, bool, error) {
 			calls++
 			key.WorkspaceGen++
 			return json.RawMessage(`{}`), true, nil
@@ -170,11 +174,12 @@ func TestToolsProbeDoesNotCacheAcrossMutation(t *testing.T) {
 
 func TestReferenceProbeDoesNotJoinDifferentLayers(t *testing.T) {
 	cache := &referenceProbeCache{}
+	owner := buildTestWorkspaceLease(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go cache.getOrProbeLayers(ctx, workspaceSnapshot{}, []string{"old"}, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	go cache.getOrProbeLayers(ctx, owner, []string{"old"}, false, func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		close(entered)
 		<-release
 		return referenceProbeSnapshot{}, nil
@@ -186,7 +191,9 @@ func TestReferenceProbeDoesNotJoinDifferentLayers(t *testing.T) {
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
 	defer cancel2()
-	_, err := cache.getOrProbeLayers(ctx2, workspaceSnapshot{}, []string{"old", "new"}, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) { return referenceProbeSnapshot{}, nil })
+	_, err := cache.getOrProbeLayers(ctx2, owner, []string{"old", "new"}, false, func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
+		return referenceProbeSnapshot{}, nil
+	})
 	if err != nil {
 		t.Fatalf("different layers joined the old probe: %v", err)
 	}

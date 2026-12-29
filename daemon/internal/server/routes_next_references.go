@@ -67,14 +67,19 @@ type refServerCaps struct {
 	clientJobIDs          bool
 }
 
-func (s *Server) requireReferenceBackend(r *http.Request) (workspaceSnapshot, refServerCaps, *auth.HTTPError) {
+// requireReferenceBackend transfers one lease to the caller on success only.
+func (s *Server) requireReferenceBackend() (*workspaceLease, refServerCaps, *auth.HTTPError) {
 	s.bundleMu.RLock()
 	manifest := s.manifest
 	s.bundleMu.RUnlock()
 	if manifest != nil && manifest.ID != "wgs-extract" {
-		return workspaceSnapshot{}, refServerCaps{}, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found", Code: "not_found"}
+		return nil, refServerCaps{}, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found", Code: "not_found"}
 	}
-	ws := s.snapshotWorkspace()
+	owner, err := s.acquireWorkspace()
+	if err != nil {
+		return nil, refServerCaps{}, workspaceUnavailable()
+	}
+	ws := owner.mustSnapshot()
 	if ws.nativeJobs != nil && s.preflight != nil && ws.upstream == nil {
 		destructive := s.cfg.AllowDestructive
 		s.restartStateMu.RLock()
@@ -83,7 +88,7 @@ func (s *Server) requireReferenceBackend(r *http.Request) (workspaceSnapshot, re
 		}
 		s.restartStateMu.RUnlock()
 		dlSupported := jobs.SupportsPublicDownload(s.preflight)
-		return ws, refServerCaps{
+		return owner, refServerCaps{
 			native:                true,
 			referenceRemoval:      s.cfg.AllowReferenceRemoval || destructive,
 			destructiveAllowed:    destructive,
@@ -92,7 +97,8 @@ func (s *Server) requireReferenceBackend(r *http.Request) (workspaceSnapshot, re
 		}, nil
 	}
 	if ws.upstream == nil {
-		return workspaceSnapshot{}, refServerCaps{}, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "CLI runtime is unavailable", Code: "upstream_unavailable"}
+		owner.Release()
+		return nil, refServerCaps{}, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "CLI runtime is unavailable", Code: "upstream_unavailable"}
 	}
 	destructive := false
 	s.restartStateMu.RLock()
@@ -109,7 +115,7 @@ func (s *Server) requireReferenceBackend(r *http.Request) (workspaceSnapshot, re
 			refRemoval = refRemoval || destructive
 		}
 	}
-	return ws, refServerCaps{
+	return owner, refServerCaps{
 		native:                false,
 		referenceRemoval:      refRemoval,
 		destructiveAllowed:    destructive,
@@ -624,16 +630,17 @@ func (s *Server) handleNextReferences(w http.ResponseWriter, r *http.Request, in
 		writeHTTPError(w, herr, false)
 		return
 	}
-	ws, caps, herr := s.requireReferenceBackend(r)
+	owner, caps, herr := s.requireReferenceBackend()
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
+	defer owner.Release()
 	local := auth.IsLocalDesktopRequest(r, info.listenPort) && info.desktopAuthenticated
 	cfgLayers := s.effectiveConfigLayerPaths()
 
-	snap, herr := s.refProbeCache.getOrProbeLayers(r.Context(), ws, cfgLayers, body.Force, func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
-		status, serr := s.runReferenceJob(probeCtx, ws, caps, "ref/status", map[string]any{"inventory_only": true})
+	snap, herr := s.refProbeCache.getOrProbeLayers(r.Context(), owner, cfgLayers, body.Force, func(ws workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
+		status, serr := s.runReferenceJob(ws.ctx, ws, caps, "ref/status", map[string]any{"inventory_only": true})
 		if serr != nil {
 			return referenceProbeSnapshot{}, serr
 		}
@@ -645,7 +652,7 @@ func (s *Server) handleNextReferences(w http.ResponseWriter, r *http.Request, in
 		if libAvail {
 			listParams = map[string]any{"ref": libPath}
 		}
-		listing, rerr := s.runReferenceJob(probeCtx, ws, caps, "ref/list", listParams)
+		listing, rerr := s.runReferenceJob(ws.ctx, ws, caps, "ref/list", listParams)
 		if rerr != nil {
 			return referenceProbeSnapshot{}, rerr
 		}
@@ -694,11 +701,13 @@ func (s *Server) handleNextReferencesFoldersCreate(w http.ResponseWriter, r *htt
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Confirm creating the configured reference folders.", Code: "usage"}, false)
 		return
 	}
-	ws, caps, herr := s.requireReferenceBackend(r)
+	owner, caps, herr := s.requireReferenceBackend()
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	status, herr := s.runReferenceJob(r.Context(), ws, caps, "ref/status", map[string]any{"inventory_only": true})
 	if herr != nil {
 		writeHTTPError(w, herr, false)
@@ -750,11 +759,13 @@ func (s *Server) handleNextReferencesExamples(w http.ResponseWriter, r *http.Req
 		writeHTTPError(w, herr, false)
 		return
 	}
-	ws, caps, herr := s.requireReferenceBackend(r)
+	owner, caps, herr := s.requireReferenceBackend()
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	local := auth.IsLocalDesktopRequest(r, info.listenPort) && info.desktopAuthenticated
 
 	type res struct {
@@ -862,11 +873,13 @@ func (s *Server) handleNextReferencesDownload(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	ws, caps, herr := s.requireReferenceBackend(r)
+	owner, caps, herr := s.requireReferenceBackend()
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if !caps.guardedPublicDownload {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Downloads need a newer CLI.", Code: "upstream_unavailable"}, false)
 		return
@@ -1328,11 +1341,13 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	ws, caps, herr := s.requireReferenceBackend(r)
+	owner, caps, herr := s.requireReferenceBackend()
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if action == "remove" && !caps.destructiveAllowed {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Resource removal is off on this server.", Code: "forbidden"}, false)
 		return
@@ -1463,11 +1478,13 @@ func (s *Server) handleNextReferencesCheck(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ws, caps, herr := s.requireReferenceBackend(r)
+	owner, caps, herr := s.requireReferenceBackend()
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	status, herr := s.runReferenceJob(r.Context(), ws, caps, "ref/status", map[string]any{"inventory_only": true})
 	if herr != nil {
 		writeHTTPError(w, herr, false)
@@ -1537,11 +1554,13 @@ func (s *Server) handleNextReferencesRemove(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	ws, caps, herr := s.requireReferenceBackend(r)
+	owner, caps, herr := s.requireReferenceBackend()
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if !caps.referenceRemoval {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Reference removal is off on this server.", Code: "forbidden"}, false)
 		return

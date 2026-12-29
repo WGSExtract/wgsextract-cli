@@ -76,6 +76,33 @@ func renderServerOperationParams(op map[string]any, resolvedCtx runner.CommandCo
 	return operation, params
 }
 
+// A nil owner without an error selects the local command fallback. Managed
+// startup publishes a new generation, so drop the first lease before startup.
+func (s *Server) acquireActionWorkspace(ctx context.Context, bundleGen int64) (*workspaceLease, error) {
+	owner, err := s.acquireWorkspace()
+	if err != nil {
+		return nil, err
+	}
+	ws := owner.mustSnapshot()
+	if ws.upstream != nil && ws.upstreamToken != "" {
+		return owner, nil
+	}
+	owner.Release()
+	if _, err := s.ensureManagedJobServerForGen(ctx, bundleGen); err != nil {
+		return nil, nil
+	}
+	owner, err = s.acquireWorkspace()
+	if err != nil {
+		return nil, err
+	}
+	ws = owner.mustSnapshot()
+	if ws.upstream == nil || ws.upstreamToken == "" {
+		owner.Release()
+		return nil, nil
+	}
+	return owner, nil
+}
+
 func (s *Server) runActionPreferringServer(
 	ctx context.Context,
 	action runner.ActionSpec,
@@ -116,15 +143,13 @@ func (s *Server) runActionPreferringServer(
 				}
 			}
 
-			ws := s.snapshotWorkspace()
-			if (ws.upstream == nil || ws.upstreamToken == "") && s.currentJobManager() != nil {
-				if _, serr := s.ensureManagedJobServerForGen(ctx, bundleGen); serr == nil {
-					ws = s.snapshotWorkspace()
-				}
+			owner, err := s.acquireActionWorkspace(ctx, bundleGen)
+			if err != nil {
+				return runner.ActionRunResult{}, err
 			}
-
-			if ws.upstream != nil && ws.upstreamToken != "" {
-				res, handled, serr := s.dispatchServerOperation(ctx, ws, operation, params, action.ResultCard, resultSpec, historyJobID, registerStop, emit)
+			if owner != nil {
+				res, handled, serr := s.dispatchServerOperation(ctx, owner.mustSnapshot(), operation, params, action.ResultCard, resultSpec, historyJobID, registerStop, emit)
+				owner.Release()
 				if handled {
 					return res, serr
 				}
@@ -284,20 +309,18 @@ func (s *Server) dispatchServerOperation(
 	followCtx, followCancel := context.WithCancel(context.Background())
 	defer followCancel()
 
+	// The registered stop callback and its DELETE may outlive this action.
+	cancelURL := url.URL{Scheme: ws.upstream.Scheme, Host: ws.upstream.Host, Path: "/v1/jobs/" + jobID}
+	token := ws.upstreamToken
 	var cancelOnce sync.Once
 	requestServerCancel := func() {
 		cancelOnce.Do(func() {
 			go func() {
 				cCtx, cCancel := context.WithTimeout(context.Background(), jobServerReqTimeout)
 				defer cCancel()
-				delURL := url.URL{
-					Scheme: ws.upstream.Scheme,
-					Host:   ws.upstream.Host,
-					Path:   "/v1/jobs/" + jobID,
-				}
-				dreq, derr := http.NewRequestWithContext(cCtx, http.MethodDelete, delURL.String(), nil)
+				dreq, derr := http.NewRequestWithContext(cCtx, http.MethodDelete, cancelURL.String(), nil)
 				if derr == nil {
-					dreq.Header.Set("Authorization", "Bearer "+ws.upstreamToken)
+					dreq.Header.Set("Authorization", "Bearer "+token)
 					if dresp, err := s.upstreamClient.Do(dreq); err == nil {
 						_, _ = io.Copy(io.Discard, io.LimitReader(dresp.Body, 4<<10))
 						dresp.Body.Close()

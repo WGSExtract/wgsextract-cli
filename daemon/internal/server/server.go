@@ -420,6 +420,7 @@ type Server struct {
 	mcpTempDir                string
 
 	workspaceMu       sync.RWMutex
+	workspaceClosed   bool
 	workspace         *workspaceGeneration
 	ownedNativeJobs   map[*jobs.Manager]struct{}
 	nativeJobsClosing bool
@@ -803,6 +804,10 @@ func (s *Server) close(httpSrv *http.Server, managers []*jobs.Manager) error {
 			}
 		})
 	}
+	s.workspaceMu.Lock()
+	s.workspaceClosed = true
+	lib := s.workspace.nativeLibrary
+	s.workspaceMu.Unlock()
 	s.serverCancel()
 	owned := s.takeOwnedNativeJobsForClose()
 	for _, manager := range append(append(owned, s.mcpOwnedManager), managers...) {
@@ -831,8 +836,8 @@ func (s *Server) close(httpSrv *http.Server, managers []*jobs.Manager) error {
 	if s.libraryScans != nil {
 		s.libraryScans.Close()
 	}
-	if ws := s.snapshotWorkspace(); ws.nativeLibrary != nil {
-		_ = ws.nativeLibrary.Close()
+	if lib != nil {
+		_ = lib.Close()
 	}
 	if s.comparisonSlot != nil {
 		s.comparisonSlot.Close()
@@ -1164,7 +1169,12 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 	// jobRestartMu orders publishers. Never hold workspaceMu while a library
 	// setter waits for an import: the import checks the workspace generation.
 	merged := s.mergeConfiguredDataRoots(roots)
-	ws := s.snapshotWorkspace()
+	owner, leaseErr := s.acquireWorkspace()
+	if leaseErr != nil {
+		return false
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if ws.generation != expectedGen {
 		return false
 	}
@@ -1193,7 +1203,12 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 func (s *Server) refreshNativeJobAllowedRoots() {
 	s.jobRestartMu.Lock()
 	defer s.jobRestartMu.Unlock()
-	ws := s.snapshotWorkspace()
+	owner, leaseErr := s.acquireWorkspace()
+	if leaseErr != nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	var nativeRoots, mcpRoots []string
 	if ws.nativeJobs != nil {
 		nativeRoots = s.effectiveNativeAllowedRoots(ws)
@@ -1220,12 +1235,53 @@ func (s *Server) publishNativeDestructiveIfGen(expectedGen uint64, allowed bool)
 	// Managed startup also publishes this setting outside jobRestartMu.
 	s.destructivePublishMu.Lock()
 	defer s.destructivePublishMu.Unlock()
-	ws := s.snapshotWorkspace()
+	owner, leaseErr := s.acquireWorkspace()
+	if leaseErr != nil {
+		return false
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if ws.generation != expectedGen || ws.nativeLibrary == nil {
 		return false
 	}
 	ws.nativeLibrary.SetAllowDestructive(allowed)
 	return true
+}
+
+// Acquisition and publication both lock workspaceMu before the generation.
+// The lease itself does not hold workspaceMu or need it for release.
+func (s *Server) acquireWorkspace() (*workspaceLease, error) {
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+	if s.workspaceClosed || s.workspace == nil {
+		return nil, errWorkspaceLeaseClosed
+	}
+	return s.workspace.acquire()
+}
+
+func workspaceUnavailable() *auth.HTTPError {
+	return &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "stopping", Message: "The server is stopping."}
+}
+
+// A nil lease means the error response has already been written. Native
+// dispatchers must report the request handled rather than falling through.
+func (s *Server) acquireRequestWorkspace(w http.ResponseWriter, jobServerErrorShape bool) *workspaceLease {
+	owner, err := s.acquireWorkspace()
+	if err != nil {
+		writeHTTPError(w, workspaceUnavailable(), jobServerErrorShape)
+		return nil
+	}
+	return owner
+}
+
+// MCP and desktop settings only need the independently managed service pointer.
+func (s *Server) currentNativeLibrary() *library.Service {
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+	if s.workspace == nil {
+		return nil
+	}
+	return s.workspace.nativeLibrary
 }
 
 func (s *Server) snapshotWorkspace() workspaceSnapshot {
@@ -1764,8 +1820,13 @@ func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listen
 				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
 				return
 			}
-			ws := s.snapshotWorkspace()
 			if qe, ok := s.cfg.PreflightEvaluator.(jobs.QueryLookupEvaluator); ok {
+				owner := s.acquireRequestWorkspace(w, true)
+				if owner == nil {
+					return
+				}
+				defer owner.Release()
+				ws := owner.mustSnapshot()
 				pctx := s.buildPreflightContextForWorkspace(ws, true)
 				res, err := qe.RunLookupQuery(r.Context(), lookupName, r.URL.Query(), pctx)
 				if err != nil {

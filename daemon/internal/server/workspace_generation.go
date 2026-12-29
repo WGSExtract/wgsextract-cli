@@ -62,6 +62,16 @@ func (l *workspaceLease) Snapshot() (workspaceSnapshot, error) {
 	return data, nil
 }
 
+// mustSnapshot is for an owner borrowing its own live lease. A released
+// lease here is a programming error, not a cancellation or shutdown.
+func (l *workspaceLease) mustSnapshot() workspaceSnapshot {
+	ws, err := l.Snapshot()
+	if err != nil {
+		panic(err)
+	}
+	return ws
+}
+
 func (l *workspaceLease) Retain() (*workspaceLease, error) {
 	g := l.generation
 	g.mu.Lock()
