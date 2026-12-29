@@ -10,6 +10,7 @@ import random
 import re
 import struct
 import subprocess
+import sys
 import tarfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -24,7 +25,7 @@ from tests.htslib_helpers import needs_htslib
 from tests.http_server import serving
 from wgsextract_cli.api._specs.data import DataGetParams
 from wgsextract_cli.api._specs.ref import RefGetParams
-from wgsextract_cli.core import data_catalog, dbsnp, prebuilt_indexes
+from wgsextract_cli.core import data_catalog, dbsnp, paths, prebuilt_indexes
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.ref_library import processing as rp
@@ -903,6 +904,73 @@ def test_overlapping_sidecar_writers_report_their_own_bundle(tmp_path: Path) -> 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(pack, sources)) == expected
     assert hashlib.sha256(output.read_bytes()).hexdigest() in expected
+
+
+class WindowsAccessDenied(PermissionError):
+    winerror = 5
+
+
+def test_pack_sidecars_retries_windows_publication_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "ref.fai"
+    source.write_bytes(b"new index")
+    output = tmp_path / "reference.sidecars.tar.gz"
+    replace = Path.replace
+    attempts: list[Path] = []
+
+    def deny_first_publish(path: Path, target: Path) -> Path:
+        attempts.append(path)
+        if len(attempts) == 1:
+            raise WindowsAccessDenied(13, "Access is denied")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", "win32")
+        patch.setattr(paths.time, "sleep", lambda seconds: None)
+        patch.setattr(Path, "replace", deny_first_publish)
+        digest = builder.pack_reproducible_sidecars_tar_gz(
+            [("ref.fai", source)], output
+        )
+
+    first, second = attempts
+    assert first == second
+    assert not first.exists()
+    assert digest == hashlib.sha256(output.read_bytes()).hexdigest()
+    with tarfile.open(output, "r:gz") as archive:
+        assert archive.getnames() == ["ref.fai"]
+        member = archive.extractfile("ref.fai")
+        assert member is not None
+        with member:
+            assert member.read() == b"new index"
+
+
+def test_pack_sidecars_preserves_previous_bundle_on_permanent_windows_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "ref.fai"
+    source.write_bytes(b"previous index")
+    output = tmp_path / "reference.sidecars.tar.gz"
+    builder.pack_reproducible_sidecars_tar_gz([("ref.fai", source)], output)
+    previous_bytes = output.read_bytes()
+    source.write_bytes(b"new index")
+    attempts: list[Path] = []
+
+    def deny_publish(path: Path, target: Path) -> Path:
+        attempts.append(path)
+        raise WindowsAccessDenied(13, "Access is denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", "win32")
+        patch.setattr(paths.time, "sleep", lambda seconds: None)
+        patch.setattr(Path, "replace", deny_publish)
+        with pytest.raises(WindowsAccessDenied, match="Access is denied"):
+            builder.pack_reproducible_sidecars_tar_gz([("ref.fai", source)], output)
+
+    assert len(attempts) == paths.WINDOWS_FILE_IN_USE_ATTEMPTS
+    assert len(set(attempts)) == 1
+    assert not attempts[0].exists()
+    assert output.read_bytes() == previous_bytes
 
 
 @needs_htslib
