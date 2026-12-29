@@ -850,10 +850,14 @@ before trying again. Without a My Genomes root, the registry assignment takes
 precedence and catalog files stay unchanged. Deleting outputs still requires
 a complete file list.
 
-If a source catalog update fails, the server tries to restore every catalog
-it already saved. If any restore fails, it logs the failure and returns
-500 `ownership_restore_failed` with the affected catalog paths in `path`,
-separated by semicolons. Refresh the Library, then move the file again.
+If a catalog save or the registry update fails, the server restores the
+catalogs it already changed. It checks each file before restoring it so it
+won't overwrite another editor's changes. If it can't restore a catalog,
+it returns 500 `ownership_restore_failed` for a move or registration, or
+`catalog_restore_failed` for other edits. The `path` field lists the affected
+catalogs, separated by semicolons. Refresh the Library and review the changes
+before trying again. Restoring a catalog doesn't recover deleted outputs.
+
 If the scan finds another catalog claiming the file, the Library marks it
 with `ownership_conflict: true`. Only the nearest enclosing catalog can claim
 a file by folder location. An explicit record or primary in any catalog

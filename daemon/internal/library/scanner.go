@@ -3211,6 +3211,7 @@ type mutationInventory struct {
 	regStamp             *FileStamp
 	regLoadedRevision    string
 	ownershipTransferred bool
+	catalogWrites        []catalogWrite
 	lib                  *Library
 	locations            map[string]string
 	stamps               map[string]FileStamp
