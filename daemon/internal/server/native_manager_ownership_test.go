@@ -187,14 +187,16 @@ func TestOwnedNativeManagerRepeatedMoveAndFailedMove(t *testing.T) {
 				if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), expected) {
 					t.Fatalf("move = %d %s", rec.Code, rec.Body.String())
 				}
-				current := srv.snapshotWorkspace().nativeJobs
+				owner := acquireTestWorkspace(t, srv)
+				current := owner.mustSnapshot().nativeJobs
 				if current == nil {
 					t.Fatal("move left no usable native manager")
 				}
 				t.Cleanup(func() { _ = current.Close(context.Background()) })
 				assertStoreHeld(t, current.RelocateOptions("", ""))
+				owner.Release()
 			}
-			opts := srv.snapshotWorkspace().nativeJobs.RelocateOptions("", "")
+			opts := acquireTestWorkspace(t, srv).mustSnapshot().nativeJobs.RelocateOptions("", "")
 			if err := srv.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -306,7 +308,7 @@ Start-Sleep -Seconds 30
 	if data, err := io.ReadAll(move.Body); err != nil || !strings.Contains(string(data), `"type":"complete"`) {
 		t.Fatalf("move = %s, %v", data, err)
 	}
-	moved := srv.snapshotWorkspace().nativeJobs
+	moved := acquireTestWorkspace(t, srv).mustSnapshot().nativeJobs
 	if moved == nil || moved == original {
 		t.Fatal("workspace did not reopen with a new manager")
 	}

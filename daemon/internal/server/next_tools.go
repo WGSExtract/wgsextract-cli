@@ -104,17 +104,23 @@ func (s *Server) cachedNextToolsWithProgress(
 	diagnostics, force bool,
 	onProgress func(toolCheckProgress),
 ) (json.RawMessage, error) {
-	ws := s.snapshotWorkspace()
+	owner, err := s.acquireWorkspace()
+	if err != nil {
+		return nil, workspaceUnavailable()
+	}
+	defer owner.Release()
+	generation := owner.mustSnapshot().generation
 	workspace := s.activeWorkspaceDir()
 	return s.toolsProbeCache.getOrProbe(
 		ctx,
-		ws,
+		owner,
 		diagnostics,
 		force,
 		func(epoch uint64) toolsCacheKey {
-			return computeToolsCacheKey(ws.generation, epoch, diagnostics, s.currentToolsWatchedPaths())
+			return computeToolsCacheKey(generation, epoch, diagnostics, s.currentToolsWatchedPaths())
 		},
-		func(probeCtx context.Context) (json.RawMessage, bool, error) {
+		func(ws workspaceSnapshot) (json.RawMessage, bool, error) {
+			probeCtx := ws.ctx
 			var inv map[string]any
 			if s.cfg.ToolsInventoryProvider != nil {
 				var err error
@@ -123,7 +129,7 @@ func (s *Server) cachedNextToolsWithProgress(
 					return nil, false, err
 				}
 			} else {
-				inv = s.checkNextToolsWithProgress(probeCtx, diagnostics, onProgress)
+				inv = s.checkNextToolsInWorkspace(probeCtx, ws, diagnostics, onProgress)
 			}
 			inv["checkedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 			if probeCtx.Err() == nil && s.isCurrentWorkspace(ws.generation) {
@@ -151,7 +157,15 @@ func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[strin
 }
 
 func (s *Server) checkNextToolsWithProgress(ctx context.Context, diagnostics bool, onProgress func(toolCheckProgress)) map[string]any {
-	ws := s.snapshotWorkspace()
+	owner, err := s.acquireWorkspace()
+	if err != nil {
+		return map[string]any{"status": "runtime_unavailable"}
+	}
+	defer owner.Release()
+	return s.checkNextToolsInWorkspace(ctx, owner.mustSnapshot(), diagnostics, onProgress)
+}
+
+func (s *Server) checkNextToolsInWorkspace(ctx context.Context, ws workspaceSnapshot, diagnostics bool, onProgress func(toolCheckProgress)) map[string]any {
 	if ws.nativeJobs != nil && s.preflight != nil {
 		return s.checkNextToolsNative(ctx, ws, diagnostics, onProgress)
 	}

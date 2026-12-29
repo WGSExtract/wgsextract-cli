@@ -510,8 +510,7 @@ func TestWorkingCopiesReflectRevokedRootsWithoutRestart(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(updatedTOML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ws := srv.snapshotWorkspace()
-	if status := srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath); status != "applied" {
+	if status := srv.applyAllowedRoots(context.Background(), srv.currentWorkspaceGen(), cfgPath); status != "applied" {
 		t.Fatalf("expected applyAllowedRoots=applied, got %q", status)
 	}
 
@@ -615,8 +614,7 @@ func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
 
 	// 1. Upstream has a running job while native manager is idle -> MUST defer, NEVER stop!
 	mode.Store(0)
-	ws := srv.snapshotWorkspace()
-	if got := srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath); got != "deferred" {
+	if got := srv.applyAllowedRoots(context.Background(), srv.currentWorkspaceGen(), cfgPath); got != "deferred" {
 		t.Fatalf("expected deferred when upstream has running job, got %q", got)
 	}
 	if stopCalls.Load() != 0 {
@@ -625,8 +623,7 @@ func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
 
 	// 2. Upstream unavailable (500) -> MUST defer, NEVER stop!
 	mode.Store(1)
-	ws = srv.snapshotWorkspace()
-	if got := srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath); got != "deferred" {
+	if got := srv.applyAllowedRoots(context.Background(), srv.currentWorkspaceGen(), cfgPath); got != "deferred" {
 		t.Fatalf("expected deferred when upstream is unavailable, got %q", got)
 	}
 	if stopCalls.Load() != 0 {
@@ -635,7 +632,7 @@ func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
 
 	// 3. Idle listing must not permit restart while a delivered proxy admission is pending.
 	mode.Store(2)
-	ws = srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	admissionRec := httptest.NewRecorder()
 	admissionDone := make(chan struct{})
 	go func() {

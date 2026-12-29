@@ -12,10 +12,11 @@ const maxCoverageDigestsPerFile = 16
 
 // libraryCoverageLookup returns a bounded, verified coverage lookup callback
 // that matches visible local BAM/CRAM library files against succeeded whole-file
-// coverage jobs in ws.nativeJobs without touching the filesystem for unmatched
+// coverage jobs in mgr without touching the filesystem for unmatched
 // historical receipt paths and without cloning unrelated summaries.
 func (s *Server) libraryCoverageLookup(ws workspaceSnapshot) library.CoverageLookupFunc {
-	if ws.nativeJobs == nil {
+	mgr := ws.nativeJobs
+	if mgr == nil {
 		return nil
 	}
 	return func(
@@ -48,7 +49,7 @@ func (s *Server) libraryCoverageLookup(ws workspaceSnapshot) library.CoverageLoo
 		mtimeMatch := func(fileMtimeNs, receiptMtimeNs int64) bool {
 			return matchesRecordedMtime(fileMtimeNs, receiptMtimeNs, true)
 		}
-		candidatesByFile := ws.nativeJobs.MatchWholeFileCoverageCandidates(
+		candidatesByFile := mgr.MatchWholeFileCoverageCandidates(
 			queryTargets,
 			mtimeMatch,
 			maxCoverageDigestsPerFile,
@@ -80,7 +81,7 @@ func (s *Server) libraryCoverageLookup(ws workspaceSnapshot) library.CoverageLoo
 			return nil
 		}
 
-		summariesByJob := ws.nativeJobs.WholeFileCoverageSummaries(winningJobIDs)
+		summariesByJob := mgr.WholeFileCoverageSummaries(winningJobIDs)
 		if len(summariesByJob) == 0 || ctx.Err() != nil {
 			return nil
 		}
@@ -157,9 +158,10 @@ func convertJobSexEvidence(src jobs.SexEvidence) *library.LibrarySex {
 
 // librarySexLookup returns a bounded, verified observed-sex lookup callback
 // that matches visible local library files against succeeded library/facts/detect-sex
-// and detailed microarray/identify jobs in ws.nativeJobs without writing to input folders.
+// and detailed microarray/identify jobs in mgr without writing to input folders.
 func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
-	if ws.nativeJobs == nil {
+	mgr := ws.nativeJobs
+	if mgr == nil {
 		return nil
 	}
 	return func(
@@ -192,7 +194,7 @@ func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
 		mtimeMatch := func(fileMtimeNs, receiptMtimeNs int64) bool {
 			return matchesRecordedMtime(fileMtimeNs, receiptMtimeNs, true)
 		}
-		candidatesByFile := ws.nativeJobs.MatchSexCandidates(
+		candidatesByFile := mgr.MatchSexCandidates(
 			queryTargets,
 			mtimeMatch,
 			maxCoverageDigestsPerFile,
@@ -224,7 +226,7 @@ func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
 			return nil
 		}
 
-		evidencesByJob := ws.nativeJobs.SexEvidences(winningJobIDs)
+		evidencesByJob := mgr.SexEvidences(winningJobIDs)
 		if len(evidencesByJob) == 0 || ctx.Err() != nil {
 			return nil
 		}
@@ -242,14 +244,15 @@ func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
 }
 
 func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLookupFunc {
-	if ws.nativeJobs == nil {
+	mgr := ws.nativeJobs
+	if mgr == nil {
 		return nil
 	}
 	return func(ctx context.Context) []library.LineageResult {
 		if ctx.Err() != nil {
 			return nil
 		}
-		details := ws.nativeJobs.Details("succeeded", false)
+		details := mgr.Details("succeeded", false)
 		if len(details) == 0 {
 			return nil
 		}
@@ -258,7 +261,7 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 			if ctx.Err() != nil {
 				return out
 			}
-			snap, err := ws.nativeJobs.Get(item.ID)
+			snap, err := mgr.Get(item.ID)
 			if err != nil || snap == nil {
 				continue
 			}

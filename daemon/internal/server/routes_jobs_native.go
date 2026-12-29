@@ -137,7 +137,12 @@ func parseLastEventID(r *http.Request) int64 {
 // or query combination not implemented natively (such as POST /v1/jobs/analysis-batch or
 // GET /v1/jobs?source=...) so existing handlers and upstream proxying stay intact.
 func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ requestAuthInfo) bool {
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, true)
+	if owner == nil {
+		return true
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	mgr := ws.nativeJobs
 	if mgr == nil {
 		return false
@@ -415,7 +420,12 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 // when configured, enforcing explicit remote field allowlists across list, detail, and both
 // live and replayed SSE streams, plus workspace-bound cancellation and bounded Next log previews.
 func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, info requestAuthInfo) bool {
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, false)
+	if owner == nil {
+		return true
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	mgr := ws.nativeJobs
 	if mgr == nil {
 		return false

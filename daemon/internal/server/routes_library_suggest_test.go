@@ -34,6 +34,7 @@ func newSuggestTestServer(t *testing.T, libOpts library.Options) (*Server, *libr
 		t.Fatalf("server.New: %v", err)
 	}
 	srv.SetListenPort(8765)
+	checkWorkspaceDrainedAtCleanup(t, srv)
 	t.Cleanup(func() { _ = srv.Close() })
 	return srv, lib
 }
@@ -196,7 +197,7 @@ func TestNativeLibrarySuggestCancellationAndDeadlineCoverPreviewScan(t *testing.
 		if err := os.WriteFile(cfgPath, []byte("[server]\nallowed_paths = []\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		ws := srv.snapshotWorkspace()
+		ws := acquireTestWorkspace(t, srv).mustSnapshot()
 
 		compID := "33333333-3333-4333-8333-333333333333"
 		payload, _ := json.Marshal(map[string]any{

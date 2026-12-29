@@ -88,7 +88,9 @@ func TestCurrentResultTracksInheritedConfig(t *testing.T) {
 			if err != nil || final.Status() != jobs.StatusSucceeded {
 				t.Fatalf("Wait: %v, %v", final, err)
 			}
-			job, herr := srv.readJobSnapshotWithSnapshot(context.Background(), srv.snapshotWorkspace(), sub.ID(), true)
+			initial := acquireTestWorkspace(t, srv)
+			job, herr := srv.readJobSnapshotWithSnapshot(context.Background(), initial.mustSnapshot(), sub.ID(), true)
+			initial.Release()
 			if herr != nil {
 				t.Fatal(herr)
 			}
@@ -136,7 +138,7 @@ func TestCurrentResultTracksInheritedConfig(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = reloaded.Close(context.Background()) })
 			srv.UpdateNativeJobManager(reloaded, true)
-			job, herr = srv.readJobSnapshotWithSnapshot(context.Background(), srv.snapshotWorkspace(), sub.ID(), true)
+			job, herr = srv.readJobSnapshotWithSnapshot(context.Background(), acquireTestWorkspace(t, srv).mustSnapshot(), sub.ID(), true)
 			if herr != nil {
 				t.Fatal(herr)
 			}

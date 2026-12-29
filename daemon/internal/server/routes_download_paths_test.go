@@ -74,7 +74,7 @@ func TestDesktopDownloadUpstreamResourcePaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := &Server{upstreamClient: upstream.Client()}
-			_, herr := s.reviewPublicDownloadPlan(context.Background(), workspaceSnapshot{upstream: u}, refServerCaps{}, map[string]any{"kind": kind})
+			_, herr := s.reviewPublicDownloadPlan(context.Background(), testWorkspaceView(t, workspaceSnapshot{upstream: u}), refServerCaps{}, map[string]any{"kind": kind})
 			if herr != nil {
 				t.Fatal(herr)
 			}
@@ -108,7 +108,7 @@ func TestUpstreamPlansRejectDesktopFields(t *testing.T) {
 	}
 	s := &Server{upstreamClient: upstream.Client()}
 	s.cfg.UpstreamResponseHeaderTimeout = 5 * time.Second
-	ws := workspaceSnapshot{upstream: u}
+	ws := testWorkspaceView(t, workspaceSnapshot{upstream: u})
 	if _, err := s.readUpstreamRerunPlan(t.Context(), ws, "/v1/jobs/j/rerun", ""); err == nil {
 		t.Fatal("accepted desktop mode in a public rerun plan")
 	}

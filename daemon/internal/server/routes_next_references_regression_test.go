@@ -13,8 +13,8 @@ import (
 
 func TestReferenceBackendConcurrentDestructiveSetting(t *testing.T) {
 	s := &Server{preflight: &stubPreflightEvaluator{}}
-	s.workspace.nativeJobs = &jobs.Manager{}
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	s.workspace = newWorkspaceGeneration(t.Context(), workspaceSnapshot{nativeJobs: &jobs.Manager{}})
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -26,11 +26,14 @@ func TestReferenceBackendConcurrentDestructiveSetting(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 1000; i++ {
-		if _, _, err := s.requireReferenceBackend(req); err != nil {
+		owner, _, err := s.requireReferenceBackend()
+		if err != nil {
 			t.Fatal(err)
 		}
+		owner.Release()
 	}
 	<-done
+	assertWorkspaceRefs(t, s.workspace, 0)
 }
 
 func TestUpstreamDownloadRejectsTruncatedBody(t *testing.T) {
@@ -44,7 +47,7 @@ func TestUpstreamDownloadRejectsTruncatedBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{upstreamClient: upstream.Client()}
-	_, herr := s.callUpstreamDownload(context.Background(), workspaceSnapshot{upstream: u}, map[string]any{}, "job", "")
+	_, herr := s.callUpstreamDownload(context.Background(), testWorkspaceView(t, workspaceSnapshot{upstream: u}), map[string]any{}, "job", "")
 	if herr == nil {
 		t.Fatal("accepted truncated download response")
 	}

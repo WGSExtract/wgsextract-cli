@@ -285,21 +285,26 @@ func (c *referenceProbeCache) invalidate() {
 
 func (c *referenceProbeCache) getOrProbe(
 	ctx context.Context,
-	ws workspaceSnapshot,
+	owner *workspaceLease,
 	configPath string,
 	force bool,
-	probe func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError),
+	probe func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError),
 ) (referenceProbeSnapshot, *auth.HTTPError) {
-	return c.getOrProbeLayers(ctx, ws, []string{configPath}, force, probe)
+	return c.getOrProbeLayers(ctx, owner, []string{configPath}, force, probe)
 }
 
 func (c *referenceProbeCache) getOrProbeLayers(
 	ctx context.Context,
-	ws workspaceSnapshot,
+	owner *workspaceLease,
 	configLayers []string,
 	force bool,
-	probe func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError),
+	probe func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError),
 ) (referenceProbeSnapshot, *auth.HTTPError) {
+	producer, herr := owner.retainForWork()
+	if herr != nil {
+		return referenceProbeSnapshot{}, herr
+	}
+	ws := producer.mustSnapshot()
 	cleanedLayers := normalizeWatchedConfigLayers(configLayers, "")
 
 	c.mu.Lock()
@@ -315,6 +320,7 @@ func (c *referenceProbeCache) getOrProbeLayers(
 			snap := c.snap
 			if !c.needsConfirmation || c.flight != nil {
 				c.mu.Unlock()
+				producer.Release()
 				return snap, nil
 			}
 			cachedReturn = &snap
@@ -323,6 +329,7 @@ func (c *referenceProbeCache) getOrProbeLayers(
 	if !force && c.flight != nil && c.flight.wsGen == ws.generation && c.flight.epoch == startEpoch && equalStringSlices(c.flight.layers, cleanedLayers) {
 		fl := c.flight
 		c.mu.Unlock()
+		producer.Release()
 		return waitReferenceFlight(ctx, fl)
 	}
 
@@ -346,11 +353,8 @@ func (c *referenceProbeCache) getOrProbeLayers(
 	c.mu.Unlock()
 
 	go func() {
-		probeCtx := ws.ctx
-		if probeCtx == nil {
-			probeCtx = context.Background()
-		}
-		snap, herr := probe(probeCtx)
+		defer producer.Release()
+		snap, herr := probe(ws)
 		fl.snap = snap
 		fl.herr = herr
 
@@ -566,12 +570,17 @@ func (c *toolsProbeCache) invalidate() {
 
 func (c *toolsProbeCache) getOrProbe(
 	ctx context.Context,
-	ws workspaceSnapshot,
+	owner *workspaceLease,
 	diagnostics bool,
 	force bool,
 	keyFn func(epoch uint64) toolsCacheKey,
-	probe func(probeCtx context.Context) (json.RawMessage, bool, error),
+	probe func(workspaceSnapshot) (json.RawMessage, bool, error),
 ) (json.RawMessage, error) {
+	producer, herr := owner.retainForWork()
+	if herr != nil {
+		return nil, herr
+	}
+	ws := producer.mustSnapshot()
 	idx := toolsSlotIndex(diagnostics)
 
 	c.mu.Lock()
@@ -581,11 +590,13 @@ func (c *toolsProbeCache) getOrProbe(
 	if !force && slot.hasSnap && slot.key == curKey {
 		raw := slot.raw
 		c.mu.Unlock()
+		producer.Release()
 		return raw, nil
 	}
 	if !force && slot.flight != nil && slot.flight.key == curKey {
 		fl := slot.flight
 		c.mu.Unlock()
+		producer.Release()
 		return waitToolsFlight(ctx, fl)
 	}
 
@@ -599,11 +610,8 @@ func (c *toolsProbeCache) getOrProbe(
 	c.mu.Unlock()
 
 	go func() {
-		probeCtx := ws.ctx
-		if probeCtx == nil {
-			probeCtx = context.Background()
-		}
-		raw, ok, err := probe(probeCtx)
+		defer producer.Release()
+		raw, ok, err := probe(ws)
 		fl.raw = raw
 		fl.ok = ok
 		fl.err = err
