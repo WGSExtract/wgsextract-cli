@@ -212,6 +212,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
             const send = (result: { ok: boolean; error?: string }) => {
                 if (!closed) frame.contentWindow?.postMessage({ type: "genomeViewerInstallResult", requestID: event.data.requestID, result }, location.origin);
             };
+            frame.contentWindow?.postMessage({ type: "genomeViewerInstallAccepted", requestID: event.data.requestID }, location.origin);
             void api<{ ok: boolean; error?: string }>("/api/viewer/install", {
                 bundleGeneration: bundle.bundleGeneration,
                 body: { resource: event.data.resource, build: typeof event.data.build === "string" ? event.data.build : "" },

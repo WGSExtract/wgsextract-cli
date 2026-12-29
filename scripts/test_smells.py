@@ -22,6 +22,7 @@ import io
 import re
 import subprocess
 import sys
+import tokenize
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -261,6 +262,14 @@ def _pattern_bound_names(pattern: ast.pattern) -> set[str]:
     return names
 
 
+def _is_irrefutable(pattern: ast.pattern) -> bool:
+    if isinstance(pattern, ast.MatchAs):
+        return pattern.pattern is None or _is_irrefutable(pattern.pattern)
+    if isinstance(pattern, ast.MatchOr):
+        return any(_is_irrefutable(part) for part in pattern.patterns)
+    return False
+
+
 def _update_walrus_taint(expr: ast.AST | None, tainted: set[str]) -> None:
     if expr is None:
         return
@@ -402,7 +411,7 @@ def _ts003_in_body(
             loop_tainted = set(tainted)
             _apply_assignment(stmt.target, stmt.iter, loop_tainted)
             _ts003_in_body(stmt.body, loop_tainted, method_base, should_check, found)
-            else_tainted = set(tainted)
+            else_tainted = tainted | loop_tainted
             _ts003_in_body(stmt.orelse, else_tainted, method_base, should_check, found)
             tainted.clear()
             tainted.update(loop_tainted | else_tainted)
@@ -410,7 +419,7 @@ def _ts003_in_body(
             _update_walrus_taint(stmt.test, tainted)
             body_tainted = set(tainted)
             _ts003_in_body(stmt.body, body_tainted, method_base, should_check, found)
-            else_tainted = set(tainted)
+            else_tainted = tainted | body_tainted
             _ts003_in_body(stmt.orelse, else_tainted, method_base, should_check, found)
             tainted.clear()
             tainted.update(body_tainted | else_tainted)
@@ -443,7 +452,11 @@ def _ts003_in_body(
             _ts003_in_body(stmt.finalbody, tainted, method_base, should_check, found)
         elif isinstance(stmt, ast.Match):
             _update_walrus_taint(stmt.subject, tainted)
-            merged_match: set[str] = set()
+            exhaustive = any(
+                case.guard is None and _is_irrefutable(case.pattern)
+                for case in stmt.cases
+            )
+            merged_match: set[str] = set() if exhaustive else set(tainted)
             for case in stmt.cases:
                 case_tainted = set(tainted) - _pattern_bound_names(case.pattern)
                 _update_walrus_taint(case.guard, case_tainted)
@@ -451,9 +464,8 @@ def _ts003_in_body(
                     case.body, case_tainted, method_base, should_check, found
                 )
                 merged_match.update(case_tainted)
-            if stmt.cases:
-                tainted.clear()
-                tainted.update(merged_match)
+            tainted.clear()
+            tainted.update(merged_match)
         else:
             _update_walrus_taint(stmt, tainted)
 
@@ -464,17 +476,24 @@ def _span(node: ast.stmt | ast.expr) -> range:
 
 def smells(path: Path, lines: ChangedLines | None) -> list[tuple[int, str, str]]:
     source = path.read_text(encoding="utf-8")
-    text = source.splitlines()
     tree = ast.parse(source)
+    comments: dict[int, str] = {}
+    own_line_comments: set[int] = set()
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            comments[token.start[0]] = token.string
+            if not token.line[: token.start[1]].strip():
+                own_line_comments.add(token.start[0])
     project = _project_aliases(tree)
 
     def is_added(node: ast.stmt | ast.expr) -> bool:
         return lines is None or any(n in lines.added for n in _span(node))
 
     def has_contract(stmt: ast.stmt) -> bool:
-        own = text[stmt.lineno - 1 : stmt.end_lineno]
-        above = text[stmt.lineno - 2].strip() if stmt.lineno > 1 else ""
-        return above.startswith("# contract:") or any("# contract:" in s for s in own)
+        above = stmt.lineno - 1
+        return (
+            above in own_line_comments and comments[above].startswith("# contract:")
+        ) or any("# contract:" in comments.get(n, "") for n in _span(stmt))
 
     def is_checked_stmt(stmt: ast.stmt) -> bool:
         return (

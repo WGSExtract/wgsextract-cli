@@ -4156,6 +4156,7 @@
 "next.libraryMeta.deleteOutputsPathBlocked" = "Löschen einer Datei außerhalb erlaubter Ordner oder über einen symbolischen Link abgelehnt."  # i18n-source-hash:1ae5ba0c
 "next.libraryMeta.deleteOutputsToggle.one" = "Auch %{count} erzeugte Ausgabedatei löschen"  # i18n-source-hash:4e15f137
 "next.libraryMeta.deleteOutputsToggle.other" = "Auch %{count} erzeugte Ausgabedateien löschen"  # i18n-source-hash:2a1d4b10
+"next.libraryMeta.deletedBeforeError" = "Diese Dateien wurden vor dem Fehler endgültig gelöscht:"  # i18n-source-hash:b47cc702
 "next.libraryMeta.editorOpenFailed" = "Der Editor konnte nicht geöffnet werden. Versuchen Sie es erneut."  # i18n-source-hash:e38b5103
 "next.libraryMeta.firstTested" = "Erstmals getestet"  # i18n-source-hash:0367a5de
 "next.libraryMeta.firstTestedPlaceholder" = "z. B. 2021 oder 2021-06"  # i18n-source-hash:176beaf7
@@ -4237,7 +4238,7 @@
 "next.personPhoto.resetCrop" = "Zurücksetzen"  # i18n-source-hash:44c57abd
 "next.personPhoto.save" = "Foto speichern"  # i18n-source-hash:9badd716
 "next.personPhoto.saveFailed" = "Das Foto konnte nicht gespeichert werden. Versuchen Sie ein anderes Bild."  # i18n-source-hash:dd12a428
-"next.personPhoto.savedNotSelected" = "Das Foto wurde gespeichert, konnte aber nicht ausgewählt werden, weil das Laufwerk keine Datei-ID bereitgestellt hat. Prüfen Sie den Ordner der Person auf ältere person_photo-Dateien, bevor Sie es erneut versuchen."  # i18n-source-hash:ac74e93d
+"next.personPhoto.savedNotSelected" = "Das Foto wurde gespeichert, konnte aber nicht ausgewählt werden. Prüfen Sie den Ordner der Person auf ältere person_photo-Dateien, bevor Sie es erneut versuchen."  # i18n-source-hash:3d0305c8
 "next.personPhoto.tooLarge" = "Dieses Foto ist größer als das Limit von 20 MB. Wählen Sie ein kleineres Bild."  # i18n-source-hash:a2348c9b
 "next.personPhoto.unsupportedFormat" = "Nicht unterstütztes Bildformat. Wählen Sie ein JPEG-, PNG-, WebP-, GIF-, AVIF- oder HEIC-Bild (SVG wird nicht unterstützt)."  # i18n-source-hash:57f9c2b5
 "next.personPhoto.uploading" = "Foto wird gespeichert…"  # i18n-source-hash:48870194
@@ -4977,6 +4978,8 @@
 "next.settings.remoteAccess.signedOutAllNotice" = "Alle angemeldeten Geräte wurden abgemeldet."  # i18n-source-hash:49ff9836
 "next.settings.remoteAccess.signedOutNotice" = "Gerät abgemeldet."  # i18n-source-hash:7b73be24
 "next.settings.remoteAccess.title" = "Fernzugriff"  # i18n-source-hash:d78a6045
+"next.settings.remoteAccess.tlsActive" = "Remoteverbindungen verwenden HTTPS (TLS)."  # i18n-source-hash:6dcb29c4
+"next.settings.remoteAccess.tlsError" = "TLS-Zertifikat und Schlüssel konnten nicht geladen werden. Prüfen Sie server.remote_tls_cert und server.remote_tls_key in config.toml. Die Dateien müssen lesbar sein, zusammenpassen und ein gültiges Zertifikat und einen unverschlüsselten Schlüssel enthalten."  # i18n-source-hash:4013ca91
 "next.settings.remoteAccess.urlKindHostname" = "Lokaler Name"  # i18n-source-hash:4d900651
 "next.settings.remoteAccess.urlKindLan" = "Lokales Netzwerk"  # i18n-source-hash:0a1fc0d3
 "next.settings.remoteAccess.urlKindTailscale" = "Tailscale"  # i18n-ignore
@@ -7315,6 +7318,7 @@
 "viewer.ideogram" = "Ideogramm"  # i18n-source-hash:9d7bf32b
 "viewer.ideogramTooltip" = "Die Chromosomen-Ideogramm-Übersicht ein- oder ausblenden."  # i18n-source-hash:684d403f
 "viewer.indexMissing" = "Index für %{file} fehlt. Wählen Sie auch die passende BAI/CSI-, CRAI- oder TBI/CSI-Datei. Erstellen Sie bei Bedarf zuerst einen Index."  # i18n-source-hash:f6375924
+"viewer.installNotStarted" = "Die Installation wurde nicht gestartet. Versuchen Sie es erneut unter Referenzdaten."  # i18n-source-hash:33537b0b
 "viewer.invalidLocus" = "Geben Sie eine Position als Chromosom:Start-Ende mit 1-basierten einschließlich geltenden Koordinaten ein (z. B. chr1:1000-2000). Gen- und rsID-Suche sind nicht verfügbar."  # i18n-source-hash:391ccefc
 "viewer.libraryHelp" = "Geben Sie den vollständigen Pfad einer indizierten BAM-, CRAM- oder bgzip-VCF/gVCF-Datei auf diesem Computer ein. Die installierte Referenz wird anhand des Headers gewählt. Ohne Position wird eine kartierte 100-bp-Region auf dem ersten Chromosom geöffnet."  # i18n-source-hash:fc72741c
 "viewer.libraryPath" = "Lokaler Dateipfad"  # i18n-source-hash:ee9c8b77
@@ -7367,6 +7371,7 @@
 "viewer.remoteReferenceSelected" = "Gewählte entfernte Referenz: %{file}."  # i18n-source-hash:e81a22f0
 "viewer.remoteTitle" = "Dateien auf einem entfernten Server ansehen"  # i18n-source-hash:9766f53f
 "viewer.remoteUnavailable" = "Die Fernansicht ist fehlgeschlagen. Prüfen Sie Server-URL, Token, erlaubte Ordner und die Einstellung für die Fernansicht und wählen Sie die Konfiguration dann erneut."  # i18n-source-hash:7f756055
+"viewer.resourceMissing" = "Nicht installiert"  # i18n-source-hash:1aab9f18
 "viewer.rowIndexMissing" = "Neben %{file} fehlt ein Index. Indizieren Sie die Datei (samtools index für BAM/CRAM, tabix für VCF) und führen Sie diesen Schritt erneut aus."  # i18n-source-hash:8a7045d3
 "viewer.rowNoLocus" = "Diese Zeile hat keine einzelne Genomposition."  # i18n-source-hash:ceacc8d8
 "viewer.rowNoTrack" = "Dieser Lauf nennt keine BAM-, CRAM- oder VCF-Datei für den Betrachter."  # i18n-source-hash:12e91f03

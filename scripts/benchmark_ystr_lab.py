@@ -608,7 +608,7 @@ def fetch_reads(sample: str, url: str, loci: Path, work: Path, download: bool) -
         try:
             _run([*command, "-o", str(partial), url], scratch)
             break
-        except RuntimeError:
+        except (RuntimeError, subprocess.TimeoutExpired):
             # Long remote reads drop now and then.
             if attempt == FETCH_ATTEMPTS:
                 raise

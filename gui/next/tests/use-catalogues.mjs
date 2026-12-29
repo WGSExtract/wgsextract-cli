@@ -57,7 +57,11 @@ export async function loadCachedCatalogues({
         }
       }
     } catch {
-      rmSync(tmpFile, { force: true });
+      try {
+        rmSync(tmpFile, { force: true });
+      } catch {
+        // The cache is optional, including cleanup on read-only or busy directories.
+      }
     }
   }
   return catalogues;

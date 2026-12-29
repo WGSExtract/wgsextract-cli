@@ -28,10 +28,21 @@ optional_tools=(
 for tool in "${tools[@]}"; do
     if command -v "$tool" >/dev/null 2>&1; then
         echo "✅ $tool is installed."
+        status=0
         if [[ "$tool" == "bwa" ]]; then
-            "$tool" 2>&1 | head -n 3
+            # bwa prints usage and exits 1 when invoked without a subcommand.
+            output=$("$tool" 2>&1) || status=$?
+            accepted=1
+            lines=3
         else
-            "$tool" --version 2>&1 | head -n 1 || "$tool" --help 2>&1 | head -n 1 || echo "($tool version check skipped)"
+            output=$("$tool" --version 2>&1) || status=$?
+            accepted=0
+            lines=1
+        fi
+        printf '%s\n' "$output" | sed -n "1,${lines}p"
+        if [[ "$status" -ne "$accepted" ]]; then
+            echo "❌ $tool probe failed (exit $status)."
+            exit 1
         fi
     else
         echo "❌ $tool is NOT installed."

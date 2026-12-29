@@ -24,9 +24,9 @@ const MAX_CONNECTIONS: usize = 8;
 const MAX_TITLE_BYTES: usize = 512;
 const MAX_DEFAULT_PATH_BYTES: usize = 4096;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
-/// What the `bundle` picker offers: a bundle's manifest.json or a bundle archive.
-/// Keep in sync with BUNDLE_FILE_EXTENSIONS in bundle-archive.ts.
-const BUNDLE_EXTENSIONS: &[&str] = &["json", "zip", "tar", "tgz", "gz", "gzip"];
+/// Offer JSON manifests; the daemon verifies the selected name is manifest.json.
+/// Archives must be extracted before using the daemon's bundle loader.
+const BUNDLE_EXTENSIONS: &[&str] = &["json"];
 
 pub(crate) fn start_native_picker_listener<R: tauri::Runtime>(
     listener: TcpListener,
@@ -365,6 +365,11 @@ mod tests {
             "Choose file",
             long_path.to_str().unwrap()
         ));
+    }
+
+    #[test]
+    fn bundle_dialog_only_offers_json_manifests() {
+        assert_eq!(BUNDLE_EXTENSIONS, &["json"]);
     }
 
     #[test]

@@ -110,6 +110,10 @@
     return ref ? String(ref).replace(/^.*[\\/]/, "").replace(/\.(fa|fasta|fna)(\.gz)?$/, "") : null;
   }
 
+  function indexAligner(p) {
+    return p.aligner || (p.download === false ? root.WGSMSchema.ops["ref/index"].fields.aligner.default : "bwa-mem2");
+  }
+
   function known(op) {
     var schema = root.WGSMSchema && root.WGSMSchema.ops;
     if (has(OPS, op)) return OPS[op];
@@ -131,7 +135,7 @@
   };
 
   var READS_PER_GB = 876231560 / 118;
-  var CHAIN_STEPS = ["clinvar", "revel", "phylop", "cadd", "gerp", "gnomad", "spliceai", "alphamissense", "pharmgkb", "vep"];
+  var CHAIN_STEPS = ["clinvar", "revel", "phylop", "cadd", "gerp", "gnomad", "spliceai", "alphamissense", "pharmgkb", "vep", "gtex", "regulatory"];
   var REF_GB = { hs38: 0.9, hs37d5: 0.9, T2Tv20: 0.9, hs38d1: 1.0, hs38DH: 1.0, hg38: 0.9, hg19: 0.9, hs37: 0.9 };
 
   function describe(op) {
@@ -180,6 +184,7 @@
       case "reads/realign":
         return [{ path: dir + "/" + stem + "_aligned." + ext, gb: Math.round(size * (ext === "cram" ? 0.37 : 0.9)), kind: ext, role: "output", library: true }];
       case "reads/align":
+        if (p.species === "dog" || p.species === "cat") return operationOutputs(op, p, file, dir, stem, size);
         return [{ path: dir + "/" + stem.replace(/_R?1(_001)?$/, "") + "_aligned." + ext, gb: Math.round(size * (ext === "cram" ? 0.44 : 1.1)), kind: ext, role: "output", library: true }];
       case "reads/convert":
         if (p.to === "cram") return [{ path: dir + "/" + stem + ".cram", gb: Math.round(size * (file && file.tag === "CRAM" ? 1 : 0.38)), kind: "cram", role: "output", library: true }];
@@ -206,6 +211,16 @@
           return list.concat([{ path: dir + "/" + name + ".vcf.gz", gb: 0.15, kind: "vcf", role: gvcf && /\.g$/.test(name) ? "reference_evidence" : "calls" },
             { path: dir + "/" + name + ".vcf.gz.tbi", gb: 0.001, kind: "tbi", role: "index" }]);
         }, []);
+      case "ref/index":
+        if (p.download !== false) return netOutputs(op, p, machine);
+        var reference = p.ref || refDir(machine, "hs38") + "/hs38.fa.gz";
+        var aligner = indexAligner(p);
+        var suffixes = aligner === "minimap2" ? ["." + p.preset + ".mmi"] :
+          aligner === "bwa-mem2" ? [".0123", ".amb", ".ann", ".bwt.2bit.64", ".pac"] : [".amb", ".ann", ".bwt", ".pac", ".sa"];
+        if (p.dense_sa) suffixes = [".wgse-sa" + (p.interval || 16)];
+        return suffixes.map(function (suffix) {
+          return { path: reference + suffix, gb: 1, kind: "data", role: "index" };
+        });
       default:
         if (has(OPS, op) && OPS[op][0] === "net") return netOutputs(op, p, machine);
         var result = operationOutputs(op, p, file, dir, stem, size);
@@ -266,8 +281,9 @@
     if (op === "reads/align" && (p.species === "dog" || p.species === "cat")) {
       var petStem = stem.replace(/_R?1(_001)?$/, "") + "_" + p.species;
       var petKind = String(p.format || "BAM").toLowerCase();
-      return output(petStem + "." + petKind, size * (petKind === "cram" ? 0.4 : 1), petKind)
-        .concat(output(petStem + ".vcf.gz", 0.15, "vcf"));
+      var aligned = output(petStem + "." + petKind, size * (petKind === "cram" ? 0.4 : 1), petKind);
+      aligned[0].library = true;
+      return aligned.concat(output(petStem + ".vcf.gz", 0.15, "vcf"));
     }
     if (op === "workflow/run") return output("significant_SNP_" + stem + ".vcf.gz", 0.01, "vcf");
     if (op === "consensus/apply") return output(stem + "_consensus.fa.gz", p.region ? 0.001 : 0.9, "fasta");
@@ -292,6 +308,8 @@
       if (p.to_table) chain.push(
         { path: dir + "/chain_annotated_variants." + format, gb: 0.4 * sizeHint, kind: format, role: "variant_table" },
         { path: dir + "/chain_annotated_variants.sqlite", gb: 0.4 * sizeHint, kind: "sqlite", role: "variant_database" });
+      if (String(p.annotations || "").toLowerCase().split(",").map(function (track) { return track.trim(); }).indexOf("gtex") >= 0) chain.push(
+        { path: dir + "/chain_gtex_eqtl" + (p.pairs ? "_pairs" : "") + ".tsv", gb: 0.01 * sizeHint, kind: "tsv", role: "gtex_eqtl_associations" });
       return chain;
     }
     var names = { "vcf/filter": "filtered", "annotate/custom": "annotated", "health/acmg": "acmg_annotated",
@@ -319,7 +337,7 @@
         path = refDir(machine, ref) + "/" + ref + ".fa.gz";
       }
     } else if (op === "ref/index") {
-      path = refDir(machine, ref) + "/" + ref + ".fa.gz." + (p.aligner || "bwa-mem2") + ".tar";
+      path = refDir(machine, ref) + "/" + ref + ".fa.gz." + indexAligner(p) + ".tar";
     } else if (op === "data/get" && p.dataset === "vep") {
       gb = p.assembly === "T2T-CHM13v2.0" ? 1 : 26;
       path = machine.workspace + "/reference/vep/" + (p.engine || "vep-rs") + "/" + (p.assembly || "GRCh38") + ".tar";
@@ -334,7 +352,7 @@
   function flagsFor(op, p, file) {
     var ref = refName(p);
     if (op === "ref/get" && ref) return ["ref-" + ref];
-    if (op === "ref/index" && ref && (p.aligner || "bwa-mem2") === "bwa-mem2") return ["mem2-" + ref];
+    if (op === "ref/index" && ref && indexAligner(p) === "bwa-mem2") return ["mem2-" + ref];
     if (op === "data/get" && p.dataset === "imputation") return ["panel-1kg"];
     if (op === "data/get" && p.dataset === "vep") return ["vep-cache", "vepcache-" + (p.engine || "vep-rs") + (p.assembly && p.assembly !== "GRCh38" ? ":" + p.assembly : "")];
     if (op === "data/get" && (p.dataset === "clinvar" || p.dataset === "gnomad" || p.dataset === "gnomad-sv")) return [p.dataset];
@@ -348,7 +366,7 @@
     if (op === "reads/realign") return "Realign " + who + " to " + (ref || "hs38");
     if (op === "reads/align") return "Align " + who + "’s reads to " + (ref || "hs38");
     if (op === "ref/get") return "Download reference " + (ref || "");
-    if (op === "ref/index") return "Download " + (p.aligner || "bwa-mem2") + "’s index for " + (ref || "hs38");
+    if (op === "ref/index") return (p.download === false ? "Build " : "Download ") + indexAligner(p) + "’s index for " + (ref || "hs38");
     if (op === "reads/index") return "Index " + who + "’s file";
     return who ? title + " for " + who : title;
   }

@@ -17,6 +17,7 @@ import re
 import subprocess
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
@@ -27,7 +28,7 @@ from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     refuse_mixed_platforms,
 )
-from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.chromosomes import accession_builds, strip_chr_prefix
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result, warn
@@ -49,6 +50,7 @@ from .portable_catalog import (
     CustomCatalog,
     EHRow,
     bed_locus,
+    bed_motif,
     check_loci,
     eh_has_y,
     eh_variant_ids,
@@ -76,6 +78,7 @@ class Threshold:
     benign_max: int | None  # None: no intermediate range
     pathogenic_min: int
     premutation_min: int | None = None
+    motif_unchecked: bool = False
 
 
 # Repeat counts from STRchive (https://strchive.org, MIT license), keyed by the
@@ -112,11 +115,117 @@ THRESHOLDS = {
     # Pathogenic RFC1 expansions are AAGGG; the benign AAAAG and AAAGG ones
     # reach the same lengths, and ExpansionHunter's count doesn't tell them
     # apart, so only the length is reported, without an intermediate range.
-    "RFC1": Threshold("CANVAS", "AR", None, 400),
+    "RFC1": Threshold("CANVAS", "AR", None, 400, motif_unchecked=True),
     "TBP": Threshold("SCA17", "AD", 40, 49),
     "TCF4": Threshold("FECD3", "AD", 39, 51),
 }
-MOTIF_UNCHECKED = {"RFC1"}
+
+# The bundled LongTR catalog carries the individual motifs. These are the
+# corresponding literal IUPAC units in ExpansionHunter 5 and STRkit (RFC1's
+# MMRRG). Never expand ambiguity codes to accept arbitrary concrete motifs.
+_IUPAC_UNITS = {"PHOX2B": ("GCN",), "RFC1": ("AARRG", "MMRRG")}
+_COMPLEMENT = str.maketrans("ACGTRYSWKMBDHVN", "TGCAYRSWMKVHDBN")
+
+
+@dataclass(frozen=True)
+class _VerifiedRepeat:
+    name: str
+    motifs: dict[str, str]  # Alias to reference-strand unit at the tract start.
+
+
+@cache
+def _verified_repeats(build: str) -> dict[str, _VerifiedRepeat]:
+    """Index the exact tracts counted by THRESHOLDS, independent of caller IDs."""
+    catalog = long_read_repeats.CATALOG.joinpath(f"{build}.longtr.bed")
+    verified = {}
+    for line in catalog.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            continue
+        chrom, start, end, motifs, name = line.split("\t")
+        if name not in THRESHOLDS:
+            continue
+        units: dict[str, str] = {}
+        for motif in (*motifs.split(","), *_IUPAC_UNITS.get(name, ())):
+            for strand in (motif, motif[::-1].translate(_COMPLEMENT)):
+                for i in range(len(strand)):
+                    units[strand[i:] + strand[:i]] = motif
+        # LongTR starts are one-based. A partial overlap can change the count.
+        region = f"{strip_chr_prefix(chrom)}:{int(start) - 1}-{end}"
+        verified[region] = _VerifiedRepeat(name, units)
+    return verified
+
+
+def _verified_locus(region: str, build: str) -> _VerifiedRepeat | None:
+    chrom, _, span = region.partition(":")
+    if accession_builds([chrom]) - {build}:
+        return None
+    return _verified_repeats(build).get(f"{strip_chr_prefix(chrom)}:{span}")
+
+
+def _canonical_motif(region: str, motif: str, build: str, caller: str) -> str:
+    # The callers can count a different number of repeats if the motif does
+    # not tile the reference tract from its first base, even for a rotation.
+    match = _verified_locus(region, build)
+    if not match or motif.upper() not in match.motifs:
+        return motif
+    # PHOX2B contains several alanine codons. ExpansionHunter undercounts
+    # them with literal GCG (HG002: 15/20 instead of 20/20 with GCN).
+    if caller == "expansionhunter" and match.name == "PHOX2B":
+        return "GCN"
+    return match.motifs[motif.upper()]
+
+
+def _canonical_eh_row(row: EHRow, build: str) -> EHRow:
+    structure = row.get("LocusStructure")
+    if not isinstance(structure, str):
+        return row
+    regions = row.get("ReferenceRegion")
+    regions = regions if isinstance(regions, list) else [regions]
+    groups = list(re.finditer(r"\(([^)]+)\)([*+]?)", structure))
+    if len(groups) != len(regions):
+        return row
+    # Replace only repeat units, preserving compound graphs and their linkers.
+    for group, region in zip(reversed(groups), reversed(regions), strict=True):
+        if not group[2]:
+            continue
+        motif = _canonical_motif(str(region), group[1], build, "expansionhunter")
+        structure = structure[: group.start(1)] + motif + structure[group.end(1) :]
+    return {**row, "LocusStructure": structure}
+
+
+def _canonical_bed_row(row: str, caller: str, build: str) -> str:
+    fields = row.split("\t")
+    chrom, start, end = fields[:3]
+    region = f"{chrom}:{int(start) - (caller == 'longtr')}-{end}"
+    if caller == "longtr":
+        motifs = fields[3].split(",")
+        match = _verified_locus(region, build)
+        if match and all(m.upper() in match.motifs for m in motifs):
+            units = dict.fromkeys(match.motifs[m.upper()] for m in motifs)
+            fields[3] = ",".join(units)
+    else:
+        motif = bed_motif(row, caller)
+        canonical = _canonical_motif(region, motif, build, caller)
+        if canonical != motif:
+            fields[-1] = (
+                canonical
+                if fields[-1] == motif
+                else re.sub(
+                    r"(?i)(^|;)(\s*MOTIF\s*=\s*)[^;]+", rf"\1\2{canonical}", fields[-1]
+                )
+            )
+    return "\t".join(fields)
+
+
+def _custom_threshold(call: RepeatCall, build: str) -> Threshold | None:
+    match = _verified_locus(call.region, build)
+    if not match:
+        return None
+    if any(
+        m.upper() not in match.motifs for m in (call.repeat_unit, *call.catalog_motifs)
+    ):
+        return None
+    return THRESHOLDS[match.name]
 
 
 def parse_expansionhunter(json_path: str) -> list[RepeatCall]:
@@ -221,13 +330,17 @@ def unconfirmed(
 
 
 def classify(
-    call: RepeatCall, threshold: Threshold | None, *, x_copies: int = 2
+    call: RepeatCall,
+    threshold: Threshold | None,
+    *,
+    x_copies: int = 2,
+    custom: bool = False,
 ) -> str:
     """normal, intermediate, premutation, carrier, pathogenic or unresolved
-    (or "-" without thresholds), with a note when an allele's confidence
-    interval reaches the pathogenic range but its call doesn't. Low-support
-    alleles (``low_support``) don't count towards the grade; a note says what
-    they suggest."""
+    (without thresholds: "unclassified" for custom catalogs, otherwise "-").
+    A note says when an allele's confidence interval reaches the pathogenic
+    range but its call doesn't. Low-support alleles (``low_support``) don't
+    count towards the grade; a note says what they suggest."""
     clipped = (
         f" ({call.clipped_reads} reads clipped at the repeat: an expansion may "
         "be longer than called)"
@@ -237,7 +350,7 @@ def classify(
     if not call.alleles:
         return "no call" + clipped
     if threshold is None:
-        return "-" + clipped
+        return ("unclassified" if custom else "-") + clipped
     note = unconfirmed(call, threshold, x_copies=x_copies)
     alleles = [a for a, w in zip(call.alleles, low_support(call), strict=True) if not w]
     copies = _expected_copies(threshold, x_copies)
@@ -254,7 +367,7 @@ def classify(
         )
     ):
         status += " (CI reaches pathogenic)"
-    if expanded and call.variant_id in MOTIF_UNCHECKED:
+    if expanded and threshold.motif_unchecked:
         status = f"{status}-length expansion, motif unchecked"
     return status + clipped + note
 
@@ -400,6 +513,7 @@ def _summary_rows(
     *,
     x_copies: int = 2,
     include_flanks: bool = False,
+    custom_build: str | None = None,
 ) -> tuple[list[dict[str, Value]], list[tuple[str, str, str]]]:
     records = []
     flagged = []
@@ -409,15 +523,22 @@ def _summary_rows(
         rows.setdefault(locus, RepeatCall(locus, "-", "", (), None, 0.0))
     for variant_id in sorted(rows):
         call = rows[variant_id]
-        threshold = THRESHOLDS.get(variant_id)
+        threshold = (
+            _custom_threshold(call, custom_build)
+            if custom_build is not None
+            else THRESHOLDS.get(variant_id)
+        )
         if (
-            not include_flanks
+            custom_build is None
+            and not include_flanks
             and threshold is None
             and variant_id.split("_")[0] in THRESHOLDS
         ):
             continue  # Flanking repeat from the default catalog.
         why = unavailable.get(variant_id, "")
-        status = why or classify(call, threshold, x_copies=x_copies)
+        status = why or classify(
+            call, threshold, x_copies=x_copies, custom=custom_build is not None
+        )
         values = _call_values(call, threshold, status, x_copies)
         records.append(values)
         label = f"{variant_id} ({values['disease']}, {values['inheritance']})"
@@ -636,7 +757,11 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
     prepared = custom.prepare(aln.lengths, caller, requested) if custom else None
     if caller == "expansionhunter":
         catalog_path = catalog_input or _catalog(aln)
-        selected = prepared.eh if prepared else []
+        selected = (
+            [_canonical_eh_row(row, aln.build) for row in prepared.eh]
+            if prepared
+            else []
+        )
         write_catalog = custom is not None and selected != custom.json_rows
         if not custom and requested:
             catalog = read_eh_catalog(catalog_path)
@@ -669,7 +794,11 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
                 by_id.setdefault(row.variant_id, row)
             calls = list(by_id.values())
     else:
-        rows = prepared.bed if prepared else long_read_repeats.catalog_rows(aln, caller)
+        rows = (
+            [_canonical_bed_row(row, caller, aln.build) for row in prepared.bed]
+            if prepared
+            else long_read_repeats.catalog_rows(aln, caller)
+        )
         if not custom and requested:
             ids = [bed_locus(row, caller) for row in rows]
             check_loci(requested, set(ids))
@@ -707,7 +836,8 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
         calls,
         unavailable,
         x_copies=x_copies,
-        include_flanks=params.catalog is not None or bool(requested),
+        include_flanks=bool(requested),
+        custom_build=aln.build if custom else None,
     )
     metadata = None
     if params.table_format == "parquet":
@@ -725,9 +855,17 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
     uncertain = sum(w[0] == "repeat_unconfirmed" for w in warnings)
     non_normal = {locus for code, locus, _ in warnings if code != "repeat_unavailable"}
     normal = len(classified - non_normal)
-    logging.info(
+    summary_line = (
         f"{normal} of {len(classified)} disease repeats are in the normal range."
     )
+    if custom:
+        unclassified = sum(
+            row["pathogenic_min"] is None and row["allele_1"] is not None
+            for row in records
+        )
+        result.add_metrics(unclassified_repeats=unclassified)
+        summary_line += f" Unclassified repeats: {unclassified}."
+    logging.info(summary_line)
     result.add_output(summary, "repeat_summary")
     result.set_details({"repeat_calls": records, "requested_loci": sorted(requested)})
     result.add_metrics(

@@ -24,6 +24,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import zlib
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -184,7 +185,12 @@ class ExonModel:
 
 
 def _parse_model(name: str, data: bytes, build: str | None) -> ExonModel:
-    text = (gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data).decode("utf-8")
+    try:
+        text = (gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data).decode(
+            "utf-8"
+        )
+    except (OSError, EOFError, UnicodeError, zlib.error) as error:
+        raise UsageError(f"Exon model {name}: cannot read model ({error}).") from error
     notes: list[str] = []
     contigs: dict[str, int] = {}
     genes: dict[str, list[Exon]] = {}
@@ -194,8 +200,13 @@ def _parse_model(name: str, data: bytes, build: str | None) -> ExonModel:
         if not line:
             continue
         if line.startswith("#contig\t"):
-            _, contig, length = line.split("\t")
-            contigs[contig] = int(length)
+            try:
+                _, contig, length = line.split("\t")
+                contigs[contig] = int(length)
+            except ValueError as error:
+                raise UsageError(
+                    f"Exon model {name}, line {number}: bad contig ({error})."
+                ) from error
         elif line.startswith("#"):
             notes.append(line.lstrip("# "))
         elif columns is None:

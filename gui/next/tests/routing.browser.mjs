@@ -348,149 +348,169 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
     }
   );
 
-  test(
-    "#2190: colliding person/file/job IDs disambiguate links and reject ambiguous slugs safely",
-    { timeout: 60_000 },
-    async (t) => {
-      const url = sharedUrl;
-      const page = await openPage(t);
-      page.setDefaultTimeout(12_000);
-      await page.addInitScript(() => {
-        globalThis.__GFC_API_TOKEN__ = "routing-collision-token";
-        globalThis.localStorage.setItem("wgse-next-link-names", "false");
-      });
-
-      const id1 = "0652636882e74a1b9c5c2e2037aabb07";
-      const id2 = "0652636982e74a1b9c5c2e2037aabb07";
-      const collide1 = "sample-4437";
-      const collide2 = "sample-7446";
-      const job1Id = "550e8400-e29b-41d4-a716-446655440000";
-      const job2Id = "550e8400-e29b-41d4-a716-446655440001";
-      const requestedJobIds = [];
-
-      const jobs = [
-        {
-          id: job1Id,
-          op: "qc/coverage",
-          status: "succeeded",
-          created: "2026-12-06T10:00:00Z",
-          finished: "2026-12-06T10:00:05Z",
-          params: { input: "/data/first.cram" },
-          result: { status: "succeeded", metrics: { mean_depth: 11.1 }, outputs: [] },
-        },
-        {
-          id: job2Id,
-          op: "qc/coverage",
-          status: "succeeded",
-          created: "2026-12-06T10:01:00Z",
-          finished: "2026-12-06T10:01:05Z",
-          params: { input: "/data/second.cram" },
-          result: { status: "succeeded", metrics: { mean_depth: 22.2 }, outputs: [] },
-        },
-      ];
-
-      await page.route("**/api/next/settings", (route) =>
-        route.fulfill({
-          json: {
-            path: "/workspace/config.toml",
-            target: "/workspace/config.toml",
-            values: { keep_awake: false },
-            workspace: "/workspace",
-            bundleWorkspace: "/bundle",
-            bundleGeneration: 1,
-            ui: "next",
-            useNamesInLinks: false,
-            network: { consent: "deferred", mode: "off", detectedCost: "unconstrained", allowUpdateChecks: false },
-          },
-        })
-      );
-      await page.route("**/api/next/tools", (route) =>
-        route.fulfill({ json: { tools: [], summary: { found: 0, total: 0 } } })
-      );
-      await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
-      await page.route("**/v1/library*", (route) =>
-        route.fulfill({
-          json: {
-            version: "rev-1",
-            people: [
-              { id: id1, name: "Minoo Bassari", files: [] },
-              { id: id2, name: "Helen McDonald", files: [] },
-              { id: collide1, name: "Alice Collide", files: [] },
-              { id: collide2, name: "Bob Collide", files: [] },
-            ],
-            unassigned: [],
-            unlisted: [],
-          },
-        })
-      );
-      await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
-      await page.route("**/api/next/jobs/*", (route) => {
-        const pathname = new URL(route.request().url()).pathname;
-        const id = pathname.split("/").pop();
-        requestedJobIds.push(id);
-        const found = jobs.find((item) => item.id === id);
-        return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { error: "not_found" } });
-      });
-      const requestedCoverageJobIds = await setupCoverageFixture(page);
-
-      await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
-      const nav = page.getByRole("navigation", { name: "WGS Extract" });
-
-      // 1. Formerly colliding 06526368... and 06526369... get distinct opaque suffixes and open the exact right person.
-      const minooHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
-      const helenHref = await nav.getByRole("link", { name: "Helen McDonald", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
-      assert.notEqual(minooHref, helenHref);
-      await page.goto(`${url}${helenHref}`, { waitUntil: "domcontentloaded" });
-      await page.getByRole("heading", { level: 1, name: "Helen McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
-
-      // 2. Real 6-char collision pair ("5qwz0y") extends to 7-char unique slugs ("5qwz0yp" & "5qwz0y3").
-      assert.equal(
-        await nav.getByRole("link", { name: "Alice Collide", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
-        "/next/people/5qwz0yp"
-      );
-      assert.equal(
-        await nav.getByRole("link", { name: "Bob Collide", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
-        "/next/people/5qwz0y3"
-      );
-      await nav.getByRole("link", { name: "Bob Collide", exact: true }).click(); // locator-guard: dynamic — fixture person name
-      await page.getByRole("heading", { level: 1, name: "Bob Collide", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
-
-      // 3. Ambiguous 6-char person link shows ambiguous notice and NEVER selects Alice or Bob.
-      await page.goto(`${url}/next/people/5qwz0y`, { waitUntil: "domcontentloaded" });
-      await page.getByText("This link matches more than one item in the library.").waitFor();
-      assert.equal(await page.getByRole("heading", { level: 1, name: "Alice Collide" }).count(), 0); // locator-guard: dynamic — fixture person name
-      assert.equal(await page.getByRole("heading", { level: 1, name: "Bob Collide" }).count(), 0); // locator-guard: dynamic — fixture person name
-
-      // 4. Colliding job UUIDs link to collision-safe full UUIDs and open the right job.
-      await nav.getByRole("link", { name: /^Jobs/ }).click();
-      await page.getByRole("heading", { level: 1, name: "Jobs", exact: true }).waitFor();
-      const jobLinks = await page
-        .getByRole("main")
-        .locator('a[href^="/next/jobs/"]')
-        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")));
-      assert.ok(jobLinks.includes(`/next/jobs/${job1Id}`), `expected ${job1Id} in ${JSON.stringify(jobLinks)}`);
-      assert.ok(jobLinks.includes(`/next/jobs/${job2Id}`), `expected ${job2Id} in ${JSON.stringify(jobLinks)}`);
-
-      const coverageResponse = await waitForApiResponse(page, url, `/api/next/jobs/${job2Id}/coverage`, async () => {
-        const job2Response = await waitForApiResponse(page, url, `/api/next/jobs/${job2Id}`, async () => {
-          await page.locator(`a[href="/next/jobs/${job2Id}"]`).first().click();
-          await page.waitForURL(new RegExp(`/next/jobs/${job2Id}$`));
+  for (const eventsSchedule of ["early", "late"]) {
+    test(
+      `#2190: colliding person/file/job IDs disambiguate links and reject ambiguous slugs safely (${eventsSchedule} global events)`,
+      { timeout: 60_000 },
+      async (t) => {
+        const url = sharedUrl;
+        const page = await openPage(t);
+        page.setDefaultTimeout(12_000);
+        await page.addInitScript(() => {
+          globalThis.__GFC_API_TOKEN__ = "routing-collision-token";
+          globalThis.localStorage.setItem("wgse-next-link-names", "false");
         });
-        assert.equal(job2Response.ok(), true);
-      });
-      assert.equal(coverageResponse.ok(), true);
-      assert.equal((await coverageResponse.json()).summary.job_id, job2Id);
-      assert.deepEqual(requestedCoverageJobIds, [job2Id]);
-      await page.getByRole("heading", { level: 1 }).waitFor();
-      assert.equal(requestedJobIds.includes(job2Id), true);
 
-      // 5. Ambiguous 8-char job prefix rejects lookup without fetching either colliding job.
-      requestedJobIds.length = 0;
-      await page.goto(`${url}/next/jobs/550e8400`, { waitUntil: "domcontentloaded" });
-      await page.getByText("This link matches more than one job. Open the job from Jobs.").waitFor();
-      assert.deepEqual(requestedJobIds, []);
-    }
-  );
+        const id1 = "0652636882e74a1b9c5c2e2037aabb07";
+        const id2 = "0652636982e74a1b9c5c2e2037aabb07";
+        const collide1 = "sample-4437";
+        const collide2 = "sample-7446";
+        const job1Id = "550e8400-e29b-41d4-a716-446655440000";
+        const job2Id = "550e8400-e29b-41d4-a716-446655440001";
+        const requestedJobIds = [];
+
+        const jobs = [
+          {
+            id: job1Id,
+            op: "qc/coverage",
+            status: "succeeded",
+            created: "2026-12-06T10:00:00Z",
+            finished: "2026-12-06T10:00:05Z",
+            params: { input: "/data/first.cram" },
+            result: { status: "succeeded", metrics: { mean_depth: 11.1 }, outputs: [] },
+          },
+          {
+            id: job2Id,
+            op: "qc/coverage",
+            status: "succeeded",
+            created: "2026-12-06T10:01:00Z",
+            finished: "2026-12-06T10:01:05Z",
+            params: { input: "/data/second.cram" },
+            result: { status: "succeeded", metrics: { mean_depth: 22.2 }, outputs: [] },
+          },
+        ];
+
+        await page.route("**/api/next/settings", (route) =>
+          route.fulfill({
+            json: {
+              path: "/workspace/config.toml",
+              target: "/workspace/config.toml",
+              values: { keep_awake: false },
+              workspace: "/workspace",
+              bundleWorkspace: "/bundle",
+              bundleGeneration: 1,
+              ui: "next",
+              useNamesInLinks: false,
+              network: { consent: "deferred", mode: "off", detectedCost: "unconstrained", allowUpdateChecks: false },
+            },
+          })
+        );
+        await page.route("**/api/next/tools", (route) =>
+          route.fulfill({ json: { tools: [], summary: { found: 0, total: 0 } } })
+        );
+        await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+        await page.route("**/v1/library*", (route) =>
+          route.fulfill({
+            json: {
+              version: "rev-1",
+              people: [
+                { id: id1, name: "Minoo Bassari", files: [] },
+                { id: id2, name: "Helen McDonald", files: [] },
+                { id: collide1, name: "Alice Collide", files: [] },
+                { id: collide2, name: "Bob Collide", files: [] },
+              ],
+              unassigned: [],
+              unlisted: [],
+            },
+          })
+        );
+        await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+        await page.route("**/api/next/jobs/*", (route) => {
+          const pathname = new URL(route.request().url()).pathname;
+          const id = pathname.split("/").pop();
+          requestedJobIds.push(id);
+          const found = jobs.find((item) => item.id === id);
+          return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+        });
+        // Playwright checks the last registered route first: events is not a job ID.
+        await page.route("**/api/next/jobs/events", (route) =>
+          route.fulfill({ status: 404, json: { error: "not_found" } })
+        );
+        const requestedCoverageJobIds = await setupCoverageFixture(page);
+
+        await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+        const nav = page.getByRole("navigation", { name: "WGS Extract" });
+
+        // 1. Formerly colliding 06526368... and 06526369... get distinct opaque suffixes and open the exact right person.
+        const minooHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
+        const helenHref = await nav.getByRole("link", { name: "Helen McDonald", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
+        assert.notEqual(minooHref, helenHref);
+        await page.goto(`${url}${helenHref}`, { waitUntil: "domcontentloaded" });
+        await page.getByRole("heading", { level: 1, name: "Helen McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+
+        // 2. Real 6-char collision pair ("5qwz0y") extends to 7-char unique slugs ("5qwz0yp" & "5qwz0y3").
+        assert.equal(
+          await nav.getByRole("link", { name: "Alice Collide", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
+          "/next/people/5qwz0yp"
+        );
+        assert.equal(
+          await nav.getByRole("link", { name: "Bob Collide", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
+          "/next/people/5qwz0y3"
+        );
+        await nav.getByRole("link", { name: "Bob Collide", exact: true }).click(); // locator-guard: dynamic — fixture person name
+        await page.getByRole("heading", { level: 1, name: "Bob Collide", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+
+        // 3. Ambiguous 6-char person link shows ambiguous notice and NEVER selects Alice or Bob.
+        await page.goto(`${url}/next/people/5qwz0y`, { waitUntil: "domcontentloaded" });
+        await page.getByText("This link matches more than one item in the library.").waitFor();
+        assert.equal(await page.getByRole("heading", { level: 1, name: "Alice Collide" }).count(), 0); // locator-guard: dynamic — fixture person name
+        assert.equal(await page.getByRole("heading", { level: 1, name: "Bob Collide" }).count(), 0); // locator-guard: dynamic — fixture person name
+
+        // 4. Colliding job UUIDs link to collision-safe full UUIDs and open the right job.
+        await nav.getByRole("link", { name: /^Jobs/ }).click();
+        await page.getByRole("heading", { level: 1, name: "Jobs", exact: true }).waitFor();
+        const jobLinks = await page
+          .getByRole("main")
+          .locator('a[href^="/next/jobs/"]')
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")));
+        assert.ok(jobLinks.includes(`/next/jobs/${job1Id}`), `expected ${job1Id} in ${JSON.stringify(jobLinks)}`);
+        assert.ok(jobLinks.includes(`/next/jobs/${job2Id}`), `expected ${job2Id} in ${JSON.stringify(jobLinks)}`);
+
+        const coverageResponse = await waitForApiResponse(page, url, `/api/next/jobs/${job2Id}/coverage`, async () => {
+          const job2Response = await waitForApiResponse(page, url, `/api/next/jobs/${job2Id}`, async () => {
+            await page.locator(`a[href="/next/jobs/${job2Id}"]`).first().click();
+            await page.waitForURL(new RegExp(`/next/jobs/${job2Id}$`));
+          });
+          assert.equal(job2Response.ok(), true);
+        });
+        assert.equal(coverageResponse.ok(), true);
+        assert.equal((await coverageResponse.json()).summary.job_id, job2Id);
+        assert.deepEqual(requestedCoverageJobIds, [job2Id]);
+        await page.getByRole("heading", { level: 1 }).waitFor();
+        assert.equal(requestedJobIds.includes(job2Id), true);
+
+        // 5. Ambiguous 8-char job prefix rejects lookup without fetching either colliding job.
+        requestedJobIds.length = 0;
+        const eventsGate = Promise.withResolvers();
+        t.after(() => eventsGate.resolve());
+        // Release startup events immediately or hold them until the ambiguity notice.
+        await page.route("**/api/next/jobs/events", async (route) => {
+          if (eventsSchedule === "late") await eventsGate.promise;
+          await route.fallback();
+        });
+        const eventsResponse = page.waitForResponse(
+          (response) => new URL(response.url()).pathname === "/api/next/jobs/events"
+        );
+        eventsResponse.catch(() => {});
+        await page.goto(`${url}/next/jobs/550e8400`, { waitUntil: "domcontentloaded" });
+        if (eventsSchedule === "early") await eventsResponse;
+        await page.getByText("This link matches more than one job. Open the job from Jobs.").waitFor();
+        eventsGate.resolve();
+        await eventsResponse;
+        assert.deepEqual(requestedJobIds, []);
+      }
+    );
+  }
 
   test(
     "#2279: listed-vs-cached short job ID collisions fail as ambiguous on Tools receipts and Jobs",

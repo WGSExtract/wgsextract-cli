@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +19,11 @@ import (
 )
 
 func setupNativeLibraryHTTPServer(t *testing.T, allowDestructive bool) (*Server, *http.Client, string, string, string, string, string) {
+	t.Helper()
+	return setupNativeLibraryHTTPServerWithProbe(t, allowDestructive, nil)
+}
+
+func setupNativeLibraryHTTPServerWithProbe(t *testing.T, allowDestructive bool, probe func(context.Context, string) (bool, error)) (*Server, *http.Client, string, string, string, string, string) {
 	t.Helper()
 	base := realServerTempDir(t)
 	libRoot := filepath.Join(base, "genomes")
@@ -32,6 +40,7 @@ func setupNativeLibraryHTTPServer(t *testing.T, allowDestructive bool) (*Server,
 		MyGenomesRoot:    libRoot,
 		RegistryPath:     filepath.Join(wsDir, "server", "library.json"),
 		AllowDestructive: allowDestructive,
+		IsOnlineOnlyPath: probe,
 	})
 
 	cfgPath := filepath.Join(wsDir, "config.toml")
@@ -494,5 +503,72 @@ origin = "generated"
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("expected 403 path_not_allowed on symlink browse, got %d %s", resp.StatusCode, raw)
 		}
+	}
+}
+
+func TestNativeLibraryPartialDeletionHTTP(t *testing.T) {
+	for _, route := range []string{"remove", "delete", "next"} {
+		t.Run(route, func(t *testing.T) {
+			// Make the catalog unavailable only after the real unlink has succeeded.
+			probe := func(_ context.Context, path string) (bool, error) {
+				if filepath.Base(path) != library.GenomeConfigFileName {
+					return false, nil
+				}
+				_, err := os.Stat(filepath.Join(filepath.Dir(path), "wgse", "output.vcf"))
+				return os.IsNotExist(err), nil
+			}
+			_, client, desktop, remote, cookie, root, _ := setupNativeLibraryHTTPServerWithProbe(t, true, probe)
+			folder := filepath.Join(root, "Bob")
+			file := filepath.Join(folder, "wgse", "output.vcf")
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte("##fileformat=VCFv4.2\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			catalog := "[entry]\nname = \"Bob\"\nkind = \"genome\"\n\n[[files]]\npath = \"wgse/output.vcf\"\nrole = \"vcf\"\norigin = \"generated\"\n"
+			if err := os.WriteFile(filepath.Join(folder, library.GenomeConfigFileName), []byte(catalog), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			headers := map[string]string{auth.APITokenHeader: testDesktopToken}
+			pid := library.PathID(folder)
+			person := "/v1/library/people/" + pid
+			resp, raw := doJSONString(t, client, http.MethodGet, desktop+person+"/removable-outputs", nil, headers)
+			var preview library.LibraryRemovableOutputs
+			if err := json.Unmarshal([]byte(raw), &preview); err != nil || resp.StatusCode != http.StatusOK || len(preview.Files) != 1 {
+				t.Fatalf("preview: %d %s", resp.StatusCode, raw)
+			}
+			path := "/v1/library/outputs/delete"
+			ids := []string{library.PathID(file)}
+			body := map[string]any{"version": preview.Version, "confirmed": true}
+			if route == "remove" {
+				path = person + "/remove"
+				body["delete_outputs"], body["delete_file_ids"] = true, ids
+			} else {
+				if route == "next" {
+					path = "/api/next/library/outputs/delete"
+				}
+				body["person_id"], body["file_ids"] = pid, ids
+			}
+			resp, raw = doJSONString(t, client, http.MethodPost, remote+path, body, map[string]string{"Cookie": cookie})
+			if resp.StatusCode != http.StatusForbidden || strings.Contains(raw, "deleted") || strings.Contains(raw, "output.vcf") {
+				t.Fatalf("remote received a deletion receipt: %d %s", resp.StatusCode, raw)
+			}
+			resp, raw = doJSONString(t, client, http.MethodPost, desktop+path, body, headers)
+			var detail struct {
+				Code    string
+				Deleted []string
+			}
+			if route != "next" {
+				var nested struct{ Error json.RawMessage }
+				if err := json.Unmarshal([]byte(raw), &nested); err != nil {
+					t.Fatal(err)
+				}
+				raw = string(nested.Error)
+			}
+			if err := json.Unmarshal([]byte(raw), &detail); err != nil || resp.StatusCode != http.StatusConflict || detail.Code != "online_only" || !slices.Equal(detail.Deleted, []string{file}) {
+				t.Fatalf("missing completed deletion on error: %d %s", resp.StatusCode, raw)
+			}
+		})
 	}
 }

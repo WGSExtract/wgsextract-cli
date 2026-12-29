@@ -188,9 +188,15 @@ def test_the_scan_reads_indexes_only_with_permission(tmp_path, monkeypatch):
         "open",
         lambda self, *a, **k: opened.append(self) or real_open(self, *a, **k),
     )
-    monkeypatch.setattr("gzip.open", lambda path, *a, **k: pytest.fail(f"read {path}"))
-    assert [list(contig_names(path)) for path in paths[:2]] == [[], []]
-    assert not [path for path in opened if path.suffix == ".fai"]
+    real_gzip_open = gzip.open
+
+    def permitted_gzip_open(path, *args, **kwargs):
+        assert not str(path).endswith((".fai", ".tbi")), f"read {path}"
+        return real_gzip_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(gzip, "open", permitted_gzip_open)
+    assert [list(contig_names(path)) for path in paths] == [[], [], ["chr1"]]
+    assert not [path for path in opened if path.suffix in {".fai", ".tbi"}]
 
 
 def _tbi(names: list[str]) -> bytes:

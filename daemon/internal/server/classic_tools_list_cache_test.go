@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 func classicToolsListTestKey(command byte) func(epoch uint64) classicToolsListKey {
@@ -359,5 +360,23 @@ func TestClassicToolsListBoundsAndCancelsBackgroundWork(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestToolsListCommandHashSeparatesEffectiveTimeouts(t *testing.T) {
+	s := &Server{workspaceDir: t.TempDir()}
+	spec := &runner.DataSourceSpec{Path: "tools", TimeoutSeconds: 1}
+	short := s.classicToolsListCommandHash("bundle", spec, runner.CommandContext{}, nil)
+	spec.TimeoutSeconds = 10
+	long := s.classicToolsListCommandHash("bundle", spec, runner.CommandContext{}, nil)
+	if short == long {
+		t.Fatal("different timeouts joined the same command")
+	}
+	spec.TimeoutSeconds = 0
+	defaultTimeout := s.classicToolsListCommandHash("bundle", spec, runner.CommandContext{}, nil)
+	spec.TimeoutSeconds = runner.DefaultDataSourceTimeout().Seconds()
+	explicit := s.classicToolsListCommandHash("bundle", spec, runner.CommandContext{}, nil)
+	if defaultTimeout != explicit {
+		t.Fatal("equal effective timeouts should share a command")
 	}
 }

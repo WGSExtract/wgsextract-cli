@@ -552,8 +552,8 @@ def enforce_test_timeout(
         on_timeout=on_timeout,
         on_debugger=on_debugger,
     )
-    guard.start()
     try:
+        guard.start()
         yield
     except TestTimeoutError as exc:
         guard.exit()

@@ -221,3 +221,96 @@ def test_no_preview_branches_still_builds_an_empty_index(tmp_path, monkeypatch):
     assert "No <code>mockups/*</code> branches right now." in (
         out / "index.html"
     ).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("filename", ["serve.py", "other.html"])
+def test_copy_tree_requires_a_publishable_root_index(
+    tmp_path: Path, filename: str
+) -> None:
+    repo = main_only(tmp_path)
+    branch(repo, "mockups/no-index", {f"gui/mockups/{filename}": "data"})
+    preview = build_mockup_previews.Preview(
+        "mockups/no-index", "no-index", "mockups/no-index", "today"
+    )
+    with pytest.raises(ValueError, match="index.html"):
+        build_mockup_previews.copy_tree(preview, tmp_path / "preview", repo / ".git")
+
+
+def test_copy_tree_streams_large_unpublished_members(tmp_path: Path) -> None:
+    import tracemalloc
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init")
+    source = repo / "gui" / "mockups"
+    source.mkdir(parents=True)
+    (source / "index.html").write_text("<h1>Preview</h1>")
+    with (source / "skipped.dat").open("wb") as handle:
+        handle.truncate(16 * 1024 * 1024)
+    git(repo, "add", ".")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "preview",
+    )
+    preview = build_mockup_previews.Preview("mockups/large", "large", "HEAD", "today")
+    tracemalloc.start()
+    try:
+        build_mockup_previews.copy_tree(preview, tmp_path / "out", repo / ".git")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    print(f"copy_tree Python peak bytes: {peak}")
+    assert (tmp_path / "out" / "index.html").read_text() == "<h1>Preview</h1>"
+    assert not (tmp_path / "out" / "skipped.dat").exists()
+    assert peak < 8 * 1024 * 1024
+
+
+def test_copy_tree_uses_the_python39_tarfile_interface(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tarfile
+
+    repo = main_only(tmp_path)
+    branch(repo, "mockups/compatible", {"gui/mockups/index.html": "preview"})
+    preview = build_mockup_previews.Preview(
+        "mockups/compatible", "compatible", "mockups/compatible", "today"
+    )
+    open_tar = tarfile.open
+
+    def open_python39(*, fileobj, mode):
+        return open_tar(fileobj=fileobj, mode=mode)
+
+    monkeypatch.setattr(tarfile, "open", open_python39)
+    build_mockup_previews.copy_tree(preview, tmp_path / "out", repo / ".git")
+    assert (tmp_path / "out" / "index.html").read_text() == "preview"
+
+
+def test_archive_timeout_is_not_a_skippable_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class ImmediateTimer:
+        def __init__(self, seconds, callback):
+            assert seconds == 120
+            self.callback = callback
+
+        def start(self):
+            self.callback()
+
+        def cancel(self):
+            pass
+
+        def join(self):
+            pass
+
+    monkeypatch.setattr(build_mockup_previews.threading, "Timer", ImmediateTimer)
+    preview = build_mockup_previews.Preview(
+        "mockups/timed-out", "timed-out", "HEAD", "today"
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        build_mockup_previews.copy_tree(preview, tmp_path / "out")

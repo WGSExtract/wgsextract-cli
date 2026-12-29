@@ -12,18 +12,12 @@ Only suggest what suits any input: a Y haplogroup needs a male sample, so it
 isn't suggested before the run has shown there is a Y chromosome.
 """
 
-import os
-import re
-import shlex
-
-_SAFE = re.compile(r"[\w@%+=:,./~-]+")
+from wgsextract_cli.cli import argv
 
 
 def quote(value: str) -> str:
-    """value as one shell word: POSIX quoting, or double quotes on Windows."""
-    if _SAFE.fullmatch(value):
-        return value
-    return f'"{value}"' if os.name == "nt" else shlex.quote(value)
+    """Format a hint argument for the current shell (PowerShell on Windows by default)."""
+    return argv._shell_word(value, argv.current_shell())
 
 
 _TO_CHIP = "wgsextract microarray make {source} --formats 23andme_v5"

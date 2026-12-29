@@ -90,7 +90,10 @@ def _fetch(url: str, dest: Path) -> Path:
     if not dest.exists():
         print(f"Downloading {url}")
         part = dest.with_suffix(dest.suffix + ".part")
-        with urllib.request.urlopen(url) as response, part.open("wb") as out:
+        with (
+            urllib.request.urlopen(url, timeout=60) as response,
+            part.open("wb") as out,
+        ):
             while block := response.read(1 << 20):
                 out.write(block)
         part.replace(dest)

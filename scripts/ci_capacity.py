@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import time
@@ -472,10 +473,18 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
     args = parser.parse_args(argv)
     if args.pr is not None and args.pr <= 0:
         parser.error("--pr must be a positive PR number")
+    if not all(
+        math.isfinite(value)
+        for value in (args.timeout, args.interval, args.max_interval)
+    ):
+        parser.error("Wait timeout and intervals must be finite")
+    if args.max_interval <= 0:
+        parser.error("--max-interval must be positive")
     if args.max_ready < 0 or args.timeout < 0 or args.interval <= 0:
         parser.error("--max-ready/--timeout must be >= 0 and --interval > 0")
     if args.macos_slots < 0 or (args.dispatch_macos and args.macos_slots == 0):
         parser.error("--macos-slots must be >= 0 and positive with --dispatch-macos")
+    deadline = time.monotonic() + args.timeout
     request: ci_admission.Request | None = None
     try:
         if args.wait:
@@ -495,6 +504,9 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
             or json.loads(
                 subprocess.check_output(
                     ["gh", "repo", "view", "--json", "nameWithOwner"],
+                    timeout=max(0.0, deadline - time.monotonic())
+                    if args.wait and args.timeout > 0
+                    else 60,
                     text=True,
                     encoding="utf-8",
                 )
@@ -521,7 +533,7 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
         capacity = (
             wait(
                 check,
-                timeout=args.timeout,
+                timeout=max(0.0, deadline - time.monotonic()),
                 interval=args.interval,
                 max_interval=max(args.interval, args.max_interval),
             )

@@ -420,22 +420,12 @@ func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info 
 		if !ok {
 			return false
 		}
-		s.capabilitiesMu.Lock()
-		cached := s.cachedCapabilities
-		s.capabilitiesMu.Unlock()
-		if cached != nil {
-			writeJSON(w, http.StatusOK, cached)
-			return true
-		}
 		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		caps, err := qe.Capabilities(r.Context(), pctx)
 		if err != nil {
 			writeJobsError(w, err, true)
 			return true
 		}
-		s.capabilitiesMu.Lock()
-		s.cachedCapabilities = caps
-		s.capabilitiesMu.Unlock()
 		writeJSON(w, http.StatusOK, caps)
 		return true
 

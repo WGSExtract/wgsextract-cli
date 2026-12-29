@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { system } from "../src/tools/api.ts";
 import { DesktopApiError, desktopFetch, desktopRequest, registerUnauthorizedHandler } from "../src/desktop-api.ts";
+import { LibraryError, removePerson } from "../src/library-edit.ts";
+
+test("system capabilities retry a busy response without failing the tool form", async (t) => {
+  installMockWindow(t);
+  let calls = 0;
+  globalThis.fetch = () => {
+    calls++;
+    return Promise.resolve(
+      calls === 1
+        ? Response.json({ error: { code: "busy", message: "Server busy" } }, { status: 429 })
+        : Response.json({ architecture: "arm64" })
+    );
+  };
+  const result = await system(new AbortController().signal);
+  assert.equal(result.architecture, "arm64");
+  assert.equal(calls, 2);
+});
 
 function installMockWindow(t: test.TestContext, token = "shell-secret") {
   const originalFetch = globalThis.fetch;
@@ -20,6 +38,28 @@ function installMockWindow(t: test.TestContext, token = "shell-secret") {
     else (globalThis as Record<string, unknown>).location = originalLocation;
   });
 }
+
+test("partial deletion receipts survive desktop and library error mapping", async (t) => {
+  installMockWindow(t);
+  const deleted = ["/data/sample.vcf.gz", "/data/sample.vcf.gz.tbi"];
+  const problem = { code: "library_changed", message: "Conflict", deleted };
+  globalThis.fetch = () => Promise.resolve(Response.json({ error: problem }, { status: 409 }));
+  await assert.rejects(
+    removePerson("bob", "revision", new AbortController().signal, { deleteOutputs: true, deleteFileIds: ["vcf"] }),
+    (error: unknown) => {
+      assert.ok(error instanceof LibraryError);
+      assert.equal(error.code, problem.code);
+      assert.deepEqual(error.deleted, deleted);
+      return true;
+    }
+  );
+  globalThis.fetch = () => Promise.resolve(Response.json({ error: "Conflict", deleted }, { status: 409 }));
+  await assert.rejects(desktopRequest("/api/next/library/outputs/delete"), (error: unknown) => {
+    assert.ok(error instanceof DesktopApiError);
+    assert.deepEqual(error.deleted, deleted);
+    return true;
+  });
+});
 
 test("#2785: desktopRequest attaches token, encodes JSON, parses structured problems, and runs 401 hooks", async (t) => {
   installMockWindow(t, "secret-token");

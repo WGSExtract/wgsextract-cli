@@ -17,6 +17,8 @@ open_log="$work_dir/open.log"
 release_tag="v0.0.0"
 source_asset="releases/download/$release_tag/wgsextract-cli-source.tar.gz"
 pixi_path="$(command -v pixi)"
+# Scenarios without their own PIXI must bootstrap it, whatever the caller exports.
+unset PIXI
 fake_pixi_source="$work_dir/fake-pixi-src"
 fake_pixi_archive="$work_dir/fake-pixi.tar.gz"
 test_installer="$work_dir/install-under-test.sh"

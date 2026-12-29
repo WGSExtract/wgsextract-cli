@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request
 
 from wgsextract_cli.core.acmg_regions import flags_at_sites, region_name
+from wgsextract_cli.core.bgzf import _BGZF_EOF_MARKER
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import (
@@ -94,11 +96,17 @@ def add_region_flags(
 
 
 def stream_reduced(
-    url: str, size: int, dest: Path, cancel: CancelEvent | None, attempts: int = 6
-) -> str:
+    url: str,
+    size: int | None,
+    dest: Path,
+    cancel: CancelEvent | None,
+    attempts: int = 6,
+    *,
+    expected_md5: str | None = None,
+) -> tuple[str, int]:
     """Stream a gnomAD VCF through bcftools into ``dest``, keeping only
     ``GNOMAD_KEEP``. A dropped connection resumes at the byte it stopped at, so
-    bcftools reads the file whole; returns the MD5 of what was streamed."""
+    bcftools reads the file whole; returns its MD5 and actual byte count."""
     require_network("gnomAD ACMG VCF")
     location = redact_url(url)
     partial = dest.with_name(dest.name + ".partial")
@@ -108,6 +116,8 @@ def stream_reduced(
     ]  # fmt: skip
     digest = hashlib.md5(usedforsecurity=False)
     done = failures = 0
+    complete = False
+    tail = b""
     with tempfile.TemporaryFile() as err:
         process = popen(command, stdin=subprocess.PIPE, stderr=err)
         assert process.stdin is not None
@@ -126,8 +136,21 @@ def stream_reduced(
                                 f"{location} ignored a byte-range request, so its "
                                 "stream can't resume."
                             )
+                        if size is None:
+                            if done:
+                                content_range = (
+                                    r.headers.get("Content-Range", "").strip().lower()
+                                )
+                                match = re.fullmatch(
+                                    r"bytes \d+-\d+/(\d+)", content_range
+                                )
+                                if match:
+                                    size = int(match[1])
+                            elif length := r.headers.get("Content-Length"):
+                                size = int(length)
                         if done and (
-                            r.headers.get("Content-Range", "").strip().lower()
+                            size is None
+                            or r.headers.get("Content-Range", "").strip().lower()
                             != f"bytes {done}-{size - 1}/{size}"
                         ):
                             raise WGSExtractError(
@@ -139,11 +162,24 @@ def stream_reduced(
                                 raise WGSExtractError("Cancelled.")
                             sink.write(chunk)
                             digest.update(chunk)
+                            tail = (tail + chunk)[-len(_BGZF_EOF_MARKER) :]
                             done += len(chunk)
                     if cancel and cancel.is_set():
                         raise WGSExtractError("Cancelled.")
-                    if done < size:
+                    if size is not None and done < size:
                         raise ConnectionError(f"the server sent {done} of {size} bytes")
+                    if size is None and not (
+                        (
+                            expected_md5 is not None
+                            and digest.hexdigest() == expected_md5
+                        )
+                        or tail == _BGZF_EOF_MARKER
+                    ):
+                        raise ConnectionError(
+                            "stream ended without a matching published checksum "
+                            "or BGZF end-of-file block"
+                        )
+                    complete = True
                     break
                 except DownloadCancelled as e:
                     raise WGSExtractError("Cancelled.") from e
@@ -172,18 +208,23 @@ def stream_reduced(
         ok = wait_with_cancel(process, cancel)
         err.seek(0)
         detail = err.read().decode(errors="replace").strip()
-    if not ok or done != size:
+    if not ok or not complete or not done or (size is not None and done != size):
         partial.unlink(missing_ok=True)
         raise WGSExtractError(
             f"Reducing {Path(url).name} failed after {done} of {size} bytes: "
             f"{detail[-800:] or f'bcftools exited with {process.returncode}'}"
         )
     partial.replace(dest)
-    return digest.hexdigest()
+    return digest.hexdigest(), done
 
 
 def _retry(
-    url: str, done: int, size: int, error: Exception, failures: int, attempts: int
+    url: str,
+    done: int,
+    size: int | None,
+    error: Exception,
+    failures: int,
+    attempts: int,
 ) -> int:
     failures += 1
     location = redact_url(url)

@@ -56,14 +56,15 @@
 
   /* The disk a path (or a disk id or name) is on */
   M.diskFor = function (machine, where) {
-    var w = String(where || "");
+    var w = String(where || "").replace(/\\/g, "/").replace(/\/$/, "");
     var named = machine.disks.filter(function (d) {
       return d.id === w || d.name === w;
     })[0];
     if (named) return named;
     var best = null;
     machine.disks.forEach(function (d) {
-      if (d.path !== "/" && w.indexOf(d.path) === 0 && (!best || d.path.length > best.path.length)) best = d;
+      var mount = d.path.replace(/\\/g, "/").replace(/\/$/, "");
+      if (mount && (w === mount || w.indexOf(mount + "/") === 0) && (!best || d.path.length > best.path.length)) best = d;
     });
     return best || machine.disks[0];
   };

@@ -11,6 +11,7 @@ import sys
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryFile
 from types import SimpleNamespace
 
 import pytest
@@ -789,6 +790,7 @@ from wgsextract_cli.core import working_copies
 from wgsextract_cli.server.worker import main
 
 archive, ssd = map(Path, sys.argv[1:])
+sys.stderr.write("worker diagnostic\\n" * 65536)
 with MonkeyPatch.context() as patch:
     Volumes(patch).free.update({archive: 100, ssd: 100})
     fake_mountinfo(patch)
@@ -811,35 +813,32 @@ with MonkeyPatch.context() as patch:
             "allowed": [str(archive), str(out)],
         }
     )
-    proc = subprocess.Popen(
-        [sys.executable, "-c", worker, str(archive), str(ssd)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    )
-    try:
-        assert (
-            proc.stdin is not None
-            and proc.stdout is not None
-            and proc.stderr is not None
-        )
-        proc.stdin.write(worker_req + "\n")
-        proc.stdin.flush()
-        stdout_lines = list(proc.stdout)
-        proc.stdin.close()
-        stderr_text = proc.stderr.read()
-        rc = proc.wait(timeout=30)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=5)
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            if stream is not None:
-                stream.close()
-    assert rc == 0, stderr_text
-    messages = [json.loads(line) for line in stdout_lines if line.strip()]
+    # EOF on stdin cancels the worker. Keep it open while waiting, without
+    # making either output stream depend on the parent draining a pipe.
+    with (
+        TemporaryFile("w+", encoding="utf-8") as stdout,
+        TemporaryFile("w+", encoding="utf-8") as stderr,
+        subprocess.Popen(
+            [sys.executable, "-c", worker, str(archive), str(ssd)],
+            stdin=subprocess.PIPE,
+            stdout=stdout,
+            stderr=stderr,
+            text=True,
+            encoding="utf-8",
+        ) as proc,
+    ):
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(worker_req + "\n")
+            proc.stdin.flush()
+            rc = proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        stderr.seek(0)
+        assert rc == 0, stderr.read()[-2000:]
+        stdout.seek(0)
+        messages = [json.loads(line) for line in stdout if line.strip()]
     result_msg = next(msg for msg in messages if msg.get("event") == "result")
     assert list(ssd.rglob(Path(sample.ref).name))
     assert vcf_calls(out / f"{Path(sample.bam).stem}_snp.vcf.gz") == sample.calls

@@ -235,7 +235,13 @@ def split_origin(raw: str | None) -> tuple[str, list[str], int] | None:
     alts = parts[3].split(",")
     if len(parts) == 4:
         return (parts[2], alts, 1) if len(alts) == 1 else None
-    if not parts[4].isdigit():
+    if not parts[4].isascii() or not parts[4].isdigit():
         return None
-    index = int(parts[4])
+    digits = parts[4].lstrip("0") or "0"
+    if len(digits) > len(str(len(alts))):
+        return None
+    try:
+        index = int(digits)
+    except ValueError:
+        return None
     return (parts[2], alts, index) if 1 <= index <= len(alts) else None

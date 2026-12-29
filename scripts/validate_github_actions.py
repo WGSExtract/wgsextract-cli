@@ -267,6 +267,7 @@ def validate_dependabot(path: Path, text: str) -> list[str]:
     errors: list[str] = []
     for index, entry in enumerate(data["updates"]):
         if not isinstance(entry, dict):
+            errors.append(f"{path}: update #{index} must be a mapping")
             continue
         eco = entry.get("package-ecosystem", f"#{index}")
         cooldown = entry.get("cooldown")

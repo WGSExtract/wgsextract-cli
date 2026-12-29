@@ -420,3 +420,27 @@ def test_ensure_migrated_upgrades_previous_version_marker_for_latest_attempt(
 
     # A follow-up automatic pass short-circuits now that the marker is current.
     assert ensure_migrated(state_dir=state_dir) is None
+
+
+def test_3157_vcf_info_migration_preserves_input_before_option_terminator():
+    from wgsextract_cli.core import _command_migration_rewrite as rewrite
+
+    args = ["--input", "old.vcf", "--", "--vcf-input"]
+    assert rewrite._vcf_info_argv(args) == args
+
+
+@pytest.mark.parametrize("verb,target", [("--list", "list"), ("--delete", "remove")])
+@pytest.mark.parametrize(
+    "threads", [["--threads", "4"], ["--threads=4"], ["-t", "4"], ["-t4"]]
+)
+def test_3157_dense_sa_list_remove_migration_drops_build_threads(verb, target, threads):
+    from wgsextract_cli.core import _command_migration_rewrite as rewrite
+
+    argv = ["ref", "index", "--dense-sa", verb, "--ref", "r.fa", *threads]
+    assert rewrite._rewrite_step_argv(argv, RENAMED_COMMANDS) == [
+        "ref",
+        target,
+        "--dense-sa",
+        "--ref",
+        "r.fa",
+    ]

@@ -713,3 +713,17 @@ def test_release_macos_build_status_requires_exact_hash_and_trusted_minos(
         ValueError, match="Local macOS build certification no longer valid"
     ):
         gate.verify_local_build_gates(helpers.REPO, helpers.SHA, certified)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "packaging/windows/native_paths.py",
+        "packaging/windows/windows_manifest.py",
+        "src/wgsextract_cli/core/windows_native_paths.py",
+    ],
+)
+def test_aligners_inputs_cover_qualification(path):
+    from scripts.ci_release_gate import MACOS_BUILD_INPUTS
+
+    assert MACOS_BUILD_INPUTS["macos_aligners.yml"].cover(path)

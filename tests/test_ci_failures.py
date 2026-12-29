@@ -795,3 +795,19 @@ def test_log_content_cannot_mention_users_or_inject_issue_html() -> None:
     assert "@theontho" not in body
     assert "<script>" not in body
     assert "&lt;script&gt;" in body
+
+
+def test_job_log_timeout_is_unavailable(monkeypatch):
+    import subprocess
+
+    from scripts import ci_github
+
+    seen = []
+
+    def stalled(*args, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired("gh", 60)
+
+    monkeypatch.setattr(ci_github.subprocess, "run", stalled)
+    assert ci_github.GitHub("owner/repo").log(1) == ""
+    assert seen and 0 < seen[0] <= 60

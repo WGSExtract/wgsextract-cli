@@ -1230,6 +1230,7 @@ def test_installed_resources_are_found_for_the_requested_build_or_release(
     from types import SimpleNamespace
 
     from wgsextract_cli.api import _platform_support
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
     monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     for urls in (PHYLOP_URLS, GERP_URLS, GNOMAD_URLS):
@@ -1238,7 +1239,30 @@ def test_installed_resources_are_found_for_the_requested_build_or_release(
     monkeypatch.setattr(annotation_resources, "CADD_BASE_URL", server.base)
     (tmp_path / "downloads").mkdir()
     for file in installed:
-        (tmp_path / "downloads" / file).write_bytes(b"installed")
+        target = tmp_path / "downloads" / file
+        if target.suffix == ".bw":
+            # A completed install has valid track bytes and its integrity receipt;
+            # reusing it must not require pyBigWig or fetch another build.
+            content = (
+                Path(__file__).parent / "fixtures/viewer_tracks/coverage.bw"
+            ).read_bytes()
+            target.write_bytes(content)
+            url = (PHYLOP_URLS if command == "phylop" else GERP_URLS)[extra["build"]]
+            manifest_path(target).write_text(
+                json.dumps(
+                    {
+                        "verification": "trust-on-first-use",
+                        "url_sha256": hashlib.sha256(url.encode("utf-8")).hexdigest(),
+                        "sha256": hashlib.sha256(content).hexdigest(),
+                        "size": len(content),
+                        "etag": None,
+                    }
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+        else:
+            target.write_bytes(b"installed")
 
     _resource(command, ref=tmp_path, **extra)
 

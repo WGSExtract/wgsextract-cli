@@ -1,7 +1,7 @@
 import logging
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, TextIO
 
@@ -105,22 +105,29 @@ def configure_logging(*, debug: bool = False, quiet: bool = False) -> None:
 PARENT_MONITOR_INTERVAL_SECONDS = 2.0
 
 
-def start_parent_monitor(parent_pid: int | None) -> None:
+def start_parent_monitor(parent_pid: int | None) -> Callable[[], None]:
     if not parent_pid:
-        return
+        return lambda: None
 
     import threading
-    import time
 
     from wgsextract_cli.core.process_registry import cleanup_processes
 
+    stopped = threading.Event()
+
     def monitor_parent() -> None:
-        while True:
+        while not stopped.is_set():
             if not _parent_process_is_alive(parent_pid):
                 logging.warning(f"Parent process {parent_pid} disappeared, exiting...")
                 cleanup_processes()
                 os._exit(1)
-            time.sleep(PARENT_MONITOR_INTERVAL_SECONDS)
+            stopped.wait(PARENT_MONITOR_INTERVAL_SECONDS)
 
     monitor_thread = threading.Thread(target=monitor_parent, daemon=True)
     monitor_thread.start()
+
+    def stop_monitor() -> None:
+        stopped.set()
+        monitor_thread.join()
+
+    return stop_monitor

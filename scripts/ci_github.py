@@ -148,14 +148,19 @@ class GitHub:
             self._request_deadline = previous
 
     def request(
-        self, method: str, path: str, data: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        data: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
     ) -> Any:
         command = ["gh", "api", "--method", method, path]
         if data is not None:
             command += ["--input", "-"]
-        timeout = None
         if self._request_deadline is not None:
-            timeout = self._request_deadline - monotonic()
+            remaining = self._request_deadline - monotonic()
+            timeout = remaining if timeout is None else min(timeout, remaining)
             if timeout <= 0:
                 raise subprocess.TimeoutExpired(command, timeout)
         result = subprocess.run(
@@ -216,18 +221,22 @@ class GitHub:
         return Evidence(failures=text, log=self.log(int(job["id"])))
 
     def log(self, job_id: int) -> str:
-        result = subprocess.run(
-            [
-                "gh",
-                "api",
-                f"repos/{self.repository}/actions/jobs/{job_id}/logs",
-                "--allow-escape-sequences",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [
+                    "gh",
+                    "api",
+                    f"repos/{self.repository}/actions/jobs/{job_id}/logs",
+                    "--allow-escape-sequences",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            return ""
         # Expired/unavailable logs must never make an unknown failure retryable.
         return (
             re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)

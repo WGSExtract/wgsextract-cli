@@ -450,3 +450,37 @@ def test_2817_macos_install_lab_takes_the_shared_vm_lock(
         assert result.returncode == 0, result.stderr
         [lease] = fakes.calls()
         assert "--lock wgsextract-macos-vms" in lease
+
+
+def test_nonzero_exit_during_shutdown_is_unclean(tmp_path, monkeypatch):
+    guest = SimpleNamespace(
+        host=SimpleNamespace(alias="guest"), shutdown_command="stop", driver="command"
+    )
+    session = ci_certify_vm.Session(guest, tmp_path / "log")
+    vm = SimpleNamespace(returncode=None)
+    vm.poll = lambda: vm.returncode
+    vm.wait = lambda **kwargs: setattr(vm, "returncode", 1)
+    monkeypatch.setattr(session, "ssh", lambda _: SimpleNamespace(returncode=0))
+    assert session.shut_down(vm) is False
+
+
+@pytest.mark.parametrize(
+    "failure", [OSError("missing"), subprocess.TimeoutExpired("tart", 1)]
+)
+def test_emergency_tart_failure_still_ends_group(tmp_path, monkeypatch, failure):
+    guest = SimpleNamespace(
+        host=SimpleNamespace(alias="guest"), driver="tart", vm="guest"
+    )
+    session = ci_certify_vm.Session(guest, tmp_path / "log")
+    session.refused = True
+    vm = SimpleNamespace(poll=lambda: None)
+    ended = []
+
+    def stop(*args, **kwargs):
+        assert kwargs.get("timeout", 0) > 0
+        raise failure
+
+    monkeypatch.setattr(ci_certify_vm.subprocess, "run", stop)
+    monkeypatch.setattr(session, "end_group", lambda *args: ended.append(args))
+    assert session.shut_down(vm) is False
+    assert ended == [(vm, ci_certify_vm.FORCE_TIMEOUT)]

@@ -3,7 +3,6 @@
 import argparse
 import random
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -42,6 +41,12 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _THIS_FILE = Path(__file__).resolve()
+
+
+def _query(*args: str) -> str:
+    return run_command(
+        [get_tool_path("bcftools"), "query", *args], capture_output=True
+    ).stdout
 
 
 def _bgzip_index(plain: Path) -> str:
@@ -152,14 +157,7 @@ def _cached_joint_vcf(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_joint_filters_need_real_evidence(tmp_path, _cached_joint_vcf, mode, expected):
     _copy_dir_files(_cached_joint_vcf, tmp_path, ("split.vcf.gz", "split.vcf.gz.tbi"))
     split = str(tmp_path / "split.vcf.gz")
-    kept = subprocess.run(
-        [get_tool_path("bcftools"), "query", "-i", joint_filter(mode, 15, vcf=split)]
-        + ["-f", "%ID\n", split],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.split()
+    kept = _query("-i", joint_filter(mode, 15, vcf=split), "-f", "%ID\n", split).split()
     assert kept == expected
 
 
@@ -242,7 +240,6 @@ def test_joint_calling_names_each_file_and_finds_the_de_novo(
         "chr20",
         1,
     )
-    bcftools = get_tool_path("bcftools")
     if _pysam is not None:
         with _pysam.VariantFile(out) as vf:
             samples = list(vf.header.samples)
@@ -261,29 +258,11 @@ def test_joint_calling_names_each_file_and_finds_the_de_novo(
                 call_rows.append(f"{rec.pos} {alts} {' '.join(gts)}")
             calls = "\n".join(call_rows)
     else:
-        samples = subprocess.run(
-            [bcftools, "query", "-l", out],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout.split()
-        calls = subprocess.run(
-            [bcftools, "query", "-f", "%POS %ALT [%GT ]\n", out],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout.strip()
+        samples = _query("-l", out).split()
+        calls = _query("-f", "%POS %ALT [%GT ]\n", out).strip()
     assert samples == ["PROBAND", "MOTHER", "FATHER"]
     assert calls == "1000 C 0/1 0/0 0/0"
-    denovo = subprocess.run(
-        [bcftools, "query", "-i", joint_filter("denovo", 15), "-f", "%POS\n", out],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.split()
+    denovo = _query("-i", joint_filter("denovo", 15), "-f", "%POS\n", out).split()
     assert denovo == ["1000"]
 
 
@@ -334,7 +313,7 @@ def _header_bam(path: Path, contigs: dict[str, int]) -> str:
         "".join(f"@SQ\tSN:{n}\tLN:{ln}\n" for n, ln in contigs.items()),
         encoding="utf-8",
     )
-    subprocess.run(
+    run_command(
         [get_tool_path("samtools"), "view", "-b", "-o", str(path), str(sam)],
         check=True,
     )
@@ -516,13 +495,7 @@ def _positions(vcf: Path) -> list[str]:
     if _pysam is not None:
         with _pysam.VariantFile(str(vcf)) as vf:
             return [str(rec.pos) for rec in vf]
-    return subprocess.run(
-        [get_tool_path("bcftools"), "query", "-f", "%POS\n", str(vcf)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.split()
+    return _query("-f", "%POS\n", str(vcf)).split()
 
 
 @needs_htslib
@@ -685,27 +658,14 @@ def test_2639_joint_filters_keep_paternal_hemizygous_x_linked_calls(tmp_path):
         encoding="utf-8",
     )
     split = split_multiallelic(_bgzip_index(plain), str(tmp_path / "split.vcf.gz"))
-    bcftools = get_tool_path("bcftools")
     for mode, expected in (
         ("denovo", ["son_dn"]),
         ("recessive", ["son_rec_ref_father", "son_rec_alt_father", "daughter_rec"]),
         ("comphet", ["daughter_comphet_pat"]),
     ):
-        kept = subprocess.run(
-            [
-                bcftools,
-                "query",
-                "-i",
-                joint_filter(mode, 15, vcf=split),
-                "-f",
-                "%ID\n",
-                split,
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout.split()
+        kept = _query(
+            "-i", joint_filter(mode, 15, vcf=split), "-f", "%ID\n", split
+        ).split()
         assert kept == expected
 
 

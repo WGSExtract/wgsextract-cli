@@ -19,6 +19,11 @@ for [#1158 (heap retention on repeated locus jumps)](https://github.com/WGSExtra
 Upstream detaches old ruler viewports without unsubscribing their browser and
 document listeners. The repair disposes those obsolete ruler sweepers, allowing
 their viewport/read/canvas graphs to be collected after pending reads finish.
+It also stops an obsolete viewport update after its pending read finishes, before
+it can autoscale or repaint: detached viewports have zero width and otherwise can
+reset the new locus's coverage scale to zero. The browser regression completes
+the replacement search before releasing the old read and checks both coverage
+pixels and a nonzero scale.
 It also applies `scripts/patch-igv-fasta.mjs` so reference lookups starting or
 ending in the final BGZF block read that block, over authenticated HTTP and
 through the local file picker. Without the fix, references with one data block

@@ -582,13 +582,7 @@ func TestNativeNextLogIncrementalRange(t *testing.T) {
 		t.Fatalf("Submit: %v", err)
 	}
 	jobID := snap.ID()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if got, gerr := mgr.Get(jobID); gerr == nil && got.Done() {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitNativeJobTerminal(t, mgr, jobID)
 
 	logPath := filepath.Join(stateDir, "jobs", jobID+".log")
 	if err := os.WriteFile(logPath, []byte("line one\n"), 0o600); err != nil {
@@ -857,13 +851,7 @@ func TestNativeNextLogSameInodeSamePrefixOverwriteAndAppend(t *testing.T) {
 		t.Fatalf("Submit: %v", err)
 	}
 	jobID := snap.ID()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if got, gerr := mgr.Get(jobID); gerr == nil && got.Done() {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitNativeJobTerminal(t, mgr, jobID)
 
 	logPath := filepath.Join(stateDir, "jobs", jobID+".log")
 	statIno := func() uint64 {
@@ -1026,15 +1014,8 @@ func TestNativeJobsListETagAndPagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Submit 2: %v", err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		g1, e1 := mgr.Get(s1.ID())
-		g2, e2 := mgr.Get(s2.ID())
-		if e1 == nil && e2 == nil && g1.Done() && g2.Done() {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitNativeJobTerminal(t, mgr, s1.ID())
+	waitNativeJobTerminal(t, mgr, s2.ID())
 
 	for _, endpoint := range []string{"/api/next/jobs?detail=1", "/v1/jobs?detail=1"} {
 		req1, _ := http.NewRequest(http.MethodGet, ts.URL+endpoint, nil)
@@ -1074,4 +1055,20 @@ func TestNativeJobsListETagAndPagination(t *testing.T) {
 	if len(listed) != 1 || pageBody["complete"] != false {
 		t.Fatalf("paged jobs len=%d complete=%v, want 1 and false", len(listed), pageBody["complete"])
 	}
+}
+
+func waitNativeJobTerminal(t *testing.T, mgr *jobs.Manager, id string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		got, err := mgr.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Done() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("job %s did not reach terminal state", id)
 }

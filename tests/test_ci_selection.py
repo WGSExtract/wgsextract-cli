@@ -892,6 +892,36 @@ def test_2606_parameter_shadowed_type_checking_keeps_body_edges(
     assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_a.py"]
 
 
+@pytest.mark.parametrize(
+    "write",
+    [
+        "import typing\ntyping.TYPE_CHECKING = True\n",
+        "import typing as t\nt.TYPE_CHECKING = True\n",
+        "import typing\nsetattr(typing, 'TYPE_CHECKING', True)\n",
+        "import typing\nmonkeypatch.setattr('typing.TYPE_CHECKING', True)\n",
+        "import typing\npatch.object(typing, 'TYPE_CHECKING', True)\n",
+        "import typing\nmonkeypatch.setattr(target=typing, name='TYPE_CHECKING', value=True)\n",
+        "import typing\npatch.object(target=typing, attribute='TYPE_CHECKING', new=True)\n",
+        "import typing\npatch(target='typing.TYPE_CHECKING', new=True)\n",
+    ],
+)
+def test_3155_assigned_type_checking_attribute_keeps_body_edges(
+    tmp_path: Path, write: str
+) -> None:
+    app = "src/wgsextract_cli"
+    name = "t" if " as t" in write else "typing"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/leaf.py": "VALUE = 1\n",
+            f"{app}/a.py": f"{write}if {name}.TYPE_CHECKING:\n    from . import leaf\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/leaf.py"], repository=root) == ["tests/test_a.py"]
+
+
 def test_2606_selector_keeps_subprocess_dependencies_for_mutated_argv(
     tmp_path: Path,
 ) -> None:
@@ -3325,6 +3355,38 @@ def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None
             ),
         ),
         (
+            "untrusted_parse_args_import",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "from wgsextract_cli.cli.parser import parse_args",
+                "from another_module import parse_args",
+            ),
+        ),
+        (
+            "untrusted_dispatch_command_import",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.removesuffix("    args.func(args)\n")
+            + "    from another_module import dispatch_command\n"
+            + "    dispatch_command(args, explicit)\n",
+        ),
+        (
+            "replaced_run_dispatch",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    args.func(args)\n",
+                "    parse_args(*cached_lazy_parser(), ['vcf'])[0].func(args)\n",
+                1,
+            ),
+        ),
+        (
+            "swapped_parse_targets",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    args, _ = parse_args", "    _, args = parse_args"
+            ).replace("    args.func(args)\n", "    _.func(args)\n", 1),
+        ),
+        (
+            "replaced_parse_and_dispatch",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.removesuffix("    args.func(args)\n")
+            + "    dispatch_command(explicit, args)\n",
+        ),
+        (
             "wildcard_module_import_shadows_parser",
             "from wgsextract_cli.cli.parser import build_parser\n"
             "from other_mod import *\n"
@@ -3710,7 +3772,7 @@ def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
         "def fast_parse_and_dispatch(argv):\n"
         "    from wgsextract_cli.cli.parser import parse_args\n"
         "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
-        "    return args, explicit\n"
+        "    args.func(args)\n"
     )
     root, app = _lazy_cli_repo(
         tmp_path / "good",
@@ -3972,7 +4034,7 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
         "def fast_parse_and_dispatch(argv):\n"
         "    from wgsextract_cli.cli.parser import parse_args\n"
         "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
-        "    return args, explicit\n"
+        "    args.func(args)\n"
     )
     tampered = mutate(verified_helper)  # type: ignore[operator]
     root, app = _lazy_cli_repo(
@@ -4867,3 +4929,10 @@ def test_2836_vcf_qc_engines_select_consumers(expected: str) -> None:
     )
     assert isinstance(selected, list)
     assert expected in selected
+
+
+def test_dispatch_import_verifier_constants_are_not_runtime_imports() -> None:
+    edges = import_graph().edges["scripts._ci_select_verifiers"]
+    package = "wgsextract_cli"
+    assert f"{package}.cli.parser" not in edges
+    assert f"{package}.cli.dispatch" not in edges

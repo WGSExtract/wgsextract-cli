@@ -282,7 +282,11 @@ function Ensure-Pixi {
         if ($RecordInstallerLayout) {
             & (Join-Path $PSScriptRoot 'windows_install_layout.ps1') -Action RecordPixi -Path (Join-Path $bin 'pixi.exe') -PathEntryAdded:$pathAdded
         }
-        $pixi = Get-Command pixi -ErrorAction SilentlyContinue
+        $pixi = if ($MachineScope) {
+            Get-Command $own
+        } else {
+            Get-Command pixi -ErrorAction SilentlyContinue
+        }
         if (-not $pixi) {
             throw "Pixi installation completed, but pixi was not found on PATH."
         }

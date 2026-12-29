@@ -806,21 +806,16 @@ def detached_worktree(repo: Path, commit: str, directory: Path) -> Iterator[Path
         encoding="utf-8",
         errors="replace",
     )
+    original_error: BaseException | None = None
     try:
         yield directory
+    except BaseException as error:
+        original_error = error
+        raise
     finally:
-        removed = subprocess.run(
-            ["git", "worktree", "remove", "--force", str(directory)],
-            cwd=repo,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if removed.returncode != 0:
-            subprocess.run(
-                ["git", "worktree", "prune"],
+        try:
+            removed = subprocess.run(
+                ["git", "worktree", "remove", "--force", str(directory)],
                 cwd=repo,
                 check=False,
                 capture_output=True,
@@ -828,6 +823,21 @@ def detached_worktree(repo: Path, commit: str, directory: Path) -> Iterator[Path
                 encoding="utf-8",
                 errors="replace",
             )
+            if removed.returncode != 0:
+                raise RuntimeError(
+                    f"Could not remove replay worktree {directory}: {removed.stderr.strip()}"
+                )
+            registered = subprocess.check_output(
+                ["git", "worktree", "list", "--porcelain", "-z"], cwd=repo
+            )
+            if os.fsencode(
+                f"worktree {directory.resolve().as_posix()}"
+            ) in registered.split(b"\0"):
+                raise RuntimeError(f"Replay worktree remains registered: {directory}")
+        except Exception as error:
+            if original_error is None:
+                raise
+            print(f"Replay worktree cleanup failed: {error}", file=sys.stderr)
 
 
 def _has_pyproject_pytest_table(pyproject: Path) -> bool:
@@ -1149,31 +1159,29 @@ def _exec_pytest(
     env: dict[str, str],
     timeout: float,
 ) -> tuple[int, bool, str, str]:
+    from scripts.ci_bugfix_gui import (
+        _decode_partial,
+        _spawn_node,
+        _terminate_process_group,
+    )
+
+    process = _spawn_node(list(command), cwd, env=env)
     try:
-        completed = subprocess.run(
-            list(command),
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-        )
-        return completed.returncode, False, completed.stdout, completed.stderr
+        stdout, stderr = process.communicate(timeout=timeout)
+        return process.returncode, False, stdout, stderr
     except subprocess.TimeoutExpired as exc:
-        stdout = (
-            exc.stdout.decode("utf-8", errors="replace")
-            if isinstance(exc.stdout, bytes)
-            else (exc.stdout or "")
-        )
-        stderr = (
-            exc.stderr.decode("utf-8", errors="replace")
-            if isinstance(exc.stderr, bytes)
-            else (exc.stderr or "")
-        )
+        _terminate_process_group(process)
+        try:
+            stdout, stderr = process.communicate(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            stdout, stderr = _decode_partial(exc.stdout), _decode_partial(exc.stderr)
         return -1, True, stdout, stderr
+    finally:
+        if process.poll() is None:
+            _terminate_process_group(process)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
 
 
 def _is_xdist_startup_error(
@@ -1978,7 +1986,7 @@ def _report_verdict(verdict: RedGreenVerdict, summary: Path | None) -> int:
     return 0 if verdict.passed else 1
 
 
-def main(argv: list[str] | None = None) -> int:
+def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -2109,6 +2117,24 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"::error::Bugfix red->green check error: {exc}", file=sys.stderr)
         return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    import signal
+
+    def interrupted(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt(f"Received signal {signum}")
+
+    previous = {}
+    try:
+        for name in ("SIGTERM", "SIGHUP"):
+            sig = getattr(signal, name, None)
+            if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:
+                previous[sig] = signal.signal(sig, interrupted)
+        return _main(argv)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 if __name__ == "__main__":

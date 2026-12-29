@@ -94,7 +94,7 @@
           return ENVS.indexOf(e) >= 0 && all.indexOf(e) === i;
         }),
       };
-      var names = {};
+      var names = new Set();
       function volume(v, fallbackName, fallbackPath, kind) {
         var a = Array.isArray(v) ? v : [];
         var name = text(a[0], fallbackName, 30);
@@ -103,8 +103,8 @@
         var total = num(kind === "system" ? a[2] : a[3], 1, 1e6, niceTotal(free));
         if (free > total) errors.push(name + ": free space can’t exceed total disk size");
         if (kind !== "system" && !absolute(os, path)) errors.push(name + ": “" + path + "” must be an absolute path on " + { macos: "macOS", linux: "Linux", windows: "Windows" }[os]);
-        if (names[name.toLowerCase()]) errors.push("Duplicate volume name “" + name + "”");
-        names[name.toLowerCase()] = true;
+        if (names.has(name.toLowerCase())) errors.push("Duplicate volume name “" + name + "”");
+        names.add(name.toLowerCase());
         return kind === "system" ? [name, free, total] : [name, free, path, total];
       }
       var sys = r.system || [];

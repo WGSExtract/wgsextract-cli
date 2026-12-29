@@ -393,3 +393,63 @@ def test_ts003_scopes_timer_taint_per_function_and_clears_on_reassignment(
         "tests/test_scoped.py:21: TS003 asserts wall-clock elapsed time against a fixed threshold",
         "tests/test_scoped.py:25: TS003 asserts wall-clock elapsed time against a fixed threshold",
     ]
+
+
+def _ts003_lines(tmp_path: Path, source: str) -> list[int]:
+    path = tmp_path / "test_x.py"
+    path.write_text(source, encoding="utf-8")
+    return [
+        line
+        for line, code, _ in test_smells_script.smells(path, None)
+        if code == "TS003"
+    ]
+
+
+@pytest.mark.parametrize("loop", ["for _ in range(3)", "while pending()"])
+def test_3156_loop_else_sees_timers_set_in_the_loop(tmp_path: Path, loop: str) -> None:
+    source = (
+        "import time\n"
+        "def test_loop():\n"
+        "    start = time.time()\n"
+        f"    {loop}:\n"
+        "        elapsed = time.time() - start\n"
+        "    else:\n"
+        "        assert elapsed < 5\n"
+    )
+    assert _ts003_lines(tmp_path, source) == [7]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [("0", [8]), ("_ if ready()", [8]), ("_", []), ("0 | _", []), ("other", [])],
+)
+def test_3156_match_keeps_timer_taint_when_no_case_may_run(
+    tmp_path: Path, pattern: str, expected: list[int]
+) -> None:
+    source = (
+        "import time\n"
+        "def test_match(value):\n"
+        "    start = time.time()\n"
+        "    elapsed = time.time() - start\n"
+        "    match value:\n"
+        f"        case {pattern}:\n"
+        "            elapsed = 0\n"
+        "    assert elapsed < 5\n"
+    )
+    assert _ts003_lines(tmp_path, source) == expected
+
+
+def test_3156_contract_text_in_a_string_is_not_an_exemption(tmp_path: Path) -> None:
+    source = (
+        "import time\n"
+        "def test_strings():\n"
+        "    start = time.time()\n"
+        '    assert time.time() - start < 5, "# contract: x"\n'
+        '    note = """\n'
+        '    # contract: x"""\n'
+        "    assert time.time() - start < 5\n"
+        "    assert time.time() - start < 5  # noqa # contract: deadline\n"
+        "    # contract: deadline\n"
+        "    assert time.time() - start < 5\n"
+    )
+    assert _ts003_lines(tmp_path, source) == [4, 7]

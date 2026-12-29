@@ -15,7 +15,9 @@ const maxTerminalTabs = 40;
 const maxPersistedBodyChars = 131_072;
 
 function sessionTerminalKey(): string {
-    return `wgsextractGui.sessionTerminal:${state.manifest?.id ?? "default"}:${state.bundlePath ?? ""}:${state.usersWorkspace ?? ""}`;
+    // Old keys omitted the paths, so their output cannot be assigned to a workspace.
+    globalThis.sessionStorage?.removeItem(`wgsextractGui.sessionTerminal:${state.manifest?.id ?? "default"}::`);
+    return `wgsextractGui.sessionTerminal:v2:${JSON.stringify([state.manifest?.id ?? "default", state.bundleRootPath ?? "", state.usersWorkspacePath ?? ""])}`;
 }
 
 export function saveSessionTerminalState(): void {

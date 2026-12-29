@@ -50,8 +50,11 @@ async function fixture(t) {
   await server.listen();
   let page;
   t.after(async () => {
-    await page?.close();
-    await server.close();
+    try {
+      await page?.close();
+    } finally {
+      await server.close();
+    }
   });
   const browser = await launchBrowser(t);
   page = await browser.newPage();

@@ -495,17 +495,26 @@ def _check_indexed(dest: str) -> None:
     if not contigs:
         raise WGSExtractError("its index lists no contigs")
     # The last contig's data is at the end of the file.
-    query = popen(
-        ["tabix", dest, contigs[-1]],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    assert query.stdout is not None and query.stderr is not None
-    records = sum(1 for _ in query.stdout)
-    error = query.stderr.read().strip()
-    if query.wait() != 0:
-        raise WGSExtractError(f"reading {contigs[-1]} failed: {error}")
+    with tempfile.TemporaryFile() as errors:
+        query = popen(
+            ["tabix", dest, contigs[-1]],
+            stdout=subprocess.PIPE,
+            stderr=errors,
+            text=True,
+        )
+        assert query.stdout is not None
+        try:
+            with query.stdout:
+                records = sum(1 for _ in query.stdout)
+            status = query.wait()
+        finally:
+            if query.poll() is None:
+                query.kill()
+            query.wait()
+        if status != 0:
+            errors.seek(max(0, errors.seek(0, 2) - 2000))
+            error = errors.read().decode(errors="replace").strip()
+            raise WGSExtractError(f"reading {contigs[-1]} failed: {error}")
     if not records:
         raise WGSExtractError(f"no records on {contigs[-1]}")
 

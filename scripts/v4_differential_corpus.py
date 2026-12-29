@@ -180,17 +180,26 @@ def synthetic(outdir: Path) -> int:
 # --- fetch --------------------------------------------------------------------
 
 
+# Longest wait for the server to connect or send more data, not for a whole file.
+DOWNLOAD_TIMEOUT_SECONDS = 60
+
+
 def download(url: str, destination: Path, expected: str | None = None) -> None:
     if destination.exists() and (expected is None or sha256(destination) == expected):
         return
     partial = destination.with_name(destination.name + ".part")
     print(f"Downloading {url}")
-    with urllib.request.urlopen(url) as response, partial.open("wb") as handle:
-        shutil.copyfileobj(response, handle)
-    if expected and sha256(partial) != expected:
-        partial.unlink()
-        raise CorpusError(f"{url} does not match its pinned SHA-256 {expected}.")
-    partial.replace(destination)
+    try:
+        with (
+            urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response,
+            partial.open("wb") as handle,
+        ):
+            shutil.copyfileobj(response, handle)
+        if expected and sha256(partial) != expected:
+            raise CorpusError(f"{url} does not match its pinned SHA-256 {expected}.")
+        partial.replace(destination)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def contig_md5(fasta: Path, contig: str) -> str | None:

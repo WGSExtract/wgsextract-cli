@@ -122,7 +122,10 @@ def _cached_depths(
     alignment: str, outdir: str | None, n_basis: str
 ) -> dict[str, float] | None:
     from wgsextract_cli.core.alignment.info_cache import cached_info
-    from wgsextract_cli.core.alignment.metrics import SEX_INFERENCE_VERSION
+    from wgsextract_cli.core.alignment.metrics import (
+        BODY_SAMPLE_VERSION,
+        SEX_INFERENCE_VERSION,
+    )
 
     info = cached_info(alignment, outdir, "chrom_table_csv")
     # The table hides chrY for a Female, so one from an older infer_sex is
@@ -130,6 +133,7 @@ def _cached_depths(
     # whose depth left out other N counts.
     if (
         not info
+        or info.get("body_sample_version") != BODY_SAMPLE_VERSION
         or not isinstance(bases := info.get("contig_bases"), dict)
         or info.get("sex_inference_version") != SEX_INFERENCE_VERSION
         or info.get("n_lengths_digest") != n_basis
@@ -259,13 +263,20 @@ def read_length(alignment: str, outdir: str | None = None) -> float:
     """Mean read length: recorded in the sample workspace, else from `info`'s
     cache, else from sampled reads (then recorded). 0.0 when unknown."""
     from wgsextract_cli.core.alignment.info_cache import cached_info
-    from wgsextract_cli.core.alignment.metrics import run_body_sample
+    from wgsextract_cli.core.alignment.metrics import (
+        BODY_SAMPLE_VERSION,
+        run_body_sample,
+    )
 
     fact = sample_workspace.known("read_length", alignment)
     if fact is not None and isinstance(fact.value, (str, int, float)):
         return float(fact.value)
     cached = cached_info(alignment, outdir, "avg_read_len")
-    avg_len = float(cached["avg_read_len"]) if cached else 0.0
+    avg_len = (
+        float(cached["avg_read_len"])
+        if cached and cached.get("body_sample_version") == BODY_SAMPLE_VERSION
+        else 0.0
+    )
     if not avg_len:
         avg_len = float(run_body_sample(alignment, [])[1])
     if avg_len:

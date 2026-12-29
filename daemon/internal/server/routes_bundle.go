@@ -28,10 +28,7 @@ const (
 	maxBundleStateBytes      = 8 << 20 // 8 MiB
 )
 
-var (
-	localeFilePattern = regexp.MustCompile(`^strings\.([A-Za-z0-9_-]+)\.toml$`)
-	bundleArchiveExts = []string{".tar.gz", ".tgz", ".tar", ".zip"}
-)
+var localeFilePattern = regexp.MustCompile(`^strings\.([A-Za-z0-9_-]+)\.toml$`)
 
 type localeOption struct {
 	Code           string `json:"code"`
@@ -248,11 +245,6 @@ func isBundleFileOrDir(p string) bool {
 	lower := strings.ToLower(filepath.Base(p))
 	if lower == "manifest.json" {
 		return true
-	}
-	for _, ext := range bundleArchiveExts {
-		if strings.HasSuffix(lower, ext) {
-			return true
-		}
 	}
 	info, err := os.Stat(p)
 	return err == nil && info.IsDir()

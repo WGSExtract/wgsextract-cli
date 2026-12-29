@@ -335,6 +335,14 @@ def test_3104_host_run_takes_back_owner_only_results(tmp_path, monkeypatch) -> N
     assert len(calls) > 1
 
 
+def test_app_source_null_repository_is_rejected(monkeypatch):
+    monkeypatch.setattr(
+        app_source, "github_json", lambda endpoint: {"head_repository": None}
+    )
+    with pytest.raises(ValueError, match="successful first-party"):
+        app_source.resolve_revision("WGSExtract/wgsextract-cli", "123", "", "a" * 40)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="hdiutil requires macOS")
 def test_3155_failed_dmg_attach_removes_mountpoint(tmp_path, monkeypatch):
     if sys.platform != "darwin":

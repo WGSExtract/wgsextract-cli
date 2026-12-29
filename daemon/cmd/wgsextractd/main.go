@@ -186,7 +186,10 @@ func runProbeDataless() int {
 	res, err := dataless.Probe()
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(res)
+	if encodeErr := enc.Encode(res); encodeErr != nil {
+		fmt.Fprintf(os.Stderr, "probe-dataless output error: %v\n", encodeErr)
+		return 1
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "probe-dataless error: %v\n", err)
 		return 1
@@ -217,7 +220,10 @@ func runSniff(paths []string) int {
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(results)
+	if err := enc.Encode(results); err != nil {
+		fmt.Fprintf(os.Stderr, "sniff output error: %v\n", err)
+		return 1
+	}
 	return exitCode
 }
 
@@ -975,13 +981,12 @@ func writePortFileAtomic(dest string, port int) error {
 		return err
 	}
 	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
 	if _, err := fmt.Fprintf(tmp, "%d\n", port); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
 		return err
 	}
 	return os.Rename(tmpName, dest)
@@ -1006,14 +1011,13 @@ func writeMCPDiscoveryAtomic(dest, mcpURL, token string) error {
 		return err
 	}
 	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
 	_ = tmp.Chmod(0o600)
 	if _, err := tmp.Write(payload); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
 		return err
 	}
 	return os.Rename(tmpName, dest)

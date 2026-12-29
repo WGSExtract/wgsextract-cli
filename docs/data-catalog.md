@@ -97,9 +97,14 @@ Every app release (`vX.Y.Z` in `.github/workflows/release.yml`) resolves its
   `data-catalog.json` without churning the rolling `data-catalog` tag.
 - **Create new catalog:** If no published catalog exists yet, or the app
   release introduces new or updated data packs, reference genomes, or pins, a
-  new `data-catalog.json` is generated (preserving any strictly newer
-  out-of-band entries), validated, and uploaded to the rolling `data-catalog`
-  release when the app release is published.
+  new `data-catalog.json` is generated and validated, preserving compatible
+  unchanged entries with their existing app-version bounds and strictly newer
+  out-of-band entries. It updates the rolling `data-catalog` release only if no
+  existing entry or supported app-version range would be lost; otherwise the
+  release log and job summary list each blocker, while the per-release assets
+  are still published. A manual Release dispatch can explicitly allow removals
+  before app publication; for an already published app, use the
+  [catalog-only recovery procedure](releasing.md#recover-a-skipped-rolling-catalog-update).
 - **Release reference assets:** Every app release attaches `data-catalog.json`,
   `data-catalog.json.sha256`, and `data-catalog-ref.json` (recording `action`,
   `catalog_version`, `sha256`, and URLs) so each release explicitly references

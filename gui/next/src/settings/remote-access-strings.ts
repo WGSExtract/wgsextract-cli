@@ -114,6 +114,12 @@ export const remoteAccessText = {
   get copiedUrl() {
     return message("next.settings.remoteAccess.copiedUrl");
   },
+  get tlsActive() {
+    return message("next.settings.remoteAccess.tlsActive");
+  },
+  get tlsError() {
+    return message("next.settings.remoteAccess.tlsError");
+  },
   get httpWarning() {
     return message("next.settings.remoteAccess.httpWarning");
   },

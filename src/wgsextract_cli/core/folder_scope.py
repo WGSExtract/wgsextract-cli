@@ -375,9 +375,13 @@ def open_resolved_dir_in_root(
         raise OSError(errno.ENOSYS, "dir_fd no-follow walks are unavailable", str(root))
     root_fd = open_anchored_root_fd(root, allow_missing=False)
     assert root_fd is not None
-    root_stat = os.fstat(root_fd)
-    visited: set[tuple[int, int]] = {(root_stat.st_dev, root_stat.st_ino)}
-    cur_fd = os.dup(root_fd)
+    try:
+        root_stat = os.fstat(root_fd)
+        visited: set[tuple[int, int]] = {(root_stat.st_dev, root_stat.st_ino)}
+        cur_fd = os.dup(root_fd)
+    except BaseException:
+        os.close(root_fd)
+        raise
     cur_parts: tuple[str, ...] = ()
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:

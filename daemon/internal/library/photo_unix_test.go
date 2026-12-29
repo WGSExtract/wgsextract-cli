@@ -256,7 +256,7 @@ func TestUploadPersonPhotoCaseVariantCleanupAndShadowVerification(t *testing.T) 
 	})
 	// Snapshot sees Bob via genome-config.toml even though Bob's listing hits MaxEntries.
 	_, err = tightSvc.UploadPersonPhoto(context.Background(), PathID(bobDir), newBytes)
-	if ae, ok := AsAPIError(err); !ok || ae.Status != 500 || ae.Code != "io_error" {
-		t.Fatalf("expected 500 io_error when cleanup is incomplete and uploaded photo is not confirmed active, got %v", err)
+	if ae, ok := AsAPIError(err); !ok || ae.Status != 409 || ae.Code != "photo_saved_not_selected" {
+		t.Fatalf("expected 409 photo_saved_not_selected when cleanup is incomplete and uploaded photo is not confirmed active, got %v", err)
 	}
 }

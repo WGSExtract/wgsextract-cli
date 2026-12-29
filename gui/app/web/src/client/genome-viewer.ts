@@ -1,3 +1,5 @@
+import { viewerResourcePill } from "./genome-viewer-resources.js";
+import { disposeViewerInstalls, requestViewerInstall } from "./genome-viewer-install.js";
 import { viewerRequestProblem, localViewerFiles, localViewerLocus, ViewerFileError, viewerNavigationCopy, type LocalViewerFiles } from "../../../shared/genome-viewer.js";
 import { addLibraryTrack, listLibraryTracks, lookupLibraryRsid, releaseLibraryViewer, requestLibraryViewer, type LibraryTrackGroup } from "./genome-viewer-library.js";
 import type { StringMap } from "../../../shared/types.js";
@@ -276,10 +278,11 @@ function bindManualForms(root: HTMLElement, labels: Awaited<ReturnType<typeof ge
         pills.forEach((pill) => { pill.disabled = true; });
         button.textContent = `Installing ${prevLabel.replace(/^Missing\s+/i, "")}…`;
         status("loading");
-        void requestViewerInstall(resource, build).then((res) => {
+        void requestViewerInstall(resource, build, text("installNotStarted")).then((res) => {
             if (!res.ok) {
                 pills.forEach((pill) => { pill.disabled = false; });
                 button.textContent = prevLabel;
+                if (res.disposed) return;
                 const el = required<HTMLElement>("[data-viewer-status]");
                 el.textContent = res.error || "Could not install resource.";
                 el.classList.add("inline-error");
@@ -318,25 +321,6 @@ function bindNextUpdateMenu(problem: HTMLElement) {
     });
 }
 
-function requestViewerInstall(resource: string, build: string): Promise<{ ok: boolean; error?: string }> {
-    if (window.parent === window) {
-        return Promise.resolve({ ok: false, error: "Install from the Reference Data page." });
-    }
-    const requestID = `viewer-install-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    return new Promise((resolve) => {
-        const onMessage = (event: MessageEvent) => {
-            if (event.origin !== location.origin || event.source !== window.parent
-                || event.data?.type !== "genomeViewerInstallResult" || event.data.requestID !== requestID) {
-                return;
-            }
-            window.removeEventListener("message", onMessage);
-            const res = event.data.result as { ok?: boolean; error?: string } | undefined;
-            resolve({ ok: Boolean(res?.ok), ...(typeof res?.error === "string" ? { error: res.error } : {}) });
-        };
-        window.addEventListener("message", onMessage);
-        window.parent.postMessage({ type: "genomeViewerInstallResource", requestID, resource, build }, location.origin);
-    });
-}
 
 function required<T extends Element>(selector: string): T {
     const element = root?.querySelector<T>(selector);
@@ -509,15 +493,10 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             const transcriptsInstalled = typeof files.transcripts?.url === "string";
             const rsidsInstalled = Boolean(files.rsids?.available);
             const cytobandsInstalled = (files.cytobands?.features?.length ?? 0) > 0;
-            const pill = (resource: string, name: string, installed: boolean, tooltipText: string) => {
-                if (installed) {
-                    return `<button type="button" class="viewer-resource-pill installed" aria-disabled="true" data-tip="${escapeAttribute(tooltipText)}" title="${escapeAttribute(tooltipText)}">Installed ${escapeHTML(name)}</button>`;
-                }
-                const firstSentence = tooltipText.split(/(?<=\.)\s+/)[0]?.trim() ?? "";
-                const prefix = firstSentence ? `${firstSentence} ` : `${name} is not installed. `;
-                const tip = `${prefix}Click this button to install and reload now, or download it via Reference Data and reload the page.`;
-                return `<button type="button" class="viewer-resource-pill missing" data-viewer-install="${escapeAttribute(resource)}" data-viewer-build="${escapeAttribute(inferredBuild)}" data-tip="${escapeAttribute(tip)}" title="${escapeAttribute(tip)}">Missing ${escapeHTML(name)}</button>`;
-            };
+            const pill = (resource: string, name: string, installed: boolean, tooltipText: string) => viewerResourcePill(
+                resource, inferredBuild, name, installed, tooltipText,
+                document.documentElement.hasAttribute("data-viewer-scoped") ? text("resourceMissing") : undefined,
+            );
             resourceBar.innerHTML = [
                 pill("gene-map", "Gene Map", genesInstalled, genesInstalled ? "RefSeq gene spans installed." : geneNotices.join(" ")),
                 pill("transcripts", "Transcripts", transcriptsInstalled, transcriptsInstalled ? "RefSeq transcripts installed." : transcriptNotices.join(" ")),
@@ -1110,6 +1089,7 @@ async function captureViewerSnapshot(locus: string): Promise<void> {
 }
 
 function dispose() {
+    disposeViewerInstalls();
     releaseScopedControls?.();
     releaseScopedControls = undefined;
     releaseHeightResize?.();

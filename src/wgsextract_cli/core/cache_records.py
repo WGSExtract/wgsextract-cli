@@ -35,7 +35,11 @@ from pathlib import Path
 from wgsextract_cli.core import install_record
 from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.errors import WGSExtractError
-from wgsextract_cli.core.file_lock import exclusive_lock, try_local_lock
+from wgsextract_cli.core.file_lock import (
+    LockTimeoutError,
+    exclusive_lock,
+    try_local_lock,
+)
 
 RECORDS_FOLDER = "installs"
 # An uninstaller holds the lock while it deletes, which can take minutes on a
@@ -125,7 +129,7 @@ def record_cache_use(entry: Path, *, created: bool | None = None) -> None:
             )
             use.parent.mkdir(exist_ok=True)
             use.write_bytes(b"" if owned else b"found\n")
-    except OSError as error:
+    except (OSError, LockTimeoutError) as error:
         logging.debug("Could not record the use of %s: %s", entry, error)
 
 
@@ -138,7 +142,7 @@ def forget_missing_entry(entry: Path) -> None:
         with _locked_records() as record:
             if not os.path.lexists(entry):
                 (record / entry.parent.name / entry.name).unlink(missing_ok=True)
-    except OSError as error:
+    except (OSError, LockTimeoutError) as error:
         logging.debug("Could not drop the record of %s: %s", entry, error)
 
 

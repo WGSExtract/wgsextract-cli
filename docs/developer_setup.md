@@ -1154,7 +1154,7 @@ PR lint checks all test changes in the PR. If the hook cannot find
 
 Two standalone helpers live under `scripts/` for local, on-demand checks only (never collected by pytest or run in PR CI):
 
-- `python scripts/fuzz_parsers.py --iterations 1000 --seed 1` runs seeded random, bit-flip, truncation, and splice mutations against the custom cFASTA, microarray, BGZF/header, HTTP framing, and My Genomes catalog parsers, reporting unexpected crashes, timeouts, or memory spikes with a hex reproducer.
+- `python scripts/fuzz_parsers.py --iterations 1000 --seed 1` runs seeded random, bit-flip, truncation, and splice mutations against the custom cFASTA, microarray, BGZF/header, and My Genomes catalog parsers, reporting unexpected crashes, timeouts, or memory spikes with a hex reproducer.
 - `python scripts/bench_pair.py --cmd-a "..." --cmd-b "..." --rounds 2` (or
   `--ref-a`/`--ref-b` or `--worktree-a`/`--worktree-b` with `--cmd`) runs paired
   ABBA timings and prints per-run times, paired ratios, medians, min/max, and

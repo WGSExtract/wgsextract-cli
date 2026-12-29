@@ -6,7 +6,6 @@ import argparse
 import csv
 import hashlib
 import json
-import resource
 import shutil
 import subprocess
 import sys
@@ -59,6 +58,8 @@ def _codec(method: str, directory: Path) -> Codec:
 
 
 def _worker(method: str, action: str, work: Path) -> None:
+    import resource
+
     source = (work / "r1.fq", work / "r2.fq")
     output = (work / "restore1.fq", work / "restore2.fq")
     archive = work / "reads.wgfq"
@@ -196,8 +197,13 @@ def main() -> int:
     if "bgzip" not in methods and not (args.bgzip_bytes and args.bgzip_bytes > 0):
         parser.error("Provide --bgzip-bytes when skipping the bgzip run")
     parent = args.csv.resolve().parent
-    if shutil.disk_usage(parent).free < 30 << 30:
-        parser.error("Benchmark requires at least 30 GiB of available disk space")
+    required_bytes = (
+        max(1 << 20, 10 * sum(map(len, EDGE_MATES))) if args.edge else 30 << 30
+    )
+    if shutil.disk_usage(parent).free < required_bytes:
+        parser.error(
+            f"Benchmark requires at least {required_bytes} bytes of available disk space"
+        )
     with TemporaryDirectory(prefix="fastq-bench-", dir=parent) as temp:
         work = Path(temp)
         if args.edge:

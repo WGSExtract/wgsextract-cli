@@ -186,43 +186,42 @@ def _serve(
         viewer_files=viewer_files,
         card=card,
     )
-    stderr_file = (
+    with (
         tempfile.TemporaryFile() if stderr_path is None else stderr_path.open("w+b")
-    )
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=stderr_file,
-        env={
-            **os.environ,
-            "GFC_API_TOKEN": TOKEN,
-            "GFC_PORT_FILE": str(port_file),
-        },
-    )
-    try:
-        deadline = time.monotonic() + 15.0
-        bound_port: int | None = None
-        while time.monotonic() < deadline:
-            rc = proc.poll()
-            if rc is not None:
-                stderr_file.seek(0)
-                stderr = stderr_file.read().decode("utf-8", "replace")
-                raise RuntimeError(
-                    f"wgsextractd exited during startup (status {rc}): {stderr}"
-                )
-            with contextlib.suppress(OSError, ValueError):
-                parsed = int(port_file.read_text(encoding="utf-8").strip())
-                if 0 < parsed <= 65535:
-                    bound_port = parsed
-                    break
-            time.sleep(0.015)
-        if bound_port is None:
-            raise TimeoutError("Timed out waiting for wgsextractd port file.")
-        yield Client(f"http://127.0.0.1:{bound_port}")
-    finally:
-        serve_cmd._terminate_process(proc)
-        stderr_file.close()
+    ) as stderr_file:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_file,
+            env={
+                **os.environ,
+                "GFC_API_TOKEN": TOKEN,
+                "GFC_PORT_FILE": str(port_file),
+            },
+        )
+        try:
+            deadline = time.monotonic() + 15.0
+            bound_port: int | None = None
+            while time.monotonic() < deadline:
+                rc = proc.poll()
+                if rc is not None:
+                    stderr_file.seek(0)
+                    stderr = stderr_file.read().decode("utf-8", "replace")
+                    raise RuntimeError(
+                        f"wgsextractd exited during startup (status {rc}): {stderr}"
+                    )
+                with contextlib.suppress(OSError, ValueError):
+                    parsed = int(port_file.read_text(encoding="utf-8").strip())
+                    if 0 < parsed <= 65535:
+                        bound_port = parsed
+                        break
+                time.sleep(0.015)
+            if bound_port is None:
+                raise TimeoutError("Timed out waiting for wgsextractd port file.")
+            yield Client(f"http://127.0.0.1:{bound_port}")
+        finally:
+            serve_cmd._terminate_process(proc)
 
 
 @pytest.fixture
@@ -281,28 +280,37 @@ class Mcp:
             env=env,
             creationflags=creationflags,
         )
-        assert self.proc.stdout is not None
-        ready_line = self.proc.stdout.readline()
-        if not ready_line:
-            stderr = self.proc.stderr.read() if self.proc.stderr else ""
-            raise RuntimeError(
-                f"wgsextract serve --mcp exited early (rc={self.proc.poll()}): {stderr}"
+        try:
+            assert self.proc.stdout is not None
+            ready_line = self.proc.stdout.readline()
+            if not ready_line:
+                stderr = self.proc.stderr.read() if self.proc.stderr else ""
+                raise RuntimeError(
+                    f"wgsextract serve --mcp exited early (rc={self.proc.poll()}): {stderr}"
+                )
+            info = json.loads(ready_line)
+            self.url: str = info["url"]
+            self.token: str = info["token"]
+            self.session_id: str | None = None
+            self.next_id = 0
+            reply = self.request(
+                "initialize",
+                {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "pytest", "version": "1.0"},
+                },
             )
-        info = json.loads(ready_line)
-        self.url: str = info["url"]
-        self.token: str = info["token"]
-        self.session_id: str | None = None
-        self.next_id = 0
-        reply = self.request(
-            "initialize",
-            {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": {"name": "pytest", "version": "1.0"},
-            },
-        )
-        assert "result" in reply
-        self.send({"method": "notifications/initialized"})
+            assert "result" in reply
+            self.send({"method": "notifications/initialized"})
+        except BaseException:
+            try:
+                serve_cmd._terminate_process(self.proc)
+            finally:
+                for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+                    if stream is not None:
+                        stream.close()
+            raise
 
     def _post(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         parsed = urlsplit(self.url)

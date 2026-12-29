@@ -375,3 +375,34 @@ def test_run_cli_in_process_isolates_argv_cwd_env_stdin_and_system_exit(
     assert "fatal message\n" in err_str
     assert sys.argv == before_argv
     assert Path.cwd().resolve() == before_cwd
+
+
+def test_dispatch_setup_failure_removes_log_collector(monkeypatch):
+    import io
+    from argparse import Namespace
+
+    from wgsextract_cli.cli.dispatch import dispatch_command
+
+    class BrokenFlush(io.StringIO):
+        def flush(self):
+            raise OSError("stdout flush failed")
+
+    handlers = list(logging.getLogger().handlers)
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", BrokenFlush())
+        with pytest.raises(OSError, match="stdout flush failed"):
+            dispatch_command(Namespace(func=lambda args: None, json=True), set())
+    assert logging.getLogger().handlers == handlers
+
+
+def test_main_joins_parent_monitor_after_command():
+    import threading
+
+    before = set(threading.enumerate())
+    cli_main.main(["--parent-pid", str(os.getpid()), "config"])
+    monitors = [
+        thread
+        for thread in threading.enumerate()
+        if thread not in before and "monitor_parent" in thread.name
+    ]
+    assert not monitors, "parent monitor outlived main"

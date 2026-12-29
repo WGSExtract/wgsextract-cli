@@ -16,6 +16,8 @@ export async function prepareViewerFixtures(root, output, tools, geneMaps = fals
     const reference = path.join(output, "reference", "genomes");
     await mkdir(library, { recursive: true });
     await mkdir(reference, { recursive: true });
+    const resources = path.join(output, "reference", "downloads");
+    const geneMap = path.join(resources, "genes_hg38.tsv");
     const fasta = path.join(reference, "reference.fa");
     await copyFile(path.join(root, "tests/fixtures/vep_rs/genome.fa"), fasta);
     const source = (await readFile(fasta, "utf8")).replaceAll("\r\n", "\n");
@@ -36,9 +38,8 @@ export async function prepareViewerFixtures(root, output, tools, geneMaps = fals
         }
         await appendFile(fasta, `${"N".repeat(60)}\n`.repeat(Math.floor(remaining / 60))
             + (remaining % 60 ? `${"N".repeat(remaining % 60)}\n` : ""));
-        const maps = path.join(output, "reference", "downloads");
-        await mkdir(maps, { recursive: true });
-        await writeFile(path.join(maps, "genes_hg38.tsv"), "symbol\tchrom\tstart\tend\nREFGENE_DEMO\tchr1\t200\t400\n");
+        await mkdir(resources, { recursive: true });
+        await writeFile(geneMap, "symbol\tchrom\tstart\tend\nREFGENE_DEMO\tchr1\t200\t400\n");
     }
     run("samtools", ["faidx", fasta]);
     run("samtools", ["dict", "-o", path.join(reference, "reference.dict"), fasta]);
@@ -96,5 +97,5 @@ export async function prepareViewerFixtures(root, output, tools, geneMaps = fals
     for (const name of ["malformed.bedgraph.gz", "malformed.bedgraph.gz.tbi", "csi-malformed.bedgraph.gz", "csi-malformed.bedgraph.gz.csi"]) {
         await copyFile(path.join(root, "tests/fixtures/viewer_tracks", name), path.join(library, name));
     }
-    return { library, reference, bam, cram, vcf: `${vcf}.gz`, large, tracks };
+    return { library, reference, resources, geneMap, bam, cram, vcf: `${vcf}.gz`, large, tracks };
 }

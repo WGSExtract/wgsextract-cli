@@ -57,3 +57,15 @@ def test_server_remote_port_loads_and_validates_range(tmp_path: Path) -> None:
     with pytest.raises(WGSExtractError, match="server.remote_port"):
         with config.scoped_config(bad_path):
             pass
+
+
+def test_server_remote_tls_paths_load_without_reading_files(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        '[server]\nremote_tls_cert = "cert.pem"\nremote_tls_key = "~/key.pem"\n',
+        encoding="utf-8",
+    )
+    with config.scoped_config(cfg_path):
+        server = config.settings_from(config.settings).server
+        assert server.remote_tls_cert == "cert.pem"
+        assert server.remote_tls_key == str(Path.home() / "key.pem")

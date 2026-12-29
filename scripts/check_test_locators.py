@@ -281,7 +281,8 @@ def _token_matches(source: str, *, typescript: bool) -> Iterator[re.Match[str]]:
                 token == "await" and previous == "for" and statement_head
             )
             regex_allowed = not (generic_closer or postfix_assertion) and (
-                token in _REGEX_PREFIX_PUNCTUATION
+                closes_statement_head
+                or token in _REGEX_PREFIX_PUNCTUATION
                 or (previous != "." and token in _REGEX_PREFIX_WORDS)
             )
             after_operand = not (

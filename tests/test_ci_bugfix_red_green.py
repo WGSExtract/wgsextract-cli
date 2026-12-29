@@ -185,14 +185,12 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
     tree.mkdir()
     commands: list[list[str]] = []
 
-    def fake_run(
-        command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(command: list[str], **_kwargs: object) -> tuple[int, bool, str, str]:
         commands.append(command)
-        return subprocess.CompletedProcess(command, 0, "", "")
+        return (0, False, "", "")
 
     orig_import_module = importlib.import_module
-    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", fake_run)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green._exec_pytest", fake_run)
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.setattr(
@@ -332,13 +330,13 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
 
     def fake_startup_error(
         command: list[str], **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> tuple[int, bool, str, str]:
         startup_calls.append((command, float(kwargs["timeout"])))  # type: ignore[arg-type]
         if len(startup_calls) == 1:
             clock[0] += 3.0
-            return subprocess.CompletedProcess(
-                command,
+            return (
                 4,
+                False,
                 "",
                 'ERROR: Error importing plugin "xdist": broken plugin entry point\n',
             )
@@ -346,11 +344,9 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
             '<testsuite><testcase classname="tests.test_m0" name="test_ok"/></testsuite>',
             encoding="utf-8",
         )
-        return subprocess.CompletedProcess(command, 0, ".", "")
+        return (0, False, ".", "")
 
-    monkeypatch.setattr(
-        "scripts.ci_bugfix_red_green.subprocess.run", fake_startup_error
-    )
+    monkeypatch.setattr("scripts.ci_bugfix_red_green._exec_pytest", fake_startup_error)
     recovered = run_pytest(
         tree,
         five_files,
@@ -372,18 +368,16 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
 
     def fake_conftest_error(
         command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> tuple[int, bool, str, str]:
         conftest_calls.append(command)
-        return subprocess.CompletedProcess(
-            command,
+        return (
             4,
+            False,
             "",
             "ImportError while loading conftest '/tmp/tests/conftest.py'.\n",
         )
 
-    monkeypatch.setattr(
-        "scripts.ci_bugfix_red_green.subprocess.run", fake_conftest_error
-    )
+    monkeypatch.setattr("scripts.ci_bugfix_red_green._exec_pytest", fake_conftest_error)
     conftest_res = run_pytest(
         tree,
         five_files,
@@ -399,14 +393,19 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
 
     def fake_probe_and_run(
         command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> tuple[int, bool, str, str]:
         commands.append(command)
         if "-c" in command:
-            return subprocess.CompletedProcess(command, probe_rc[0], "", "")
-        return subprocess.CompletedProcess(command, 0, "", "")
+            return (probe_rc[0], False, "", "")
+        return (0, False, "", "")
 
+    monkeypatch.setattr("scripts.ci_bugfix_red_green._exec_pytest", fake_probe_and_run)
     monkeypatch.setattr(
-        "scripts.ci_bugfix_red_green.subprocess.run", fake_probe_and_run
+        subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, probe_rc[0], "", ""
+        ),
     )
     missing_other = capture(five_files, python_executable="/fake/python-no-xdist")
     assert "-n" not in missing_other
@@ -4260,15 +4259,15 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_within_single_deadline(
 
     def transient_crash(
         command: list[str], **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> tuple[int, bool, str, str]:
         transient_timeouts.append(float(kwargs["timeout"]))  # type: ignore[arg-type]
         if len(transient_timeouts) == 1:
             clock[0] += 7.0
-            return subprocess.CompletedProcess(command, 3221226505, "", "")
+            return (3221226505, False, "", "")
         (tmp_path / "transient.xml").write_text(junit_xml, encoding="utf-8")
-        return subprocess.CompletedProcess(command, 0, ".", "")
+        return (0, False, ".", "")
 
-    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", transient_crash)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green._exec_pytest", transient_crash)
     recovered = run_pytest(
         tree,
         ["tests/test_sample.py"],
@@ -4284,12 +4283,12 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_within_single_deadline(
 
     def exhausted_crash(
         command: list[str], **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> tuple[int, bool, str, str]:
         exhausted_timeouts.append(float(kwargs["timeout"]))  # type: ignore[arg-type]
         clock[0] += 12.0
-        return subprocess.CompletedProcess(command, 3221226505, "", "")
+        return (3221226505, False, "", "")
 
-    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", exhausted_crash)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green._exec_pytest", exhausted_crash)
     exhausted = run_pytest(
         tree,
         ["tests/test_sample.py"],
@@ -4304,12 +4303,12 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_within_single_deadline(
 
     def persistent_crash(
         command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> tuple[int, bool, str, str]:
         persistent_calls.append(len(persistent_calls) + 1)
         clock[0] += 1.0
-        return subprocess.CompletedProcess(command, 3221225794, "", "DLL init failed")
+        return (3221225794, False, "", "DLL init failed")
 
-    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", persistent_crash)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green._exec_pytest", persistent_crash)
     failed = run_pytest(
         tree,
         ["tests/test_sample.py"],
@@ -4325,11 +4324,11 @@ def test_2709_run_pytest_retries_windows_ntstatus_crash_within_single_deadline(
 
     def normal_failure(
         command: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> tuple[int, bool, str, str]:
         normal_calls.append(len(normal_calls) + 1)
-        return subprocess.CompletedProcess(command, 1, "1 failed", "")
+        return (1, False, "1 failed", "")
 
-    monkeypatch.setattr("scripts.ci_bugfix_red_green.subprocess.run", normal_failure)
+    monkeypatch.setattr("scripts.ci_bugfix_red_green._exec_pytest", normal_failure)
     ordinary = run_pytest(
         tree,
         ["tests/test_sample.py"],
@@ -4972,14 +4971,14 @@ def _assert_2981_parent_recovery(
         )
     _write_files(tree, {"tests/test_good.py": good, "tests/test_unloadable.py": bad})
     budgets: list[float] = []
-    run = subprocess.run
+    run = bugfix_red_green_mod._exec_pytest
 
     def recorded_run(command, **kwargs):
         if command[1:3] == ["-m", "pytest"]:
             budgets.append(kwargs["timeout"])
         return run(command, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", recorded_run)
+    monkeypatch.setattr(bugfix_red_green_mod, "_exec_pytest", recorded_run)
     parent = run_pytest(
         tree,
         targets,
@@ -5052,7 +5051,7 @@ def test_2981_collection_recovery_does_not_change_other_runs(
     targets = ["tests/test_good.py::test_red", "tests/test_bad.py"]
     if mode != "executed":
         targets[1] += "::test_selected"
-    run = subprocess.run
+    run = bugfix_red_green_mod._exec_pytest
     calls = []
     clock = time.monotonic
     elapsed = 0
@@ -5066,7 +5065,7 @@ def test_2981_collection_recovery_does_not_change_other_runs(
                 elapsed = 31
         return result
 
-    monkeypatch.setattr(subprocess, "run", recorded_run)
+    monkeypatch.setattr(bugfix_red_green_mod, "_exec_pytest", recorded_run)
     monkeypatch.setattr(time, "monotonic", lambda: clock() + elapsed)
     result = run_pytest(
         repo,
@@ -5101,14 +5100,14 @@ def test_2981_automatic_xdist_collection_recovery_keeps_runner_errors(
     )
     _write_files(repo, {target.partition("::")[0]: good for target in targets})
     commands = []
-    run = subprocess.run
+    run = bugfix_red_green_mod._exec_pytest
 
     def recorded_run(command, **kwargs):
         if command[1:3] == ["-m", "pytest"]:
             commands.append(command)
         return run(command, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", recorded_run)
+    monkeypatch.setattr(bugfix_red_green_mod, "_exec_pytest", recorded_run)
     head = run_pytest(
         repo, targets, junit_path=tmp_path / "head.xml", basetemp=tmp_path / "head"
     )
@@ -5265,3 +5264,162 @@ def test_2981_module_skip_does_not_block_collection_recovery(
     assert parent.failed == {("tests.test_good", "test_selected")}
     assert not parent.passed
     assert bool(parent.collection_errors) == unloadable
+
+
+def test_locked_replay_worktree_cleanup_is_reported(tmp_path):
+    import subprocess
+
+    from scripts.ci_bugfix_red_green import detached_worktree
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "initial",
+        ],
+        cwd=repo,
+        check=True,
+    )
+    tree = tmp_path / "replay"
+    try:
+        with pytest.raises(RuntimeError, match="worktree"):
+            with detached_worktree(repo, "HEAD", tree):
+                subprocess.run(
+                    ["git", "worktree", "lock", str(tree)], cwd=repo, check=True
+                )
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", "--force", str(tree)],
+            cwd=repo,
+            check=False,
+        )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process group probe")
+def test_pytest_timeout_stops_spawned_descendants(tmp_path):
+    import os
+    import signal
+    import socket
+    import sys
+
+    from scripts.ci_bugfix_red_green import _exec_pytest
+    from scripts.safe_kill import safe_kill_pid
+
+    receipt = tmp_path / "child"
+    child_code = (
+        "import socket,time,os; s=socket.socket(); s.bind(('127.0.0.1',0)); open("
+        + repr(str(receipt))
+        + ", 'w').write(str(s.getsockname()[1]) + ' ' + str(os.getpid())); time.sleep(60)"
+    )
+    code = (
+        "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',"
+        + repr(child_code)
+        + "], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(60)"
+    )
+    result = _exec_pytest(
+        [sys.executable, "-c", code], cwd=tmp_path, env=dict(os.environ), timeout=2
+    )
+    assert result[1] is True
+    port, pid = map(int, receipt.read_text().split())
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", port))
+    finally:
+        try:
+            safe_kill_pid(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_main_termination_signals_unwind_cleanup(monkeypatch, name):
+    import signal
+
+    sig = getattr(signal, name)
+    previous = signal.signal(sig, signal.SIG_DFL)
+    cleaned = []
+
+    def operation(argv):
+        try:
+            os.kill(os.getpid(), sig)
+        finally:
+            cleaned.append(True)
+
+    monkeypatch.setattr(bugfix_red_green_mod, "_main", operation, raising=False)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            bugfix_red_green_mod.main([])
+        assert cleaned == [True]
+        assert signal.getsignal(sig) == signal.SIG_DFL
+    finally:
+        signal.signal(sig, previous)
+
+
+def test_worktree_cleanup_preserves_replay_error(tmp_path):
+    import subprocess
+
+    from scripts.ci_bugfix_red_green import detached_worktree
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "initial",
+        ],
+        cwd=repo,
+        check=True,
+    )
+    tree = tmp_path / "replay"
+    try:
+        with pytest.raises(ValueError, match="original replay failure"):
+            with detached_worktree(repo, "HEAD", tree):
+                subprocess.run(
+                    ["git", "worktree", "lock", str(tree)], cwd=repo, check=True
+                )
+                raise ValueError("original replay failure")
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", "--force", str(tree)],
+            cwd=repo,
+            check=False,
+        )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_main_preserves_inherited_ignored_signals(monkeypatch, name):
+    import signal
+
+    sig = getattr(signal, name)
+    previous = signal.signal(sig, signal.SIG_IGN)
+
+    def operation(argv):
+        assert signal.getsignal(sig) == signal.SIG_IGN
+        os.kill(os.getpid(), sig)
+        return 0
+
+    monkeypatch.setattr(bugfix_red_green_mod, "_main", operation)
+    try:
+        assert bugfix_red_green_mod.main([]) == 0
+        assert signal.getsignal(sig) == signal.SIG_IGN
+    finally:
+        signal.signal(sig, previous)

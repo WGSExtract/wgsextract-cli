@@ -434,12 +434,19 @@ class _Build:
             return
         url = source_url("gnomad", step.chromosome)
         headers = _head(url)
-        size = int(headers.get("Content-Length") or 0)
+        length = headers.get("Content-Length")
+        size = int(length) if length else None
         md5 = _gcs_md5(headers)
         reduced = self.staging / f"{step.name}.vcf.gz"
         reduced.parent.mkdir(parents=True, exist_ok=True)
-        logging.info("Streaming gnomAD %s (%s)...", step.chromosome, format_bytes(size))
-        streamed = stream_reduced(url, size, reduced, self.cancel)
+        logging.info(
+            "Streaming gnomAD %s (%s)...",
+            step.chromosome,
+            format_bytes(size) if size is not None else "unknown size",
+        )
+        streamed, size = stream_reduced(
+            url, size, reduced, self.cancel, expected_md5=md5
+        )
         if md5 and streamed != md5:
             reduced.unlink(missing_ok=True)
             raise WGSExtractError(
@@ -676,10 +683,16 @@ class _Build:
             tabix = popen(
                 ["tabix", "-h", str(self.spliceai), contig], stdout=subprocess.PIPE
             )
-            bgzip = popen(["bgzip", "-c"], stdin=tabix.stdout, stdout=out)
             assert tabix.stdout is not None
-            tabix.stdout.close()
-            ok = wait_with_cancel(bgzip, self.cancel) and tabix.wait() == 0
+            try:
+                bgzip = popen(["bgzip", "-c"], stdin=tabix.stdout, stdout=out)
+                tabix.stdout.close()
+                ok = wait_with_cancel(bgzip, self.cancel) and tabix.wait() == 0
+            finally:
+                tabix.stdout.close()
+                if tabix.poll() is None:
+                    tabix.kill()
+                tabix.wait()
         if not ok:
             cut.unlink(missing_ok=True)
             raise WGSExtractError(f"Cutting {contig} out of {self.spliceai} failed.")

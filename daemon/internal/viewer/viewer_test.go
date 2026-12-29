@@ -638,6 +638,7 @@ func TestRemoteViewer_ConnectionConcurrency_Redirects_ChunkingAndRevocation(t *t
 	var unavailable atomic.Bool
 	var version atomic.Int64
 	var replaceAfterRead atomic.Bool
+	var nextRangeAfterReplacement atomic.Bool
 	var reqCount atomic.Int64
 	var lastCookie atomic.Value
 	lastCookie.Store("")
@@ -687,6 +688,9 @@ func TestRemoteViewer_ConnectionConcurrency_Redirects_ChunkingAndRevocation(t *t
 			w.Header().Set("Content-Length", "0")
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 			return
+		}
+		if version.Load() > 0 && r.Method == http.MethodGet && start > 4 {
+			nextRangeAfterReplacement.Store(true)
 		}
 		w.Header().Set("ETag", fmt.Sprintf(`"v-%d"`, version.Load()))
 		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
@@ -850,47 +854,60 @@ func TestRemoteViewer_ConnectionConcurrency_Redirects_ChunkingAndRevocation(t *t
 		req.Header.Set("Range", fmt.Sprintf("bytes=4-%d", largeSize-1))
 		return http.DefaultClient.Do(req)
 	}
-	resp, err := readLarge()
-	if err != nil {
-		t.Fatalf("readLarge: %v", err)
-	}
-	if resp.StatusCode != http.StatusPartialContent {
-		t.Fatalf("large status=%d want 206", resp.StatusCode)
-	}
-	var gotLen int64
-	var tail [4]byte
-	buf := make([]byte, 64<<10)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			gotLen += int64(n)
-			if n >= 4 {
-				copy(tail[:], buf[n-4:n])
-			} else {
-				copy(tail[:], append(tail[n:], buf[:n]...))
+	func() {
+		resp, err := readLarge()
+		if err != nil {
+			t.Fatalf("readLarge: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusPartialContent {
+			t.Fatalf("large status=%d want 206", resp.StatusCode)
+		}
+		var gotLen int64
+		var tail [4]byte
+		buf := make([]byte, 64<<10)
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				gotLen += int64(n)
+				if n >= 4 {
+					copy(tail[:], buf[n-4:n])
+				} else {
+					copy(tail[:], append(tail[n:], buf[:n]...))
+				}
+			}
+			if rerr == io.EOF {
+				break
+			}
+			if rerr != nil {
+				t.Fatalf("readLarge body: %v", rerr)
 			}
 		}
-		if rerr == io.EOF {
-			break
+
+		if gotLen != int64(largeSize-4) || string(tail[:]) != "last" {
+			t.Fatalf("large stream mismatch: len=%d tail=%q", gotLen, string(tail[:]))
 		}
-		if rerr != nil {
-			t.Fatalf("readLarge body: %v", rerr)
-		}
-	}
-	_ = resp.Body.Close()
-	if gotLen != int64(largeSize-4) || string(tail[:]) != "last" {
-		t.Fatalf("large stream mismatch: len=%d tail=%q", gotLen, string(tail[:]))
-	}
+
+	}()
 
 	// Mid-stream ETag replacement aborts the chunked transfer so client never gets mixed versions!
 	replaceAfterRead.Store(true)
 	resp2, err := readLarge()
-	if err == nil {
-		_, readErr := io.Copy(io.Discard, resp2.Body)
-		_ = resp2.Body.Close()
-		if readErr == nil {
-			t.Fatalf("expected aborted stream on mid-stream ETag change")
+	if err != nil {
+		t.Fatalf("replacement read headers: %v", err)
+	}
+	func() {
+		defer resp2.Body.Close()
+		received, readErr := io.Copy(io.Discard, resp2.Body)
+		if received == 0 {
+			t.Fatal("replacement stream did not deliver the first chunk")
 		}
+		if readErr == nil {
+			t.Fatal("expected aborted stream on mid-stream ETag change")
+		}
+	}()
+	if version.Load() == 0 || !nextRangeAfterReplacement.Load() {
+		t.Fatal("replacement abort was not preceded by an ETag change and next range request")
 	}
 
 	// Revoke & Forget invalidate active grants.
@@ -1346,6 +1363,35 @@ func TestRemoteStatusReadOverlappedByOtherActions(t *testing.T) {
 			rc.FinishImport("owner")
 			if herr != nil || after != first {
 				t.Fatalf("status after the action = %+v, %v; want %+v", after, herr, first)
+			}
+		})
+	}
+}
+
+func TestRsidValidationRejectsUnsearchableTables(t *testing.T) {
+	python, err := testruntime.Python(t, "python3", "python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"rsids", "chroms"} {
+		t.Run(table, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rsids.sqlite")
+			buildTestRsidSQLite(t, path, "hg38", [][3]string{{"1", "chr1", "100"}}, true)
+			script := `import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+table = sys.argv[2]
+schema = conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+conn.execute("ALTER TABLE " + table + " RENAME TO old_table")
+conn.execute(schema + " WITHOUT ROWID")
+conn.execute("INSERT INTO " + table + " SELECT * FROM old_table")
+conn.execute("DROP TABLE old_table")
+conn.commit()
+`
+			if out, err := exec.Command(python, "-c", script, path, table).CombinedOutput(); err != nil {
+				t.Fatalf("fixture: %v %s", err, out)
+			}
+			if isValidRsidDatabase(path, "hg38") {
+				t.Fatal("unsearchable WITHOUT ROWID table accepted")
 			}
 		})
 	}

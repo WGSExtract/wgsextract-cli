@@ -107,8 +107,8 @@
 
     r.add("GET", "/v1/jobs/{id}/log", "real", function (req) {
       var lines = M.jobLog(mock, mock.find(req.params.id), now());
-      var tail = req.query.tail === undefined ? 200 : parseInt(req.query.tail, 10);
-      if (isNaN(tail)) M.fail(400, "usage", "tail must be an integer.");
+      var tail = req.query.tail === undefined ? 200 : Number(req.query.tail);
+      if ((req.query.tail !== undefined && !/^[+-]?\d+$/.test(req.query.tail)) || !Number.isSafeInteger(tail)) M.fail(400, "usage", "tail must be an integer.");
       return { status: 200, type: "text/plain; charset=utf-8", body: (tail > 0 ? lines.slice(-tail) : lines).join("\n") + "\n" };
     });
 
@@ -196,6 +196,10 @@
       (function poll() {
         if (settled) return;
         var job = mock.handle("GET", again, null);
+        if (job.status >= 300) {
+          finish(job);
+          return;
+        }
         if (done(job.body) || Date.now() >= until) {
           finish({ status: method === "POST" && !done(job.body) ? 202 : 200, body: job.body });
           return;

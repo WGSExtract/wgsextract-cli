@@ -119,13 +119,15 @@ def verified_passed_tests(junit: Path, candidates: list[str]) -> list[str]:
 
 
 def _pytest_junit_path(options: list[str]) -> Path | None:
+    result = None
     for index, option in enumerate(options):
-        if option.startswith("--junitxml="):
-            value = option.partition("=")[2]
-            return Path(value) if value else None
-        if option == "--junitxml" and index + 1 < len(options):
-            return Path(options[index + 1])
-    return None
+        name, assignment, value = option.partition("=")
+        if name not in {"--junitxml", "--junit-xml"}:
+            continue
+        if not assignment and index + 1 < len(options):
+            value = options[index + 1]
+        result = Path(value) if value else None
+    return result
 
 
 def record_passes(

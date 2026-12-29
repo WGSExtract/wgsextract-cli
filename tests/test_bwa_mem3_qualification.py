@@ -312,3 +312,81 @@ def test_3052_slices_must_have_read_the_same_reference_files(
         tmp_path / "calling", **CALLING, **changed.get("calling", {})
     )
     assert f"{slice_name} has a different {name}" in refusal(command, capsys)
+
+
+def test_supplementary_tag_only_change_is_not_a_core_change() -> None:
+    from scripts.bwa_mem3_qualification import compare_streams
+
+    left = [sam("a", 65, 5), sam("a", 2113, 70)]
+    right = [sam("a", 65, 5), sam("a", 2113, 70, "NM:i:0")]
+    found = compare_streams(iter(left), iter(right))
+    assert found.core == 0
+    assert found.counts["supplementary or secondary records"] == 2
+
+
+def test_comparison_cache_distinguishes_ignored_tags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    from scripts import bwa_mem3_qualification as qualification
+
+    modes = ["mem3-as-mem2", "mem3", "mem2"]
+    for mode in modes:
+        folder = tmp_path / f"map-{mode}"
+        folder.mkdir()
+        (folder / "result.json").write_text(
+            json.dumps(
+                {
+                    "records_sha256": "mem2" if mode == "mem2" else "mem3",
+                    "header_sha256": "same",
+                }
+            )
+        )
+
+    class View:
+        def __init__(self, argv, **kwargs):
+            tags = (
+                ["MQ:i:40"]
+                if argv[-1].endswith("map-mem2/records.bam") and "-xMQ" not in argv
+                else []
+            )
+            self.stdout = io.BytesIO(sam("a", 65, 5, *tags))
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(qualification.subprocess, "Popen", View)
+    out = tmp_path / "comparison"
+    out.mkdir()
+    qualification.compare({"modes": modes}, tmp_path, out)
+    rows = json.loads((out / "result.json").read_text())
+    assert rows[0]["differing_pairs"] == 1
+    assert rows[1]["differing_pairs"] == 0
+    assert rows[1]["ignored_tags"] == ["HN", "MQ"]
+
+
+@pytest.mark.parametrize("option", ["--truth-bed", "--fasta"])
+def test_partial_calling_options(full_run, monkeypatch, option):
+    from scripts import bwa_mem3_qualification as driver
+
+    command = full_run.copy()
+    command[0] = "slice"
+    for flag in ("--fasta", "--truth-bed", "--truth-vcf"):
+        if flag != option:
+            index = command.index(flag)
+            del command[index : index + 2]
+    with pytest.raises(SystemExit) as error:
+        driver.main(command)
+    assert error.value.code == 1
+
+
+@pytest.mark.parametrize("flag", ["--pairs", "--full-pairs"])
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_positive_pair_counts(full_run, monkeypatch, flag, value):
+    from scripts import bwa_mem3_qualification as driver
+
+    monkeypatch.setattr(driver, "qualify", lambda args: None)
+    with pytest.raises(SystemExit) as error:
+        driver.main([*full_run, flag, value])
+    assert error.value.code == 2

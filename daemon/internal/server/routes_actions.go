@@ -27,19 +27,25 @@ const (
 )
 
 type activeActionRun struct {
-	mu       sync.Mutex
-	stop     func()
-	detached bool
+	mu        sync.Mutex
+	stop      func()
+	detached  bool
+	cancelled bool
 }
 
 func (a *activeActionRun) setStop(fn func()) {
 	a.mu.Lock()
 	a.stop = fn
+	cancelled := a.cancelled
 	a.mu.Unlock()
+	if cancelled && fn != nil {
+		fn()
+	}
 }
 
 func (a *activeActionRun) cancel() {
 	a.mu.Lock()
+	a.cancelled = true
 	fn := a.stop
 	a.mu.Unlock()
 	if fn != nil {
@@ -692,7 +698,12 @@ func (s *Server) handleFileState(w http.ResponseWriter, r *http.Request, info re
 	}
 	bundleRoot := s.activeBundleRoot()
 	var manifest *runner.BundleManifest
-	if snap, herr := s.snapshotBundleForRequest(r.Context(), r); herr == nil {
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
+	if herr != nil && herr.Code != "bundle_unavailable" {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	if herr == nil {
 		bundleRoot = snap.bundleRoot
 		manifest = snap.manifest
 	}

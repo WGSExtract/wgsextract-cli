@@ -248,6 +248,12 @@ def test_no_annotation_data_skips_discovery_instead_of_reporting_zero(
         "manifests"
     ]
     assert [p.name for p in (out / "manifests").iterdir()] == ["analyze.manifest.json"]
+    manifest = json.loads(
+        (out / "manifests" / "analyze.manifest.json").read_text(encoding="utf-8")
+    )
+    skipped = [w for w in manifest["warnings"] if w["code"] == "annotation_skipped"]
+    assert len(skipped) == 1
+    assert skipped[0]["details"]["reason"] == "no annotation data installed"
     assert "TOTAL SIGNIFICANT VARIANTS FOUND: 0" in capsys.readouterr().out
 
 

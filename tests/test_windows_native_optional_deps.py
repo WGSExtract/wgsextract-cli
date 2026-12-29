@@ -383,6 +383,66 @@ try {{
             assert error in outcome["error"], outcome
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows executables and PATH")
+def test_pixi_machine_bootstrap_checks_installed_executable(tmp_path: Path) -> None:
+    powershell = runtime_on_path("powershell")
+    if not powershell:
+        pytest.skip("Windows PowerShell is not installed")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copy2(ROOT / "scripts/bootstrap_windows_prereqs.ps1", scripts)
+    shutil.copy2(ROOT / "pixi.toml", tmp_path)
+    runner = tmp_path / "machine-bootstrap.ps1"
+    runner.write_text(
+        r"""
+$ErrorActionPreference = 'Stop'
+$oldBin = Join-Path $PSScriptRoot 'old'
+$env:PIXI_HOME = Join-Path $PSScriptRoot 'machine'
+$bin = Join-Path $env:PIXI_HOME 'bin'
+New-Item -ItemType Directory -Path $oldBin, $bin | Out-Null
+$old = Join-Path $oldBin 'pixi.exe'
+$payload = Join-Path $PSScriptRoot 'payload.exe'
+Add-Type -OutputAssembly $old -OutputType ConsoleApplication -TypeDefinition @'
+public class OldPixi {
+    public static void Main() { System.Console.WriteLine("pixi 0.1.0"); }
+}
+'@
+Add-Type -OutputAssembly $payload -OutputType ConsoleApplication -TypeDefinition @'
+public class InstalledPixi {
+    public static void Main() { System.Console.WriteLine("pixi 99.0.0"); }
+}
+'@
+$digest = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash
+# The install directory already occurs later in PATH, so adding it is a no-op.
+# Only this throwaway process sees the fake PATH and PIXI_HOME.
+$env:Path = "$oldBin;$bin"
+$env:PIXI_VERSION = ''
+$env:PROCESSOR_ARCHITECTURE = 'AMD64'
+$env:PROCESSOR_ARCHITEW6432 = ''
+if ((Get-Command pixi).Source -ne $old) { throw 'Old Pixi must shadow the install' }
+& (Join-Path $PSScriptRoot 'scripts\bootstrap_windows_prereqs.ps1') `
+    -MachineScope -PixiInstallUrl $payload -PixiInstallSha256 $digest
+$installed = Join-Path $bin 'pixi.exe'
+if (-not (Test-Path -LiteralPath $installed)) { throw 'Machine Pixi was not installed' }
+if ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -ne $digest) {
+    throw 'Installed Pixi differs from the payload'
+}
+if ((Get-Command pixi).Source -ne $old) { throw 'PATH precedence changed' }
+""",
+        encoding="utf-8-sig",
+    )
+    result = subprocess.run(
+        [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(runner)],
+        capture_output=True,
+        text=True,
+        encoding="oem",
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"Pixi installed: {tmp_path / 'machine/bin/pixi.exe'}" in result.stdout
+    assert "Pixi found:" not in result.stdout
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
 def test_pixi_user_path_preserves_variables_and_deduplicates(tmp_path) -> None:
     pwsh = runtime_on_path("pwsh", "powershell")

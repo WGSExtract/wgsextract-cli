@@ -189,6 +189,7 @@ async function readEventStream(
   let event = "";
   let id: string | undefined;
   let data: string[] = [];
+  let dataChars = 0;
   let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
   let stalledError: Error | undefined;
 
@@ -227,6 +228,7 @@ async function readEventStream(
           }
           event = "";
           data = [];
+          dataChars = 0;
         } else if (line.startsWith(":")) {
           if (line.slice(1).trim() === "keepalive") {
             onHealthy();
@@ -236,7 +238,13 @@ async function readEventStream(
           const field = colon < 0 ? line : line.slice(0, colon);
           const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
           if (field === "event") event = value;
-          if (field === "data") data.push(value);
+          if (field === "data") {
+            dataChars += value.length + (data.length ? 1 : 0);
+            if (dataChars > MAX_SSE_BUFFER_CHARS) {
+              throw new Error("Job event exceeded the stream limit");
+            }
+            data.push(value);
+          }
           if (field === "id" && !value.includes("\0")) id = value;
         }
       }

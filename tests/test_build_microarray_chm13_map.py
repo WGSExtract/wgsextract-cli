@@ -362,3 +362,33 @@ def test_grch38_crosscheck_never_overrides_direct_mapping(
     ) as source:
         lines = source.read().splitlines()
     assert lines[1:] == ["chr1\t1\tchr1\t11\t0\tchr1\t101\t0"]
+
+
+def test_interrupted_manifest_pair_fails_closed_and_rerun_repairs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.microarray.chm13 import load_chm13_catalogue
+
+    sites = [SiteProjection("chr1", 10, "chr1", 20, False, "mapped", "ref_equal")]
+    manifest = write_site_map(sites, {"chr1": 100}, {"chr1": 100}, tmp_path, {})
+    replace = builder.os.replace
+
+    def interrupt_checksum(source, destination):
+        if Path(destination).name == "manifest.json.sha256":
+            raise KeyboardInterrupt
+        return replace(source, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builder.os, "replace", interrupt_checksum)
+        with pytest.raises(KeyboardInterrupt):
+            write_site_map(
+                sites, {"chr1": 100}, {"chr1": 100}, tmp_path, {"revision": 2}
+            )
+    with pytest.raises(WGSExtractError, match="SHA256 mismatch"):
+        load_chm13_catalogue(manifest)
+    write_site_map(sites, {"chr1": 100}, {"chr1": 100}, tmp_path, {"revision": 2})
+    assert (
+        Path(str(manifest) + ".sha256").read_text(encoding="ascii").strip()
+        == hashlib.sha256(manifest.read_bytes()).hexdigest()
+    )
+    assert list(load_site_map(manifest).source_sites()) == sites

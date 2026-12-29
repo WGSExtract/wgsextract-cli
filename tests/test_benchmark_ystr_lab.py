@@ -134,3 +134,28 @@ def test_report_scores_markers_without_a_mixed_up_sample(tmp_path):
     with (tmp_path / "mismatches.tsv").open(encoding="utf-8", newline="") as f:
         flagged = list(csv.DictReader(f, delimiter="\t"))
     assert {row["suspect_sample"] for row in flagged} == {"yes"}
+
+
+def test_fetch_reads_retries_a_remote_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from scripts import benchmark_ystr_lab as lab
+
+    (tmp_path / "reads").mkdir()
+    calls = []
+
+    def run(argv, cwd):
+        calls.append(argv)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(argv, 1800)
+        if argv[1] == "view":
+            Path(argv[argv.index("-o") + 1]).write_bytes(b"bam")
+
+    monkeypatch.setattr(lab, "_run", run)
+    result = lab.fetch_reads(
+        "s", "https://example.org/s.bam", tmp_path / "loci", tmp_path, True
+    )
+    assert result.read_bytes() == b"bam"
+    assert [argv[1] for argv in calls] == ["view", "view", "index"]
