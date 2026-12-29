@@ -101,8 +101,8 @@ def main() -> None:
     for small in (True, False):
         kind = "small" if small else "big"
         control = run(f"{kind}-reference", args.cpu_binary, args.bam, small, "cpu")
-        if failures:
-            raise AssertionError(f"CPU reference failed: {failures}")
+        if not results[-1]["passed"]:
+            raise AssertionError(f"CPU reference failed: {results[-1]}")
         reference = {
             name: vcf_body(control / name)
             for name in ("calls.vcf.gz", "calls.g.vcf.gz")

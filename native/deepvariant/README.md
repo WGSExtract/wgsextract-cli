@@ -1008,3 +1008,11 @@ static environment reports a freed kernel registry read in
 `CUDA_Provider::Shutdown`; the scoped environment must not. Keep full reports:
 WSL driver mappings may produce unrelated Memcheck reports, so a nonzero
 Memcheck exit is not by itself proof of this regression or a clean result.
+`python native/deepvariant/tests/check_onnx_shutdown_memcheck.py REPORT` checks
+this specific freed-registry defect while rejecting incomplete or signalled
+fixture runs. Keep the complete report alongside its result.
+
+`pytest tests/test_deepvariant_patch_series.py` applies the full common and
+Windows patch series to pinned upstream files offline, using `--fuzz=0` for
+Windows. In particular, Windows patch 0003 must preserve both telemetry
+controls when adapting the scoped environment.
