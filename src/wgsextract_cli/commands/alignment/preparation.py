@@ -57,6 +57,7 @@ from wgsextract_cli.core.resource_estimates import (
     preflight_resources,
 )
 from wgsextract_cli.core.resource_policy import stage_thread_plan
+from wgsextract_cli.core.result_warnings import ResultWarning
 from wgsextract_cli.core.staged_alignment import (
     compact_checkpoint_memory,
     workspace_path,
@@ -111,6 +112,7 @@ from .short_reads import (
     bwa_mem3_command,
     disk_fallback,
     fit_mem3,
+    report_mem3_memory_note,
     require_bwa_mem3_index,
     short_read_command,
     stand_in_label,
@@ -304,6 +306,7 @@ def _plan_bwa(
     assert job.input_reads is not None
     reads, read_length = job.input_reads
     original = setup
+    mem3_notes: list[ResultWarning] = []
     job.compact_checkpoint = compact_checkpoint_memory(
         workspace_path(setup.output_path(job.format))
     )
@@ -338,6 +341,7 @@ def _plan_bwa(
             reads=reads,
             read_length=read_length,
             additional_ram_bytes=additional_ram_bytes,
+            deferred_mem3_notes=mem3_notes if additional_ram_bytes else None,
         )
         setup = setup._replace(memory=memory)
 
@@ -462,6 +466,10 @@ def _plan_bwa(
         if additional_ram_bytes:
             raise StreamingMemoryUnavailable(str(error)) from error
         raise
+    # A rejected streaming plan is retried with extracted FASTQs, possibly
+    # with a different aligner. Only report the memory note for the plan used.
+    for note in mem3_notes:
+        report_mem3_memory_note(note)
     warn_alignment_sort_space(configured_temp_directory() or setup.outdir, reads)
     if engine == "bwa-mem2" and not bwa_mem2_index_ready(
         aligner.memory_model, setup.ref

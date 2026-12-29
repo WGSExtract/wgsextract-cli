@@ -66,6 +66,7 @@ from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.commands.alignment import preparation
 from wgsextract_cli.commands.alignment.common import AlignJob
 from wgsextract_cli.commands.alignment.short_reads import native_short_read_aligner
 from wgsextract_cli.core import native_aligners, process_registry
@@ -1090,6 +1091,51 @@ def test_3058_realign_reports_only_final_mem3_memory_fallback(
         assert "instead of bwa-mem3" in note.message
     else:
         assert not notes
+
+
+@pytest.mark.usefixtures("linux")
+@pytest.mark.parametrize("retry_gib,expected", [(3.5, "wgse-bwa"), (5, "bwa-mem3")])
+def test_3202_realign_reports_only_aligner_used_after_late_streaming_retry(
+    tmp_path,
+    mem3_bin,
+    fake_pixi,
+    ram,
+    _realign_source_template,
+    monkeypatch,
+    caplog,
+    retry_gib,
+    expected,
+):
+    source, ref = _copy_realign_source(_realign_source_template, tmp_path)
+    Path(ref + ".0123").unlink()
+    _install_build(mem3_bin, "bwa", _cuda_capabilities("bwa", cuda_available=False))
+    _env_bwa_mem3(fake_pixi, mem3_bin)
+    ram(64 * GIB, available=int(3.5 * GIB))
+    streaming_fits = preparation.streaming_mapping_fits
+
+    def check_after_memory_drop(*args, **kwargs):
+        # The estimate allowed streaming with wgse-bwa, but by the final
+        # check another process has used that RAM. Model RAM at the retry too.
+        ram(64 * GIB, available=256 * 1024**2)
+        try:
+            return streaming_fits(*args, **kwargs)
+        finally:
+            ram(64 * GIB, available=int(retry_gib * GIB))
+
+    monkeypatch.setattr(preparation, "streaming_mapping_fits", check_after_memory_drop)
+    caplog.set_level("INFO")
+
+    result = _run_realign(source, ref, tmp_path / "out", threads=2, memory="256M")
+
+    (bam,) = (tmp_path / "out").glob("*_aligned.bam")
+    assert _mapper(str(bam)).startswith(expected + " mem ")
+    assert result.metrics["native_aligner"] == expected
+    assert "Available RAM changed before streaming started" in caplog.text
+    notes = [
+        w.details["aligner"] for w in result.warnings if w.code == "bwa_mem3_memory"
+    ]
+    assert notes == (["wgse-bwa"] if expected == "wgse-bwa" else [])
+    assert caplog.text.count("instead of bwa-mem3: bwa-mem3 needs") == len(notes)
 
 
 @pytest.mark.usefixtures("linux")
