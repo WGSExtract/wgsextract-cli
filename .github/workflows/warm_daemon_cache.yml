@@ -25,13 +25,14 @@ jobs:
       max-parallel: 1
       fail-fast: false
       matrix:
+        # Prioritize the runner that usually finishes merge-group checks last.
         include:
+          - runner: windows-latest
+            environments: default dev gatk vep-rs fastvep
           - runner: ubuntu-latest
             environments: default dev vep-rs fastvep delly
           - runner: macos-26
             environments: default dev vep-rs fastvep delly
-          - runner: windows-latest
-            environments: default dev gatk vep-rs fastvep
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -40,10 +41,11 @@ jobs:
           # Pending runs can be replaced; always cover the newest lock and daemon.
           ref: main
           persist-credentials: false
+      # Publish the small exact-tree binary before the larger Pixi environments.
+      - uses: ./.github/actions/setup-wgsextractd
+        with:
+          writer: "true"
       - uses: ./.github/actions/setup-pixi
         with:
           environments: ${{ matrix.environments }}
-          writer: "true"
-      - uses: ./.github/actions/setup-wgsextractd
-        with:
           writer: "true"

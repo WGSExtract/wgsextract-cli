@@ -1265,8 +1265,8 @@ def test_main_push_warms_current_main_in_one_serial_workflow() -> None:
     checkout = job["steps"][0]
     assert checkout["with"]["ref"] == "main"
     assert [step["uses"] for step in job["steps"][1:]] == [
-        "./.github/actions/setup-pixi",
         "./.github/actions/setup-wgsextractd",
+        "./.github/actions/setup-pixi",
     ]
     assert all(step["with"]["writer"] == "true" for step in job["steps"][1:])
 
@@ -1287,7 +1287,8 @@ def test_main_push_seeds_matching_cli_pixi_environments() -> None:
     job = workflow["jobs"]["cli"]
     assert job["runs-on"] == "${{ matrix.runner }}"
     expected = []
-    for lane in ("ubuntu", "macos", "windows"):
+    # Keep the same three jobs and environments, but create Windows first.
+    for lane in ("windows", "ubuntu", "macos"):
         caller = yaml.safe_load(
             (WORKFLOWS / f"{lane}_ci.yml").read_text(encoding="utf-8")
         )["jobs"][f"test-{lane}"]["with"]
