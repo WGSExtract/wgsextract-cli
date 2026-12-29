@@ -502,7 +502,7 @@ func inspectMicroarrayCandidate(f *os.File, parentName, name string, size int64)
 			if isDatalessReadRefused(rerr) {
 				return inspectedFile{Kind: KindUnknown, OnlineOnly: true}, nil
 			}
-			return inspectedFile{}, nil
+			return inspectedFile{}, rerr
 		}
 		memberHead, ok := zipTextHead(raw, rawHeaderLimit)
 		if !ok {
@@ -515,7 +515,7 @@ func inspectMicroarrayCandidate(f *os.File, parentName, name string, size int64)
 			if isDatalessReadRefused(err) {
 				return inspectedFile{Kind: KindUnknown, OnlineOnly: true}, nil
 			}
-			return inspectedFile{}, nil
+			return inspectedFile{}, err
 		}
 	}
 	if !looksLikeMicroarrayHead(head) {

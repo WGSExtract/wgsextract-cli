@@ -2357,8 +2357,26 @@ func migrateLegacyRegistryToMyGenomes(
 	if normMG == "" || IsNetworkPath(normMG) {
 		return
 	}
+	type deferral struct{ folder, reason string }
+	counts := make(map[deferral]int)
+	var deferrals []deferral
+	recordDeferral := func(folder, reason string) {
+		key := deferral{folder, reason}
+		if counts[key] == 0 {
+			deferrals = append(deferrals, key)
+		}
+		counts[key]++
+	}
+	defer func() {
+		for _, key := range deferrals {
+			log.Printf("wgsextractd: library startup migration deferred: folder %q: %s (count=%d)", key.folder, key.reason, counts[key])
+		}
+	}()
 	regRes := ReadRegistryFile(ctx, registryPath, isOnlineOnly)
 	if regRes.Status != RegistryOK || regRes.File == nil {
+		if regRes.Status != RegistryAbsent {
+			recordDeferral(filepath.Dir(registryPath), fmt.Sprintf("registry read failed: %v", regRes.Err))
+		}
 		return
 	}
 	reg := regRes.File
@@ -2432,7 +2450,9 @@ func migrateLegacyRegistryToMyGenomes(
 		return nil
 	})
 	if err != nil {
-		log.Printf("wgsextractd: library startup migration deferred: folder %q: %v", discoveryFolder, err)
+		if discoveryFolder != normMG || !errors.Is(err, os.ErrNotExist) {
+			recordDeferral(discoveryFolder, err.Error())
+		}
 		return
 	}
 
@@ -2450,6 +2470,7 @@ func migrateLegacyRegistryToMyGenomes(
 		loc := strings.TrimSpace(assign.Location)
 		if loc == "" || IsNetworkPath(loc) || !filepath.IsAbs(loc) {
 			deferred[assign.Person] = true
+			recordDeferral(filepath.Dir(loc), "source location is unusable")
 			continue
 		}
 		cleaned := filepath.Clean(loc)
@@ -2457,10 +2478,13 @@ func migrateLegacyRegistryToMyGenomes(
 		base := filepath.Base(cleaned)
 		if !IsVisibleName(base) {
 			deferred[assign.Person] = true
+			recordDeferral(parentDir, "source name is hidden or invalid")
 			continue
 		}
 		var meta confined.FileMeta
 		var detectedKind FileKind
+		// Source errors can include filenames; log only this fixed reason and the parent.
+		sourceFailure := "source access failed"
 		err := dataless.WithoutMaterialization(func() error {
 			parentFD, err := confined.OpenDirNoFollow(parentDir)
 			if err != nil {
@@ -2491,6 +2515,7 @@ func migrateLegacyRegistryToMyGenomes(
 			}
 			suffixKind, needsContent := ClassifyBySuffix(base)
 			if needsContent {
+				sourceFailure = "source content read failed"
 				insp, err := inspectChildFile(parentFD, filepath.Base(parentDir), base, meta, suffixKind, needsContent)
 				if err != nil {
 					return err
@@ -2508,12 +2533,16 @@ func migrateLegacyRegistryToMyGenomes(
 		})
 		if err != nil {
 			deferred[assign.Person] = true
-			log.Printf("wgsextractd: library startup migration deferred: source folder %q: %v", parentDir, err)
+			if errors.Is(err, confined.ErrOnlineOnly) {
+				sourceFailure = "source is online-only"
+			}
+			recordDeferral(parentDir, sourceFailure)
 			continue
 		}
 		role := roleForFileKind(detectedKind)
 		if role == "" {
 			deferred[assign.Person] = true
+			recordDeferral(parentDir, "source type is unrecognized or header-only")
 			continue
 		}
 		grouped[assign.Person] = append(grouped[assign.Person], migratedItem{
@@ -2541,7 +2570,7 @@ func migrateLegacyRegistryToMyGenomes(
 			return nil
 		})
 		if err != nil {
-			log.Printf("wgsextractd: library startup migration deferred: folder %q: %v", folder, err)
+			recordDeferral(folder, err.Error())
 		}
 		return entry, err
 	}
@@ -2593,7 +2622,7 @@ func migrateLegacyRegistryToMyGenomes(
 			return nil
 		})
 		if err != nil {
-			log.Printf("wgsextractd: library startup migration deferred: folder %q: %v", entry.Folder, err)
+			recordDeferral(entry.Folder, err.Error())
 			return nil, err
 		}
 		unresolved := make(map[string]string)
@@ -2738,6 +2767,7 @@ func migrateLegacyRegistryToMyGenomes(
 		if err := dataless.WithoutMaterialization(func() error {
 			return WriteGenomeConfigConfined(ctx, entry, isOnlineOnly)
 		}); err != nil {
+			recordDeferral(entry.Folder, fmt.Sprintf("catalog write failed: %v", err))
 			continue
 		}
 		if edit.Removed {
@@ -2795,6 +2825,7 @@ func migrateLegacyRegistryToMyGenomes(
 					return err
 				})
 				if cerr != nil {
+					recordDeferral(normMG, fmt.Sprintf("genome folder creation failed: %v", cerr))
 					continue
 				}
 				entry = created
@@ -2859,6 +2890,7 @@ func migrateLegacyRegistryToMyGenomes(
 			if err := dataless.WithoutMaterialization(func() error {
 				return WriteGenomeConfigConfined(ctx, entry, isOnlineOnly)
 			}); err != nil {
+				recordDeferral(entry.Folder, fmt.Sprintf("catalog write failed: %v", err))
 				continue
 			}
 		}
@@ -2871,7 +2903,11 @@ func migrateLegacyRegistryToMyGenomes(
 
 	if modified {
 		reg.Revision = newHexToken16()
-		if _, werr := WriteRegistryFileConfined(ctx, registryPath, reg, regRes.Stamp, loadedRev, isOnlineOnly); werr != nil {
+		if err := dataless.WithoutMaterialization(func() error {
+			_, err := WriteRegistryFileConfined(ctx, registryPath, reg, regRes.Stamp, loadedRev, isOnlineOnly)
+			return err
+		}); err != nil {
+			recordDeferral(filepath.Dir(registryPath), fmt.Sprintf("registry write failed: %v", err))
 			// Leave catalogs intact with legacy_person_id markers so a retry after conflict is idempotent.
 			return
 		}
