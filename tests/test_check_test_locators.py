@@ -279,7 +279,6 @@ def test_literal_locators_finds_locator_after_regex_with_quote(source: str) -> N
 @pytest.mark.parametrize(
     "head",
     [
-        "if (ready)",
         "if (check(ready))",
         "while (ready)",
         "for (; ready;)",

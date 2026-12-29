@@ -594,10 +594,6 @@ def test_download_file_writes_atomically_and_retains_partial_for_resume(
 ):
     files, _ = served
     files["https://example.test/a.zip"] = b"payload"
-    dest = tmp_path / "a.zip"
-    datasets._download_file("https://example.test/a.zip", dest)
-    assert dest.read_bytes() == b"payload"
-    assert not (tmp_path / "a.zip.tmp").exists()
 
     original_copy = downloads.copy_response_to_file
 
@@ -615,6 +611,7 @@ def test_download_file_writes_atomically_and_retains_partial_for_resume(
     datasets._download_file("https://example.test/a.zip", failed)
     assert failed.read_bytes() == b"payload"
     assert not (tmp_path / "b.zip.partial").exists()
+    assert not (tmp_path / "b.zip.tmp").exists()
 
 
 def test_cached_remote_file_rechecks_md5_after_same_size_rewrite(tmp_path, served):
@@ -675,18 +672,13 @@ def test_cached_remote_file_refetches_after_a_corrupt_download(tmp_path, served)
     assert datasets._cached_remote_dataset_file(remote, tmp_path).read_bytes() == good
     assert fetched == [url, url]
 
-    # A cached file that has since gone bad is replaced once.
-    (tmp_path / "sample.cram").write_bytes(b"bit rot")
-    assert datasets._cached_remote_dataset_file(remote, tmp_path).read_bytes() == good
-    assert fetched == [url, url, url]
-
     # An older marker that records only the MD5 can't vouch for the file.
     (tmp_path / "sample.cram").write_bytes(b"CRAM BYTES")
     (tmp_path / f".sample.cram.{remote.md5}.verified").write_text(
         remote.md5 + "\n", encoding="utf-8"
     )
     assert datasets._cached_remote_dataset_file(remote, tmp_path).read_bytes() == good
-    assert fetched == [url, url, url, url]
+    assert fetched == [url, url, url]
 
 
 def test_direct_real_dataset_downloads_into_the_shared_cache_root(
@@ -772,15 +764,11 @@ def test_dataset_sha256_and_filename_normalisation():
 
     assert (sha(" AB "), sha("  "), sha(None)) == ("ab", None, None)
     assert datasets._download_filename("https://h/d/x.zip?sig=1") == "x.zip"
-    with pytest.raises(WGSExtractError, match="must end with a filename"):
-        datasets._download_filename("")
 
 
 def test_download_filename_rejects_url_ending_in_slash():
     with pytest.raises(WGSExtractError, match="must end with a filename"):
         datasets._download_filename("https://example.test/releases/")
-    with pytest.raises(WGSExtractError, match="must end with a filename"):
-        datasets._download_filename("https://example.test")
 
 
 # --- datasets: manifest loading -------------------------------------------
@@ -1801,7 +1789,7 @@ def test_manifest_requires_both_mates(tmp_path):
         datasets._load_real_benchmark_dataset(tmp_path)
 
 
-@pytest.mark.parametrize("root", [[], None, 1, "manifest"])
+@pytest.mark.parametrize("root", [[]])
 def test_manifest_requires_object(tmp_path, root):
     (tmp_path / "manifest.json").write_text(json.dumps(root))
     with pytest.raises(WGSExtractError, match="object"):

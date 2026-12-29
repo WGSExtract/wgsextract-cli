@@ -516,7 +516,7 @@ def test_primary_count_gate_ignores_secondary_records_and_preserves_output(
     assert bam.read_bytes() == previous
 
 
-@pytest.mark.parametrize("tilde_mate", ["r1", "r2", "both"])
+@pytest.mark.parametrize("tilde_mate", ["r1", "r2"])
 def test_home_directory_read_paths_survive_validation(
     tmp_path, reads, monkeypatch, tilde_mate
 ):

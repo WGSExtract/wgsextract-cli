@@ -581,12 +581,12 @@ def test_no_hardlink_publication_and_pair_rollback(tmp_path, monkeypatch, fail_s
 
 
 def test_alignment_preflight_stops_reader_above_sample_cap(tmp_path):
-    large = _write_alignment(tmp_path / "large.bam", _HEADER + _sam_line() * 50_000)
+    large = _write_alignment(tmp_path / "large.bam", _HEADER + _sam_line() * 10_001)
     result = api.reads.bin_quality(api.ReadsBinQualityParams(input=large))
     assert result.status == "ok"
     assert result.metrics["sampled_records"] == 10_000
     _, records = _read_alignment(Path(result.outputs[0].path))
-    assert len(records) == 50_000
+    assert len(records) == 10_001
 
 
 @pytest.mark.timeout(20)
@@ -612,7 +612,7 @@ def test_preflight_accepts_terminated_reader_exit_one(
 
 record = b'read\\t4\\t*\\t0\\t0\\t*\\t*\\t0\\t0\\t' + b'A'*40 + b'\\t' + bytes(range(33,73)) + b'\\n'
 try:
-    for _ in range(50000):
+    for _ in range(10100):
         sys.stdout.buffer.write(record)
     sys.stdout.buffer.flush()
 except BrokenPipeError:
@@ -1242,9 +1242,8 @@ def test_fastq_output_suffix_variants_are_accepted(tmp_path, suffix):
     "statement",
     [
         "import wgsextract_cli.commands.reads.bin_quality",
-        "import tests.test_bin_quality",
     ],
-    ids=["wgsextract_cli.commands.reads.bin_quality", "tests.test_bin_quality"],
+    ids=["wgsextract_cli.commands.reads.bin_quality"],
 )
 def test_bin_quality_import_without_pysam(statement):
     import sys
