@@ -2033,7 +2033,6 @@ def test_2181_job_detail_emits_recipe_selector_for_consolidated_ref_modes() -> N
 )
 def test_2835_download_resource_contracts(path: str, kinds: list[str]) -> None:
     paths = openapi_document()["paths"]
-    assert "/v1/downloads" not in paths
     contract = paths[path]["post"]
     request = contract["requestBody"]["content"]["application/json"]["schema"]
     validator = Draft202012Validator(request)

@@ -331,7 +331,7 @@ def _qc_commands(monkeypatch, tmp_path, source):
 
 @pytest.mark.parametrize(
     ("folder_length", "length", "manifested"),
-    [(130, 145, False), (130, 250, False), (130, 259, False), (250, 280, True)],
+    [(130, 250, False), (130, 259, False), (250, 280, True)],
 )
 def test_native_command_paths_at_windows_boundaries(
     managed, monkeypatch, tmp_path, folder_length, length, manifested

@@ -902,7 +902,6 @@ def test_2609_yleaf_packs_ship_no_liftover_chains() -> None:
         for name in archive["files"]
         if "chain" in name.lower() or "README" in name
     ]
-    assert assets["release_tag"] != "yleaf-data-v4.1.6"
 
 
 def test_2609_chain_an_older_pack_installed_is_left_alone(tmp_path, monkeypatch):

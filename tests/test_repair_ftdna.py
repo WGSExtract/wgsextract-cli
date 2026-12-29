@@ -257,12 +257,13 @@ def test_repair_bam_replaces_spaces_in_read_names_only(tmp_path):
     bam = _ftdna_bam(tmp_path / "bigy.bam")
     run_wgsextract("reads", "repair", "--input", bam, "--outdir", str(tmp_path / "o"))
     out = str(tmp_path / "o" / "bigy_repaired.bam")
-    assert [r[0] for r in _records(out)] == [
+    records = _records(out)
+    assert [r[0] for r in records] == [
         "FTDNA:read:7",
         "FTDNA:read:9",
         "FTDNA:read:7",
     ]
-    assert [r[1:] for r in _records(out)] == [r[1:] for r in _records(bam)]
+    assert [r[1:] for r in records] == [r[1:] for r in _records(bam)]
     header = _sam_header(out)
     assert "@SQ\tSN:chrY\tLN:300" in header and "@RG\tID:rg1\tSM:kit123" in header
     # Mates still pair up under the repaired name.
@@ -312,10 +313,9 @@ def test_repair_bam_reads_cram_with_reference(tmp_path):
     run_wgsextract(
         "reads", "repair", "--input", cram, "--ref", str(ref), "--output", str(out)
     )
-    assert [r[9] for r in _records(str(out))] == [
-        r[9] for r in _records(cram, "-T", str(ref))
-    ]
-    assert _records(str(out))[0][0] == "FTDNA:read:7"
+    records = _records(str(out))
+    assert [r[9] for r in records] == [r[9] for r in _records(cram, "-T", str(ref))]
+    assert records[0][0] == "FTDNA:read:7"
 
 
 def test_repair_bam_cram_with_missing_reference_fails(tmp_path):

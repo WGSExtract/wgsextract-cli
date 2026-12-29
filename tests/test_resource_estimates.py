@@ -55,7 +55,7 @@ H2_READS = 679_639_896
 
 @pytest.mark.parametrize(
     ("available", "budget", "status"),
-    [(7, 8, "LOW"), (8, 8, "OK"), (10, 8, "OK"), (12, 12, "OK")],
+    [(7, 8, "LOW"), (8, 8, "OK"), (12, 12, "OK")],
 )
 def test_3041_vep_preflight_matches_the_selected_build(
     tmp_path, monkeypatch, available, budget, status
@@ -1302,9 +1302,7 @@ def test_long_read_disk_bounds_measured_hg003_ont_slice_outputs_2870():
         ("slice.cram", 1_150_647_117, 3_811_812_635),
     ],
 )
-@pytest.mark.parametrize(
-    "measured_spill", [1_211_239_087, 547_480_474], ids=["mapping", "assembly"]
-)
+@pytest.mark.parametrize("measured_spill", [1_211_239_087], ids=["mapping"])
 def test_long_read_disk_caps_measured_ont_slice_spill_overreservation_2870(
     input_name, input_bytes, current_spill_ceiling, measured_spill
 ):

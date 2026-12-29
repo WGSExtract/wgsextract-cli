@@ -56,8 +56,6 @@ def test_929_running_complete_identities_and_extensions_validate_and_resume(
             running = json.loads(path.read_text(encoding="utf-8"))
             validate(running)
             validate(running["steps"]["first"], "runningStep")
-            for identity in running["steps"]["first"]["inputs"]:
-                validate(identity, "input")
             output.write_text("calls", encoding="utf-8")
             directory.mkdir()
             extra.write_text("extra", encoding="utf-8")

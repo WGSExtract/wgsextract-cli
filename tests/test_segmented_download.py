@@ -481,10 +481,8 @@ def test_segmented_download_expires_rate_and_eta_on_stall(
     server.stall_gate = {9000: gate}
     saw_measured = threading.Event()
     saw_expired = threading.Event()
-    events = []
 
     def on_progress(event):
-        events.append(event)
         if event.bytes_per_second is not None and event.eta_s is not None:
             saw_measured.set()
         elif (
