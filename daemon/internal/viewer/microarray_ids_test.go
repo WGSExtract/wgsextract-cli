@@ -285,3 +285,46 @@ func TestLookupMicroarrayRsIDCorruptTable(t *testing.T) {
 		})
 	}
 }
+
+func TestScanMicroarrayRsIDRejectsChangedHandleStamp(t *testing.T) {
+	for _, query := range []string{"rs12345", "rs99999"} {
+		t.Run(query, func(t *testing.T) {
+			_, path := microarrayLookupTable(t)
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			meta, err := confined.FileHandleMeta(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hit, found, err := scanMicroarrayRsIDHandle(f, meta, query); err != nil || found != (query == "rs12345") || (found && hit.pos != 123) {
+				t.Fatalf("unchanged handle: %+v, %v, %v", hit, found, err)
+			}
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			// Model a change after open, as in the vendor cache stamp regression.
+			meta.MtimeNs--
+			hit, found, err := scanMicroarrayRsIDHandle(f, meta, query)
+			if !errors.Is(err, confined.ErrFileBusy) || found || hit != (microarrayHit{}) {
+				t.Fatalf("changed handle produced a scan result: %+v, %v, %v", hit, found, err)
+			}
+		})
+	}
+}
+
+func TestLookupMicroarrayRsIDInvalidPosition(t *testing.T) {
+	for _, position := range []string{"invalid", "", " ", "0", "-1", "9223372036854775808"} {
+		t.Run(position, func(t *testing.T) {
+			root, path := microarrayLookupTable(t)
+			if err := os.WriteFile(path, vendorTableBytes(t, "chr1\t"+position+"\trs12345\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got := LookupMicroarrayID("hg19", map[string]int64{"chr1": 1000}, "rs12345", []string{root}); got.Problem != "rsidSearchUnavailable" || got.Locus != "" {
+				t.Fatalf("invalid position reported as absence or hit: %+v", got)
+			}
+		})
+	}
+}

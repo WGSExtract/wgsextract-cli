@@ -1,5 +1,4 @@
 ## Fixed
 
-- Microarray rsID searches no longer download online-only reference tables. An
-  unavailable or unreadable table now reports that search is unavailable rather
-  than that the rsID was not found.
+- Microarray rsID searches no longer download online-only reference tables, and no
+  longer report an rsID as not found when the table can't be read.

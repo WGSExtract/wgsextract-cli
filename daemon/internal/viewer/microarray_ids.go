@@ -205,13 +205,28 @@ func readVendorNonRsIndex(raw io.Reader) (map[string]microarrayHit, error) {
 func scanMicroarrayRsID(path, targetLower string) (microarrayHit, bool, error) {
 	var hit microarrayHit
 	var found bool
-	err := withMicroarrayTable(path, func(f *os.File, _ confined.FileMeta) error {
+	err := withMicroarrayTable(path, func(f *os.File, meta confined.FileMeta) error {
 		var err error
-		hit, found, err = readMicroarrayRsID(f, targetLower)
+		hit, found, err = scanMicroarrayRsIDHandle(f, meta, targetLower)
 		return err
 	})
 	if err != nil {
 		return microarrayHit{}, false, err
+	}
+	return hit, found, nil
+}
+
+func scanMicroarrayRsIDHandle(f *os.File, meta confined.FileMeta, targetLower string) (microarrayHit, bool, error) {
+	hit, found, err := readMicroarrayRsID(f, targetLower)
+	if err != nil {
+		return microarrayHit{}, false, err
+	}
+	after, err := confined.FileHandleMeta(f)
+	if err != nil {
+		return microarrayHit{}, false, err
+	}
+	if !meta.SameObject(after) || meta.Size != after.Size || meta.MtimeNs != after.MtimeNs || meta.CtimeNs != after.CtimeNs || after.IsOnlineOnly {
+		return microarrayHit{}, false, confined.ErrFileBusy
 	}
 	return hit, found, nil
 }
@@ -235,7 +250,7 @@ func readMicroarrayRsID(raw io.Reader, targetLower string) (microarrayHit, bool,
 			continue
 		}
 		c2 := strings.IndexByte(line[c1+1:], '\t')
-		if c2 <= 0 {
+		if c2 < 0 {
 			continue
 		}
 		id := strings.TrimSpace(line[c1+1+c2+1:])
@@ -244,7 +259,7 @@ func readMicroarrayRsID(raw io.Reader, targetLower string) (microarrayHit, bool,
 		}
 		pos, err := strconv.ParseInt(line[c1+1:c1+1+c2], 10, 64)
 		if err != nil || pos < 1 {
-			return microarrayHit{}, false, nil
+			return microarrayHit{}, false, fmt.Errorf("invalid position for microarray rsID %q", id)
 		}
 		return microarrayHit{chrom: line[:c1], pos: pos}, true, nil
 	}
