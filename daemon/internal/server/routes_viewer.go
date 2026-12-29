@@ -1420,6 +1420,8 @@ func viewerTrackKindForName(name string) string {
 	}
 }
 
+var statViewerTrack = confined.StatPath
+
 // Case-folded collisions are aliases only when the filesystem identifies the same file.
 // This preserves distinct names on case-sensitive volumes without duplicating aliases.
 func viewerTrackAlreadySeen(seen map[string][]string, path string) bool {
@@ -1428,9 +1430,9 @@ func viewerTrackAlreadySeen(seen map[string][]string, path string) bool {
 		if previous == path {
 			return true
 		}
-		currentInfo, currentErr := os.Stat(path)
-		previousInfo, previousErr := os.Stat(previous)
-		if currentErr == nil && previousErr == nil && os.SameFile(currentInfo, previousInfo) {
+		currentInfo, currentErr := statViewerTrack(path, true)
+		previousInfo, previousErr := statViewerTrack(previous, true)
+		if currentErr == nil && previousErr == nil && currentInfo.SameObject(previousInfo) {
 			return true
 		}
 	}

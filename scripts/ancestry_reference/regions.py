@@ -203,7 +203,8 @@ def allele_counts(
 def frequency(alt: np.ndarray, called: np.ndarray) -> np.ndarray:
     """Alt-allele frequency with half a pseudo-allele each way, so that an
     allele absent from a small region isn't impossible there."""
-    return (alt + 0.5) / (called + 1.0)
+    frequencies: np.ndarray = (alt + 0.5) / (called + 1.0)
+    return frequencies
 
 
 def _quantise(p: np.ndarray) -> np.ndarray:
