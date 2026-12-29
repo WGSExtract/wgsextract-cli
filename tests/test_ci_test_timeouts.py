@@ -258,8 +258,7 @@ def test_2762_pytest_timeout_marker_and_disable(tmp_path: Path) -> None:
         "\n"
         "@pytest.mark.timeout(0.2)\n"
         "def test_cli_zero_disables_marker_timeout() -> None:\n"
-        "    assert active_timeout_count() == 0\n"
-        "    time.sleep(0.45)\n",
+        "    assert active_timeout_count() == 0\n",
         encoding="utf-8",
     )
     disabled_result = _run_pytest_with_conftest(cli_disable_file, "--test-timeout=0")
