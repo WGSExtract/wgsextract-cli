@@ -68,6 +68,7 @@ def _stage_impact_scripts(root: Path) -> None:
         "ci_impact_shadow",
         "ci_impact_static",
         "ci_impact_symbols",
+        "ci_macos_routes",
         "ci_run_tests",
         "ci_scan_cache",
         "_ci_select_ast",
