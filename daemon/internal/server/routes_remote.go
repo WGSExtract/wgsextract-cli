@@ -71,7 +71,7 @@ func (s *Server) writeRemoteAccessState(enabled bool, passwordHash string) error
 		return err
 	}
 	if target != "" {
-		return auth.WriteRemoteAccessConfig(target, enabled, passwordHash)
+		return configSaveError(auth.WriteRemoteAccessConfig(target, enabled, passwordHash))
 	}
 	s.inMemoryRemoteMu.Lock()
 	s.inMemoryRemote.Enabled = enabled

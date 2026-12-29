@@ -1746,7 +1746,7 @@ func writeConfigTOMLDocAtomically(target string, doc map[string]any) error {
 			mode = configCredentialMode
 		}
 	}
-	return writeFileAtomic(target, encoded, mode)
+	return configSaveError(writeFileAtomic(target, encoded, mode))
 }
 
 func extractEditableSettings(doc map[string]any) map[string]any {
