@@ -124,6 +124,7 @@ func (h *ProcessHandle) Exited() <-chan struct{} {
 }
 
 // Terminate requests process-tree termination and waits for it (retryable after failure).
+// Success removes the process from active tracking; output draining continues independently.
 func (h *ProcessHandle) Terminate(ctx context.Context) error {
 	if h == nil || h.terminateFn == nil {
 		return nil
@@ -511,15 +512,15 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			if err == nil {
 				terminationState = "confirmed"
 				current.err = nil
-				pc := pipesClosed
 				stateMu.Unlock()
 				if opts.OnTerminated != nil {
 					opts.OnTerminated()
 				}
+				// The active map is a kill list, not an output-drain barrier. As on
+				// normal exit, untrack the confirmed-dead tree without closing its
+				// streams; readers and Wait retain their existing drain lifecycle.
+				removeActive()
 				confirmExited()
-				if pc {
-					removeActive()
-				}
 			} else {
 				terminationState = "failed"
 				current.err = err
