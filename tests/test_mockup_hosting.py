@@ -216,7 +216,9 @@ def test_3161_updater_does_not_reuse_old_merge(
     assert git_text(app, "branch", "--show-current") == "feature"
 
 
-def test_3161_overlapping_backups_have_private_staging(tmp_path, monkeypatch):
+def test_3161_overlapping_backups_have_private_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import sqlite3
     import threading
     from concurrent.futures import ThreadPoolExecutor
@@ -228,18 +230,58 @@ def test_3161_overlapping_backups_have_private_staging(tmp_path, monkeypatch):
         db.execute("CREATE TABLE notes (text TEXT)")
         db.execute("INSERT INTO notes VALUES ('keep')")
     barrier = threading.Barrier(2)
+    staged: list[Path] = []
     replace = Path.replace
 
-    def publish(path, target):
-        barrier.wait(timeout=10)
+    def publish(path: Path, target: Path) -> Path:
+        # Both writers must reach publication, but only one may need to retry.
+        if len(staged) < 2:
+            staged.append(path)
+            barrier.wait(timeout=10)
         return replace(path, target)
 
     monkeypatch.setattr(Path, "replace", publish)
     with ThreadPoolExecutor(max_workers=2) as pool:
         paths = list(pool.map(backup.backup, [tmp_path, tmp_path]))
+    assert len(set(staged)) == 2
     with sqlite3.connect(paths[0]) as db:
         assert db.execute("SELECT text FROM notes").fetchall() == [("keep",)]
     assert list((tmp_path / "backups").iterdir()) == [paths[0]]
+
+
+def test_3161_backup_republishes_the_same_staging_file_after_windows_denial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    monkeypatch.syspath_prepend(str(SCRIPT.parent / "hosting"))
+    import backup
+
+    class AccessDenied(PermissionError):
+        winerror = 5
+
+    with sqlite3.connect(tmp_path / "notes.db") as db:
+        db.execute("CREATE TABLE notes (text TEXT)")
+        db.execute("INSERT INTO notes VALUES ('keep')")
+    replace = Path.replace
+    attempts: list[Path] = []
+
+    def deny_first_publish(path: Path, target: Path) -> Path:
+        attempts.append(path)
+        if len(attempts) == 1:
+            raise AccessDenied(13, "Access is denied")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", "win32")
+        patch.setattr(Path, "replace", deny_first_publish)
+        target = backup.backup(tmp_path)
+
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1]
+    assert list(target.parent.iterdir()) == [target]
+    with sqlite3.connect(target) as db:
+        assert db.execute("SELECT text FROM notes").fetchall() == [("keep",)]
 
 
 @pytest.mark.parametrize("deployed_tip", [True, False])
