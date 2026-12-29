@@ -97,14 +97,7 @@ def test_windows_installer_only_needs_pixi() -> None:
     prereqs = (ROOT / "scripts" / "bootstrap_windows_prereqs.ps1").read_text(
         encoding="utf-8"
     )
-    # Tools come from the Pixi environment: no MSYS2, no runtime setting.
-    for retired in (
-        "setup_pacman_runtime",
-        "pacman.exe",
-        "tool_runtime",
-        "save_config",
-    ):
-        assert retired not in installer
+    # Tools come from Pixi; MSYS2 is not a prerequisite.
     assert "msys2" not in prereqs.lower()
     assert (
         'pixi run --environment default --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check'

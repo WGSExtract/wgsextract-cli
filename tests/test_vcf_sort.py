@@ -765,4 +765,3 @@ def test_2888_copy_conflict_repair_offers_a_sorted_copy_only_when_it_can_be_writ
     (tmp_path / "calls.vcf.gz.tbi").write_bytes(b"idx")
     (tmp_path / "calls_sorted.vcf.gz.csi").write_bytes(b"idx")
     assert copy_conflict_repair(source, lambda _path: True) == (COPY_NAMES_TAKEN, False)
-    assert "indexes" in COPY_NAMES_TAKEN

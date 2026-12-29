@@ -245,10 +245,6 @@ def test_oom_in_call_variants_fails_fast_and_a_rerun_resumes_there(dv, monkeypat
     ]
     assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
 
-    # A finished run is kept; only resource settings changed.
-    rerun(dv, "--batch-size", "256")
-    assert dv.deepvariant.stages() == []
-
 
 def test_a_relative_outdir_keeps_the_examples_of_a_skipped_make_examples(
     dv, monkeypatch

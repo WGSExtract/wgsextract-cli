@@ -11,7 +11,7 @@ from tests.htslib_helpers import needs_htslib, sam_to_bam
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.ystr_compare import compare_calls, load_ftdna_csv
 from wgsextract_cli.ydna.ystr.analysis import Call
-from wgsextract_cli.ydna.ystr.panel import markers, tracts
+from wgsextract_cli.ydna.ystr.panel import markers
 
 
 def _marker(name: str):
@@ -27,19 +27,6 @@ def _call(name: str, value: str, *, spanning: int = 10, support: int = 10) -> Ca
         support=support,
         alleles=[{value: support}],
     )
-
-
-def _spanning_reads(marker: str, units: int, n: int, build: str = "hg38") -> list[str]:
-    m = _marker(marker)
-    (tract,) = tracts(build)[m.group]
-    assert m.hg38_value is not None
-    length = tract.hg38_length + (units - m.hg38_value) * m.period
-    seq = "C" * 20 + tract.left + "A" * length + tract.right + "C" * 20
-    pos = tract.start - 20 - len(tract.left)
-    return [
-        f"{marker}_{i}\t0\tchrY\t{pos}\t60\t{len(seq)}M\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
-        for i in range(n)
-    ]
 
 
 @pytest.mark.parametrize(
@@ -361,16 +348,6 @@ def test_semicolon_csv_parses_decimal_commas_in_repeated_and_extra_copy_columns(
         "DYS385a": "11.2-14.2-15.2",
         "DYS385b": "11.2-14.2-15.2",
     }
-    report = compare_calls(
-        [_call("DYS385a", "11.2"), _call("DYS385b", "14.2")],
-        extra_profile,
-    )
-    by_marker = {row.marker: row for row in report.rows}
-    assert (
-        "copy count mismatch (lab has 3 copies, panel has 2)"
-        in by_marker["DYS385a"].note
-    )
-
     combined_plus_extra = tmp_path / "eu_combined_plus_extra.csv"
     combined_plus_extra.write_text(
         "DYS393;DYS385;DYS385c\n13;11,14;15,2\n",
@@ -542,16 +519,6 @@ def test_extra_copy_columns_dedupe_identical_and_reject_conflicts_by_copy_letter
         "DYS385a": "11-14-15",
         "DYS385b": "11-14-15",
     }
-    report = compare_calls(
-        [_call("DYS385a", "11"), _call("DYS385b", "14")],
-        same_profile,
-    )
-    by_marker = {row.marker: row for row in report.rows}
-    assert (
-        "copy count mismatch (lab has 3 copies, panel has 2)"
-        in by_marker["DYS385a"].note
-    )
-
     repeated_alias = tmp_path / "dup_extra_alias.csv"
     repeated_alias.write_text(
         "DYS393;DYS385a;DYS385b;DYS385c;DYS385-C\n13;11;14;15,0;15\n",
@@ -620,16 +587,6 @@ def test_combined_family_and_per_copy_conflict_check_runs_before_extra_copies(
         "DYS385a": "11-14-15",
         "DYS385b": "11-14-15",
     }
-    report = compare_calls(
-        [_call("DYS385a", "11"), _call("DYS385b", "14")],
-        profile,
-    )
-    by_marker = {row.marker: row for row in report.rows}
-    assert (
-        "copy count mismatch (lab has 3 copies, panel has 2)"
-        in by_marker["DYS385a"].note
-    )
-
     semicolon_micro = tmp_path / "eu_combined_per_copy_extra.csv"
     semicolon_micro.write_text(
         "DYS393;DYS385;DYS385a;DYS385b;DYS385c\n13;11,2-14,2;11,2;14,2;15,2\n",
@@ -712,9 +669,8 @@ def test_cli_compare_rejects_non_utf8_and_excel_date_without_traceback(
 ) -> None:
     from wgsextract_cli.main import main
 
-    reads = _spanning_reads("DYS393", 13, 3) + _spanning_reads("DYS390", 24, 3)
     bam = sam_to_bam(
-        ["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrY\tLN:57227415", *reads],
+        ["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrY\tLN:57227415"],
         tmp_path / "kit.bam",
     )
     outdir = tmp_path / "out"

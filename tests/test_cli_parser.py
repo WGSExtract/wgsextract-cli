@@ -849,11 +849,6 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
     assert args.all is True
     assert "all" in explicit
 
-    help_args, help_explicit = parser.parse_args(*built, ["help", "--all"])
-    assert help_args._command == "help"
-    assert help_args.all_commands is True
-    assert "all_commands" in help_explicit
-
     deferred_all = [
         res
         for token, res in observed

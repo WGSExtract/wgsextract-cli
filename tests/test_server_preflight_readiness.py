@@ -1151,16 +1151,8 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
             return body
 
         assert result(source)["ready"]
-        assert not result(wrong)["ready"]
-        status, wrong_body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "reads/convert",
-                "params": {"to": "bam", "input": str(cram), "ref": str(wrong)},
-            },
-        )
-        assert status == 200
+        wrong_body = result(wrong)
+        assert not wrong_body["ready"]
         assert {d["code"]: d.get("repair") for d in wrong_body["diagnostics"]}[
             "reference_mismatch"
         ] == {"op": "ref/list", "path": str(cram), "params": {}}

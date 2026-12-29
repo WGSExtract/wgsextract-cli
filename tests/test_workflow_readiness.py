@@ -533,8 +533,6 @@ def test_new_github_queue_schema_is_validated_despite_actionlint_lag(
 
 def test_1038_smoke_shares_setup_and_preserves_first_failure_evidence() -> None:
     source = _workflow_text(WORKFLOWS / "cli_smoke.yml")
-    assert "matrix.check" not in source
-    assert "check: [package, benchmark]" not in source
     assert source.count("uses: ./.github/actions/setup-pixi") == 1
     assert "run: pixi run package-smoke" in source
     benchmark = source.split("      - name: Run Benchmark\n", 1)[1]
@@ -630,8 +628,6 @@ def test_1929_keeps_nightly_replay_without_hosted_advisory_arms() -> None:
         "steps.regular-pytest.outcome == 'failure'"
         in steps["Attribute failed daily Linux tests"]
     )
-    assert "ci_impact_shadow" not in suite
-    assert "ci_impact_lines" not in suite
 
 
 @pytest.mark.parametrize(

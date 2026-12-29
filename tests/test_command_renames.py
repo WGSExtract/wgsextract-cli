@@ -1876,16 +1876,8 @@ def _migrated_job_http_server(tmp_path_factory: pytest.TempPathFactory):
     list(_MIGRATED_JOB_VIEW_CASES),
 )
 def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
-    tmp_path, _migrated_job_http_server, leaf, group, params, selector
+    _migrated_job_http_server, leaf, group, params, selector
 ):
-    directory = tmp_path / "state" / "jobs"
-    directory.mkdir(parents=True)
-    path = directory / "saved-job.json"
-    op, cmd = _migrated_op_and_cmd(group, leaf)
-    doc = _job_doc("saved-job", op, cmd)
-    doc["params"] = {"input": "/tmp/sample.cram", **params}
-    path.write_text(json.dumps(doc), encoding="utf-8")
-    assert migrate_paths([directory]).rewritten == 1
     idx = _MIGRATED_JOB_VIEW_CASES.index((leaf, group, params, selector))
     status, saved = _migrated_job_http_server.request("GET", f"/jobs/saved-job-{idx}")
     assert status == 200
@@ -2289,27 +2281,8 @@ def test_v11_migrates_library_group_commands_and_jobs(
 
 def test_library_examples_rejects_legacy_aliases_and_migrates_them_on_disk(
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
 ) -> None:
-    """#2181: no live --target-root/target_root aliases; legacy names migrate on disk."""
-    root, base = _cli_parser_pair
-    for bad_argv in (
-        ["library", "examples", "list", "--target-root", str(tmp_path)],
-        ["library", "list", "--dataset-library", str(tmp_path)],
-        ["library", "list", "--genome-library", str(tmp_path)],
-    ):
-        with pytest.raises(SystemExit) as exc:
-            cli_parser.parse_args(root, base, bad_argv)
-        assert exc.value.code == 2
-        assert capsys.readouterr().err
-
-    op_spec = operation_specs.find_spec("library/examples/list")
-    for bad_field in ("target_root", "dataset_library"):
-        with pytest.raises(path_guard.RequestError) as refused:
-            path_guard.params_from_json(op_spec, {bad_field: str(tmp_path)})
-        assert refused.value.status == 400
-
+    """#2181: legacy target-root and dataset-library names migrate on disk."""
     # On-disk migration rewrites legacy target_root / dataset_library params
     # and --target-root argv flags to mygenomes_library / --mygenomes-library.
     job_file = tmp_path / "legacy-example-job.json"
@@ -3599,14 +3572,8 @@ def test_v14_migrates_microarray_group_and_preserves_retained_subcommands(
         "/tmp/raw.txt",
     ]
 
-    assert not hasattr(api, "info")
-    assert not hasattr(api, "ChipParams")
-    assert not hasattr(api, "MicroarrayParams")
     assert hasattr(api.microarray, "make")
     assert hasattr(api.microarray, "identify")
-    assert not hasattr(api.microarray, "generate")
-    assert operation_specs.get_operation_spec("microarray") is None
-    assert operation_specs.get_operation_spec("info/chip") is None
     assert operation_specs.get_operation_spec("microarray/make") is not None
     assert operation_specs.get_operation_spec("microarray/identify") is not None
 

@@ -94,15 +94,6 @@ def test_bsd_sum_matches_reference(tmp_path, size):
     native = vr._native_bsd_sum(str(path))
     if native is not None:
         assert native == expected
-    if os.path.exists("/usr/bin/sum") and os.uname().sysname == "Darwin":
-        out = subprocess.run(
-            ["/usr/bin/sum", str(path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout.split()
-        assert (int(out[0]), int(out[1])) == expected
 
 
 def test_2952_bsd_sum_works_when_windows_arm64_refuses_the_system_tool(

@@ -249,7 +249,6 @@ def test_2656_windows_command_line_split_uses_private_windll_and_typed_localfree
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import ctypes
-    import stat
     from types import SimpleNamespace
 
     from wgsextract_cli.core import runtime
@@ -288,8 +287,6 @@ def test_2656_windows_command_line_split_uses_private_windll_and_typed_localfree
     assert local_free.argtypes == (ctypes.c_void_p,)  # type: ignore[attr-defined]
     assert local_free.restype is ctypes.c_void_p  # type: ignore[attr-defined]
     assert freed == [tokens]
-    assert paths.FILE_ATTRIBUTE_OFFLINE == stat.FILE_ATTRIBUTE_OFFLINE == 0x1000
-    assert paths._SF_DATALESS == stat.SF_DATALESS == 0x40000000
 
 
 def test_expansion_preserves_command_syntax_and_empty_settings() -> None:

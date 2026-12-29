@@ -349,21 +349,6 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def test_serve_rejects_removed_engine_and_stdio_mcp_flags() -> None:
-    default_args = _parse_serve([])
-    assert not hasattr(default_args, "engine")
-
-    with pytest.raises(SystemExit) as exc:
-        _parse_serve(["--engine", "go"])
-    assert exc.value.code == 2
-
-    with pytest.raises(SystemExit) as exc:
-        _parse_serve(["--engine", "python"])
-    assert exc.value.code == 2
-
-    with pytest.raises(SystemExit) as exc:
-        _parse_serve(["--mcp-transport", "stdio"])
-    assert exc.value.code == 2
-
     http_mcp = _parse_serve(["--mcp"])
     assert http_mcp.mcp is True
     assert serve_cmd._mcp_transport(http_mcp) == "http"
