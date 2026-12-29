@@ -9,6 +9,7 @@ from wgsextract_cli.core.read_set import (
     ReadSetResolution,
     other_read_sets,
 )
+from wgsextract_cli.core.result_warnings import ResultWarning, Scalar
 
 
 class ReadDiagnostics(TypedDict):
@@ -38,12 +39,20 @@ def read_diagnostics(
     }
 
 
-def read_messages(diagnostic: ReadDiagnostics | None) -> list[str]:
+def read_warnings(diagnostic: ReadDiagnostics | None) -> list[ResultWarning]:
     if not diagnostic:
         return []
     change = "Choose another with 'wgsextract library set ENTRY --r1 PATH --r2 PATH' for a pair, or 'wgsextract library set ENTRY --primary PATH' to choose by one file."
     selected = " + ".join(diagnostic["selected"])
-    messages = []
+    messages: list[ResultWarning] = []
+    paths = diagnostic["selected"]
+    details: dict[str, Scalar] = {
+        "read_status": diagnostic["status"],
+        "read_choice": diagnostic["choice"],
+        "read_r1": paths[0] if paths else "",
+        "read_r2": paths[1] if len(paths) > 1 else "",
+        "alternative_sets": diagnostic["alternative_sets"],
+    }
     count = diagnostic["alternative_sets"]
     alternatives = (
         f"{count} other read {'set is' if count == 1 else 'sets are'} available."
@@ -57,9 +66,13 @@ def read_messages(diagnostic: ReadDiagnostics | None) -> list[str]:
             "invalid": "The selected read files cannot be used together; choose another read set.",
         }[status]
         messages.append(
-            f"{explanation} {selected}. {alternatives if count else ''} {change}"
-            if selected
-            else f"{explanation} {change}"
+            ResultWarning(
+                "read_selection",
+                f"{explanation} {selected}. {alternatives if count else ''} {change}"
+                if selected
+                else f"{explanation} {change}",
+                details,
+            )
         )
     elif diagnostic["alternative_sets"]:
         label = {
@@ -67,11 +80,31 @@ def read_messages(diagnostic: ReadDiagnostics | None) -> list[str]:
             "saved": "Saved read set",
             "default": "Default read set",
         }[diagnostic["choice"]]
-        messages.append(f"{label}: {selected}. {alternatives} {change}")
+        messages.append(
+            ResultWarning(
+                "read_selection",
+                f"{label}: {selected}. {alternatives} {change}",
+                details,
+            )
+        )
     if "names_unverified" in diagnostic["warnings"]:
         messages.append(
-            "The selected filenames do not identify a matching read pair; check that these files belong together."
+            ResultWarning(
+                "read_names_unverified",
+                "The selected filenames do not identify a matching read pair; check that these files belong together.",
+                details,
+            )
         )
     if "identity_unverified" in diagnostic["warnings"]:
-        messages.append("Could not verify that the selected read files are distinct.")
+        messages.append(
+            ResultWarning(
+                "read_identity_unverified",
+                "Could not verify that the selected read files are distinct.",
+                details,
+            )
+        )
     return messages
+
+
+def read_messages(diagnostic: ReadDiagnostics | None) -> list[str]:
+    return [warning.message for warning in read_warnings(diagnostic)]

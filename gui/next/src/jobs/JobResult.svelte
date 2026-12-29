@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { readSelectionWarning } from "../routes/library/read-diagnostics.ts";
   import { pollWhileVisible } from "../poll-visible.ts";
   import { message, plural } from "../locale.ts";
   import { desktopLocation } from "../desktop-location.ts";
@@ -507,7 +508,7 @@
             <ul class="job-sheet job-list">
               {#each job.result.warnings as warning (warning)}
                 <li>
-                  {warning.message ?? text.unknownDiagnostic}
+                  {readSelectionWarning(warning) ?? text.unknownDiagnostic}
                   {#if warning.code}<code>{warning.code}</code>{/if}
                 </li>
               {/each}

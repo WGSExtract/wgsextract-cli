@@ -551,6 +551,9 @@ def test_read_consumers_report_selection_without_changing_it(
     assert result.warnings[0].code == "read_selection"
     assert result.warnings[0].details["alternative_sets"] == 1
     assert str(b1.path) in result.warnings[0].message
+    assert result.warnings[0].details["read_r1"] == str(b1.path)
+    assert result.warnings[0].details["read_r2"] == str(b2.path)
+    assert result.warnings[0].details["read_choice"] == "default"
 
 
 def test_summary_keeps_bad_read_problem_local_and_single_choice_quiet(sample):

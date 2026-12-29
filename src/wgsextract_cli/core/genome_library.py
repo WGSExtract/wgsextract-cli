@@ -783,19 +783,14 @@ def _set_fastq_inputs(
             "Choose --r1 and --r2 together, or update the library read defaults."
         )
     assert resolution.selected is not None
-    from wgsextract_cli.core.read_diagnostics import read_diagnostics, read_messages
+    from wgsextract_cli.core.read_diagnostics import read_diagnostics, read_warnings
     from wgsextract_cli.core.results import warn
 
     diagnostic = read_diagnostics(
         candidates, resolution, "saved" if explicit else "default"
     )
-    for message in read_messages(diagnostic):
-        warn(
-            "read_selection",
-            message,
-            entry=str(genome_dir),
-            alternative_sets=diagnostic["alternative_sets"] if diagnostic else 0,
-        )
+    for warning in read_warnings(diagnostic):
+        warn(warning.code, warning.message, entry=str(genome_dir), **warning.details)
     for field, file in (("r1", resolution.selected.r1), ("r2", resolution.selected.r2)):
         if file is not None and field not in explicit_dests and hasattr(args, field):
             setattr(args, field, file.path)

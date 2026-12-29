@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readDiagnostics } from "../src/routes/library/read-diagnostics.ts";
+import { readDiagnostics, readSelectionWarning } from "../src/routes/library/read-diagnostics.ts";
 import { languages, message, setLocale } from "../src/locale.ts";
 import type { Person } from "../src/library.ts";
 
@@ -51,4 +51,33 @@ test("single choices stay quiet and unresolved defaults stay entry-local", () =>
   assert.deepEqual(readDiagnostics(person), []);
   assert.equal(readDiagnostics({ ...person, read_defaults_unresolved: true }).length, 1);
   assert.deepEqual(readDiagnostics({ id: "other", name: "Other", files: [] }), []);
+});
+
+test("read-selection result warnings are localized and older warnings are preserved", () => {
+  try {
+    for (const locale of Object.keys(languages) as (keyof typeof languages)[]) {
+      setLocale(locale);
+      const warning = {
+        code: "read_selection",
+        message: "English fallback",
+        details: {
+          read_status: "complete_pair",
+          read_choice: "saved",
+          read_r1: "R1.fq",
+          read_r2: "R2.fq",
+          alternative_sets: 1,
+        },
+      };
+      const text = readSelectionWarning(warning);
+      assert.ok(text);
+      assert.ok(text.includes(message("next.reads.saved", { files: "R1.fq + R2.fq" })));
+      assert.ok(text.includes(message("next.libraryMeta.setPrimary")));
+      assert.equal(readSelectionWarning({ code: "read_names_unverified" }), message("next.reads.names"));
+      assert.equal(readSelectionWarning({ code: "read_identity_unverified" }), message("next.reads.identity"));
+    }
+    assert.equal(readSelectionWarning({ code: "read_selection", message: "Older message" }), "Older message");
+    assert.equal(readSelectionWarning({ code: "other", message: "Other message" }), "Other message");
+  } finally {
+    setLocale("en");
+  }
 });
