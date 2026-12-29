@@ -150,7 +150,7 @@ def aligned_output_path(
     (pbmm2 always writes BAM)."""
     stem = reads_stem(r1)
     if r2:
-        stem = pair_stem(stem)
+        stem = pair_stem(stem, r1, r2)
     ext = ".cram" if fmt == "CRAM" and aligner != "pbmm2" else ".bam"
     return str(absolute_path(Path(outdir, f"{stem}_aligned{ext}")))
 
@@ -164,6 +164,12 @@ class _AlignSetup(NamedTuple):
     r1: str
     alignment_threads: str | None = None
     compression_threads: str | None = None
+    header_stem: str | None = None
+
+    @property
+    def read_group_stem(self) -> str:
+        # Filename corrections must not alter shipped BAM headers (#3208).
+        return self.header_stem if self.header_stem is not None else self.stem
 
     def output_path(self, fmt: str) -> str:
         # A staged pipe has a temporary filename, not the output stem.

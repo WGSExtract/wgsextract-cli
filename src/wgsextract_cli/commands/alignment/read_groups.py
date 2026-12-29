@@ -13,7 +13,7 @@ import wgsextract_cli.core.ultima as ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.sequencing import description_read_types
-from wgsextract_cli.core.genome_library import pair_stem
+from wgsextract_cli.core.genome_library import _legacy_pair_stem
 
 if TYPE_CHECKING:
     from wgsextract_cli.commands.reads.align import AlignJob
@@ -67,7 +67,7 @@ def read_group(
     validate_read_group_value("Read group file stem", stem)
     validate_read_group_value("--sample", sample)
     validate_read_group_value("Read group description", description)
-    sample = sample or pair_stem(stem)
+    sample = sample or _legacy_pair_stem(stem)
     description = read_type_description(platform, description)
     platform = _RG_PLATFORMS.get(platform or "", "ILLUMINA")
     line = f"@RG\\tID:{stem}\\tSM:{sample}\\tLB:{sample}\\tPL:{platform}"
@@ -97,7 +97,7 @@ def ultima_read_groups(header: str, sample: str | None, stem: str) -> list[str]:
     validate_read_group_value("--sample", sample)
     lines = []
     for rg in read_groups(header):
-        rg.setdefault("SM", sample or pair_stem(stem))
+        rg.setdefault("SM", sample or _legacy_pair_stem(stem))
         if sample:
             rg["SM"] = sample
         rg.setdefault("PL", ultima.PLATFORM)

@@ -79,7 +79,7 @@ def align_bonefish(
     command = [
         "bonefish", "-a", "-x", preset, "-t", str(plan.alignment), "-K", "10M",
         "-I", str(_INDEX_BASES), "-Y",
-        "-R", read_group(setup.stem, job.sample, job.platform, description),
+        "-R", read_group(setup.read_group_stem, job.sample, job.platform, description),
         *(["-y"] if upstream else []), setup.ref, "-" if upstream else setup.r1,
     ]  # fmt: skip
     try:

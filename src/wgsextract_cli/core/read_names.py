@@ -27,7 +27,7 @@ READ_SUFFIXES = (
 )
 _TOKENS = re.compile(r"[^._-]+")
 _TRAILING = re.compile(r"(^|[._-])([12])([._-][0-9]{3})?$")
-_TRIM_GALORE_REPEAT = re.compile(r"([._-][0-9]{3})?_val_")
+_TRIM_GALORE_REPEAT = re.compile(r"([._-][0-9]{3})?_val_", re.IGNORECASE)
 
 
 def read_file_extension(path: str) -> str:
@@ -44,8 +44,19 @@ def read_name(path: Path) -> tuple[ReadRole, str, str]:
         return "pacbio_reads", stem, extension
     if extension in {".bam", ".cram", ".sam"}:
         return "alignment", stem, extension
+    positions = read_mate_positions(stem)
+    if not positions:
+        return "unlabelled", stem, extension
+    family = "".join("#" if i in positions else char for i, char in enumerate(stem))
+    return "r1" if stem[positions[0]] == "1" else "r2", family, extension
+
+
+def read_mate_positions(stem: str) -> tuple[int, ...]:
+    """Mate digits in an extension-free stem; two positions for Trim Galore."""
     markers = [
-        m for m in _TOKENS.finditer(stem) if m.group() in {"r1", "r2", "read1", "read2"}
+        m
+        for m in _TOKENS.finditer(stem)
+        if m.group().lower() in {"r1", "r2", "read1", "read2"}
     ]
     marker = markers[-1] if markers else None
     trailing = _TRAILING.search(stem)
@@ -53,8 +64,6 @@ def read_name(path: Path) -> tuple[ReadRole, str, str]:
     if trailing and not (
         marker and stem[marker.end() : trailing.start(2)] in {".", "_", "-"}
     ):
-        role: ReadRole = "r1" if trailing[2] == "1" else "r2"
-        family = stem[: trailing.start(2)] + "#" + stem[trailing.end(2) :]
         # Trim Galore repeats the mate after an optional three-digit chunk.
         # Earlier run tokens are not mate markers and must remain distinct.
         if (
@@ -62,12 +71,8 @@ def read_name(path: Path) -> tuple[ReadRole, str, str]:
             and _TRIM_GALORE_REPEAT.fullmatch(stem[marker.end() : trailing.start(2)])
             and marker.group()[-1] == trailing[2]
         ):
-            family = family[: marker.end() - 1] + "#" + family[marker.end() :]
-        return role, family, extension
+            return marker.end() - 1, trailing.start(2)
+        return (trailing.start(2),)
     if marker:
-        return (
-            "r1" if marker.group()[-1] == "1" else "r2",
-            stem[: marker.end() - 1] + "#" + stem[marker.end() :],
-            extension,
-        )
-    return "unlabelled", stem, extension
+        return (marker.end() - 1,)
+    return ()

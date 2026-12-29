@@ -662,7 +662,7 @@ def align_bwa(
         warn_bwa_mem3_fast(aligner.binary)
     align_cmd = [
         *aligner.mem_argv(), "-K", BWA_BATCH_BASES, "-t", setup.alignment_threads or setup.threads,
-        "-R", read_group(setup.stem, job.sample, job.platform),
+        "-R", read_group(setup.read_group_stem, job.sample, job.platform),
     ]  # fmt: skip
     ref = Path(setup.ref)
     try:

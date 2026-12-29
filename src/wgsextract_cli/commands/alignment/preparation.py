@@ -39,7 +39,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
-from wgsextract_cli.core.genome_library import pair_stem
+from wgsextract_cli.core.genome_library import _legacy_pair_stem, pair_stem
 from wgsextract_cli.core.native_aligners import (
     AlignerCommand,
 )
@@ -224,9 +224,10 @@ def _prepare_alignment(
     logging.info(f"Aligning to {resolved_ref}")
 
     stem = reads_stem(job.r1)
+    header_stem = _legacy_pair_stem(stem) if job.r2 else stem
     if job.r2:
         # Both mates go into one output, so it shouldn't be named after R1.
-        stem = pair_stem(stem)
+        stem = pair_stem(stem, job.r1, job.r2)
     setup = _AlignSetup(
         threads,
         memory,
@@ -236,6 +237,7 @@ def _prepare_alignment(
         job.r1,
         str(job.alignment_threads or stage_thread_plan(job.threads).alignment),
         str(stage_thread_plan(job.threads).compression),
+        header_stem=header_stem,
     )
     return _validated_read_setup(job, setup) if validate_reads else setup
 
