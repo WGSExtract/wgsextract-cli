@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -289,8 +290,21 @@ def failure_lines(log: Path, junit: Path) -> tuple[str, ...]:
         if cases:
             return tuple(cases)
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    marked = [line.strip() for line in lines if line.startswith(("::error::", "✖ "))]
-    named = [line for line in dict.fromkeys(marked) if line != "✖ failing tests:"]
+    go_errors = [line for line in lines if re.match(r"^\S+\.go:\d+(?::\d+)?:", line)]
+    go_failures = [
+        line for line in lines if re.match(r"^FAIL\s+\S+\s+\[build failed\]$", line)
+    ]
+    go_headers = (
+        [line for line in lines if re.match(r"^# \S+(?: \[\S+\.test\])?$", line)]
+        if go_errors or go_failures
+        else []
+    )
+    marked = [
+        line.strip()
+        for line in lines
+        if line.startswith(("::error::", "✖ ")) and line.strip() != "✖ failing tests:"
+    ]
+    named = dict.fromkeys([*go_errors, *go_headers, *go_failures, *marked])
     return tuple(named or [line for line in lines if line.strip()][-5:])
 
 

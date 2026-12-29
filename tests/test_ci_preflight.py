@@ -199,6 +199,39 @@ def test_a_step_reports_pytest_cases_log_errors_or_the_missing_tool(
     )
 
 
+def test_failure_lines_prioritizes_go_compile_errors_over_package_results(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "daemon-compile.log"
+    package = "example.com/daemon/internal/sample"
+    header = f"# {package} [{package}.test]"
+    diagnostic = (
+        "internal/sample/sample_test.go:8:5: not enough arguments in call to Add"
+    )
+    failure = f"FAIL\t{package}\t[build failed]"
+    log.write_text(
+        "\n".join(
+            [
+                header,
+                diagnostic,
+                "\thave (number)",
+                "\twant (int, int)",
+                failure,
+                "ok\texample.com/daemon/internal/server\t0.001s [no tests to run]",
+                "ok\texample.com/daemon/internal/viewer\t0.002s [no tests to run]",
+                "FAIL",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    assert ci_preflight.failure_lines(log, tmp_path / "unused.xml") == (
+        diagnostic,
+        header,
+        failure,
+    )
+
+
 @pytest.mark.parametrize(
     ("statuses", "code"),
     [
