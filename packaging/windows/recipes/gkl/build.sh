@@ -47,7 +47,7 @@ g++ "${COMMON[@]}" -mavx2 -shared "$NATIVE/smithwaterman/IntelSmithWaterman.cc" 
 
 g++ "${COMMON[@]}" -fopenmp "$(cygpath -u "$RECIPE_DIR")/tests/omp_fp_state.cc" \
     "$(cygpath -u "$RECIPE_DIR")/tests/omp_fp_state_shutdown.cc" \
-    -Wl,--wrap=omp_pause_resource_all \
+    -Wl,--wrap=omp_pause_resource_all,--wrap=GOMP_parallel \
     -o "$SRC_U/.wgse-fp-test.exe" -static -static-libgcc -static-libstdc++
 "$SRC_U/.wgse-fp-test.exe"
 g++ "${COMMON[@]}" -mavx -shared "$NATIVE/pairhmm/IntelPairHmm.cc" \

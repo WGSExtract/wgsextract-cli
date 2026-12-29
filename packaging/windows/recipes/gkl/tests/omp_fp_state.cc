@@ -31,6 +31,7 @@ int main() {
     }
     // Join libgomp's idle workers before winpthreads' atexit handler frees TLS.
     // Otherwise a worker entering sem_wait during CRT teardown can abort.
+    // Keep this after the last parallel region: a later region restarts workers.
     if (omp_pause_resource_all(omp_pause_hard) != 0) {
         std::fputs("OpenMP worker shutdown failed\n", stderr);
         return 1;
