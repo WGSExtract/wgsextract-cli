@@ -242,7 +242,6 @@ type workspaceSnapshot struct {
 	nativeLibrary *library.Service
 	generation    uint64
 	ctx           context.Context
-	cancel        context.CancelFunc
 	admissionGate chan struct{}
 }
 
@@ -421,7 +420,7 @@ type Server struct {
 	mcpTempDir                string
 
 	workspaceMu       sync.RWMutex
-	workspace         workspaceSnapshot
+	workspace         *workspaceGeneration
 	ownedNativeJobs   map[*jobs.Manager]struct{}
 	nativeJobsClosing bool
 }
@@ -553,7 +552,6 @@ func New(cfg Config) (*Server, error) {
 	}
 
 	serverCtx, serverCancel := context.WithCancel(context.Background())
-	wsCtx, wsCancel := context.WithCancel(serverCtx)
 	s := &Server{
 		cfg:            cfg,
 		nextRoot:       nextRoot,
@@ -610,18 +608,14 @@ func New(cfg Config) (*Server, error) {
 		toolsProbeCache:      newToolsProbeCache(),
 		classicToolsList:     newClassicToolsListCache(serverCtx),
 		comparisonSlot:       newComparisonSlot(),
-		workspace: workspaceSnapshot{
-			upstream:      validatedUpstream,
-			upstreamToken: upstreamToken,
-			managed:       upstreamManaged,
-			nativeJobs:    cfg.NativeJobManager,
-			nativeLibrary: cfg.NativeLibrary,
-			generation:    1,
-			ctx:           wsCtx,
-			cancel:        wsCancel,
-			admissionGate: make(chan struct{}, 1),
-		},
 	}
+	s.publishWorkspaceLocked(workspaceSnapshot{
+		upstream:      validatedUpstream,
+		upstreamToken: upstreamToken,
+		managed:       upstreamManaged,
+		nativeJobs:    cfg.NativeJobManager,
+		nativeLibrary: cfg.NativeLibrary,
+	}, false)
 	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
 	s.bindConfigFingerprint(cfg.NativeJobManager)
 	if cfg.PreflightAllowed != nil {
@@ -906,6 +900,29 @@ func (s *Server) setJobManager(mgr *jobserver.Manager) {
 	s.jobMgrMu.Unlock()
 }
 
+// publishWorkspaceLocked installs a fresh generation under workspaceMu (or
+// before New exposes the server). Supply the old gate only to preserve it.
+// Run the returned cancellation after dropping workspaceMu.
+func (s *Server) publishWorkspaceLocked(next workspaceSnapshot, force bool) (uint64, context.CancelFunc) {
+	old := s.workspace
+	next.generation = 1
+	if old != nil {
+		next.generation = old.generation + 1
+	}
+	if next.admissionGate == nil {
+		next.admissionGate = make(chan struct{}, 1)
+	}
+	s.workspace = newWorkspaceGeneration(s.serverCtx, next)
+	if old == nil {
+		return next.generation, nil
+	}
+	if !force {
+		old.retireUntilShutdown()
+		return next.generation, nil
+	}
+	return next.generation, old.retire(true)
+}
+
 // onManagedJobServerExit invalidates the matching workspace generation immediately when
 // a managed job server exits so no subsequent or in-flight request can send the dead bearer
 // token to a reused loopback port.
@@ -921,19 +938,10 @@ func (s *Server) onManagedJobServerExit(exitedAddr *jobserver.Address) {
 	}
 	var prevCancel context.CancelFunc
 	if shouldClear {
-		prevCancel = s.workspace.cancel
-		wsCtx, wsCancel := context.WithCancel(s.serverCtx)
-		s.workspace = workspaceSnapshot{
-			upstream:      nil,
-			upstreamToken: "",
-			managed:       false,
+		_, prevCancel = s.publishWorkspaceLocked(workspaceSnapshot{
 			nativeJobs:    s.workspace.nativeJobs,
 			nativeLibrary: s.workspace.nativeLibrary,
-			generation:    s.workspace.generation + 1,
-			ctx:           wsCtx,
-			cancel:        wsCancel,
-			admissionGate: make(chan struct{}, 1),
-		}
+		}, true)
 	}
 	s.workspaceMu.Unlock()
 	if prevCancel != nil {
@@ -1035,23 +1043,16 @@ func (s *Server) updateWorkspaceManaged(newUpstream *url.URL, newUpstreamToken s
 	}
 
 	s.workspaceMu.Lock()
-	prevCancel := s.workspace.cancel
-	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
-	s.workspace = workspaceSnapshot{
+	gen, prevCancel := s.publishWorkspaceLocked(workspaceSnapshot{
 		upstream:      validated,
 		upstreamToken: token,
 		managed:       managed && validated != nil,
 		nativeJobs:    s.workspace.nativeJobs,
 		nativeLibrary: s.workspace.nativeLibrary,
-		generation:    s.workspace.generation + 1,
-		ctx:           wsCtx,
-		cancel:        wsCancel,
-		admissionGate: make(chan struct{}, 1),
-	}
-	gen := s.workspace.generation
+	}, cancelExistingStreams)
 	s.workspaceMu.Unlock()
 
-	if cancelExistingStreams && prevCancel != nil {
+	if prevCancel != nil {
 		prevCancel()
 	}
 	if s.libraryScans != nil {
@@ -1071,28 +1072,17 @@ func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, 
 func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExistingStreams bool) uint64 {
 	s.bindConfigFingerprint(newManager)
 	s.workspaceMu.Lock()
-	prevCancel := s.workspace.cancel
-	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
-	lib := s.workspace.nativeLibrary
-	s.workspace = workspaceSnapshot{
-		upstream:      s.workspace.upstream,
-		upstreamToken: s.workspace.upstreamToken,
-		managed:       s.workspace.managed,
-		nativeJobs:    newManager,
-		nativeLibrary: lib,
-		generation:    s.workspace.generation + 1,
-		ctx:           wsCtx,
-		cancel:        wsCancel,
-		admissionGate: make(chan struct{}, 1),
-	}
-	gen := s.workspace.generation
+	next := s.workspace.workspaceSnapshot
+	next.nativeJobs = newManager
+	next.admissionGate = nil
+	gen, prevCancel := s.publishWorkspaceLocked(next, cancelExistingStreams)
 	s.workspaceMu.Unlock()
 
-	if lib != nil {
-		lib.Invalidate()
-	}
-	if cancelExistingStreams && prevCancel != nil {
+	if prevCancel != nil {
 		prevCancel()
+	}
+	if next.nativeLibrary != nil {
+		next.nativeLibrary.Invalidate()
 	}
 	if s.libraryScans != nil {
 		s.libraryScans.InvalidateWorkspace()
@@ -1106,20 +1096,16 @@ func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExisting
 // invalidates its cache immediately.
 func (s *Server) UpdateNativeLibrary(newLib *library.Service) uint64 {
 	s.workspaceMu.Lock()
-	prevCancel := s.workspace.cancel
-	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
-	s.workspace.nativeLibrary = newLib
-	s.workspace.generation++
-	s.workspace.ctx = wsCtx
-	s.workspace.cancel = wsCancel
-	gen := s.workspace.generation
+	next := s.workspace.workspaceSnapshot
+	next.nativeLibrary = newLib
+	gen, prevCancel := s.publishWorkspaceLocked(next, true)
 	s.workspaceMu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
 	if newLib != nil {
 		newLib.Invalidate()
 	}
-	if prevCancel != nil {
-		prevCancel()
-	}
 	if s.libraryScans != nil {
 		s.libraryScans.InvalidateWorkspace()
 	}
@@ -1128,24 +1114,10 @@ func (s *Server) UpdateNativeLibrary(newLib *library.Service) uint64 {
 	return gen
 }
 
-// detachWorkspaceForMove atomically clears the upstream proxy AND detaches the old workspace's
-// nativeLibrary service so stale registry/root bindings can never be served after a workspace move.
+// Clear all bindings together so no request sees an old manager during a move.
 func (s *Server) detachWorkspaceForMove() uint64 {
 	s.workspaceMu.Lock()
-	prevCancel := s.workspace.cancel
-	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
-	s.workspace = workspaceSnapshot{
-		upstream:      nil,
-		upstreamToken: "",
-		managed:       false,
-		nativeJobs:    s.workspace.nativeJobs,
-		nativeLibrary: nil,
-		generation:    s.workspace.generation + 1,
-		ctx:           wsCtx,
-		cancel:        wsCancel,
-		admissionGate: make(chan struct{}, 1),
-	}
-	gen := s.workspace.generation
+	gen, prevCancel := s.publishWorkspaceLocked(workspaceSnapshot{}, true)
 	s.workspaceMu.Unlock()
 
 	if prevCancel != nil {
@@ -1157,14 +1129,6 @@ func (s *Server) detachWorkspaceForMove() uint64 {
 	s.invalidateReferencesCache()
 	s.invalidateToolsCache()
 	return gen
-}
-
-func (s *Server) detachNativeJobsForMove() {
-	s.workspaceMu.Lock()
-	s.workspace.nativeJobs = nil
-	s.workspace.nativeLibrary = nil
-	s.workspace.generation++
-	s.workspaceMu.Unlock()
 }
 
 func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) error {
@@ -1178,10 +1142,14 @@ func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) e
 		s.ownedNativeJobs = make(map[*jobs.Manager]struct{})
 	}
 	s.ownedNativeJobs[mgr] = struct{}{}
-	s.workspace.nativeJobs = mgr
-	s.workspace.nativeLibrary = lib
-	s.workspace.generation++
+	next := s.workspace.workspaceSnapshot
+	next.nativeJobs = mgr
+	next.nativeLibrary = lib
+	_, prevCancel := s.publishWorkspaceLocked(next, true)
 	s.workspaceMu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
 	if s.libraryScans != nil {
 		s.libraryScans.InvalidateWorkspace()
 	}
@@ -1262,17 +1230,22 @@ func (s *Server) publishNativeDestructiveIfGen(expectedGen uint64, allowed bool)
 
 func (s *Server) snapshotWorkspace() workspaceSnapshot {
 	s.workspaceMu.RLock()
-	snap := s.workspace
+	defer s.workspaceMu.RUnlock()
+	if s.workspace == nil {
+		return workspaceSnapshot{}
+	}
+	snap := s.workspace.workspaceSnapshot
 	snap.upstream = cloneURL(snap.upstream)
-	s.workspaceMu.RUnlock()
 	return snap
 }
 
 func (s *Server) currentWorkspaceGen() uint64 {
 	s.workspaceMu.RLock()
-	gen := s.workspace.generation
-	s.workspaceMu.RUnlock()
-	return gen
+	defer s.workspaceMu.RUnlock()
+	if s.workspace == nil {
+		return 0
+	}
+	return s.workspace.generation
 }
 
 func (s *Server) isCurrentWorkspace(gen uint64) bool {
@@ -1298,23 +1271,16 @@ func (s *Server) swapWorkspaceIfGeneration(expectedGen uint64, newUpstream *url.
 		s.workspaceMu.Unlock()
 		return 0, false, nil
 	}
-	prevCancel := s.workspace.cancel
-	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
-	s.workspace = workspaceSnapshot{
+	gen, prevCancel := s.publishWorkspaceLocked(workspaceSnapshot{
 		upstream:      validated,
 		upstreamToken: token,
 		managed:       s.currentJobManager() != nil && validated != nil,
 		nativeJobs:    s.workspace.nativeJobs,
 		nativeLibrary: s.workspace.nativeLibrary,
-		generation:    s.workspace.generation + 1,
-		ctx:           wsCtx,
-		cancel:        wsCancel,
-		admissionGate: make(chan struct{}, 1),
-	}
-	gen := s.workspace.generation
+	}, cancelExistingStreams)
 	s.workspaceMu.Unlock()
 
-	if cancelExistingStreams && prevCancel != nil {
+	if prevCancel != nil {
 		prevCancel()
 	}
 	s.invalidateReferencesCache()

@@ -13,7 +13,7 @@ import (
 
 func TestReferenceBackendConcurrentDestructiveSetting(t *testing.T) {
 	s := &Server{preflight: &stubPreflightEvaluator{}}
-	s.workspace.nativeJobs = &jobs.Manager{}
+	s.workspace = newWorkspaceGeneration(t.Context(), workspaceSnapshot{nativeJobs: &jobs.Manager{}})
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	done := make(chan struct{})
 	go func() {

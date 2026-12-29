@@ -34,7 +34,7 @@ func TestServerOperationReleasesAdmissionBeforeFollowingEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws := workspaceSnapshot{generation: 1, ctx: context.Background(), admissionGate: gate, upstream: address}
-	s := &Server{workspace: ws, upstreamClient: upstream.Client()}
+	s := &Server{workspace: newWorkspaceGeneration(t.Context(), ws), upstreamClient: upstream.Client()}
 	_, handled, err := s.dispatchServerOperation(t.Context(), ws, "inspect", nil, false, nil, "", nil, func(map[string]any) {})
 	if !handled || err != nil {
 		t.Fatalf("dispatch: handled=%v err=%v", handled, err)

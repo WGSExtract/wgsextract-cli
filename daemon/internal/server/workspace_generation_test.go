@@ -23,7 +23,7 @@ func TestWorkspaceGenerationRetiresWithoutReaders(t *testing.T) {
 		t.Fatal("zero-owner retirement did not schedule cancellation")
 	}
 	cancel()
-	if g.data.ctx.Err() == nil {
+	if g.ctx.Err() == nil {
 		t.Fatal("retired generation still live")
 	}
 	if again := g.retire(true); again != nil {
@@ -45,11 +45,11 @@ func TestWorkspaceGenerationRetainedOwners(t *testing.T) {
 		t.Fatal("canceled owned generation")
 	}
 	a.Release()
-	if g.data.ctx.Err() != nil {
+	if g.ctx.Err() != nil {
 		t.Fatal("canceled before last release")
 	}
 	b.Release()
-	if g.data.ctx.Err() == nil {
+	if g.ctx.Err() == nil {
 		t.Fatal("last release did not cancel")
 	}
 	b.Release()
@@ -76,7 +76,7 @@ func TestWorkspaceGenerationForcedRetirement(t *testing.T) {
 		t.Fatal("retained force-retired generation")
 	}
 	cancel()
-	if g.data.ctx.Err() == nil {
+	if g.ctx.Err() == nil {
 		t.Fatal("forced retirement did not cancel")
 	}
 	a.Release()
@@ -112,7 +112,7 @@ func TestWorkspaceGenerationFinalReleaseAgainstPublication(t *testing.T) {
 	cancel()
 	close(proceed)
 	<-finished
-	if old.data.ctx.Err() == nil || next.data.ctx.Err() != nil {
+	if old.ctx.Err() == nil || next.ctx.Err() != nil {
 		t.Fatal("wrong generation canceled")
 	}
 	if again := lease.releaseAction(); again != nil {
@@ -166,7 +166,7 @@ func TestWorkspaceGenerationConcurrentRelease(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	if g.data.ctx.Err() == nil {
+	if g.ctx.Err() == nil {
 		t.Fatal("concurrent releases leaked generation")
 	}
 	if g.refs != 0 {
@@ -238,8 +238,8 @@ func TestWorkspaceGenerationConcurrentLifecycle(t *testing.T) {
 			if err != nil && !errors.Is(err, errWorkspaceLeaseClosed) {
 				t.Errorf("Snapshot: %v", err)
 			}
-			if err == nil && (view.ctx != g.data.ctx || view.cancel != nil) {
-				t.Error("Snapshot returned the wrong context or exposed cancellation")
+			if err == nil && view.ctx != g.ctx {
+				t.Error("Snapshot returned the wrong context")
 			}
 		},
 		// Snapshot must also race its own owner's release: retirement alone
@@ -270,7 +270,7 @@ func TestWorkspaceGenerationConcurrentLifecycle(t *testing.T) {
 	if g.refs != 0 {
 		t.Fatalf("refs = %d after every owner released", g.refs)
 	}
-	if g.data.ctx.Err() == nil {
+	if g.ctx.Err() == nil {
 		t.Error("retired generation still live after all owners released")
 	}
 	if got := cancels.Load(); got != 1 {
@@ -299,9 +299,6 @@ func TestWorkspaceGenerationGracefulRetainAfterRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.cancel != nil {
-		t.Fatal("borrowed view exposes cancellation")
-	}
 	if view.ctx.Err() != nil {
 		t.Fatal("retained view canceled too soon")
 	}
@@ -318,7 +315,7 @@ func TestWorkspaceGenerationCurrentZeroOwnersStaysLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Release()
-	if g.data.ctx.Err() != nil {
+	if g.ctx.Err() != nil {
 		t.Fatal("current generation canceled at zero owners")
 	}
 	b, err := g.acquire()
@@ -326,4 +323,54 @@ func TestWorkspaceGenerationCurrentZeroOwnersStaysLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Release()
+}
+
+func TestWorkspaceGenerationPublicationWithLease(t *testing.T) {
+	s, err := New(Config{APIToken: testDesktopToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	initial := s.workspace
+	if initial.generation != 1 || initial.upstream != nil || initial.admissionGate == nil {
+		t.Fatal("unexpected initial workspace")
+	}
+	if _, ok, err := s.swapWorkspaceIfGeneration(0, nil, "", true); err != nil || ok || s.workspace != initial {
+		t.Fatal("stale conditional swap changed the workspace")
+	}
+	lease, err := initial.acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	if _, err := s.UpdateWorkspace(nil, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initial.acquire(); !errors.Is(err, errWorkspaceLeaseClosed) {
+		t.Fatal("gracefully replaced generation still accepts new leases")
+	}
+	lease.Release()
+	if initial.ctx.Err() != nil {
+		t.Fatal("last lease canceled a generation still available to unleased snapshots")
+	}
+
+	beforeMove := s.workspace
+	moving, err := beforeMove.acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer moving.Release()
+	s.detachWorkspaceForMove()
+	if beforeMove.ctx.Err() != context.Canceled || s.workspace.ctx.Err() != nil {
+		t.Fatal("forced move did not cancel only its predecessor")
+	}
+	if _, err := moving.Retain(); !errors.Is(err, errWorkspaceLeaseClosed) {
+		t.Fatal("retained a force-retired generation")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if initial.ctx.Err() != context.Canceled || s.workspace.ctx.Err() != context.Canceled {
+		t.Fatal("shutdown did not cancel both retained and current contexts")
+	}
 }

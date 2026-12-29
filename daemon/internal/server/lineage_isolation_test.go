@@ -245,7 +245,7 @@ func TestLaunchPublicDownloadPassesJobIDToPreparePublicDownload(t *testing.T) {
 		nativeJobs:    mgr,
 		admissionGate: make(chan struct{}, 1),
 	}
-	srv.workspace = ws
+	srv.workspace = newWorkspaceGeneration(t.Context(), ws)
 
 	launchID1 := "11111111-1111-4111-8111-111111111111"
 	launchID2 := "22222222-2222-4222-8222-222222222222"
@@ -345,7 +345,7 @@ func TestDispatchNativeRerunAllocatesFreshUUIDv4UnlessResuming(t *testing.T) {
 		nativeJobs:    mgr,
 		admissionGate: make(chan struct{}, 1),
 	}
-	srv.workspace = ws
+	srv.workspace = newWorkspaceGeneration(t.Context(), ws)
 
 	// 1. Fresh rerun (Resume: false) pre-generates a fresh UUIDv4, submits with that exact ID,
 	//    and persists IsolatedOutdir=true on the rerun record.
@@ -476,7 +476,7 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 		nativeJobs:    mgr,
 		admissionGate: make(chan struct{}, 1),
 	}
-	srv.workspace = ws
+	srv.workspace = newWorkspaceGeneration(t.Context(), ws)
 
 	// 1. Review via POST /v1/data/downloads passes empty jobID ("") to PreparePublicDownload.
 	reviewPayload, err := json.Marshal(map[string]any{
