@@ -25,6 +25,7 @@ from wgsextract_cli.core.mt_closest import (
 )
 from wgsextract_cli.core.mt_closest_vcf import MtVcfSample, sample_from_vcf
 from wgsextract_cli.core.result_context import warn
+from wgsextract_cli.core.results import human_output
 from wgsextract_cli.core.utils import WGSExtractError
 
 MATCHES = "closest_mitogenomes.tsv"
@@ -215,14 +216,14 @@ def _rank_sample(
             for site in report.mixed_sites
         ],
     }
-    print(f"Closest published mitogenomes (mitoLEAF Table S4, top {top}):")
+    human_output(f"Closest published mitogenomes (mitoLEAF Table S4, top {top}):")
     for match in report.matches:
-        print(
+        human_output(
             f"  {match.accession}\t{match.haplogroup}\tdistance {match.distance}"
             f"\t{match.compared_positions} positions compared"
         )
     if report.mixed_sites:
-        print(
+        human_output(
             "  Mixed sites left out: "
             + ", ".join(
                 f"{s.position} {s.alt}"
@@ -232,6 +233,6 @@ def _rank_sample(
         )
     if sample.unassessed:
         kinds = " and ".join(f"{kind}s" for kind in sorted(sample.unassessed))
-        print(f"  Not compared, because the sample's caller skips them: {kinds}")
-    print(f"  {len(published.skipped_records)} records skipped: see {SKIPPED}")
+        human_output(f"  Not compared, because the sample's caller skips them: {kinds}")
+    human_output(f"  {len(published.skipped_records)} records skipped: see {SKIPPED}")
     return details, written

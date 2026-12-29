@@ -31,6 +31,7 @@ from wgsextract_cli.core import ancestry, ancestry_reference
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.raw.consensus_codes import decode_consensus_base
+from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.reference_resolver import read_fai_lengths
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import WGSExtractError, popen
@@ -40,14 +41,13 @@ if TYPE_CHECKING:
 
     from .admixture import Genotypes
 
-SUFFIXES: Final = (".cfa", ".cfa.gz", ".cfa.bgz")
 ROLE: Final = "consensus_fasta"
 # cFASTA characters that carry no SNV genotype: unread, or a deletion.
 _NO_CALL: Final = frozenset("N-BDHV")
 
 
 def is_cfasta(path: str | Path) -> bool:
-    return str(path).lower().endswith(SUFFIXES)
+    return is_cfasta_path(path)
 
 
 def cfasta_genotypes(

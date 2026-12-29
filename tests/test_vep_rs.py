@@ -1134,3 +1134,13 @@ def test_run_wgsextract_reads_vep_engine_from_current_config(
     run_wgsextract("annotate", "vep", "-i", str(tmp_path / "in.vcf.gz"))
 
     assert seen == [*order, None]
+
+
+@pytest.mark.parametrize("document", ["[]", "null", "42", '"cache"'])
+def test_verify_vep_rs_cache_rejects_nonobject_metadata(tmp_path, document):
+    params = DataCheckParams(dataset="vep", engine="vep-rs", vep_cache=tmp_path)
+    folder = params.version_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "info.json").write_text(document)
+    with pytest.raises(WGSExtractError, match="info.json.*object"):
+        _vep_rs_cache.verify_vep_rs_cache(params)

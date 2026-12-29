@@ -2,10 +2,11 @@
 
 A report describes this installation (versions, OS, CPU, RAM, tools, settings)
 and, when there is one, a run: its command line, exit status, error, warnings
-and log tail. It never contains genotypes, reads, file contents, sample names,
-user or host names, full paths or secrets: every string taken from the run or
-the settings goes through ``Redactor`` first, and the result's ``details`` are
-left out entirely. Nothing is sent anywhere; the report becomes a GitHub
+and log tail. Every string taken from the run or settings goes through
+``Redactor`` first, and the result's ``details`` are left out entirely. If a
+batch file is unavailable, a warning explains that its sample names could not
+be collected for redaction; the user must check the report before sharing.
+Nothing is sent anywhere; the report becomes a GitHub
 new-issue link that the user reviews and submits in their own browser.
 """
 
@@ -104,6 +105,7 @@ class IssueReport:
     truncated: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     file_name: str = ""
+    privacy_warnings: tuple[str, ...] = ()
 
     @property
     def body(self) -> str:
@@ -111,10 +113,11 @@ class IssueReport:
         description = self.description or (
             "_Describe what you did, what you expected and what happened instead._"
         )
+        notice = _privacy_notice(self.privacy_warnings)
         return (
-            f"# {self.title}\n\n## What happened?\n\n{description}\n\n"
+            notice + f"# {self.title}\n\n## What happened?\n\n{description}\n\n"
             f"## Steps to reproduce\n\n{STEPS_PLACEHOLDER}\n\n"
-            f"## Diagnostics\n\n{self.diagnostics}"
+            f"## Diagnostics\n\n{self.diagnostics.removeprefix(notice)}"
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -131,6 +134,7 @@ class IssueReport:
             "diagnostics": self.diagnostics,
             "link_diagnostics": self.link_diagnostics,
             "file_name": self.file_name,
+            "privacy_warnings": list(self.privacy_warnings),
         }
 
     def save(self, directory: Path) -> Path:
@@ -151,11 +155,21 @@ STEPS_PLACEHOLDER = (
 )
 
 
+def _privacy_notice(warnings: Sequence[str]) -> str:
+    return "".join(f"> {warning}\n" for warning in warnings) + (
+        "\n" if warnings else ""
+    )
+
+
 def issue_url(report: IssueReport, *, max_length: int = MAX_URL_LENGTH) -> str:
     """The GitHub new-issue link for ``report``'s title, description and
     ``link_diagnostics``. If it would exceed ``max_length``, the diagnostics are
     cut at a line, then the description and the title are shortened."""
     lines = report.link_diagnostics.splitlines()
+    notice = _privacy_notice(report.privacy_warnings)
+    protected = (
+        len(notice.splitlines()) if report.link_diagnostics.startswith(notice) else 0
+    )
     title, description = report.title, report.description
     cut = False
     while True:
@@ -169,8 +183,11 @@ def issue_url(report: IssueReport, *, max_length: int = MAX_URL_LENGTH) -> str:
         url = _url(title, description, diagnostics, report.labels)
         if len(url) <= max_length:
             return url
-        if lines:
-            lines, cut = lines[: len(lines) - max(1, len(lines) // 8)], True
+        if len(lines) > protected:
+            lines, cut = (
+                lines[: max(protected, len(lines) - max(1, len(lines) // 8))],
+                True,
+            )
         elif len(description) > 40:
             description = description[: len(description) * 3 // 4].rstrip() + " [...]"
         elif description:
@@ -201,6 +218,7 @@ class _Sections:
     environment: list[str]
     tools: list[str]
     settings: list[str]
+    privacy_warnings: list[str]
 
     def render(
         self,
@@ -231,7 +249,7 @@ class _Sections:
             parts += ["### Settings", "", *self.settings, ""]
         if note:
             parts += [note, ""]
-        return "\n".join(parts).rstrip() + "\n"
+        return _privacy_notice(self.privacy_warnings) + "\n".join(parts).rstrip() + "\n"
 
 
 def _human_size(n: object) -> str:
@@ -332,9 +350,16 @@ def build_report(
         raise UsageError(f"--max-url-length must be at least {MIN_URL_LENGTH}.")
     now = now or datetime.now(timezone.utc)
     manifest = run.manifest if run else {}
-    sensitive, safe = _sensitive_names(manifest)
+    sensitive, safe, unreadable_batches = _sensitive_names(
+        manifest, working_directory=run.working_directory if run else None
+    )
     redactor = Redactor.for_this_computer(sensitive=sensitive, safe_names=safe)
 
+    privacy_warnings = [
+        f"WARNING: Sample names from {redactor.path(path)} could not be redacted. "
+        "Check this report before sharing."
+        for path in unreadable_batches
+    ]
     run_lines: list[str] = []
     metrics: list[str] = []
     warnings: list[str] = []
@@ -357,6 +382,7 @@ def build_report(
         environment=[redactor.text(line) for line in environment_lines()],
         tools=tools,
         settings=settings_lines(redactor),
+        privacy_warnings=privacy_warnings,
     )
     title = (
         redactor.text(title, results=False).strip()
@@ -389,6 +415,7 @@ def build_report(
         source=run.source if run else "none",
         notes=tuple(notes),
         file_name=file_name,
+        privacy_warnings=tuple(privacy_warnings),
     )
     report = _fit(report, sections, log_lines, max_url_length)
     return replace(report, redactions=redactor.summary())

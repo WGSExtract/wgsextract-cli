@@ -794,3 +794,29 @@ def test_painting_file_for_another_base_is_not_used(
         result = run_admixture(sample, raw, tmp_path / "out", paint="continental")
     assert result.exit_code != 0
     assert "chromosome painting reference" in str(result.error)
+
+
+@needs_htslib
+def test_empty_chip_overlap_uses_base_painting_sites(
+    tmp_path, sample, raw_kit, groups, monkeypatch, run_admixture
+):
+    import hashlib
+
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 0.9)
+    path = groups["file"]
+    with np.load(path) as data:
+        arrays = {key: data[key] for key in data.files}
+    for key in arrays:
+        if key.startswith("pos"):
+            arrays[key] = arrays[key] + 1
+    np.savez_compressed(path, **arrays)
+    monkeypatch.setattr(
+        ancestry_reference,
+        "PAINTING_SHA256",
+        hashlib.sha256(path.read_bytes()).hexdigest(),
+    )
+    raw = Path(shutil.copyfile(raw_kit, tmp_path / "kit.txt"))
+    result = run_admixture(sample, raw, tmp_path / "out", paint="continental")
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_reference"] == "base"
+    assert result.metrics["ancestry_painting_sites"] > 0

@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,9 +43,6 @@ var (
 	// ErrOnlineOnly indicates the file is an online-only cloud placeholder that
 	// must not be opened or recalled without user consent.
 	ErrOnlineOnly = errors.New("file is online-only")
-
-	vcfContigIDRe  = regexp.MustCompile(`ID=([^,>]+)`)
-	vcfContigLenRe = regexp.MustCompile(`length=(\d+)`)
 
 	sniffHooksMu    sync.RWMutex
 	checkOnlineOnly = dataless.IsOnlineOnlyPath
@@ -624,7 +620,7 @@ func parseVCF(br *bufio.Reader, limit int64, compressed, bgzf bool) (*HeaderInfo
 		Compressed: compressed,
 		BGZF:       bgzf,
 		HeaderText: header,
-		Contigs:    parseVCFContigs(header),
+		Contigs:    ParseVCFContigs(header),
 		Samples:    samples,
 	}, nil
 }
@@ -659,10 +655,10 @@ func parseFASTQ(br *bufio.Reader, limit int64, compressed, bgzf bool) (*HeaderIn
 		return nil, ErrUnrecognizedFormat
 	}
 	readID := strings.Fields(lines[0][1:])
-	firstRead := ""
-	if len(readID) > 0 {
-		firstRead = readID[0]
+	if len(readID) == 0 {
+		return nil, ErrUnrecognizedFormat
 	}
+	firstRead := readID[0]
 	return &HeaderInfo{
 		Format:          FormatFASTQ,
 		Compressed:      compressed,
@@ -745,27 +741,63 @@ func parseSAMSamples(header string) []string {
 	return out
 }
 
-func parseVCFContigs(header string) map[string]int64 {
+// ParseVCFContigs reads exact structured contig keys; absent lengths are zero.
+func ParseVCFContigs(header string) map[string]int64 {
 	contigs := make(map[string]int64)
 	for _, line := range strings.Split(header, "\n") {
 		line = strings.TrimRight(line, "\r")
-		if !strings.HasPrefix(line, "##contig=<") {
+		fields, ok := strings.CutPrefix(line, "##contig=<")
+		if !ok || !strings.HasSuffix(fields, ">") {
 			continue
 		}
-		idMatch := vcfContigIDRe.FindStringSubmatch(line)
-		if idMatch == nil {
-			continue
-		}
+		fields = strings.TrimSuffix(fields, ">")
+		var id string
 		var length int64
-		if lenMatch := vcfContigLenRe.FindStringSubmatch(line); lenMatch != nil {
-			if v, err := strconv.ParseInt(lenMatch[1], 10, 64); err == nil && v > 0 {
-				length = v
+		for _, part := range splitVCFContigFields(fields) {
+			k, v, ok := strings.Cut(part, "=")
+			if !ok {
+				continue
+			}
+			switch strings.TrimSpace(k) {
+			case "ID":
+				id = strings.TrimSpace(v)
+			case "length":
+				if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
+					length = n
+				}
 			}
 		}
-		contigs[idMatch[1]] = length
+		if id != "" {
+			contigs[id] = length
+		}
 	}
 	if len(contigs) == 0 {
 		return nil
 	}
 	return contigs
+}
+
+// Commas inside quoted structured metadata are values, not field separators.
+func splitVCFContigFields(fields string) []string {
+	var result []string
+	start := 0
+	quoted, escaped := false, false
+	for i, ch := range fields {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quoted && ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			quoted = !quoted
+		}
+		if ch == ',' && !quoted {
+			result = append(result, fields[start:i])
+			start = i + 1
+		}
+	}
+	return append(result, fields[start:])
 }

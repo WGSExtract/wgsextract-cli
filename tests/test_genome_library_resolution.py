@@ -890,3 +890,13 @@ def test_health_callability_dispatches_explicit_vcf_on_vcf_only_genome(
 )
 def test_pair_stem_drops_the_mate_marker(stem, expected):
     assert pair_stem(stem) == expected
+
+
+def test_tools_needs_parse_does_not_persist_discovered_genome(library):
+    from wgsextract_cli.commands.tools.needs import parse_command
+
+    genome = _genome(library, "sample", "sample.bam")
+    parsed = parse_command(["inspect", "--genome", "sample"])
+    assert parsed is not None
+    assert parsed.input == str(genome / "sample.bam")
+    assert not (genome / GENOME_CONFIG_NAME).exists()

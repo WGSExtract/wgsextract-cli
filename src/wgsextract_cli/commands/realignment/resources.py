@@ -550,6 +550,7 @@ def _report_resource_estimates(
             )
             if fallback:
                 chosen[0], sorting, reported = fallback
+                tool = fallback.command.memory_model
                 gpu_bytes = 0
                 dense_sa_bytes = fallback.command.dense_sa_bytes
                 staged = False

@@ -646,3 +646,19 @@ def test_2930_par_boundary_gene_uses_interval_specific_thresholds(
     assert "haploid_threshold" not in cov_explicit
     assert cov_explicit["gene"]["callable_fraction"] == 0.0  # type: ignore[index]
     assert cov_explicit["exons_below"] == 3
+
+
+def test_export_missing_vcf_contig_reports_unavailable(tmp_path):
+    from wgsextract_cli.api import LookupGeneParams
+    from wgsextract_cli.commands.lookup.gene import _export
+    from wgsextract_cli.core.gene_summary import GeneSummary
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    params = LookupGeneParams(
+        gene="BRCA1", vcf_input=tmp_path / "chr1.vcf", export="all"
+    )
+    result = CommandResult(command="lookup gene")
+    with collecting(result):
+        _export(params, GeneSummary(document={}, warnings=[], variants=None))
+    assert not result.outputs
+    assert "unavailable" in result.text.lower()

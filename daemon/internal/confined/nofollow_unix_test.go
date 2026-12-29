@@ -272,3 +272,38 @@ func TestWriteFileAtomicInDirPreserveMode(t *testing.T) {
 		t.Fatalf("expected new file mode 0600 under umask 0077, got %04o", got)
 	}
 }
+
+func TestReaderOpenRejectsFIFOWithoutWriter(t *testing.T) {
+	dir := realTempDir(t)
+	path := filepath.Join(dir, "styles.css")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	done := make(chan error, 1)
+	go func() {
+		f, err := root.Open("styles.css")
+		if f != nil {
+			f.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrNotRegular) {
+			t.Fatalf("got %v, want ErrNotRegular", err)
+		}
+	case <-time.After(time.Second):
+		// Release the old blocking open before failing, so no goroutine leaks.
+		writer, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			writer.Close()
+			<-done
+		}
+		t.Fatal("Reader.Open blocked on a FIFO without a writer")
+	}
+}

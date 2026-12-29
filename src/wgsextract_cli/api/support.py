@@ -10,8 +10,9 @@ fits them into a GitHub new-issue link::
     api.support.open_issue(report)         # the user submits it on GitHub
 
 Nothing is uploaded: the link opens GitHub's new-issue form in the browser,
-where the user reviews and submits it. Reports never contain genotypes, reads,
-file contents, sample, user or computer names, full paths or secrets.
+where the user reviews and submits it. Local redaction removes identifying and
+genetic data, but when batch names cannot be collected reliably, a warning asks
+the user to check the report before sharing it.
 """
 
 from __future__ import annotations

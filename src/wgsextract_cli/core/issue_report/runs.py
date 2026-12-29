@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import itertools
 import json
 import os
 import re
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.workflow_batch import decode_vcf_cell, read_batch_csv
 
 from .redaction import _DATA_EXTENSIONS, _PROGRAM_EXTENSIONS, _SAFE_PROGRAMS, file_stems
 
@@ -27,6 +27,7 @@ class RunRecord:
     source: str  # "last run", "last failed run", or the kind of --run file
     manifest: dict[str, Any]
     log_tail: list[str] = field(default_factory=list)
+    working_directory: str | None = None
 
     @property
     def command(self) -> str:
@@ -52,7 +53,12 @@ def load_run(
         if document is None:
             return None
         source = "last failed run" if last_failed else "last run"
-        return RunRecord(source, document["result"], _log_tail_of(document))
+        return RunRecord(
+            source,
+            document["result"],
+            _log_tail_of(document),
+            document.get("working_directory"),
+        )
     path = Path(path).expanduser()
     if not path.is_file():
         raise UsageError(f"--run: no such file: {path}")
@@ -64,20 +70,31 @@ def load_run(
             if provenance.is_file()
             else {}
         )
-        return RunRecord("run log (--run)", manifest, _tail_lines(path))
+        return RunRecord(
+            "run log (--run)",
+            manifest,
+            _tail_lines(path),
+            (manifest.get("provenance") or {}).get("working_directory"),
+        )
     document = _read_json(path)
     if name.endswith(".provenance.json"):
         log = Path(str(path)[: -len(".provenance.json")])
         tail = _tail_lines(log) if log.is_file() else []
         return RunRecord(
-            "run log provenance (--run)", _from_provenance(document, commands), tail
+            "run log provenance (--run)",
+            _from_provenance(document, commands),
+            tail,
+            document.get("working_directory"),
         )
     schema = document.get("schema")
     if schema == "wgsextract.last-run/1":
         if not isinstance(document.get("result"), dict):
             raise UsageError("--run: recorded run must contain a result object.")
         return RunRecord(
-            "recorded run (--run)", document["result"], _log_tail_of(document)
+            "recorded run (--run)",
+            document["result"],
+            _log_tail_of(document),
+            document.get("working_directory"),
         )
     if schema == "wgsextract.result/1":
         return RunRecord("result manifest (--run)", document)
@@ -174,6 +191,8 @@ def _tail_lines(path: Path, limit: int = 400) -> list[str]:
 
 # Options naming files or samples, in run-log argv, by params key.
 _INPUT_OPTIONS = {
+    "--batch": "batch",
+    "--entry": "entry",
     "--input": "input",
     "-i": "input",
     "--vcf-input": "vcf_input",
@@ -195,6 +214,10 @@ def _from_provenance(
     for i, arg in enumerate(argv):
         option = arg.split("=", 1)[0]
         value = arg.split("=", 1)[1] if "=" in arg else (argv[i + 1 : i + 2] or [""])[0]
+        if option.startswith("--") and option not in _INPUT_OPTIONS:
+            matches = [full for full in _INPUT_OPTIONS if full.startswith(option)]
+            if len(matches) == 1:
+                option = matches[0]
         if option in _INPUT_OPTIONS:
             params[_INPUT_OPTIONS[option]] = value
         if not words and arg in commands:
@@ -215,6 +238,7 @@ def _from_provenance(
         "warnings": [],
         "provenance": {
             "version": document.get("wgsextract_version"),
+            "working_directory": document.get("working_directory"),
             "argv": argv,
             "params": params,
             "tools": document.get("tool_versions") or {},
@@ -351,51 +375,81 @@ def path_components(paths: Iterable[str]) -> set[str]:
 def batch_names(path: str) -> set[str]:
     """Sample names and input files listed in an ``analyze --batch`` file;
     a batch's errors name its samples."""
-    try:
-        with open(
-            Path(path).expanduser(), encoding="utf-8", newline="", errors="replace"
-        ) as f:
-            head = f.read(1024)
-            f.seek(0)
-            try:
-                dialect: Any = csv.Sniffer().sniff(head)
-            except csv.Error:
-                dialect = csv.excel
-            rows = list(itertools.islice(csv.reader(f, dialect=dialect), 100_000))
-    except csv.Error:
-        raise UsageError("Cannot read batch CSV for report redaction.") from None
-    except OSError:
-        return set()
-    if not rows:
-        return set()
-    header = [c.strip().lower() for c in rows[0]]
+    batch = read_batch_csv(Path(path).expanduser(), errors="replace")
     names: set[str] = set()
-    for row in rows[1:]:
+    paths: set[str] = set()
+    if not batch.confident:
+        # Without reliable columns, no field can be assumed nonpersonal.
+        for row in batch.rows:
+            for cell in row:
+                value = cell.strip()
+                values = [value, *decode_vcf_cell(value)]
+                names.update(values)
+                paths.update(values)
+        names.discard("")
+        return names | path_components(paths)
+    header = [column.lower() for column in batch.headers]
+    for row in batch.rows:
         for column, cell in zip(header, row, strict=False):
-            values = [v.strip() for v in re.split(r"[,;]", cell) if v.strip()]
+            values = [
+                cell.strip(),
+                *(v.strip() for v in re.split(r"[,;]", cell) if v.strip()),
+            ]
             if column in ("name", "sample", "id"):
                 names |= set(values)
-            elif column in ("input", "bam", "cram") or "vcf" in column:
-                names |= path_components(values)
-    return names
+            elif "vcf" in column:
+                paths.update(decode_vcf_cell(cell))
+            elif column in ("input", "bam", "cram"):
+                paths.update(values)
+    names.discard("")
+    return names | path_components(paths)
 
 
-def _sensitive_names(manifest: Mapping[str, Any]) -> tuple[set[str], set[str]]:
+def _sensitive_names(
+    manifest: Mapping[str, Any], *, working_directory: str | None = None
+) -> tuple[set[str], set[str], list[str]]:
     """Names that may identify a person (input and output file stems, every
     folder of a path the run used, --genome, a batch file's samples), and
     catalog reference stems that are safe to show."""
-    from wgsextract_cli.core.config import configured_paths
+    from wgsextract_cli.core.config import configured_paths, settings
 
     sensitive: set[str] = set()
     for record in [*(manifest.get("inputs") or []), *(manifest.get("outputs") or [])]:
         if isinstance(record, Mapping) and record.get("kind") != "directory":
             sensitive |= file_stems(str(record.get("path") or ""))
     configured = configured_paths()
-    sensitive |= path_components(_path_strings([manifest, configured]))
+    sensitive |= path_components(
+        _path_strings([manifest, configured, working_directory])
+    )
     provenance = manifest.get("provenance") or {}
     params = provenance.get("params") or {}
-    if isinstance(params.get("batch"), str):
-        sensitive |= batch_names(params["batch"])
+    batch_path = params.get("batch")
+    used_batch = bool(batch_path)
+    if not batch_path and manifest.get("command") == "workflow run":
+        batch_path = settings.get("batch_file_path")
+        # Run-log provenance retains the singular --vcf-input spelling.
+        used_batch = not any(
+            params.get(key) for key in ("input", "vcf_inputs", "vcf_input", "entry")
+        )
+    unreadable_batches: list[str] = []
+    if isinstance(batch_path, str):
+        resolved = Path(batch_path).expanduser()
+        try:
+            if not resolved.is_absolute():
+                if (
+                    not isinstance(working_directory, str)
+                    or not Path(working_directory).is_absolute()
+                ):
+                    if used_batch:
+                        unreadable_batches.append(str(resolved))
+                    # A current-folder candidate can only add redaction; it
+                    # cannot establish that all of the original names were found.
+                else:
+                    resolved = Path(working_directory) / resolved
+            sensitive |= batch_names(str(resolved))
+        except (OSError, UnicodeError, UsageError):
+            if used_batch and str(resolved) not in unreadable_batches:
+                unreadable_batches.append(str(resolved))
     for key in ("input", "vcf_input", "r1", "r2", "mother_vcf", "father_vcf"):
         if isinstance(params.get(key), str):
             sensitive |= file_stems(params[key])
@@ -410,4 +464,4 @@ def _sensitive_names(manifest: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     # names nobody; replacing such words everywhere garbles the report.
     generic = _not_personal_folders() | _SAFE_PROGRAMS
     sensitive = {name for name in sensitive if name.lower() not in generic}
-    return sensitive - safe, safe
+    return sensitive - safe, safe, unreadable_batches

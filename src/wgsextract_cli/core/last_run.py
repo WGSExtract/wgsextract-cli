@@ -67,7 +67,12 @@ class LogTail(logging.Handler):
 
 
 def record_last_run(
-    result: CommandResult, *, log_tail: list[str], log_file: Path | None
+    result: CommandResult,
+    *,
+    log_tail: list[str],
+    log_file: Path | None,
+    working_directory: Path | None = None,
+    private_provenance: bool = False,
 ) -> None:
     """Save ``result`` as the last run (and last failed run, if it failed).
 
@@ -81,6 +86,9 @@ def record_last_run(
 
     document = {
         "schema": SCHEMA_ID,
+        "working_directory": str(working_directory)
+        if working_directory is not None and not private_provenance
+        else None,
         "result": result.to_dict(),
         "log_file": str(log_file) if log_file else None,
         "log_tail": log_tail[-LOG_TAIL_LINES:],
