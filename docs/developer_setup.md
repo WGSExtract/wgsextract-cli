@@ -600,6 +600,38 @@ computer limited to four cores took 37 s for
 the type checks, 46 s for the Go tests and about 5 min for the native build, with
 similar peaks. Downloads and cold compiler caches add time.
 
+**Apple silicon recheck (2026-12-29 UTC).** At commit `d9b02e4baf`, a 16 GB,
+12-core Mac running macOS 27.3.1 completed the following commands one at a time.
+Each used a 10-core, 6 GiB resource lease, starting with about 9 GiB available.
+These are automatic counts within the lease, not unrestricted host defaults.
+Dependencies and download caches were present; the desktop target had not yet
+been built in this checkout.
+
+| Command | Sampled process-tree peak | Wall time | Result |
+| :--- | :--- | :--- | :--- |
+| `pixi run --locked test-ci` | 4.04 GiB | 360 s | 5 automatic workers; 21,405 passed, 717 skipped |
+| `go test ./...` from `daemon/`, inside the locked dev environment | 0.80 GiB | 34 s | All packages passed |
+| `make -C gui build-tauri` | 1.50 GiB | 47 s | 5 automatic Cargo jobs; native app built |
+| `make -C gui test` | 2.17 GiB | 72 s | 6 automatic Node workers; both UIs and Python tooling passed |
+| `npm --prefix gui/next run test:browser` | 1.26 GiB | 399 s | 758 passed |
+| `pixi run --locked --no-install -e dev python scripts/ci_preflight.py --base HEAD^` | 2.88 GiB | 712 s | 26 steps passed |
+
+Preflight compared that commit with its parent to exercise the 416-file batch;
+its memory and time depend on the diff. The Go command needs the locked Python
+on `PATH` as well as Go: from the root, use
+`pixi run --locked --no-install -e dev bash -c 'cd daemon && go test ./...'`.
+An earlier measurement with only the Go executable from Pixi failed because
+system Python lacked dependencies; it is not included as a passing result.
+
+Peaks above come from `agent-coord history --peaks`; wall times come from
+`/usr/bin/time -l`. Its maximum resident set size is a per-process high-water
+mark, not the simultaneous process-tree peak. Host swap-in, swap-out and
+page-out counters did not increase during any measured command; 7.38 MiB of
+pre-existing swap stayed unchanged. No command was stopped for memory, and none
+approached a 10–12 GiB development budget. No further concurrency or test changes
+were needed, so there is no new before/after optimization comparison. These runs
+do not qualify unrestricted defaults, concurrent workflows or Windows ARM64.
+
 **Windows ARM64 candidate measurements (2026-12-24).** These are development
 command measurements, not installer proof or a full 16 GB qualification.
 A 16 GB Windows 11 ARM64 computer ran each command separately under an exclusive
