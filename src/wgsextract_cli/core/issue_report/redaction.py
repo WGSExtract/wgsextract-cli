@@ -155,6 +155,7 @@ _SAMPLE_MENTION = re.compile(
     r"|(\bsamples?\s*\()(?!s\))[^)]*(?=\))"
     r"|(\bsamples?(?:\(s\))?(?:[ _](?:names?|ids?))?\s*[:=]\s*)"
     r"(?!(?:<sample>(?:,\s*|(?=[\s;)]|$)))+(?:[\s;)]|$))[^\s,;)]+(?:,\s*[^\s,;)]+)*"
+    r"|(\bBatch names\s+)(?!<sample>).+?(?=\s+use the same output folder)"
     r"|(\b(?:naming|named|calling) the sample\s+)[^\s,;.)]+"
     rf"|(\bsamples?(?:[ _](?:names?|ids?))?\s+)(?!(?:{_NOT_A_SAMPLE})\b|<|\d+\b)"
     r"['\"]?[^\s,;:)'\"]*[^\s,;:)'\".]['\"]?"

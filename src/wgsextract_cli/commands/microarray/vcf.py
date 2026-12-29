@@ -616,6 +616,14 @@ def _view_vcf_targets(
     return ref_vcf_tab
 
 
+def _reference_block_end(alt: str, info: str) -> int | None:
+    if alt not in _REFERENCE_BLOCK_ALTS:
+        return None
+    return next(
+        (int(item[4:]) for item in info.split(";") if item.startswith("END=")), None
+    )
+
+
 def _expand_gvcf_targets(
     gvcf: str,
     out_vcf: str,
@@ -664,7 +672,7 @@ def _expand_gvcf_targets(
             for line in source:
                 if not line.startswith("#"):
                     chrom, start, _, _, alt, _, _, info, _ = line.split("\t", 8)
-                    if alt not in _REFERENCE_BLOCK_ALTS or "END=" not in info:
+                    if _reference_block_end(alt, info) is None:
                         called.setdefault(chrom, set()).add(int(start))
         # Pass 1: block records per target, REF left for one samtools pass.
         with (
@@ -684,14 +692,7 @@ def _expand_gvcf_targets(
                 fields = line.rstrip("\n").split("\t")
                 end = None
                 if not line.startswith("#") and fields[4] in _REFERENCE_BLOCK_ALTS:
-                    end = next(
-                        (
-                            int(item[4:])
-                            for item in fields[7].split(";")
-                            if item.startswith("END=")
-                        ),
-                        None,
-                    )
+                    end = _reference_block_end(fields[4], fields[7])
                 if end is not None and fields[0] not in fasta_names:
                     fasta_names[fields[0]] = match_chromosome_name(
                         fields[0], fasta_chroms

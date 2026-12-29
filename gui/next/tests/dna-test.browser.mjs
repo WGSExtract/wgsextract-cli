@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { assertMainFits, launchBrowser, pressTab, slugFor } from "./browser.mjs";
+import { advancePoll } from "./poll-clock.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
@@ -34,30 +35,48 @@ const installedAadrReferences = () => ({
   downloadsAvailable: true,
 });
 
-async function triggerJobsPoll(
-  page,
-  getPollCount,
-  urlPattern = /\/(?:v1|api\/next)\/jobs(?:\?.*)?$/,
-  maxBudgetMs = 6_000
-) {
-  const before = getPollCount();
-  const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
-  try {
-    let advanced = 0;
-    while (getPollCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getPollCount() > before) break;
-      const step = Math.min(1_000, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    assert.ok(getPollCount() > before, `Expected jobs poll within ${maxBudgetMs}ms of fake time`);
-    await response;
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
-  }
+async function triggerJobsPoll(page, getPollCount) {
+  await advancePoll(page, getPollCount, /\/(?:v1|api\/next)\/jobs(?:\?.*)?$/);
 }
+
+test("#2294: triggerJobsPoll waits for held route delivery before checking the poll count", async (t) => {
+  const page = await openPage(t);
+  const origin = "http://dna-poll.test";
+  const endpoint = `${origin}/api/next/jobs`;
+  const held = Promise.withResolvers();
+  t.after(held.resolve);
+  let polls = 0;
+  await page.route(`${origin}/`, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<main>DNA poll fixture</main>" })
+  );
+  await page.route(endpoint, async (route) => {
+    await held.promise;
+    polls += 1;
+    await route.fulfill({ json: { jobs: [] } });
+  });
+  await page.goto(`${origin}/`);
+  await page.clock.install();
+  // Release only when the helper awaits real delivery. Registering a response
+  // listener alone must not let the fixture counter beat the assertion.
+  const waitForResponse = page.waitForResponse.bind(page);
+  page.waitForResponse = (...args) => {
+    const response = waitForResponse(...args);
+    return {
+      then(resolve, reject) {
+        held.resolve();
+        return response.then(resolve, reject);
+      },
+      catch(reject) {
+        return response.catch(reject);
+      },
+    };
+  };
+  await page.evaluate(() => {
+    globalThis.setTimeout(() => void globalThis.fetch("/api/next/jobs"), 3_000);
+  });
+  await triggerJobsPoll(page, () => polls);
+  assert.equal(polls, 1);
+});
 
 test(
   "DNA-test restores a non-first library source and submitted formats after navigation",
@@ -360,7 +379,7 @@ test(
     await page.route("**/api/next/references", (route) => route.fulfill({ json: installedAadrReferences() }));
     await page.reload();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/matrix.vcf.gz");
-    await aadr1240k.waitFor();
+    await aadr1240k.and(page.locator(":enabled")).waitFor();
     assert.equal(await aadrHo.isDisabled(), false);
     assert.equal(await aadr1240k.isDisabled(), false);
     assert.equal(await aadr2m.isDisabled(), false);

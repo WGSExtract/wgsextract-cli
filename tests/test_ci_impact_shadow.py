@@ -68,6 +68,7 @@ def _stage_impact_scripts(root: Path) -> None:
         "ci_impact_shadow",
         "ci_impact_static",
         "ci_impact_symbols",
+        "ci_macos_routes",
         "ci_run_tests",
         "ci_scan_cache",
         "_ci_select_ast",
@@ -752,3 +753,13 @@ def test_2292_real_gui_paths_match_static_selector_with_zero_misses(
         if missing:
             misses.append((path, missing))
     assert misses == []
+
+
+def test_invalid_deflate_is_observation_gap(tmp_path):
+    from scripts.ci_impact_shadow import observation_map
+
+    path = tmp_path / "broken.gz"
+    path.write_bytes(bytes.fromhex("1f8b08000000000000ff07"))
+    observations, gap = observation_map(tmp_path, path, "HEAD")
+    assert observations == {}
+    assert gap

@@ -750,6 +750,16 @@ class ChunkedAlignment:
             and state.get("schema") == SCHEMA
             and state.get("key") == key
         ):
+            if not self._valid_state(state, len(groups)) and (
+                state.get("chunks")
+                or _finished_path(self.workdir, published)
+                or any(self.workdir.glob("group-*"))
+            ):
+                raise WGSExtractError(
+                    f"The chunked alignment checkpoint in {self.workdir} is malformed; "
+                    "completed work was left unchanged. Restore the checkpoint to resume, "
+                    "or discard the work with --force-step align, --force or --no-resume."
+                )
             if self._intact(state, len(groups)):
                 done = len(state["chunks"])
                 logging.info(
@@ -789,8 +799,40 @@ class ChunkedAlignment:
         self._save(state)
         return state
 
+    def _valid_state(self, state: dict[str, Any], groups: int) -> bool:
+        """Whether the checkpoint can be interpreted without guessing missing fields."""
+        chunks = state.get("chunks")
+        merged_groups = state.get("merged")
+        if (
+            not isinstance(chunks, dict)
+            or not isinstance(merged_groups, list)
+            or any(type(state.get(k)) is not bool for k in ("index", "done"))
+            or any(
+                type(state.get(k)) is not int or state[k] < 0
+                for k in ("assembled", "bytes")
+            )
+            or state["assembled"] > groups
+            or any(type(g) is not int or not 0 <= g < groups for g in merged_groups)
+        ):
+            return False
+        for number, sizes in chunks.items():
+            if (
+                not isinstance(number, str)
+                or not number.isascii()
+                or not number.isdigit()
+                or len(number) > len(str(len(self.chunks)))
+                or not 0 <= int(number) < len(self.chunks)
+                or not isinstance(sizes, list)
+                or len(sizes) != groups
+                or any(type(size) is not int or size < 0 for size in sizes)
+            ):
+                return False
+        return True
+
     def _intact(self, state: dict[str, Any], groups: int) -> bool:
         """Whether every file the state counts on is there as recorded."""
+        if not self._valid_state(state, groups):
+            return False
         merged = set(state["merged"])
         for number, sizes in state["chunks"].items():
             for group, size in enumerate(sizes):

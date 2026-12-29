@@ -312,8 +312,8 @@ def test_raw_phase_full_trio_autosome_indels_and_sex_chromosomes(tmp_path: Path)
     assert res.metrics["mendelian_violations"] == 1
     assert res.metrics["ins_phased"] == 1
 
-    mat_path = tmp_path / "out/kid_maternal.hfna.gz"
-    pat_path = tmp_path / "out/kid_paternal.hfna.gz"
+    mat_path = tmp_path / "out/kid_maternal.cfa.gz"
+    pat_path = tmp_path / "out/kid_paternal.cfa.gz"
     assert (
         mat_path.is_file()
         and Path(f"{mat_path}.fai").is_file()
@@ -455,8 +455,8 @@ def test_raw_phase_duo_mother_only_and_unphased_n_masking(tmp_path: Path):
     assert res.metrics["mendelian_violations"] == 1
     assert not (tmp_path / "duo_out/kid_phase.html").exists()
 
-    mat_seqs = _read_hfna(tmp_path / "duo_out/kid_maternal.hfna")
-    pat_seqs = _read_hfna(tmp_path / "duo_out/kid_paternal.hfna")
+    mat_seqs = _read_hfna(tmp_path / "duo_out/kid_maternal.cfa")
+    pat_seqs = _read_hfna(tmp_path / "duo_out/kid_paternal.cfa")
     assert mat_seqs["chr1"] == "AANGN"
     assert pat_seqs["chr1"] == "AGNCN"
 
@@ -480,7 +480,7 @@ def test_raw_phase_indexes_outputs_under_parent_directory(
     )  # fmt: skip
     assert rc == 0, stderr
 
-    suffix = ".hfna.gz" if compress else ".hfna"
+    suffix = ".cfa.gz" if compress else ".cfa"
     for label, sequence in (("maternal", "AA"), ("paternal", "AG")):
         fasta = tmp_path / "results" / f"kid_{label}{suffix}"
         assert _read_hfna(fasta) == {"chr1": sequence}
@@ -550,8 +550,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
             outdir=tmp_path / "reg_out",
         )
     )
-    mat_seqs = _read_hfna(tmp_path / "reg_out/kid_reg_maternal.hfna")
-    pat_seqs = _read_hfna(tmp_path / "reg_out/kid_reg_paternal.hfna")
+    mat_seqs = _read_hfna(tmp_path / "reg_out/kid_reg_maternal.cfa")
+    pat_seqs = _read_hfna(tmp_path / "reg_out/kid_reg_paternal.cfa")
     # pos 1 composite phased: mat='a' + chr1_1='G', pat='C' (no chr1_1)
     assert mat_seqs["chr1"][0] == "a" and pat_seqs["chr1"][0] == "C"
     assert mat_seqs["chr1_1"] == "G" and "chr1_1" not in pat_seqs
@@ -561,7 +561,7 @@ def test_raw_phase_review_regressions(tmp_path: Path):
     # pos 4 preserves [alleles=AT,GC] in header
     hdr_lines = [
         ln
-        for ln in (tmp_path / "reg_out/kid_reg_maternal.hfna")
+        for ln in (tmp_path / "reg_out/kid_reg_maternal.cfa")
         .read_text(encoding="utf-8")
         .splitlines()
         if ln.startswith(">chr1_4")
@@ -576,7 +576,7 @@ def test_raw_phase_review_regressions(tmp_path: Path):
 
     # Header modifiers sanitized (no nested [brackets] breaking parser)
     first_hdr = (
-        (tmp_path / "reg_out/kid_reg_maternal.hfna")
+        (tmp_path / "reg_out/kid_reg_maternal.cfa")
         .read_text(encoding="utf-8")
         .splitlines()[0]
     )
@@ -634,35 +634,44 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         tmp_path / "idx_kid.cfa.gz",
         {"chr1": "AAaAA"},
         sample="IKID",
-        insertions=[("chr1", 3, "VV")],
+        insertions=[("chr1", 3, "KK")],
         compress=True,
     )
     unidx_mom = _write_cfa(
         tmp_path / "unidx_mom.cfa",
         {"chr1": "AAaAA"},
         sample="UMOM",
-        insertions=[("chr1", 3, "VV")],
+        insertions=[("chr1", 3, "TT")],
         compress=False,
     )
     unidx_dad = _write_cfa(
         tmp_path / "unidx_dad.cfa",
-        {"chr1": "AAAAA"},
+        {"chr1": "AAaAA"},
         sample="UDAD",
+        insertions=[("chr1", 3, "GG")],
         compress=False,
     )
-    res_mix = api.consensus.phase(
-        api.ConsensusPhaseParams(
-            input=idx_kid,
-            mother=unidx_mom,
-            father=unidx_dad,
-            compress=False,
-            outdir=tmp_path / "mix_out",
-        )
+    for parent in (unidx_mom, unidx_dad):
+        Path(f"{parent}.fai").unlink()
+        with ConsensusFastaReader(parent) as reader:
+            assert not reader.indexed
+    with ConsensusFastaReader(idx_kid) as reader:
+        assert reader.indexed
+    # The API prepares private indexes; call the engine to cover streaming parents.
+    mix_out = tmp_path / "mix_out"
+    mix_out.mkdir()
+    res_mix = phase_cfasta_trio(
+        idx_kid,
+        mother_path=unidx_mom,
+        father_path=unidx_dad,
+        maternal_out=mix_out / "idx_kid_maternal.hfna",
+        paternal_out=mix_out / "idx_kid_paternal.hfna",
+        compress=False,
     )
-    assert res_mix.metrics["ins_phased"] == 1
+    assert res_mix.totals.ins_phased == 1
     mix_mat = _read_hfna(tmp_path / "mix_out/idx_kid_maternal.hfna")
     mix_pat = _read_hfna(tmp_path / "mix_out/idx_kid_paternal.hfna")
-    assert mix_mat["chr1_3"] == "TT" and "chr1_3" not in mix_pat
+    assert mix_mat["chr1_3"] == "TT" and mix_pat["chr1_3"] == "GG"
 
     # 4. --region preserves coordinate slice in output header & insertion anchor stays in bounds.
     region_kid = _write_cfa(
@@ -695,7 +704,7 @@ def test_raw_phase_review_regressions(tmp_path: Path):
             outdir=tmp_path / "region_out",
         )
     )
-    reg_mat = _read_hfna(tmp_path / "region_out/reg_slice_kid_maternal.hfna")
+    reg_mat = _read_hfna(tmp_path / "region_out/reg_slice_kid_maternal.cfa")
     assert "chr1:3-8" in reg_mat and len(reg_mat["chr1:3-8"]) == 6
     assert reg_mat["chr1:3-8"][2] == "a" and reg_mat["chr1_5"] == "TT"
 
@@ -730,10 +739,10 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         res_iupac.metrics["het_phased"] == 0 and res_iupac.metrics["het_unphased"] == 1
     )
     assert res_iupac.metrics["mendelian_violations"] == 1
-    dn_mat = _read_hfna(tmp_path / "dn_iupac/dn_kid_maternal.hfna")
-    dn_pat = _read_hfna(tmp_path / "dn_iupac/dn_kid_paternal.hfna")
+    dn_mat = _read_hfna(tmp_path / "dn_iupac/dn_kid_maternal.cfa")
+    dn_pat = _read_hfna(tmp_path / "dn_iupac/dn_kid_paternal.cfa")
     assert dn_mat["chr1"][0] == "m" and dn_pat["chr1"][0] == "m"
-    with ConsensusFastaReader(tmp_path / "dn_iupac/dn_kid_maternal.hfna") as r:
+    with ConsensusFastaReader(tmp_path / "dn_iupac/dn_kid_maternal.cfa") as r:
         ins = r.fetch_insertion("chr1", 1)
         assert ins is not None and ins.anchor_alleles == ("AG", "C")
 
@@ -748,8 +757,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         )
     )
     assert res_n.metrics["het_phased"] == 0 and res_n.metrics["het_unphased"] == 1
-    dn_n_mat = _read_hfna(tmp_path / "dn_n/dn_kid_maternal.hfna")
-    dn_n_pat = _read_hfna(tmp_path / "dn_n/dn_kid_paternal.hfna")
+    dn_n_mat = _read_hfna(tmp_path / "dn_n/dn_kid_maternal.cfa")
+    dn_n_pat = _read_hfna(tmp_path / "dn_n/dn_kid_paternal.cfa")
     assert dn_n_mat["chr1"][0] == "N" and "chr1_1" not in dn_n_mat
     assert dn_n_pat["chr1"][0] == "N" and "chr1_1" not in dn_n_pat
 
@@ -985,3 +994,31 @@ def test_haploid_fasta_writer_non_ascii_str_wrap_state_and_invalid_bytes(
         + "\n"
         + "GGG\n"
     )
+
+
+def test_raw_phase_refuses_overwriting_parent_or_proband_input(tmp_path: Path) -> None:
+    """Phasing must refuse when maternal/paternal .cfa outputs would overwrite an input."""
+    out_dir = tmp_path / "results"
+    out_dir.mkdir()
+    kid = tmp_path / "kid.cfa"
+    mom = out_dir / "kid_maternal.cfa"
+    content = (
+        f">chr1 [format={CONSENSUS_FASTA_FORMAT_VERSION}] "
+        "[assembly_type=diploid] [LN=4]\nACGT\n"
+    )
+    kid.write_text(content, encoding="utf-8")
+    mom.write_text(content, encoding="utf-8")
+
+    res = api.consensus.phase(
+        api.ConsensusPhaseParams(
+            input=kid,
+            mother=mom,
+            compress=False,
+            outdir=out_dir,
+        ),
+        check=False,
+    )
+    assert res.exit_code != 0
+    assert res.error is not None
+    assert "would overwrite mother input" in res.error.message
+    assert mom.read_text(encoding="utf-8") == content

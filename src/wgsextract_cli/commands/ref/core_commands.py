@@ -120,7 +120,7 @@ def _index_reference(ref: str, aligner: str, params: RefIndexParams) -> None:
         logging.info("Indexing FASTA with samtools faidx...")
         build_fasta_indexes(ref)
 
-        out_dict = reference_dict_path(ref)
+        out_dict = fasta_prefix(ref) + ".dict"
         logging.info(LOG_MESSAGES["ref_creating_dict"].format(path=out_dict))
         with atomic_output(out_dict, retire_indexes=False) as staged_dict:
             run_command(["samtools", "dict", ref, "-o", staged_dict])
@@ -260,7 +260,10 @@ def _check_dict_matches(ref: str, lengths: dict[str, int]) -> None:
     for line in dict_path.read_text(encoding="utf-8").splitlines():
         if line.startswith("@SQ"):
             tags = dict(f.split(":", 1) for f in line.split("\t")[1:] if ":" in f)
-            listed[tags.get("SN", "")] = int(tags.get("LN", 0))
+            name = tags.get("SN", "")
+            if name in listed:
+                raise WGSExtractError(f"{dict_path} has duplicate contig {name!r}.")
+            listed[name] = int(tags.get("LN", 0))
     if listed != lengths:
         raise WGSExtractError(
             f"{dict_path} doesn't match {Path(ref).name}'s contigs. Delete it and "

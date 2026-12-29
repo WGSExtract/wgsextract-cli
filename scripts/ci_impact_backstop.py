@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from scripts.ci_github import GitHub
+from scripts.ci_github import GitHub, gh_api_bytes
 from scripts.ci_impact_results import file_results
 from scripts.ci_issues import IssueReports
 from scripts.ci_test_dependencies import test_module_paths
@@ -240,9 +240,10 @@ def receipt_from_run(gh: GitHub, run: int) -> dict[str, Any]:
     if len(found) != 1 or found[0]["size_in_bytes"] > 2_000_000:
         return {}
     artifact = int(found[0]["id"])
-    binary = subprocess.check_output(
-        ["gh", "api", f"repos/{gh.repository}/actions/artifacts/{artifact}/zip"]
-    )
+    try:
+        binary = gh_api_bytes(f"repos/{gh.repository}/actions/artifacts/{artifact}/zip")
+    except (OSError, subprocess.SubprocessError):
+        return {}
     with zipfile.ZipFile(io.BytesIO(binary)) as archive:
         entry = archive.getinfo("test-selection-shadow.json")
         if entry.file_size > 4_000_000:
@@ -684,8 +685,6 @@ def investigate(
         ),
         coverage,
     )
-    head = git(root, "rev-parse", "HEAD")
-    baseline = green_nightly(gh, root, run, head)
     if not failed:
         print("No identifiable failing test files.")
         return _unattributed(
@@ -695,6 +694,8 @@ def investigate(
             summary=summary,
             threshold=threshold,
         )
+    head = git(root, "rev-parse", "HEAD")
+    baseline = green_nightly(gh, root, run, head)
     if not baseline:
         print("No previous full nightly pass.")
         return _unattributed(

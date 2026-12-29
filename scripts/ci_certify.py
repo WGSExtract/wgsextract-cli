@@ -10,6 +10,8 @@ import os
 import platform
 import re
 import shlex
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -48,7 +50,12 @@ from scripts.ci_changes import (  # noqa: E402
     setup_checks,
 )
 from scripts.ci_optional_tools import SUITES, selected_suites  # noqa: E402
-from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests  # noqa: E402
+from scripts.ci_select_tests import (  # noqa: E402
+    ci_test_targets,
+    macos_test_required,
+    os_selection,
+    select_tests,
+)
 from scripts.ci_worker_lease import leased_test_memory  # noqa: E402
 
 
@@ -347,13 +354,15 @@ def run_layer_result(
             env = layer_command_env(
                 name, command, clean_pytest_env=clean_pytest_env or no_skips
             )
+            basetemp = None
             if pytest_command:
+                basetemp = pytest_basetemp(directory, sha, name, index)
                 xml.unlink(missing_ok=True)
                 command = [
                     *command,
                     *pytest_worker_options(command, workers, env),
                     f"--junitxml={xml}",
-                    f"--basetemp={pytest_basetemp(directory, sha, name, index)}",
+                    f"--basetemp={basetemp}",
                 ]
             cwd = (
                 "gui"
@@ -412,6 +421,21 @@ def run_layer_result(
                         error.returncode, error.cmd
                     ) from error
                 raise
+            finally:
+                if basetemp is not None and sys.platform == "win32":
+
+                    def writable_retry(
+                        function: Any, path: str, error: BaseException
+                    ) -> None:
+                        os.chmod(path, stat.S_IWRITE)
+                        function(path)
+
+                    try:
+                        shutil.rmtree(basetemp, onexc=writable_retry)
+                    except OSError as error:
+                        stream.write(
+                            f"WARNING: could not clean pytest directory {basetemp}: {error}\n"
+                        )
             for report in optional_reports:
                 count += sum(1 for _ in ET.parse(report).iter("testcase"))
             if no_skips:
@@ -800,9 +824,20 @@ def head_selection(base: str, sha: str, host: str) -> HeadSelection:
         "macos-x64": "macos",
         "windows-x64": "windows",
     }[host]
-    platform_targets = os_selection(paths, affected, cli=cli, repository=repository)[
-        lane
-    ]
+    from scripts.ci_macos_routes import macos_diff_relevant
+
+    platform_targets = os_selection(
+        paths,
+        affected,
+        cli=cli,
+        repository=repository,
+        macos_required=macos_test_required(
+            paths,
+            affected,
+            repository=repository,
+            diff_relevant=macos_diff_relevant(base, sha, repository=repository),
+        ),
+    )[lane]
     return HeadSelection(
         repository=repository,
         paths=paths,

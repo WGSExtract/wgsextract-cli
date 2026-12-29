@@ -71,5 +71,8 @@ def _stage_repair(output: str, extension: str) -> Iterator[IO[bytes]]:
 
 
 def _tail(stream: IO[bytes], max_chars: int = 2000) -> str:
-    stream.seek(0)
-    return stream.read().decode(errors="replace")[-max_chars:].strip()
+    stream.seek(0, os.SEEK_END)
+    # UTF-8 uses at most four bytes per character; discard any partial prefix.
+    size = max_chars * 4
+    stream.seek(max(0, stream.tell() - size))
+    return stream.read(size).decode(errors="replace")[-max_chars:].strip()

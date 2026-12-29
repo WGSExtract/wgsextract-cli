@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -411,7 +412,22 @@ func TestOwnershipRetryAfterFailedRestores(t *testing.T) {
 			// Lose the share after releasing Alice. Neither Alice nor Carol
 			// can be restored, leaving Bob and Carol claiming the same file.
 			offline := false
+			var offlineMu sync.Mutex
+			// Make the first sibling probes meet before accessing offline, so
+			// the race regression does not depend on scanner scheduling.
+			opts.Workers = 2
+			aliceProbed, bobProbed := make(chan struct{}), make(chan struct{})
+			var aliceOnce, bobOnce sync.Once
 			opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+				switch path {
+				case alice:
+					aliceOnce.Do(func() { close(aliceProbed); <-bobProbed })
+				case bob:
+					bobOnce.Do(func() { close(bobProbed); <-aliceProbed })
+				}
+				// Scanner workers share this simulated connection state.
+				offlineMu.Lock()
+				defer offlineMu.Unlock()
 				if path == bob && !offline {
 					data, err := os.ReadFile(alice)
 					offline = err == nil && !strings.Contains(string(data), "sample.vcf")

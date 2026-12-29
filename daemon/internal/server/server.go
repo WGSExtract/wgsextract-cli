@@ -403,8 +403,6 @@ type Server struct {
 	resultReaders     map[uint64]int
 
 	preflight                 jobs.PreflightEvaluator
-	capabilitiesMu            sync.Mutex
-	cachedCapabilities        *jobs.Capabilities
 	cliRuntimeProbeMu         sync.Mutex
 	cliRuntimeProbeGeneration uint64
 	cliRuntimeProbePath       string
@@ -625,6 +623,7 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
+	s.bindConfigFingerprint(cfg.NativeJobManager)
 	if cfg.PreflightAllowed != nil {
 		s.baseNativeAllowed = cloneAllowedRoots(cfg.PreflightAllowed)
 		s.hasBaseNativeAllowed = true
@@ -738,6 +737,7 @@ func New(cfg Config) (*Server, error) {
 			s.mcpOwnedManager = mcpMgr
 			s.mcpTempDir = tmpDir
 		}
+		s.bindConfigFingerprint(mcpMgr)
 		s.mcpManager = mcpMgr
 		if cfg.PreflightAllowed != nil {
 			s.baseMCPAllowed = cloneAllowedRoots(cfg.PreflightAllowed)
@@ -1069,6 +1069,7 @@ func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, 
 // UpdateNativeJobManager atomically updates the workspace's native Go JobManager and advances
 // workspace generation, cancelling existing workspace-bound streams when cancelExistingStreams is true.
 func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExistingStreams bool) uint64 {
+	s.bindConfigFingerprint(newManager)
 	s.workspaceMu.Lock()
 	prevCancel := s.workspace.cancel
 	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
@@ -1167,6 +1168,7 @@ func (s *Server) detachNativeJobsForMove() {
 }
 
 func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) error {
+	s.bindConfigFingerprint(mgr)
 	s.workspaceMu.Lock()
 	if s.nativeJobsClosing {
 		s.workspaceMu.Unlock()
@@ -1437,12 +1439,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.sessions.DestroyActiveStreams()
 	}
 
-	// Exact #2647 boundary: ONLY authenticate wgse_session on non-desktop traffic
+	// Exact #2647 boundary: ONLY authenticate session cookies on non-desktop traffic
 	// (remote listener, forwarded headers, or non-loopback). Direct loopback desktop
-	// requests never use a port-shared wgse_session cookie for authorization except in /logout.
+	// requests never use a port-shared session cookie for authorization except in /logout.
 	var remoteSession *auth.SessionSummary
 	if !desktopAuthenticated && !suppressedBeforeAuth && remoteConfig.Enabled && remoteConfig.PasswordHash != "" && auth.HasRemoteSessionCookie(r, listenPort) {
-		if sess, ok := s.sessions.AuthenticateCookieHeader(auth.CookieHeaderValue(r), auth.PasswordFingerprint(remoteConfig.PasswordHash)); ok {
+		if sess, ok := s.sessions.AuthenticateCookieHeader(auth.CookieHeaderValue(r), auth.PasswordFingerprint(remoteConfig.PasswordHash), auth.IsHTTPSRequest(r)); ok {
 			remoteSession = &sess
 		}
 	}

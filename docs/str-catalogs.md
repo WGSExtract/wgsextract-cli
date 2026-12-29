@@ -37,10 +37,51 @@ callers, set `--catalog-format longtr` or `--catalog-format strkit`.
 ExpansionHunter requires the flag for ambiguous BED rows. Unambiguous
 alternatives are a named LongTR locus such as `my_repeat` or STRkit's
 `MOTIF=` attribute.
-Conversion preserves the interval, motif and ID in a temporary native
-catalog; it never edits your file. Caller-specific features such as compound
-graphs, off-target regions and multiple BED motifs remain usable in their
-native caller but cannot be converted.
+Conversion preserves the interval and ID. It never edits your file.
+Caller-specific features such as compound graphs, off-target regions and
+multiple BED motifs remain usable in their native caller but cannot be
+converted.
+
+## When a repeat gets a disease classification
+
+The ID selects a repeat and labels the result. It does not choose the disease
+thresholds. For example, the build 38 `my_repeat` example above matches FMR1,
+but naming a repeat on chromosome 1 `HTT` does not make it a test for
+Huntington disease.
+
+`health repeats` compares each call with the bundled catalog for the
+alignment's build (37 or 38). The [catalog sources](../src/wgsextract_cli/commands/health/str_catalog/provenance.json)
+list the versions of ExpansionHunter and STRchive used to build it.
+
+- The chromosome must match. `chr4` and `4` are equivalent, as are supported
+  RefSeq and GenBank chromosome accessions for that build.
+- Both ends must match exactly after converting LongTR's one-based start to
+  a zero-based start. All three callers use the same tract in the shipped
+  catalogs. Partial overlap is not enough: changing the boundaries can change
+  the repeat count.
+- The repeat unit must have the same length and sequence, ignoring case,
+  rotations and reverse complements. For example, `CAG`, `AGC` and `CTG`
+  match. Every motif in a LongTR list must match a known motif for that
+  repeat. Ambiguity codes match the catalog's codes, not arbitrary bases.
+
+Before sizing a match, `health repeats` writes the motif on the reference
+strand, starting at the first base of the repeat. For example, it sends
+`CAG` for `AGC` at HTT and `GAA` for `TTC` at FXN. Otherwise the caller can
+count the wrong number of repeats. LongTR gets each distinct motif once,
+so `CAG,CTG` at HTT becomes `CAG`.
+
+- At PHOX2B, a portable `GCG` motif becomes `GCN` for ExpansionHunter so
+  it counts all four alanine codons. LongTR and STRkit keep `GCG`.
+- At RFC1, the choice of motif matters. If you specify `AAGGG`, the caller
+  gets `AAGGG`, not the broader `AARRG` or `MMRRG` used in the default
+  catalogs. The result still reports expansion length only: the repeat
+  count does not confirm which motif expanded.
+
+If the repeat does not match or has no disease thresholds, the result shows
+its measured sizes and `unclassified`. It does not count as normal or as
+outside the normal range. If the caller could not size it, the status remains
+`no call`. The log and personal report count unclassified repeats separately
+and exclude no calls from that count.
 
 ## X chromosome copy count
 

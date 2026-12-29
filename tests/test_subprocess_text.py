@@ -342,3 +342,71 @@ def test_1746_timed_wait_preserves_complete_output(monkeypatch, tmp_path, exit_c
             if child.poll() is None:
                 child.kill()
                 child.wait(timeout=5)
+
+
+def test_interrupted_launch_closes_raw_stderr_pipe(monkeypatch):
+    from wgsextract_cli.core.process_registry import proc_registry
+
+    descriptors = []
+    original_pipe = os.pipe
+
+    def pipe():
+        pair = original_pipe()
+        descriptors.extend(pair)
+        return pair
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "pipe", pipe)
+    monkeypatch.setattr(proc_registry, "spawn", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run_command([sys.executable, "-c", "pass"])
+    try:
+        for descriptor in descriptors:
+            with pytest.raises(OSError):
+                os.fstat(descriptor)
+    finally:
+        for descriptor in descriptors:
+            with suppress(OSError):
+                os.close(descriptor)
+
+
+@pytest.mark.parametrize("interrupt_at", ["spawn", "relay_setup"])
+def test_interrupted_popen_launch_closes_terminal_relays(monkeypatch, interrupt_at):
+    from wgsextract_cli.core import live_status
+    from wgsextract_cli.core.process_registry import proc_registry
+
+    descriptors = []
+    original_pipe = os.pipe
+    terminal_calls = 0
+
+    def pipe():
+        pair = original_pipe()
+        descriptors.extend(pair)
+        return pair
+
+    def terminal_bound(*args):
+        nonlocal terminal_calls
+        terminal_calls += 1
+        if interrupt_at == "relay_setup" and terminal_calls == 2:
+            raise KeyboardInterrupt
+        return True
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "pipe", pipe)
+    monkeypatch.setattr(live_status, "terminal_bound", terminal_bound)
+    monkeypatch.setattr(proc_registry, "spawn", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        popen([sys.executable, "-c", "pass"])
+    try:
+        assert len(descriptors) == (4 if interrupt_at == "spawn" else 2)
+        for descriptor in descriptors:
+            with pytest.raises(OSError):
+                os.fstat(descriptor)
+    finally:
+        for descriptor in descriptors:
+            with suppress(OSError):
+                os.close(descriptor)

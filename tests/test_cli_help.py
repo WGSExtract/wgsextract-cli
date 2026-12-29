@@ -1173,3 +1173,60 @@ def test_next_step_hints_keep_the_runs_input_reference_and_config():
     # --genome alone fills in --input; the hint shouldn't repeat it.
     args = parser.argparse.Namespace(genome="joe", input="/lib/joe/a.cram")
     assert "--input" not in hints.next_steps("inspect", args, [])[0]
+
+
+def test_next_step_quotes_powershell_literals(monkeypatch):
+    from wgsextract_cli.cli import argv
+    from wgsextract_cli.commands import _next_steps
+
+    monkeypatch.setattr(argv, "current_shell", lambda: "powershell")
+    assert _next_steps.quote(r"C:\Data\$sample's.vcf") == "'C:\\Data\\$sample''s.vcf'"
+
+
+@pytest.mark.parametrize(
+    "shell,path", [("cmd", r"C:\Data\%sample%.vcf"), ("powershell", 'sample"one.vcf')]
+)
+def test_next_step_hints_skip_unrepresentable_arguments(monkeypatch, shell, path):
+    from wgsextract_cli.cli import argv
+
+    monkeypatch.setattr(argv, "current_shell", lambda: shell)
+    args = parser.argparse.Namespace(input=path)
+    assert hints.next_steps("inspect", args, [], details={"inspect_kind": "vcf"}) == []
+    args = parser.argparse.Namespace(
+        input="sample.vcf", config_path=path, _explicit_dests={"config_path"}
+    )
+    assert hints.next_steps("inspect", args, [], details={"inspect_kind": "vcf"}) == []
+
+
+def test_next_step_hints_keep_safe_output_for_unquotable_input(monkeypatch):
+    from wgsextract_cli.cli import argv
+
+    monkeypatch.setattr(argv, "current_shell", lambda: "cmd")
+    args = parser.argparse.Namespace(input="100%.bam")
+    outputs = [FileRecord("realigned.bam", "bam", "output")]
+    assert hints.next_steps("reads realign", args, outputs) == [
+        "wgsextract inspect --input realigned.bam"
+    ]
+    assert hints.next_steps("qc coverage", args, outputs) == []
+
+
+@pytest.mark.parametrize("dest", ["ref", "config_path"])
+def test_next_step_hints_drop_safe_output_for_unquotable_context(monkeypatch, dest):
+    from wgsextract_cli.cli import argv
+
+    monkeypatch.setattr(argv, "current_shell", lambda: "cmd")
+    args = parser.argparse.Namespace(
+        input="input.bam", _explicit_dests={dest}, **{dest: "100%"}
+    )
+    outputs = [FileRecord("realigned.bam", "bam", "output")]
+    assert hints.next_steps("reads realign", args, outputs) == []
+
+
+def test_next_step_hints_keep_genome_for_implicit_unquotable_input(monkeypatch):
+    from wgsextract_cli.cli import argv
+
+    monkeypatch.setattr(argv, "current_shell", lambda: "cmd")
+    args = parser.argparse.Namespace(genome="sample", input="100%.bam")
+    assert hints.next_steps("microarray make", args, []) == [
+        "wgsextract lineage mt --genome sample"
+    ]

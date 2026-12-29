@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -400,6 +401,13 @@ func TestNativeLibraryInvalidationOnAllowedRootsAndJobCompletion(t *testing.T) {
 	if respAdd.StatusCode != http.StatusOK {
 		t.Fatalf("allowed-roots add failed: %d %s", respAdd.StatusCode, bodyAdd)
 	}
+	var added folderPermissionsResponse
+	if err := json.Unmarshal([]byte(bodyAdd), &added); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.ToSlash(canonRoot1), canonRoot2}; !slices.Equal(added.AllowedRoots, want) {
+		t.Fatalf("allowed roots after add = %q, want %q", added.AllowedRoots, want)
+	}
 
 	r3, b3 := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library", nil, headers)
 	if r3.StatusCode != http.StatusOK {
@@ -409,6 +417,23 @@ func TestNativeLibraryInvalidationOnAllowedRootsAndJobCompletion(t *testing.T) {
 	_ = json.Unmarshal([]byte(b3), &lib3)
 	if len(lib3.People) != 2 {
 		t.Fatalf("expected 2 people immediately after adding root2, got %+v", lib3.People)
+	}
+	// Echo the returned roots exactly as the desktop does. On Windows the
+	// original root uses forward slashes and the newly added one uses backslashes.
+	respNoop, bodyNoop := doJSONString(t, client, http.MethodPost, ts.URL+"/api/next/settings/allowed-roots", map[string]any{
+		"path": cfgPath, "target": realTarget, "action": "add", "expected": added.AllowedRoots,
+		"folder": canonRoot2, "confirmedCanonicalPath": canonRoot2, "accessOnly": true,
+	}, headers)
+	if respNoop.StatusCode != http.StatusOK {
+		t.Fatalf("duplicate root: %d %s", respNoop.StatusCode, bodyNoop)
+	}
+	r4, b4 := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library", nil, headers)
+	var lib4 library.Library
+	if err := json.Unmarshal([]byte(b4), &lib4); err != nil {
+		t.Fatal(err)
+	}
+	if r4.StatusCode != http.StatusOK || len(lib4.People) != 2 {
+		t.Fatalf("duplicate root changed live accessOnly: %d %s", r4.StatusCode, b4)
 	}
 }
 

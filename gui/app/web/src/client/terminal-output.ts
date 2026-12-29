@@ -54,7 +54,7 @@ export function appendTerminalOutput(entryID: string, text: string) {
         entry.body = entry.body.slice(-trimmedScrollbackChars);
         entry.truncated = true;
     }
-    pendingOutput.set(entryID, (pendingOutput.get(entryID) ?? "") + text);
+    pendingOutput.set(entryID, ((pendingOutput.get(entryID) ?? "") + text).slice(-maxScrollbackChars));
     if (!flushScheduled) {
         flushScheduled = true;
         nextFrame(flushTerminalOutput);
@@ -162,6 +162,14 @@ function trimRenderedScrollback(pre: HTMLElement, addedChars: number) {
             count -= chunk.textContent?.length ?? 0;
             chunk.remove();
             chunk = next;
+        }
+        // A command may never print a newline, leaving all output in the tail.
+        if (count > trimmedScrollbackChars && chunk?.classList.contains("terminal-tail")) {
+            const tail = chunk as HTMLElement;
+            const body = tail.textContent ?? "";
+            const drop = Math.min(body.length, count - trimmedScrollbackChars);
+            setTerminalContent(tail, body.slice(drop));
+            count -= drop;
         }
     }
     renderedCharCounts.set(pre, count);

@@ -491,7 +491,12 @@ def _bounded_connections(
         with suppress(OSError):
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         if connection._tunnel_host:  # type: ignore[attr-defined]
-            connection.sock = response_socket(sock)
+
+            def tunnel_check() -> None:
+                check()
+                _remaining(deadline)
+
+            connection.sock = cast(socket.socket, _PollingSocket(sock, tunnel_check))
             connection._tunnel()  # type: ignore[attr-defined]
         return sock, deadline
 

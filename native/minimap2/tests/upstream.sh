@@ -134,8 +134,14 @@ fi
 
 # The GPU option of the build's available GPU, if any.
 gpu=""
-if "$wgse" capabilities --json | grep -q '"metal_available":true'; then gpu=--metal; fi
-if "$wgse" capabilities --json | grep -q '"cuda_available":true'; then gpu=--cuda; fi
+"$wgse" capabilities --json > capabilities.json
+# A failed or truncated probe must not silently turn GPU parity into a skip.
+grep -Eq '^\{.*\}$' capabilities.json
+for backend in metal cuda; do
+    grep -Eq "\"${backend}_available\":(true|false)(,|})" capabilities.json
+done
+if grep -q '"metal_available":true' capabilities.json; then gpu=--metal; fi
+if grep -q '"cuda_available":true' capabilities.json; then gpu=--cuda; fi
 metal=false
 [ -z "$gpu" ] || metal=true
 

@@ -677,3 +677,43 @@ def test_1181_skip_reason_counts_inputs_a_step_reported_while_running(
 
     assert reason.startswith("skipped: complete")
     assert reason.endswith("checked 1 sha256 full, 1 wgse-fp1 sampled)")
+
+
+def test_dry_run_leaves_retired_journal_and_missing_parent_untouched(tmp_path):
+    path = tmp_path / "old.steps.json"
+    original = json.dumps(
+        {
+            "schema": "wgsextract.steps/1",
+            "workflow": "workflow run",
+            "steps": {
+                "status": {
+                    "params": {"command": ["ref", "status", "--resource-build", "hg38"]}
+                }
+            },
+        }
+    )
+    path.write_text(original, encoding="utf-8")
+    with StepJournal(path, "workflow run", ResumePolicy(dry_run=True)):
+        pass
+    assert path.read_text(encoding="utf-8") == original
+    missing = tmp_path / "missing" / "preview.steps.json"
+    with StepJournal(missing, "preview", ResumePolicy(dry_run=True)):
+        pass
+    assert not missing.parent.exists()
+
+
+def test_interrupted_step_discards_partial_when_input_role_removed(tmp_path):
+    source = tmp_path / "primary"
+    optional = tmp_path / "optional"
+    source.write_text("primary", encoding="utf-8")
+    optional.write_text("optional", encoding="utf-8")
+    path = tmp_path / "resume.steps.json"
+    with StepJournal(path, "annotation", ResumePolicy()) as journal:
+        step = Step("annotate", inputs={"primary": source, "optional": optional})
+        with pytest.raises(RuntimeError), journal.running(journal.decide(step)):
+            raise RuntimeError("interrupted")
+    optional.unlink()
+    with StepJournal(path, "annotation", ResumePolicy()) as journal:
+        decision = journal.decide(Step("annotate", inputs={"primary": source}))
+        assert decision.run
+        assert not decision.partial

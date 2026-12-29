@@ -65,10 +65,9 @@ def read_origin(header: str) -> ReadOrigin:
 
 
 def _split_header(header: str) -> tuple[str, str, str]:
-    for separator in (" ", "\t"):
-        if separator in header:
-            name, comment = header.split(separator, 1)
-            return name, separator, comment
+    for index, separator in enumerate(header):
+        if separator in " \t":
+            return header[:index], separator, header[index + 1 :]
     return header, "", ""
 
 
@@ -215,7 +214,12 @@ def fastq_records(handle: IO[str], path: PathInput) -> Iterator[list[str]]:
         if not header:
             return
         record = [header, handle.readline(), handle.readline(), handle.readline()]
-        if not header.startswith("@") or not record[3] or not record[2].startswith("+"):
+        if (
+            not header.startswith("@")
+            or not header[1:].split()
+            or not record[3]
+            or not record[2].startswith("+")
+        ):
             raise WGSExtractError(
                 f"{Path(path).name} is not a valid FASTQ near read "
                 f"{header.strip()[:60]!r}."

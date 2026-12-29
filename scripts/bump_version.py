@@ -51,7 +51,7 @@ def main(argv: list[str]) -> int:
         changes[path] = text[:start] + new + text[end:]
     # Write each to a temporary file first and rename them all into place; if
     # anything fails, put back the files already replaced.
-    originals = {path: path.read_text(encoding="utf-8") for path in changes}
+    originals = {path: path.read_bytes() for path in changes}
     staged = {path: path.with_name(path.name + ".bump") for path in changes}
     replaced: list[Path] = []
     try:
@@ -62,19 +62,18 @@ def main(argv: list[str]) -> int:
             replaced.append(path)
     except OSError as e:
         for path in replaced:
-            path.write_text(originals[path], encoding="utf-8")
+            path.write_bytes(originals[path])
         for tmp in staged.values():
             tmp.unlink(missing_ok=True)
         print(
             f"Could not write the new version ({e}); nothing changed.", file=sys.stderr
         )
         return 1
-    # The app's script prepares all its changes before writing any, so when it
-    # fails only the files above need putting back.
+    # The app's script rolls back its own write set on failure.
     gui = subprocess.run([sys.executable, str(ROOT / GUI_BUMP), f"v{new}"])
     if gui.returncode:
         for path in changes:
-            path.write_text(originals[path], encoding="utf-8")
+            path.write_bytes(originals[path])
         print(f"{GUI_BUMP} failed; nothing changed.", file=sys.stderr)
         return 1
     print(f"Version {new} (was {', '.join(sorted(old))}).")

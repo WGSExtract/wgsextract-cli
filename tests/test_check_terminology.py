@@ -408,3 +408,23 @@ def test_2871_site_templates_and_download_script_are_checked(tmp_path: Path) -> 
         ("site_src/index.html", "ai-marketing-verbs"),
         ("site_src/static/get.js", "generic-kit"),
     }
+
+
+def test_nested_fences_do_not_hide_following_prose(tmp_path):
+    target = tmp_path / "example.md"
+    target.write_text(
+        "````markdown\n```\nLeverage your kit.\n```\n````\nLeverage your kit.\n"
+    )
+    found = scan_markdown_file(
+        target, relative="docs/example.md", scope="docs", rules=load_rules(ROOT)
+    )
+    assert found and {item.line for item in found} == {6}
+
+
+def test_inline_backticks_do_not_hide_prohibited_prose(tmp_path):
+    target = tmp_path / "example.md"
+    target.write_text("```a``` text\n```b``` text\nLeverage your kit.\n")
+    found = scan_markdown_file(
+        target, relative="docs/example.md", scope="docs", rules=load_rules(ROOT)
+    )
+    assert found and {item.line for item in found} == {3}

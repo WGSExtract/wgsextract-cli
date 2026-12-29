@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 from typing import Optional
 
@@ -29,7 +30,9 @@ def parse_toml_file(path: Path) -> ParsedFile:
 
         eq = trimmed.find("=")
         if eq < 0:
-            parsed.parse_errors.append((line_number, f"Missing `=` separator: {trimmed}"))
+            parsed.parse_errors.append(
+                (line_number, f"Missing `=` separator: {trimmed}")
+            )
             continue
 
         raw_key = trimmed[:eq].strip()
@@ -39,10 +42,11 @@ def parse_toml_file(path: Path) -> ParsedFile:
             parsed.parse_errors.append((line_number, "Empty key"))
             continue
 
-        if raw_value_and_comment.startswith('"""'):
+        delimiter = raw_value_and_comment[:3]
+        if delimiter in ('"""', "'''"):
             body = raw_value_and_comment[3:]
             collected: list[str] = []
-            end_in_body = body.find('"""')
+            end_in_body = body.find(delimiter)
             if end_in_body >= 0:
                 collected.append(body[:end_in_body])
             else:
@@ -51,7 +55,7 @@ def parse_toml_file(path: Path) -> ParsedFile:
                 while i < len(lines):
                     nxt = lines[i]
                     i += 1
-                    end = nxt.find('"""')
+                    end = nxt.find(delimiter)
                     if end >= 0:
                         collected.append(nxt[:end])
                         found_end = True
@@ -62,11 +66,25 @@ def parse_toml_file(path: Path) -> ParsedFile:
                         (line_number, f"Unterminated multiline string for key {key}")
                     )
                     continue
+            literal = "\n".join([raw_value_and_comment, *lines[line_number:i]])
+            try:
+                tomllib.loads("value = " + literal)
+            except tomllib.TOMLDecodeError as error:
+                parsed.parse_errors.append((line_number, str(error)))
+                continue
             if collected and collected[0] == "":
                 collected.pop(0)
             if collected and collected[-1] == "":
                 collected.pop()
-            _record(parsed, key, "\n".join(collected), line_number, False, None, multiline=True)
+            _record(
+                parsed,
+                key,
+                "\n".join(collected),
+                line_number,
+                False,
+                None,
+                multiline=True,
+            )
             continue
 
         value_literal, comment = split_value_and_comment(raw_value_and_comment)
@@ -83,12 +101,20 @@ def parse_toml_file(path: Path) -> ParsedFile:
                 bare_literal=True,
             )
             continue
-        if not (value_literal.startswith('"') and value_literal.endswith('"') and len(value_literal) >= 2):
+        if not (
+            value_literal.startswith('"')
+            and value_literal.endswith('"')
+            and len(value_literal) >= 2
+        ):
             parsed.parse_errors.append(
                 (line_number, f"Value must be a double-quoted string: {value_literal}")
             )
             continue
-        value = unescape(value_literal[1:-1])
+        try:
+            value = tomllib.loads("value = " + value_literal)["value"]
+        except tomllib.TOMLDecodeError as error:
+            parsed.parse_errors.append((line_number, str(error)))
+            continue
         _record(
             parsed,
             key,
@@ -174,29 +200,3 @@ def unquote_key(key: str) -> str:
     if len(key) >= 2 and key.startswith('"') and key.endswith('"'):
         return key[1:-1]
     return key
-
-
-_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
-
-
-def unescape(value: str) -> str:
-    result: list[str] = []
-    i = 0
-    while i < len(value):
-        ch = value[i]
-        if ch != "\\":
-            result.append(ch)
-            i += 1
-            continue
-        if i + 1 >= len(value):
-            result.append("\\")
-            break
-        nxt = value[i + 1]
-        replacement = _ESCAPES.get(nxt)
-        if replacement is not None:
-            result.append(replacement)
-        else:
-            result.append("\\")
-            result.append(nxt)
-        i += 2
-    return "".join(result)

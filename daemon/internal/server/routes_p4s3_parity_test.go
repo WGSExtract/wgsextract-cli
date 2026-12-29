@@ -205,14 +205,14 @@ func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
 	ts, _ := startDesktopTestServer(t, srv)
 	headers := map[string]string{auth.APITokenHeader: testDesktopToken}
 
-	// 1. Native GET /v1/system (cached after first call) + /v1/working-copies + DELETE.
+	// 1. Native GET /v1/system delegates runtime caching to the evaluator.
 	resp, body := doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/v1/system", nil, headers)
 	if resp.StatusCode != http.StatusOK || body["architecture"] != "x86_64" {
 		t.Fatalf("GET /v1/system failed: status=%d body=%v", resp.StatusCode, body)
 	}
 	resp, _ = doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/v1/system", nil, headers)
-	if resp.StatusCode != http.StatusOK || pref.capsCalls != 1 {
-		t.Fatalf("expected cached /v1/system (1 call), got status=%d calls=%d", resp.StatusCode, pref.capsCalls)
+	if resp.StatusCode != http.StatusOK || pref.capsCalls != 2 {
+		t.Fatalf("expected evaluator on each /v1/system request (2 calls), got status=%d calls=%d", resp.StatusCode, pref.capsCalls)
 	}
 
 	resp, body = doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/v1/working-copies", nil, headers)

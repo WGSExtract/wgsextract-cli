@@ -211,7 +211,7 @@ func TestRemoteListenerEnforcesConnectionHeaderIdleLimitsWithoutBreakingSSE(t *t
 		_, _ = slowConn.Write([]byte("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n"))
 		_ = slowConn.SetReadDeadline(time.Now().Add(2 * time.Second))
 		buf := make([]byte, 64)
-		if _, err := slowConn.Read(buf); err == nil {
+		if _, err := slowConn.Read(buf); err != io.EOF {
 			t.Fatal("expected slow partial-header connection to be closed by ReadHeaderTimeout")
 		}
 
@@ -230,7 +230,7 @@ func TestRemoteListenerEnforcesConnectionHeaderIdleLimitsWithoutBreakingSSE(t *t
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		_ = idleConn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		if _, err := br.ReadByte(); err == nil {
+		if _, err := br.ReadByte(); err != io.EOF {
 			t.Fatal("expected idle keep-alive connection to be closed by IdleTimeout")
 		}
 

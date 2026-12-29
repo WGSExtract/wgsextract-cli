@@ -50,26 +50,16 @@ func (s *Server) hasNextIndex() bool {
 	if s.nextRoot == nil {
 		return false
 	}
-	f, err := s.nextRoot.Open("index.html")
-	if err != nil {
-		return false
-	}
-	info, statErr := f.Stat()
-	_ = f.Close()
-	return statErr == nil && !info.IsDir()
+	info, err := s.nextRoot.Stat("index.html")
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (s *Server) hasClassicIndex() bool {
 	if s.classicWebRoot == nil {
 		return false
 	}
-	f, err := s.classicWebRoot.Open("index.html")
-	if err != nil {
-		return false
-	}
-	info, statErr := f.Stat()
-	_ = f.Close()
-	return statErr == nil && !info.IsDir()
+	info, err := s.classicWebRoot.Stat("index.html")
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (s *Server) preferNextUI() bool {

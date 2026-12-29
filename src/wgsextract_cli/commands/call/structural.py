@@ -366,12 +366,12 @@ def _delly_safe_paths(
         def _link_if_whitespace(src_str: str, companions: list[str]) -> str:
             if not any(ch.isspace() for ch in src_str):
                 return src_str
-            src = Path(src_str)
+            src = Path(src_str).absolute()
             safe_name = src.name.replace(" ", "_")
             dst = tmp_dir / safe_name
             dst.symlink_to(src)
             for comp_str in companions:
-                comp = Path(comp_str)
+                comp = Path(comp_str).absolute()
                 if comp.is_file():
                     suffix = (
                         comp.name[len(src.name) :]

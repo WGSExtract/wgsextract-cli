@@ -320,5 +320,88 @@ def parsed_file(entries: list[ParsedEntry]) -> ParsedFile:
     return parsed
 
 
+class LocaleLinterCliTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "strings.en.toml").write_text('title = "Hello"\n')
+
+    def run_cli(self, *args):
+        import io
+        import sys
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from tools.localization.locale_linter.cli import main
+
+        output = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["lint", *map(str, args)]),
+            redirect_stdout(output),
+        ):
+            code = main()
+        return code, output.getvalue()
+
+    def test_explicit_missing_path_fails_json_verdict(self):
+        import json
+
+        code, output = self.run_cli("--json", self.root, self.root / "absent")
+        self.assertNotEqual(code, 0)
+        self.assertFalse(json.loads(output)["ok"])
+
+    def test_explicit_locale_hash_refresh_leaves_siblings(self):
+        for code, value in [("fr", "Bonjour"), ("de", "Hallo")]:
+            (self.root / f"strings.{code}.toml").write_text(f'title = "{value}"\n')
+        german = (self.root / "strings.de.toml").read_bytes()
+        code, _ = self.run_cli("--update-source-hashes", self.root / "strings.fr.toml")
+        self.assertEqual(code, 0)
+        self.assertEqual((self.root / "strings.de.toml").read_bytes(), german)
+        self.assertIn("i18n-source-hash", (self.root / "strings.fr.toml").read_text())
+
+    def test_non_catalogue_explicit_file_is_rejected(self):
+        other = self.root / "readme.txt"
+        other.touch()
+        code, _ = self.run_cli(other)
+        self.assertNotEqual(code, 0)
+
+    def test_malformed_manifests_fail_cleanly(self):
+        strings = self.root / "strings"
+        strings.mkdir()
+        (strings / "strings.en.toml").write_text('title = "Hello"\n')
+        for data in (b"[]", b"{", b"\xff"):
+            with self.subTest(data=data.hex()):
+                (self.root / "manifest.json").write_bytes(data)
+                code, _ = self.run_cli(strings)
+                self.assertNotEqual(code, 0)
+
+    def test_adjacent_quoted_values_are_parse_errors(self):
+        target = self.root / "strings.en.toml"
+        target.write_text('title = "first" "second"\n')
+        self.assertTrue(parse_toml_file(target).parse_errors)
+
+    def test_multiline_closing_quotes_reject_trailing_tokens(self):
+        target = self.root / "strings.fr.toml"
+        for delimiter in ('"' * 3, "'" * 3):
+            for body in ("first", "\nfirst\n"):
+                with self.subTest(delimiter=delimiter, body=body):
+                    target.write_text(
+                        f'title = {delimiter}{body}{delimiter} "second"\n'
+                    )
+                    self.assertTrue(parse_toml_file(target).parse_errors)
+                    target.write_text(
+                        f"title = {delimiter}{body}{delimiter} # comment\n"
+                    )
+                    self.assertFalse(parse_toml_file(target).parse_errors)
+
+    def test_hash_refresh_rejects_unreadable_or_malformed_catalogue(self):
+        target = self.root / "strings.fr.toml"
+        for data in (b"\xff", b'title = "Bonjour"\nbroken\n'):
+            with self.subTest(data=data.hex()):
+                target.write_bytes(data)
+                code, _ = self.run_cli("--update-source-hashes", self.root)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(target.read_bytes(), data)
+
+
 if __name__ == "__main__":
     unittest.main()

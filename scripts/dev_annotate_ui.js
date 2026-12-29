@@ -920,41 +920,42 @@
         const btns = document.createElement("div");
         btns.className = "wgse-ann-queue-btns";
 
+        async function updateItem(control, action) {
+          control.disabled = true;
+          try {
+            const res = await fetch(`${API_BASE}/${encodeURIComponent(item.id)}`, {
+              method: action === "delete" ? "DELETE" : "PATCH",
+              headers: { "content-type": "application/json" },
+              ...(action === "delete" ? {} : { body: JSON.stringify({ action }) }),
+            });
+            if (!res.ok) {
+              const data = await res.json().catch(() => ({}));
+              throw new Error(data.error || "Annotation request failed");
+            }
+            if (action === "send") showToast("Delivered to active target");
+            if (queueOpen) {
+              await openQueue();
+            }
+          } catch (error) {
+            showToast(error.message || "Annotation request failed");
+          } finally {
+            control.disabled = false;
+          }
+        }
+
         if (item.status !== "done") {
           const sendNow = document.createElement("button");
           sendNow.type = "button";
           sendNow.className = "wgse-ann-btn";
           sendNow.setAttribute("data-primary", "true");
           sendNow.textContent = item.status === "sent" ? "Resend" : "Send";
-          sendNow.onclick = async () => {
-            sendNow.disabled = true;
-            const res = await fetch(`${API_BASE}/${encodeURIComponent(item.id)}`, {
-              method: "PATCH",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ action: "send" }),
-            });
-            if (res.ok) {
-              showToast("Delivered to active target");
-              void openQueue();
-            } else {
-              sendNow.disabled = false;
-              const d = await res.json().catch(() => ({}));
-              showToast(d.error || "No live target available");
-            }
-          };
+          sendNow.onclick = () => updateItem(sendNow, "send");
 
           const doneBtn = document.createElement("button");
           doneBtn.type = "button";
           doneBtn.className = "wgse-ann-btn";
           doneBtn.textContent = "Mark done";
-          doneBtn.onclick = async () => {
-            await fetch(`${API_BASE}/${encodeURIComponent(item.id)}`, {
-              method: "PATCH",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ action: "done" }),
-            });
-            void openQueue();
-          };
+          doneBtn.onclick = () => updateItem(doneBtn, "done");
           btns.append(sendNow, doneBtn);
         }
 
@@ -962,13 +963,7 @@
         delBtn.type = "button";
         delBtn.className = "wgse-ann-btn";
         delBtn.textContent = "Delete";
-        delBtn.onclick = async () => {
-          await fetch(`${API_BASE}/${encodeURIComponent(item.id)}`, {
-            method: "DELETE",
-            headers: { "content-type": "application/json" },
-          });
-          void openQueue();
-        };
+        delBtn.onclick = () => updateItem(delBtn, "delete");
         btns.appendChild(delBtn);
 
         card.append(head, note, sel, btns);

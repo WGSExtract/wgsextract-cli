@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import threading
 from contextvars import Context
 from datetime import datetime, timezone
 from pathlib import Path
@@ -408,8 +409,9 @@ def test_run_stream_bounds_and_subprocess_entrypoint() -> None:
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM disposition is Unix-only")
 @pytest.mark.parametrize("background_thread", [False, True])
 def test_serve_helper_finishes_atexit_work_when_sigterm_follows_stdin_eof(
-    tmp_path: Path, background_thread: bool
+    tmp_path: Path, background_thread: bool, monkeypatch
 ) -> None:
+    monkeypatch.setenv("PYTHONVERBOSE", "2")
     # The daemon closes stdin and signals SIGTERM at once; the atexit hook stands in
     # for coverage's save, which that SIGTERM used to interrupt (#2846).
     script = textwrap.dedent(
@@ -452,23 +454,43 @@ def test_serve_helper_finishes_atexit_work_when_sigterm_follows_stdin_eof(
         text=True,
         encoding="utf-8",
     ) as proc:
-        try:
-            assert proc.stdin is not None and proc.stdout is not None
-            assert proc.stderr is not None
-            assert json.loads(proc.stdout.readline())["ready"] is True
-            proc.stdin.close()
+        started = threading.Event()
+        timed_out = threading.Event()
+
+        def drain_stderr():
             for line in proc.stderr:
                 stderr_lines.append(line)
                 if line == "atexit started\n":
-                    break
+                    started.set()
+
+        def expire():
+            timed_out.set()
+            proc.kill()
+
+        reader = threading.Thread(target=drain_stderr, daemon=True)
+        watchdog = threading.Timer(20, expire)
+        reader.start()
+        watchdog.start()
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            assert proc.stderr is not None
+            ready_line = proc.stdout.readline()
+            assert not timed_out.is_set(), "helper timed out"
+            assert json.loads(ready_line)["ready"] is True
+            proc.stdin.close()
+            assert started.wait(20), "helper did not reach atexit"
             proc.send_signal(signal.SIGTERM)
             release.touch()
-            stderr_lines.append(proc.stderr.read())
             proc.wait(timeout=20)
         finally:
             if proc.poll() is None:
                 proc.kill()
-                proc.wait()
+                proc.wait(timeout=5)
+            watchdog.cancel()
+            watchdog.join()
+            reader.join(timeout=5)
+        assert not timed_out.is_set(), "helper timed out"
+        assert not reader.is_alive()
     stderr = "".join(stderr_lines)
     assert proc.returncode == 0, stderr
     assert "atexit finished" in stderr
@@ -1630,7 +1652,9 @@ def test_deep_scan_stream_emits_chunked_plan_and_large_import_mode(
     assert "plan" not in events[-1]
 
     # --library-import mode accepts >4 MiB library_import payloads while refusing other actions.
-    big_padding = [{"path": str(vcf), "include": False} for _ in range(45_000)]
+    padding_entry = {"path": str(vcf), "include": False}
+    entry_bytes = len(json.dumps(padding_entry).encode("utf-8"))
+    big_padding = [padding_entry] * (plan_helper.MAX_REQUEST_BYTES // entry_bytes + 1)
     big_import_payload = json.dumps(
         {
             "action": "library_import",
@@ -2624,4 +2648,51 @@ def test_2181_prepare_public_download_binds_reference_library_distinct_from_fast
     assert tg_folders and all(
         Path(folder).resolve().is_relative_to(mygenomes.resolve())
         for folder in tg_folders
+    )
+
+
+@pytest.mark.parametrize(
+    "job,code",
+    [
+        ({"op": "qc/coverage"}, "coverage_source_unverified"),
+        ({"op": {}}, "no_coverage_result"),
+    ],
+)
+def test_3161_malformed_coverage_receipt(tmp_path, job, code):
+    response = plan_helper.handle_request(
+        {"action": "job_coverage", "job": job, "context": {"allowed": [str(tmp_path)]}}
+    )
+    assert response["error"]["code"] == code
+
+
+def test_3161_restricted_action_is_not_hashable():
+    output = io.StringIO()
+    assert (
+        plan_helper.run_stream(
+            io.StringIO('{"action":[]}'),
+            output,
+            allowed_actions=frozenset({"library_import"}),
+        )
+        == 0
+    )
+    assert json.loads(output.getvalue())["error"]["code"] == "usage"
+
+
+def test_3161_invalid_scan_context_emits_event():
+    output = io.StringIO()
+    assert plan_helper.run_scan_stream(io.StringIO('{"context":[]}\n'), output) == 0
+    event = json.loads(output.getvalue())
+    assert event["event"] == "error"
+    assert event["error"]["code"] == "usage"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX trailing-space directory")
+def test_3161_scan_preserves_trailing_space(tmp_path):
+    from wgsextract_cli.server.library_scan_helper import _match_root_for_path
+
+    for name in ("sample", "sample "):
+        (tmp_path / name).mkdir()
+    assert _match_root_for_path(str(tmp_path / "sample "), (tmp_path,), ()) == (
+        tmp_path,
+        ("sample ",),
     )

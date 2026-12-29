@@ -271,6 +271,24 @@ def test_3038_embedded_script_forms_select_the_reader(
         pytest.param(
             {
                 "tests/test_child.py": (
+                    'subprocess.run([sys.executable, "-mwgsextract_cli.vcf"], check=True)'
+                ),
+            },
+            "vcf",
+            id="attached-literal-module",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, "-I"] + ["-Bmwgsextract_cli.vcf"], check=True)'
+                ),
+            },
+            "vcf",
+            id="combined-attached-literal-module",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
                     'subprocess.run([sys.executable, f"-Imwgsextract_cli.{name}"], check=True)'
                 ),
             },

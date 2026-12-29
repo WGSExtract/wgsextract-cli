@@ -84,12 +84,18 @@ func TestSnapshotCoalescingDoesNotDropSexEnrichment(t *testing.T) {
 		lib *Library
 		err error
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var scans sync.WaitGroup
+	release := sync.OnceFunc(func() { close(releaseScan) })
+	defer func() { cancel(); release(); scans.Wait() }()
 	leaderDone := make(chan snapResult, 1)
 	followerDone := make(chan snapResult, 1)
 
+	scans.Add(1)
 	// Leader scans with coverage + lineage, intentionally omitting SexLookup.
 	go func() {
-		lib, err := svc.Snapshot(context.Background(), SnapshotOptions{
+		defer scans.Done()
+		lib, err := svc.Snapshot(ctx, SnapshotOptions{
 			IncludeUnlisted: true,
 			CoverageLookup:  covLookup,
 			LineageLookup:   lineageLookup,
@@ -97,11 +103,17 @@ func TestSnapshotCoalescingDoesNotDropSexEnrichment(t *testing.T) {
 		leaderDone <- snapResult{lib: lib, err: err}
 	}()
 
-	<-scanStarted
+	select {
+	case <-scanStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for scan start")
+	}
 
+	scans.Add(1)
 	// Concurrent follower requests coverage + lineage + sex while leader is in-flight.
 	go func() {
-		lib, err := svc.Snapshot(context.Background(), SnapshotOptions{
+		defer scans.Done()
+		lib, err := svc.Snapshot(ctx, SnapshotOptions{
 			IncludeUnlisted: true,
 			CoverageLookup:  covLookup,
 			SexLookup:       sexLookup,
@@ -117,10 +129,10 @@ func TestSnapshotCoalescingDoesNotDropSexEnrichment(t *testing.T) {
 	select {
 	case decision = <-followerDecision:
 	case <-time.After(2 * time.Second):
-		close(releaseScan)
+		release()
 		t.Fatal("timed out waiting for follower to reach in-flight coalescing")
 	}
-	close(releaseScan)
+	release()
 
 	leaderRes := <-leaderDone
 	followerRes := <-followerDone

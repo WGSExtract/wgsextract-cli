@@ -185,3 +185,14 @@ def test_guard_implementation_changes_route_to_policy(name: str) -> None:
         assert ci_path(allowlist)
         assert f"tests/test_check_{name}.py" in ci_test_targets([allowlist])
         assert f"tests/test_check_{name}.py" in docs_test_targets(["README.md"])
+
+
+def test_module_constant_shadowed_by_parameter_is_dynamic():
+    import ast
+
+    from scripts.check_env_settings import environment_sites
+
+    tree = ast.parse(
+        'import os\nNAME = "HOME"\ndef read(NAME):\n    return os.getenv(NAME)\n'
+    )
+    assert list(environment_sites(tree)) == [(4, "getenv() NAME")]

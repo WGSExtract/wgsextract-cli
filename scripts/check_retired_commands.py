@@ -412,7 +412,6 @@ def _check_cli_argv(tokens: list[str]) -> set[str]:
 
 
 def _split_shell_tokens(rest: str) -> list[str]:
-    rest = re.split(r"\s+#", rest, maxsplit=1)[0]
     try:
         lex = shlex.shlex(rest, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -439,6 +438,10 @@ def _scan_cli_caller_text(rel: str, text: str) -> set[str]:
         for m in _CLI_ENTRY_RX.finditer(line):
             tokens = _split_shell_tokens(line[m.end() :].strip())
             hits.update(_check_cli_argv(tokens))
+            # The entry regex may start inside a shell wrapper quote; retain the
+            # earlier comment-boundary interpretation as well as quoted hashes.
+            legacy = re.split(r"\s+#", line[m.end() :].strip(), maxsplit=1)[0]
+            hits.update(_check_cli_argv(_split_shell_tokens(legacy)))
 
     if rel.endswith(".ps1"):
         for m in _PS_WRAPPER_PREFIX_RX.finditer(text):

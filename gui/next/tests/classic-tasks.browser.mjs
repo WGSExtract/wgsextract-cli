@@ -46,7 +46,9 @@ async function triggerDebouncedEstimate(
   let paused = false;
   try {
     let startTime;
-    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+    const pauseDeadline = Date.now() + 5_000;
+    for (let leadMs = 10; ;) {
+      const attemptStarted = Date.now();
       const now = await page.evaluate(() => Date.now());
       try {
         startTime = now + leadMs;
@@ -54,7 +56,8 @@ async function triggerDebouncedEstimate(
         paused = true;
         break;
       } catch (error) {
-        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+        if (!/Cannot fast-forward to the past/i.test(String(error)) || Date.now() >= pauseDeadline) throw error;
+        leadMs = Math.max(leadMs * 2, (Date.now() - attemptStarted) * 2);
       }
     }
     await trigger();
@@ -843,7 +846,7 @@ test(
     const decode = main.getByRole("link", { name: "Decode to gVCF", exact: true });
     assert.equal(await decode.getAttribute("href"), "/next/task/cfasta?tool=consensus-fasta&op=consensus%2Fto-gvcf");
     const compare = main.getByRole("link", { name: "Compare cFASTA files", exact: true });
-    const phase = main.getByRole("link", { name: "Trio-phase cFASTA (.hfna)", exact: true });
+    const phase = main.getByRole("link", { name: "Trio-phase cFASTA (.cfa)", exact: true });
     assert.equal(await compare.getAttribute("href"), "/next/task/cfasta?tool=cfasta-compare");
     assert.equal(await phase.getAttribute("href"), "/next/task/cfasta?tool=cfasta-phase");
     await compare.click();

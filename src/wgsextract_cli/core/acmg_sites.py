@@ -38,6 +38,7 @@ from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryFile
 from typing import IO, Any
 
 import numpy as np
@@ -421,12 +422,12 @@ def _fill(
     count = 0
     sweeps = file.local_sweeps
     writes = records_vcf.open("wb") if source != "gnomad" else nullcontext()
-    with writes as out:
+    with writes as out, TemporaryFile() as errors:
         proc = popen(
             command,
             stdin=subprocess.PIPE,
             stdout=out or subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stderr=errors,
         )
         assert proc.stdin is not None
         sink = proc.stdin
@@ -455,7 +456,9 @@ def _fill(
             proc.kill()
             proc.wait()
             raise
-        _, err = proc.communicate()
+        proc.wait()
+        errors.seek(max(0, errors.seek(0, 2) - 2000))
+        err = errors.read()
     if proc.returncode != 0:
         raise WGSExtractError(
             f"Writing the {name} records failed: {err.decode(errors='replace')[-500:]}"

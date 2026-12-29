@@ -55,12 +55,13 @@ difference. To use the app from another device, turn on **Settings → Remote
 access** and open one of the addresses it lists. They point to a separate
 remote listener that always asks for the password.
 
-The remote listener uses plain HTTP, so connect through Tailscale or a VPN on
-networks you don't control. For HTTPS, run a TLS proxy on this computer in
-front of the remote listener's port, never the desktop port. Keep the
-browser's `Host` header, send `X-Forwarded-Proto: https`, and add the proxy's
-host name to `server.allowed_hosts` in `config.toml`. The sign-in cookie is
-then marked `Secure`.
+The remote listener uses plain HTTP by default, so connect through Tailscale
+or a VPN on networks you don't control. You can [set up HTTPS with your own
+certificate](settings.md#remote-access). Alternatively, run a TLS proxy on
+this computer in front of the remote listener's port, never the desktop port.
+Keep the browser's `Host` header, send `X-Forwarded-Proto: https`, and add
+the proxy's host name to `server.allowed_hosts` in `config.toml`. The sign-in
+cookie is then marked `Secure`.
 
 ## First launch and Network mode
 

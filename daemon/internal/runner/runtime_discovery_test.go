@@ -1,11 +1,13 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestRuntimeDiscoverySkipsUnusableCandidate(t *testing.T) {
@@ -138,5 +140,70 @@ func TestRuntimeDiscoveryPreservesRequestedName(t *testing.T) {
 		if err != nil || got.Executable != filepath.Join(dir, name) {
 			t.Errorf("requested %q, resolved %q, %v", name, got.Executable, err)
 		}
+	}
+}
+
+func TestRuntimeDiscoveryReclaimsExpiredProbes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX interpreter fixture")
+	}
+	stale := runtimeProbeKey{path: "expired-probe", environment: "retained environment"}
+	runtimeProbes.Store(stale, runtimeProbeResult{true, time.Now().Add(-time.Minute)})
+	t.Cleanup(func() { runtimeProbes.Delete(stale) })
+	path := filepath.Join(t.TempDir(), "python")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := runtimeStarts(t.Context(), path, nil); !ok {
+		t.Fatal("probe failed")
+	}
+	if _, ok := runtimeProbes.Load(stale); ok {
+		t.Fatal("expired environment retained")
+	}
+}
+
+func TestRuntimeDiscoveryBoundsAndSupersedesProbes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX interpreter fixture")
+	}
+	dir := t.TempDir()
+	count := 0
+	runtimeProbes.Range(func(k, v any) bool { count++; return true })
+	for i := count; i < 128; i++ {
+		key := runtimeProbeKey{path: filepath.Join(dir, fmt.Sprintf("cached-%d", i))}
+		runtimeProbes.Store(key, runtimeProbeResult{true, time.Now().Add(time.Minute)})
+		t.Cleanup(func() { runtimeProbes.Delete(key) })
+	}
+	path := filepath.Join(dir, "python")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := runtimeStarts(t.Context(), path, nil); !ok {
+		t.Fatal("probe failed")
+	}
+	count = 0
+	var previous runtimeProbeKey
+	runtimeProbes.Range(func(k, v any) bool {
+		count++
+		if k.(runtimeProbeKey).path == path {
+			previous = k.(runtimeProbeKey)
+		}
+		return true
+	})
+	if count > 128 {
+		t.Fatalf("cache grew to %d entries", count)
+	}
+	if previous.path == "" {
+		t.Fatal("missing probe cache entry")
+	}
+	modified := time.Unix(0, previous.modified).Add(time.Second)
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := runtimeStarts(t.Context(), path, nil); !ok {
+		t.Fatal("updated probe failed")
+	}
+	if _, ok := runtimeProbes.Load(previous); ok {
+		t.Fatal("superseded probe retained")
 	}
 }

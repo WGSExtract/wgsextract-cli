@@ -564,7 +564,7 @@ def test_1901_gnomad_download_is_checked_on_offline_reuse(
 
 
 def test_1901_bigwig_download_rejects_another_valid_bigwig_on_reuse(
-    tmp_path, monkeypatch, server
+    tmp_path, monkeypatch, server, caplog
 ):
     pybigwig = pytest.importorskip("pyBigWig")
     from wgsextract_cli.core.bigwig_resources import PHYLOP_URLS
@@ -588,3 +588,91 @@ def test_1901_bigwig_download_rejects_another_valid_bigwig_on_reuse(
     with network_options("off", allow_large=False), pytest.raises(api.CommandFailed):
         api.data.get(params)
     assert server.get_paths == requested
+    assert "aside and rerun" in caplog.text
+    assert str(dest) in caplog.text
+
+
+def test_3157_index_check_drains_verbose_tabix_diagnostics(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    processes = []
+    timers = []
+
+    def launch(argv, **kwargs):
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('diagnostic\\n' * 65536); "
+                "sys.stderr.flush(); print('chr1\\t1\\t.\\tA\\tC')",
+            ],
+            **kwargs,
+        )
+        processes.append(proc)
+        timer = threading.Timer(5, proc.kill)
+        timer.start()
+        timers.append(timer)
+        return proc
+
+    monkeypatch.setattr(annotation_resources, "popen", launch)
+    source = tmp_path / "input.vcf.gz"
+    source.write_bytes(annotation_resources._BGZF_EOF)
+    monkeypatch.setattr(
+        annotation_resources,
+        "run_command",
+        lambda *a, **k: SimpleNamespace(stdout="chr1\n"),
+    )
+    try:
+        annotation_resources._check_indexed(str(source))
+    finally:
+        for timer in timers:
+            timer.cancel()
+            timer.join()
+        for proc in processes:
+            proc.kill()
+            proc.wait()
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+
+
+@pytest.mark.parametrize("readable", [False, True])
+def test_3157_unverified_existing_gerp_track_must_be_readable(
+    tmp_path, readable, caplog
+):
+    pybigwig = pytest.importorskip("pyBigWig")
+    from wgsextract_cli.core.bigwig_resources import download_gerp
+
+    target = tmp_path / "downloads" / "gerp_hg19.bw"
+    target.parent.mkdir()
+    if readable:
+        with pybigwig.open(str(target), "w") as track:
+            track.addHeader([("chr1", 100)])
+            track.addEntries("chr1", 0, values=[1.0], span=1, step=1)
+    else:
+        target.touch()
+    with network_options("off", allow_large=False):
+        assert download_gerp(str(tmp_path), build="hg19") is readable
+    assert target.exists()
+    if not readable:
+        assert "Move" in caplog.text and "aside and rerun" in caplog.text
+        assert str(target) in caplog.text
+
+
+def test_3157_missing_pybigwig_does_not_advise_moving_existing_track(
+    tmp_path, monkeypatch, caplog
+):
+    from wgsextract_cli.core.bigwig_resources import download_gerp
+
+    target = tmp_path / "downloads" / "gerp_hg19.bw"
+    target.parent.mkdir()
+    target.write_bytes(b"preserve this track")
+    monkeypatch.setitem(sys.modules, "pyBigWig", None)
+    with network_options("off", allow_large=False):
+        assert download_gerp(str(tmp_path), build="hg19") is False
+    assert "needs the pyBigWig Python package" in caplog.text
+    assert "Move" not in caplog.text
+    assert "aside" not in caplog.text
+    assert target.read_bytes() == b"preserve this track"

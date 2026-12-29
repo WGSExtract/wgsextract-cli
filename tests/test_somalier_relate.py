@@ -1445,3 +1445,73 @@ def test_2639_relate_vcf_preserves_dp1_heterozygous_call(tmp_path: Path) -> None
     }
     # Both DP=1 hets plus the 1/1 hom-alt count as non-reference sites (3 / 3.0 expected = 1.0).
     assert coverage[0].ratio == pytest.approx(1.0)
+
+
+def test_concurrent_somalier_installations_share_one_library(
+    tmp_path, fake_somalier_downloads, monkeypatch
+):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    fake_somalier_downloads()
+    opening = threading.Barrier(2)
+    real_open = tarfile.open
+
+    def open_archive(*args, **kwargs):
+        archive = real_open(*args, **kwargs)
+        try:
+            opening.wait(timeout=0.5)
+        except threading.BrokenBarrierError:
+            pass  # A serialized second install reuses the first installation.
+        return archive
+
+    monkeypatch.setattr(tarfile, "open", open_archive)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [
+            pool.submit(somalier_resources.install, str(tmp_path)) for _ in range(2)
+        ]
+        installed = [job.result(timeout=10) for job in jobs]
+    assert installed[0] == installed[1]
+    _, sketches = somalier_resources.require_ancestry(str(tmp_path))
+    assert len(sketches) == 3
+
+
+@pytest.mark.parametrize("cancel_wait", [False, True])
+def test_somalier_install_waits_for_slow_owner_and_honors_cancellation(
+    tmp_path, fake_somalier_downloads, monkeypatch, cancel_wait
+):
+    from contextlib import ExitStack
+    from threading import Event
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import file_lock
+    from wgsextract_cli.core.download_progress import DownloadCancelled
+
+    fake_somalier_downloads()
+    base = tmp_path / "somalier"
+    base.mkdir()
+    now = 0.0
+    cancel = Event()
+    with ExitStack() as owner:
+        owner.enter_context(file_lock.exclusive_lock(base / ".install"))
+
+        def wait(_seconds):
+            nonlocal now
+            now += 31
+            if cancel_wait:
+                cancel.set()
+            elif now > 31:
+                owner.close()
+
+        monkeypatch.setattr(
+            file_lock, "time", SimpleNamespace(monotonic=lambda: now, sleep=wait)
+        )
+        if cancel_wait:
+            with pytest.raises(DownloadCancelled, match="cancelled"):
+                somalier_resources.install(str(tmp_path), cancel=cancel)
+            assert not (base / "1kg-somalier").exists()
+        else:
+            installed = somalier_resources.install(str(tmp_path), cancel=cancel)
+            assert base / "1kg-somalier" in installed
+            _, sketches = somalier_resources.require_ancestry(str(tmp_path))
+            assert len(sketches) == 3

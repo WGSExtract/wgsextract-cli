@@ -18,6 +18,7 @@ from typing import Any
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.microarray.raw_parse import (
     SNV_BASES,
+    RawRow,
     is_par_raw_chrom,
     is_x_par,
     known_build_for_par,
@@ -298,6 +299,11 @@ def quick_raw_sex(path: Path) -> str | None:
     header, _, _, rows = parse_rows(
         text.splitlines(), path.name, sex_chromosomes_only=True
     )
+    return raw_rows_sex(header, rows)
+
+
+def raw_rows_sex(header: list[str], rows: list[RawRow]) -> str | None:
+    """Apply the quick sex screen to already parsed RAW rows."""
     build = declared_raw_build("\n".join(header))
     if not build:
         return None

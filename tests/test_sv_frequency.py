@@ -720,3 +720,76 @@ def test_vcf_table_and_report_show_sv_frequencies(library, calls, tmp_path):
     assert [f["value"] for f in section["findings"]] == ["rare (AF < 0.001)"]
     assert section["findings"][0]["label"].startswith("INS chr1:20150")
     assert section["counts"]["common"] == 2 and section["counts"]["novel"] == 3
+
+
+@pytest.mark.parametrize("end", ["inf", "-inf"])
+def test_nonfinite_sv_end_falls_back_to_length(end):
+    from wgsextract_cli.core.sv_frequency import call_from_record
+
+    call = call_from_record(100, "N", "<DEL>", {"END": end, "SVLEN": "-200"})
+    assert call is not None and call.end == 300
+
+
+def test_catalogue_parse_error_closes_and_reaps_query(monkeypatch):
+    from wgsextract_cli.core import sv_frequency
+    from wgsextract_cli.core.utils import popen
+
+    processes = []
+
+    def metadata(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, "1\n" if "-l" in command else "")
+
+    def query(*args, **kwargs):
+        process = popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.write('1\\t100\\tbad\\tDEL\\t200\\t0.1\\t.\\tbad\\n' * 100000)",
+            ],
+            **kwargs,
+        )
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(sv_frequency, "run_command", metadata)
+    monkeypatch.setattr(sv_frequency, "popen", query)
+    try:
+        table = sv_frequency.SitesTable("custom.tsv.gz")
+        with pytest.raises(ValueError):
+            table.best(
+                "1", sv_frequency.SvCall("DEL", 100, 300, 200), sv_frequency.MatchRule()
+            )
+        assert processes[0].poll() is not None
+        assert processes[0].stdout.closed
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            if process.stdout is not None:
+                process.stdout.close()
+
+
+def test_tied_catalogue_coordinates_allow_missing_sv_length(tmp_path):
+    from wgsextract_cli.core.sv_frequency import MatchRule, SitesTable, SvCall
+
+    path = _bgzip_tabix_tsv(
+        tmp_path / "ties.tsv.gz",
+        "#CHROM\tPOS\tEND\tSVTYPE\tSVLEN\tAF\tPOPMAX_AF\tID\n1\t100\t100\tINS\t.\t0.1\t.\tunknown\n1\t100\t100\tINS\t300\t0.2\t.\tknown\n",
+    )
+    match = SitesTable(str(path)).best("1", SvCall("INS", 100, 100, 300), MatchRule())
+    assert match is not None and match.af == 0.2
+
+
+def test_tied_catalogue_matches_preserve_complete_tuple_order(tmp_path):
+    from wgsextract_cli.core.sv_frequency import MatchRule, SitesTable, SvCall
+
+    path = _bgzip_tabix_tsv(
+        tmp_path / "ties.tsv.gz",
+        "#CHROM\tPOS\tEND\tSVTYPE\tSVLEN\tAF\tPOPMAX_AF\tID\n"
+        "1\t100\t100\tINS\t900\t0.00001\t0.00002\tidA\n"
+        "1\t100\t100\tINS\t300\t0.00001\t0.00004\tidB\n",
+    )
+    match = SitesTable(str(path)).best("1", SvCall("INS", 100, 100, None), MatchRule())
+    assert match is not None
+    assert (match.id, match.popmax_af) == ("idB", 0.00004)

@@ -281,7 +281,7 @@
         }).filter(function (p, i, all) {
           return p && all.indexOf(p) === i;
         }).map(function (p) {
-          return { id: p, name: mock.ctx().people[p].name, generated: !!doc().people[p].generated };
+          return { id: p, name: mock.ctx().people[p].name, generated: !!mock.ctx().people[p].generated };
         }),
       };
     });

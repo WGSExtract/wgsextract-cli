@@ -309,11 +309,11 @@ def _marker(base: Path) -> dict[str, Any] | None:
     return marker if isinstance(marker, dict) else None
 
 
-def _panel_ready(base: Path, chrom: str) -> bool:
-    return _panel_snapshot_ready(base, chrom, _marker(base))
+def _panel_sources_ready(base: Path, chrom: str) -> bool:
+    return _panel_sources_snapshot_ready(base, chrom, _marker(base))
 
 
-def _panel_snapshot_ready(
+def _panel_sources_snapshot_ready(
     base: Path, chrom: str, marker: dict[str, Any] | None
 ) -> bool:
     return bool(
@@ -322,6 +322,20 @@ def _panel_snapshot_ready(
         and marker.get("panel_sha256") == _PANEL[chrom][1]
         and (base / "panel.vcf.gz").is_file()
         and (base / "map.gmap.gz").is_file()
+    )
+
+
+def _panel_ready(base: Path, chrom: str, *, beagle_map: bool = True) -> bool:
+    return _panel_snapshot_ready(base, chrom, _marker(base), beagle_map=beagle_map)
+
+
+def _panel_snapshot_ready(
+    base: Path, chrom: str, marker: dict[str, Any] | None, *, beagle_map: bool = True
+) -> bool:
+    return (
+        _panel_sources_snapshot_ready(base, chrom, marker)
+        and (not beagle_map or (base / "map.plink").is_file())
+        and (base / "panel.vcf.gz.tbi").is_file()
     )
 
 
@@ -372,7 +386,7 @@ def require(chrom: str, reflib: str | None, version: str | None) -> ChromosomePa
     install = f"wgsextract data get imputation --chromosomes {chrom}"
     if (
         marker is None
-        or not _panel_snapshot_ready(base, chrom, marker)
+        or not _panel_snapshot_ready(base, chrom, marker, beagle_map=version is None)
         or not _chunks_ready(base, marker.get("chunks"))
     ):
         raise DownloadRequired(
@@ -429,9 +443,9 @@ def needed_bytes(
     need = 0
     for chrom in chroms:
         marker = _marker(base / chrom) or {}
-        if not _panel_ready(base / chrom, chrom):
+        if not _panel_sources_ready(base / chrom, chrom):
             need += int(_PANEL[chrom][0] * PEAK_SHARE)
-        elif not installed(chrom, reflib) or (
+        elif not _chunks_ready(base / chrom, marker.get("chunks")) or (
             version is not None and marker.get("glimpse") != version
         ):
             # Measured binary chunks occupy ~1.6 times the original download.
@@ -521,6 +535,11 @@ def install_chromosome(
     base = folder(reflib) / chrom
     base.mkdir(parents=True, exist_ok=True)
     version = glimpse_version()
+    if _panel_sources_ready(base, chrom):
+        if not (base / "map.plink").is_file():
+            _write_plink_map(base / "map.gmap.gz", base / "map.plink")
+        if not (base / "panel.vcf.gz.tbi").is_file():
+            run_command(["bcftools", "index", "-f", "-t", base / "panel.vcf.gz"])
     if not _panel_ready(base, chrom):
         (base / _MARKER).unlink(missing_ok=True)
         _fetch(map_download(chrom), base / "map.gmap.gz", progress, cancel)

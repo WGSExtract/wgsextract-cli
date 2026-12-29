@@ -68,7 +68,20 @@ func (r *Reader) Open(relPath string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.root.Open(cleaned)
+	f, err := r.root.OpenFile(cleaned, os.O_RDONLY|nonBlockingReadFlag, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, ErrNotRegular
+	}
+	return f, nil
 }
 
 // Lstat returns confined metadata for relPath without opening file data or following a
@@ -129,6 +142,9 @@ func (r *Reader) ServeFile(w http.ResponseWriter, req *http.Request, relPath str
 func (r *Reader) ServeFileWithHeaders(w http.ResponseWriter, req *http.Request, relPath, contentType, cacheControl string) error {
 	f, err := r.Open(relPath)
 	if err != nil {
+		if errors.Is(err, ErrNotRegular) {
+			return os.ErrNotExist
+		}
 		return err
 	}
 	defer f.Close()

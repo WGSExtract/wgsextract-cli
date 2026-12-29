@@ -59,12 +59,27 @@ export async function advancePoll(page, getCount, match, expectedIntervalMs = 5_
   const replies = [];
   const onRequest = (request) => matches(request) && sent.add(request);
   const onResponse = (reply) => matches(reply.request()) && replies.push(reply);
-  // Fake time drives the timer, not real request/response delivery.
-  const nextReply = () => page.waitForResponse((reply) => matches(reply.request()), { timeout: 5_000 });
+  let wakeFailedRequest;
+  const onRequestFailed = (request) => {
+    if (sent.delete(request)) wakeFailedRequest?.();
+  };
+  // Fake time drives the timer, not real request/response delivery. A failed
+  // request has no response, so wake the loop to advance toward the next poll.
+  const nextReply = async () => {
+    const failed = new Promise((resolve) => {
+      wakeFailedRequest = resolve;
+    });
+    try {
+      await Promise.race([page.waitForResponse((reply) => matches(reply.request()), { timeout: 5_000 }), failed]);
+    } finally {
+      wakeFailedRequest = undefined;
+    }
+  };
   // An event stream stays open, and Playwright never reports a cancelled one as finished.
   const delivered = (reply) => (isEventStream(reply.request()) ? undefined : reply.finished());
   page.on("request", onRequest);
   page.on("response", onResponse);
+  page.on("requestfailed", onRequestFailed);
   let lastQuiet = 0; // The latest fake time at which no unread reply had arrived.
   try {
     await withPausedPollClock(
@@ -79,7 +94,7 @@ export async function advancePoll(page, getCount, match, expectedIntervalMs = 5_
           if (read < replies.length) {
             const reply = replies[read++];
             await delivered(reply);
-            if (sent.has(reply.request())) {
+            if (sent.delete(reply.request())) {
               if (getCount() > before) return;
               if (isEventStream(reply.request())) continue;
               assert.fail(`Expected poll within ${maxBudgetMs}ms of fake time`);
@@ -91,7 +106,7 @@ export async function advancePoll(page, getCount, match, expectedIntervalMs = 5_
             continue;
           }
           lastQuiet = advanced;
-          if (advanced >= deadline || (getCount() > before && sent.size > 0)) {
+          if (advanced >= deadline || sent.size > 0) {
             await nextReply();
           } else {
             const step = Math.min(tickMs, deadline - advanced);
@@ -107,5 +122,6 @@ export async function advancePoll(page, getCount, match, expectedIntervalMs = 5_
   } finally {
     page.off("request", onRequest);
     page.off("response", onResponse);
+    page.off("requestfailed", onRequestFailed);
   }
 }

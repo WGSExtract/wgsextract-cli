@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import io
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -122,7 +123,31 @@ def test_1707_mirror_build_publishes_verified_fallback(
     assert "UCSC bigZips" in mirror.notes([record])
 
 
-def test_3155_listing_failure_is_not_empty_release(tmp_path, monkeypatch, capfd):
+@pytest.mark.parametrize("error", ["HTTP 401: Bad credentials", "connection refused"])
+def test_uploaded_reports_failed_release_lookups(
+    monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    monkeypatch.setattr(
+        mirror.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", error),
+    )
+    with pytest.raises(RuntimeError, match=error):
+        mirror._uploaded("reference-v1")
+
+
+def test_uploaded_accepts_a_confirmed_missing_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mirror.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", "release not found\n"),
+    )
+    assert mirror._uploaded("reference-v1") == set()
+
+
+def test_3155_listing_failure_is_not_empty_release(tmp_path, monkeypatch):
     import subprocess
     import sys
 
@@ -141,6 +166,5 @@ def test_3155_listing_failure_is_not_empty_release(tmp_path, monkeypatch, capfd)
         )
 
     monkeypatch.setattr(mirror.subprocess, "run", failed_child)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(RuntimeError, match="listing failed"):
         mirror._uploaded("tag")
-    assert "listing failed" in capfd.readouterr().err

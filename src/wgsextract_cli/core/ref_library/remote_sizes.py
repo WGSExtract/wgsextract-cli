@@ -89,12 +89,12 @@ def probe_size(url: str) -> int | None:
         request = Request(url, method="HEAD", headers={"User-Agent": user_agent(url)})
         with http_response(request, timeout=PROBE_TIMEOUT) as response:
             length = response.headers.get("Content-Length")
+        return int(length) if length and length.isdigit() else None
     except (ftplib.Error, OSError, EOFError, HTTPException, ValueError) as e:
         logging.debug(
             "No size for %s: %s", redact_url(url), redact_urls(str(e), sources=(url,))
         )
         return None
-    return int(length) if length and length.isdigit() else None
 
 
 def _probe_all(urls: list[str]) -> dict[str, int]:

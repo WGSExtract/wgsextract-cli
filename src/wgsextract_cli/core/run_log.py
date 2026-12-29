@@ -59,6 +59,11 @@ class RunLogError(OSError):
 
 class RunLog:
     def __init__(self, path: Path) -> None:
+        self.working_directory: str | None
+        try:
+            self.working_directory = str(Path.cwd())
+        except OSError:
+            self.working_directory = None
         self.commands: list[list[str]] = []
         self._lock = threading.Lock()
         self.path = path
@@ -157,6 +162,9 @@ class RunLog:
                 reference["index_sha256"] = indexes
         return {
             "schema_version": 1,
+            "working_directory": None
+            if getattr(args, "_private_provenance", False)
+            else self.working_directory,
             "argv": redact_argv(argv),
             "wgsextract_version": __version__,
             "platform": platform.platform(),
@@ -221,8 +229,6 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
         session = RunLog(Path(path).expanduser())
     except OSError as error:
         raise RunLogError(str(error)) from error
-    if not getattr(args, "log_file", None):
-        _prune_log_dir(session.path.parent)
     logger = logging.getLogger()
     old_level = logger.level
     logger.addHandler(session.handler)
@@ -235,6 +241,9 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
             session.write_metadata(
                 {
                     "schema_version": 1,
+                    "working_directory": None
+                    if getattr(args, "_private_provenance", False)
+                    else session.working_directory,
                     "argv": redact_argv(argv),
                     "wgsextract_version": __version__,
                     "started_at": session.started_at,
@@ -244,7 +253,19 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
             )
         except OSError as error:
             raise RunLogError(str(error)) from error
+        if not getattr(args, "log_file", None):
+            try:
+                _prune_log_dir(session.path.parent)
+            except OSError as error:
+                logging.warning(
+                    "Could not prune old run logs in %s: %s", session.path.parent, error
+                )
         logging.info("Persistent run log: %s", session.path)
+        if (
+            not getattr(args, "_private_provenance", False)
+            and session.working_directory is not None
+        ):
+            logging.info('Run working directory: "%s"', session.working_directory)
         yield
         status = "success"
     finally:

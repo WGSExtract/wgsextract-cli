@@ -1,4 +1,4 @@
-"""Stream a gVCF/VCF or cFASTA into a single-contig guaranteed-haploid FASTA (``.hfna``).
+"""Stream a gVCF/VCF or cFASTA into a single-contig guaranteed-haploid consensus FASTA (``.cfa``).
 
 Designed for guaranteed-haploid targets (**chrM / mtDNA** and **chrY**):
 
@@ -9,6 +9,8 @@ Designed for guaranteed-haploid targets (**chrM / mtDNA** and **chrY**):
 - Trailing insertion contigs ``><chrom>_<pos> [LN=...] [anchor=<chrom>:<pos>]``
   store strictly haploid uppercase ``ACGT`` inserted bases without diploid
   IUPAC ambiguity (``RYSWKM`` / ``BDHV``) overhead.
+- For **chrY**, pseudoautosomal regions (PAR1 and PAR2) are always masked to
+  ``N`` regardless of whether the reference FASTA is PAR-masked.
 """
 
 from __future__ import annotations
@@ -26,6 +28,9 @@ from wgsextract_cli.core.chromosomes import (
     different_assemblies,
     is_chm13_mitochondrion,
     of_another_assembly,
+)
+from wgsextract_cli.core.par_regions import (
+    resolve_chry_par_masks as _resolve_chry_par_masks,
 )
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
@@ -475,6 +480,15 @@ def gvcf_to_haploid_fasta(
         else iter(())
     )
     mask_map = read_mask_bed(mask_bed, ref_lengths) if mask_bed else {}
+    mask_intervals: list[tuple[int, int]] = list(mask_map.get(ref_contig) or ())
+    if canon_target == "y":
+        mask_intervals.extend(
+            _resolve_chry_par_masks(
+                len(ref_bytes),
+                contig_lengths=ref_lengths,
+                reference_code=reference_code,
+            )
+        )
     buf, ins_map = _apply_haploid_records(
         ref_bytes,
         records,
@@ -483,7 +497,7 @@ def gvcf_to_haploid_fasta(
         min_dp=min_dp,
         min_gq=min_gq,
         het_policy=het_policy,
-        mask_intervals=mask_map.get(ref_contig),
+        mask_intervals=mask_intervals or None,
         stats=stats,
     )
 
@@ -545,11 +559,13 @@ def cfasta_to_haploid_fasta(
     src_sample = ""
     src_ref_code: str | None = None
     src_meta: dict[str, str] = {}
+    src_lengths: dict[str, int] = {}
 
     with ConsensusFastaReader(cfa_path) as reader:
         src_sample = reader.sample
         src_ref_code = reader.reference_code
         src_meta = dict(reader.metadata)
+        src_lengths = dict(reader.known_contig_lengths)
         if reader.indexed:
             matched = resolve_haploid_target_contig(canon_target, reader.main_contigs)
             if matched is not None:
@@ -577,6 +593,7 @@ def cfasta_to_haploid_fasta(
         )
 
     safe_ref: bytes | None = None
+    ref_lengths: dict[str, int] | None = None
     if ref_path:
         ref_lengths = reference_contig_lengths(ref_path)
         ref_contig = resolve_haploid_target_contig(canon_target, ref_lengths)
@@ -688,24 +705,33 @@ def cfasta_to_haploid_fasta(
                 continue
         buf[idx] = ord(base_ch)
 
+    mask_intervals: list[tuple[int, int]] = []
     if mask_bed:
         mask_map = read_mask_bed(mask_bed, {contig_name: length})
-        mask_intervals = mask_map.get(contig_name)
-        if mask_intervals:
-            for start0, end0 in mask_intervals:
-                _mask_span_unread(buf, start0, end0, 0, length)
-            if encoded_insertions:
-                merged = merge_intervals(mask_intervals)
-                iv_idx = 0
-                for anchor_pos1 in sorted(encoded_insertions):
-                    pos0 = anchor_pos1 - 1
-                    while iv_idx < len(merged) and merged[iv_idx][1] <= pos0:
-                        iv_idx += 1
-                    if (
-                        iv_idx < len(merged)
-                        and merged[iv_idx][0] <= pos0 < merged[iv_idx][1]
-                    ):
-                        del encoded_insertions[anchor_pos1]
+        mask_intervals.extend(mask_map.get(contig_name) or ())
+    if canon_target == "y":
+        mask_intervals.extend(
+            _resolve_chry_par_masks(
+                length,
+                contig_lengths=ref_lengths or src_lengths or {contig_name: length},
+                reference_code=reference_code or src_ref_code,
+            )
+        )
+    if mask_intervals:
+        for start0, end0 in mask_intervals:
+            _mask_span_unread(buf, start0, end0, 0, length)
+        if encoded_insertions:
+            merged = merge_intervals(mask_intervals)
+            iv_idx = 0
+            for anchor_pos1 in sorted(encoded_insertions):
+                pos0 = anchor_pos1 - 1
+                while iv_idx < len(merged) and merged[iv_idx][1] <= pos0:
+                    iv_idx += 1
+                if (
+                    iv_idx < len(merged)
+                    and merged[iv_idx][0] <= pos0 < merged[iv_idx][1]
+                ):
+                    del encoded_insertions[anchor_pos1]
 
     _tally_haploid_stats(buf, safe_ref, len(encoded_insertions), stats)
 

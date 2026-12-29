@@ -19,7 +19,7 @@ from tests.home_isolation import isolate_home
 from tests.smoke_utils import REPO_ROOT, ensure_fake_data, vep_cache_dir
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.core.atomic_output import atomic_write
-from wgsextract_cli.core.config import reload_settings, settings
+from wgsextract_cli.core.config import reload_settings
 from wgsextract_cli.core.dependencies import (
     PIXI_TOOL_ENVS,
     get_tool_path,
@@ -181,9 +181,9 @@ class E2EBase:
         cls,
         pytestconfig: pytest.Config,
         tmp_path_factory: pytest.TempPathFactory,
+        real_e2e_inputs: tuple[str | None, str | None],
     ) -> Iterator[None]:
-        ref = settings.get("reference_fasta")
-        input_path = settings.get("input_path")
+        ref, input_path = real_e2e_inputs
         cls.fake = bool(pytestconfig.getoption("fake_data")) or not (
             ref and input_path and os.path.exists(ref) and os.path.exists(input_path)
         )

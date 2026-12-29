@@ -721,3 +721,90 @@ def test_2787_windows_install_and_uninstall_manage_user_launcher(
         'set "PATH=%WGSE_PIXI_PATH%;%PATH%"',
         'pixi run --no-install --frozen --environment default --manifest-path "%WGSE_DIR%pixi.toml" wgsextract %*',
     ]
+
+
+def test_desktop_msys2_retry_removes_owned_start_menu_without_root(tmp_path):
+    scripts = ROOT / "gui/examples/WGSExtract/scripts/windows"
+    source = (scripts / "uninstall-wgsextract.ps1").read_text()
+    functions = source.split("# Without the manifest nothing says what to remove", 1)[0]
+    functions = functions.replace(
+        "$scriptDir = Split-Path -Parent $PSCommandPath", f"$scriptDir = '{scripts}'"
+    )
+    harness = tmp_path / "retry.ps1"
+    harness.write_text(
+        functions
+        + r"""
+$id = '0123456789abcdef0123456789abcdef'
+$menu = Get-WGSExtractMsys2StartMenu
+[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($menu)) | Out-Null
+New-SetupDirectory $menu $id | Out-Null
+Invoke-Msys2Uninstall -Root (Join-Path $env:LOCALAPPDATA 'missing-msys2') -InstallId $id
+if (Test-Path -LiteralPath $menu) { throw 'Owned Start Menu directory survived retry' }
+"""
+    )
+    result = powershell(harness, home=tmp_path / "home")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows uninstall entry point")
+@pytest.mark.parametrize("owned", [True, False], ids=["owned", "other-install"])
+@pytest.mark.parametrize(
+    "root_present",
+    [False, True, "dangling"],
+    ids=["absent-root", "unowned-root", "dangling-root"],
+)
+def test_desktop_msys2_manifest_retry_checks_start_menu_owner(
+    tmp_path, owned, root_present
+):
+    scripts = ROOT / "gui/examples/WGSExtract/scripts/windows"
+    source = (scripts / "uninstall-wgsextract.ps1").read_text(encoding="utf-8")
+    functions = source.split("foreach ($runtime in $runtimes) {", 1)[0]
+    functions = functions.replace(
+        "$scriptDir = Split-Path -Parent $PSCommandPath", f"$scriptDir = '{scripts}'"
+    )
+    harness = tmp_path / "manifest-retry.ps1"
+    harness.write_text(
+        functions
+        + r"""
+$id = '0123456789abcdef0123456789abcdef'
+$menu = Get-WGSExtractMsys2StartMenu
+[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($menu)) | Out-Null
+$owner = if ($env:WGSE_TEST_MENU_OWNED -eq '1') { $id } else { 'fedcba9876543210fedcba9876543210' }
+New-SetupDirectory $menu $owner | Out-Null
+$runtime = Join-Path $env:LOCALAPPDATA 'test-runtime'
+[IO.Directory]::CreateDirectory($runtime) | Out-Null
+[IO.File]::WriteAllText((Join-Path $runtime '.wgsextract-install-id'), $id)
+$manifest = Join-Path $runtime 'install-manifest.json'
+$rootPresent = $env:WGSE_TEST_ROOT_PRESENT -ne '0'
+if ($env:WGSE_TEST_ROOT_PRESENT -eq 'dangling') {
+    $target = Join-Path $env:LOCALAPPDATA 'junction-target'
+    [IO.Directory]::CreateDirectory($target) | Out-Null
+    New-Item -ItemType Junction -Path (Get-WGSExtractMsys2Root) -Target $target | Out-Null
+    [IO.Directory]::Delete($target)
+} elseif ($rootPresent) {
+    [IO.Directory]::CreateDirectory((Get-WGSExtractMsys2Root)) | Out-Null
+}
+@{ installId = $id; items = @(@{ type = 'msys2Install'; root = (Get-WGSExtractMsys2Root) }) } |
+    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifest -Encoding UTF8
+Invoke-ManifestItems -ManifestPath $manifest
+$shouldRemove = -not $rootPresent -and $env:WGSE_TEST_MENU_OWNED -eq '1'
+if ((Test-Path -LiteralPath $menu) -eq $shouldRemove) {
+    throw 'Manifest retry did not respect the Start Menu ownership marker'
+}
+if (-not $rootPresent -and $script:incomplete) { throw 'Missing root kept uninstall incomplete' }
+""",
+        encoding="utf-8",
+    )
+    result = powershell(
+        harness,
+        home=tmp_path / "home",
+        env={
+            "WGSE_TEST_MENU_OWNED": "1" if owned else "0",
+            "WGSE_TEST_ROOT_PRESENT": "dangling"
+            if root_present == "dangling"
+            else "1"
+            if root_present
+            else "0",
+        },
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

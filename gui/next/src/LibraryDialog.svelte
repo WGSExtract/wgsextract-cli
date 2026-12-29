@@ -61,6 +61,7 @@
   let revealing = $state(false);
   let revealError = $state("");
   let stale = $state(false);
+  let deleted = $state<string[]>([]);
   let error = $state("");
   const isPersonForm = $derived(action.kind === "person" || action.kind === "new_person");
   const removeBlocked = $derived(removing && removeOutputs.deleteOutputs && !removeOutputs.fileIds.length);
@@ -209,15 +210,21 @@
         error = text.addUnlisted;
       } else if (action.kind === "new_person") {
         const code = reason instanceof LibraryError ? reason.code : undefined;
-        stale = code === "library_changed";
-        error = stale
-          ? text.libraryChanged
-          : code === "library_read_only"
-            ? message("next.library.personCreate.readOnly")
-            : message("next.library.personCreate.failed");
+        stale = code === "library_changed" || code === "library_saved_refresh_required";
+        error =
+          code === "library_saved_refresh_required"
+            ? text.librarySavedRefreshRequired
+            : stale
+              ? text.libraryChanged
+              : code === "library_read_only"
+                ? message("next.library.personCreate.readOnly")
+                : message("next.library.personCreate.failed");
       } else {
         const mapped = removeOutputsErrorMessage(reason);
-        stale = mapped.stale;
+        if (removing && reason instanceof LibraryError && reason.deleted?.length) {
+          deleted = reason.deleted;
+        }
+        stale = mapped.stale || deleted.length > 0;
         error = mapped.message;
       }
     } finally {
@@ -289,13 +296,15 @@
           {#if revealError}<p class="library-edit-error" role="alert">{revealError}</p>{/if}
         {/if}
       {:else if action.kind === "remove_person"}
-        <PersonRemoveConfirm
-          person={action.person}
-          disabled={saving || stale}
-          onState={(next: RemoveOutputsState) => {
-            removeOutputs = next;
-          }}
-        />
+        {#if !deleted.length}
+          <PersonRemoveConfirm
+            person={action.person}
+            disabled={saving || stale}
+            onState={(next: RemoveOutputsState) => {
+              removeOutputs = next;
+            }}
+          />
+        {/if}
       {:else}
         <label>{text.name}<input bind:value={name} maxlength="120" required disabled={saving || stale} /></label>
         <label>
@@ -314,7 +323,19 @@
         <label>{text.note}<input bind:value={note} maxlength="500" disabled={saving || stale} /></label>
         {#if action.kind === "new_person"}<p>{message("next.library.personCreate.help")}</p>{/if}
       {/if}
-      {#if error}<p class="library-edit-error" role="alert">{error}</p>{/if}
+      {#if deleted.length}
+        <div class="library-edit-error" role="alert">
+          <p>{error}</p>
+          <p>{message("next.libraryMeta.deletedBeforeError")}</p>
+          <ul>
+            {#each deleted as path (path)}
+              <li class="library-path"><bdi>{path}</bdi></li>
+            {/each}
+          </ul>
+        </div>
+      {:else if error}
+        <p class="library-edit-error" role="alert">{error}</p>
+      {/if}
     </div>
     <footer>
       <button type="button" class="quiet" disabled={saving} onclick={dismiss}>{text.cancel}</button>

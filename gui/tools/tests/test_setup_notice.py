@@ -59,6 +59,7 @@ class SetupNoticeTests(unittest.TestCase):
                     if has_tools
                     else str(system_bin),
                 }
+                env.pop("BASH_ENV", None)
                 for changed in (True, False):
                     result = subprocess.run(
                         [
@@ -71,6 +72,7 @@ class SetupNoticeTests(unittest.TestCase):
                         capture_output=True,
                         text=True,
                         check=False,
+                        timeout=30,
                     )
                     self.assertEqual(
                         result.returncode,
@@ -94,6 +96,7 @@ class SetupNoticeTests(unittest.TestCase):
                     capture_output=True,
                     text=True,
                     check=False,
+                    timeout=30,
                 )
                 self.assertEqual(ready.returncode, 0, ready.stderr)
                 self.assertNotIn("Open a new terminal", ready.stdout)
@@ -111,6 +114,7 @@ class SetupNoticeTests(unittest.TestCase):
                         capture_output=True,
                         text=True,
                         check=True,
+                        timeout=30,
                     )
                     self.assertEqual(login.stdout.strip(), str(tools / "node"))
 

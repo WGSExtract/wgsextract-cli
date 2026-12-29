@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,16 @@ class CalcTests(unittest.TestCase):
         self.assertEqual(add(5, 0), 5)
 """
 ASSERT_SUM = "self.assertEqual(calc.add(2, 3), 5)"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _replay_environment() -> Iterator[None]:
+    # These synthetic unittest/pytest cases need only the replay's explicit
+    # plugin, not this checkout's Hypothesis, coverage or xdist entry points.
+    # Match the Go/Python replay fixtures; do not change the outer pytest run.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+        yield
 
 
 def _new_test(*body: str, imports: str = "", decorator: str = "") -> str:
@@ -534,3 +545,21 @@ def test_3047_preflight_selects_tool_tests_and_requests_python(
         "browser": "false",
         "go": "false",
     }
+
+
+def test_tool_replay_keeps_its_explicit_plugin_without_loading_unrelated_entry_points(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _repo(tmp_path)
+    base = _commit(
+        repo,
+        {
+            "unused_plugin.py": "raise RuntimeError('unrelated plugin was imported')\n",
+            "unused_plugin-1.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: unused-plugin\nVersion: 1.0\n",
+            "unused_plugin-1.0.dist-info/entry_points.txt": "[pytest11]\nunused_plugin = unused_plugin\n",
+        },
+    )
+    head = _commit(repo, {TOOL: FIX, f"{TESTS}/test_bug.py": _new_test(ASSERT_SUM)})
+    verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[1])
+    assert (verdict.classification, verdict.passed) == ("red-green", True), verdict
+    assert verdict.red_tests == ("gui.tools.tests.test_bug.BugTests::test_bug",)

@@ -446,7 +446,7 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
     };
     await route.fulfill({ status: 202, json: { id } });
   });
-  await page.route("**/v1/jobs/*", (route) =>
+  await page.route(/\/v1\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) =>
     job && route.request().url().endsWith(`/jobs/${job.id}`) ? route.fulfill({ json: job }) : route.continue()
   );
   await page.route("**/v1/jobs?source=*", (route) => {
@@ -529,15 +529,18 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
       },
     })
   );
-  await page.route(`${url}/v1/jobs/*`, (route) => {
-    jobReads += 1;
-    return route.fulfill({
-      json: {
-        id: route.request().url().split("/").at(-1),
-        status: finished ? "succeeded" : "running",
-      },
-    });
-  });
+  await page.route(
+    (target) => target.origin === url && /^\/v1\/jobs\/(?!events$)[^/]+$/.test(target.pathname),
+    (route) => {
+      jobReads += 1;
+      return route.fulfill({
+        json: {
+          id: route.request().url().split("/").at(-1),
+          status: finished ? "succeeded" : "running",
+        },
+      });
+    }
+  );
   await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.cram");
   await page.clock.fastForward(250);
@@ -546,7 +549,7 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
   await page.getByRole("link", { name: "Library", exact: true }).click();
   assert.equal(await page.getByText("new-output.bam").count(), 0); // locator-guard: dynamic — fixture filename
   finished = true;
-  await advancePoll(page, () => jobReads, /\/v1\/jobs\/[^/]+$/, 2_000);
+  await advancePoll(page, () => jobReads, /\/v1\/jobs\/(?!events(?:\?|$))[^/]+$/, 2_000);
   await page.getByText("new-output.bam").waitFor(); // locator-guard: dynamic — fixture filename
 });
 
@@ -688,57 +691,60 @@ async function conversionFollowUps(t, options = {}) {
     }
     return route.fulfill({ status: 202, json: { id: removeId } });
   });
-  await page.route(`${url}/v1/jobs/*`, (route) => {
-    jobReads += 1;
-    const id = route.request().url().split("/").at(-1);
-    if (id === verificationId) {
-      if (!verifyFinished)
-        return route.fulfill({ json: { id, op: verify, status: "running", progress: { stage: "verify_records" } } });
-      return route.fulfill({
-        json: {
-          id,
-          op: verify,
-          status: "succeeded",
-          result: {
-            details: {
-              verification: {
-                conversion_job_id: conversionId,
-                status: "equivalent",
-                removable: true,
-                ineligible: null,
-                source: [file(source)],
-                outputs: [file("/data/converted.cram")],
-                index: file("/data/converted.cram.crai"),
-                reference: "/data/reference.fa",
-                records: 2,
-                flag_counts: { 0: 1, 4: 1 },
+  await page.route(
+    (target) => target.origin === url && /^\/v1\/jobs\/(?!events$)[^/]+$/.test(target.pathname),
+    (route) => {
+      jobReads += 1;
+      const id = route.request().url().split("/").at(-1);
+      if (id === verificationId) {
+        if (!verifyFinished)
+          return route.fulfill({ json: { id, op: verify, status: "running", progress: { stage: "verify_records" } } });
+        return route.fulfill({
+          json: {
+            id,
+            op: verify,
+            status: "succeeded",
+            result: {
+              details: {
+                verification: {
+                  conversion_job_id: conversionId,
+                  status: "equivalent",
+                  removable: true,
+                  ineligible: null,
+                  source: [file(source)],
+                  outputs: [file("/data/converted.cram")],
+                  index: file("/data/converted.cram.crai"),
+                  reference: "/data/reference.fa",
+                  records: 2,
+                  flag_counts: { 0: 1, 4: 1 },
+                },
               },
             },
           },
-        },
-      });
-    }
-    if (id === removeId) {
-      if (hiddenJob) return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
-      return route.fulfill({
-        json: {
-          id,
-          op: remove,
-          status: "succeeded",
-          result: {
-            details: {
-              removal: {
-                verification_job_id: verificationId,
-                source: file(source),
-                recovery_path: recovery,
+        });
+      }
+      if (id === removeId) {
+        if (hiddenJob) return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+        return route.fulfill({
+          json: {
+            id,
+            op: remove,
+            status: "succeeded",
+            result: {
+              details: {
+                removal: {
+                  verification_job_id: verificationId,
+                  source: file(source),
+                  recovery_path: recovery,
+                },
               },
             },
           },
-        },
-      });
+        });
+      }
+      return route.fulfill({ json: { id, status: converted ? "succeeded" : "running" } });
     }
-    return route.fulfill({ json: { id, status: converted ? "succeeded" : "running" } });
-  });
+  );
   await page.route(`${url}/v1/jobs/*/log?tail=50`, (route) =>
     route.fulfill({ contentType: "text/plain", body: `Moved original to ${recovery}` })
   );
@@ -750,7 +756,7 @@ async function conversionFollowUps(t, options = {}) {
   const verifyButton = page.getByRole("button", { name: "Verify conversion", exact: true });
   assert.equal(await verifyButton.count(), 0);
   converted = true;
-  await advancePoll(page, () => jobReads, /\/v1\/jobs\/[^/]+$/, 2_000);
+  await advancePoll(page, () => jobReads, /\/v1\/jobs\/(?!events(?:\?|$))[^/]+$/, 2_000);
   await verifyButton.click();
   await page.getByText("Comparing every alignment record…").waitFor();
   assert.equal(
@@ -760,7 +766,7 @@ async function conversionFollowUps(t, options = {}) {
   const moveButton = page.getByRole("button", { name: "Move original to the recoverable folder", exact: true });
   assert.equal(await moveButton.count(), 0);
   verifyFinished = true;
-  await advancePoll(page, () => jobReads, /\/v1\/jobs\/[^/]+$/, 1_000);
+  await advancePoll(page, () => jobReads, /\/v1\/jobs\/(?!events(?:\?|$))[^/]+$/, 1_000);
   await page.getByText("The files passed verification.").waitFor();
   const dialog = page.getByRole("dialog");
   return {

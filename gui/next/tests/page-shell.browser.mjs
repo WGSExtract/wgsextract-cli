@@ -156,10 +156,23 @@ for (const width of [1440, 390]) {
       ["files/abc123", "Library", ".empty-state", "This file is no longer in your library.", "/next/"],
       ["tasks/abc123", "Tasks", ".state-notice", "This person isn’t available in the library.", "/next/tasks"],
     ]) {
+      // The heading renders before the library request resolves. Hold that request
+      // until the heading is visible to exercise that ordering on every run.
+      const libraryGate = Promise.withResolvers();
+      t.after(libraryGate.resolve);
+      const libraryRoute = async (request) => {
+        await libraryGate.promise;
+        await request.continue();
+      };
+      const libraryMatch = (target) => target.pathname === "/v1/library";
+      await page.route(libraryMatch, libraryRoute);
       await page.goto(`${url}/next/${route}`);
       await page.locator(".page .heading").getByRole("heading", { name: title, exact: true }).waitFor();
       assert.equal(await page.locator(".page h1").count(), 1);
+      libraryGate.resolve();
       const recovery = page.locator(`.page > ${state}`);
+      await recovery.getByText(message, { exact: true }).waitFor();
+      await page.unroute(libraryMatch, libraryRoute);
       assert.equal(await recovery.getByText(message, { exact: true }).count(), 1);
       assert.equal(await recovery.locator("a").getAttribute("href"), href);
       assert.equal(await page.locator(`.sheet ${state}`).count(), 0);
@@ -185,6 +198,7 @@ for (const width of [1440, 390]) {
     await page.goto(`${url}/next/add/file/abc123`);
     await page.locator(".heading").getByRole("heading", { name: "Choose a person", exact: true }).waitFor();
     const notice = page.locator(".page > .state-notice");
+    await notice.getByText("The genome file changed. Choose it again before adding it.", { exact: true }).waitFor();
     assert.equal(await notice.getAttribute("role"), "status");
     assert.equal(await notice.innerText(), "The genome file changed. Choose it again before adding it.");
     assert.equal(

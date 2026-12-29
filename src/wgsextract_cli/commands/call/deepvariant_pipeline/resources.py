@@ -224,6 +224,8 @@ def _postprocess_plan(
     threads: int,
     available: int | None,
     supports_partitions: Callable[[], bool],
+    *,
+    enforce: bool = True,
 ) -> PostprocessPlan | None:
     """Bound postprocess_variants by RAM; raise when one worker cannot fit.
 
@@ -252,7 +254,7 @@ def _postprocess_plan(
             "(DeepVariant 1.9+), so only its workers can be reduced to save memory."
         )
         plan = plan_dv_postprocess(regions, threads, available, partitions=False)
-    if plan.fits is False and available is not None:
+    if enforce and plan.fits is False and available is not None:
         raise WGSExtractError(
             "Not enough memory for DeepVariant's postprocess_variants step: one "
             f"worker sorting {plan.partitions} partitions needs ~"

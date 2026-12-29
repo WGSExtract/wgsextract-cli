@@ -809,9 +809,14 @@ def test_copilot_review_fixes_omitted_fields_cache_fallback_bootstrap_major_and_
     published["genomes"][0]["url"] = "https://cdn.example.org/new-mirror.fa.gz"
     published["genomes"][0]["sha256"] = SHA_B
     published["genomes"][0]["revision"] = 2
-    assert catalog_script.reusable_existing_catalog(published, current) is True
+    assert (
+        catalog_script.reusable_existing_catalog(
+            published, current, app_version="0.19.0"
+        )
+        is True
+    )
     merged_rel = catalog_script.merge_for_new_release(
-        published, current, catalog_version="v0.19.1"
+        published, current, catalog_version="v0.19.1", app_version="0.19.1"
     )
     assert merged_rel["genomes"][0]["url"] == "https://cdn.example.org/new-mirror.fa.gz"
     assert merged_rel["genomes"][0]["revision"] == 2
@@ -1245,3 +1250,23 @@ def test_release_workflow_publish_sets_up_pixi_for_data_catalog() -> None:
     assert pixi_idx < catalog_idx, "setup-pixi must run before data_catalog"
     run_script = steps[catalog_idx]["run"]
     assert "pixi run" in run_script and "data_catalog.py" in run_script
+
+
+def test_genome_id_uses_reference_fasta_library_catalog(tmp_path, monkeypatch):
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.ref_library.catalog import genome_id_fasta
+
+    library = tmp_path / "library"
+    genomes = library / "genomes"
+    genomes.mkdir(parents=True)
+    fasta = genomes / "local.fa"
+    fasta.touch()
+    (library / data_catalog.CACHE_FILENAME).write_text(json.dumps(_sample_catalog()))
+    monkeypatch.setattr(data_catalog, "app_data_root", lambda: tmp_path / "app")
+    monkeypatch.setitem(settings, "reference_fasta", str(fasta))
+    monkeypatch.setitem(settings, "reference_library", "")
+    data_catalog.clear_catalog_caches()
+    resolved = genome_id_fasta("T2Tv99")
+    assert resolved is not None
+    assert resolved.library == str(library)
+    assert resolved.fasta == genomes / "chm13v99.fa.gz"

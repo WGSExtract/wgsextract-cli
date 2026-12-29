@@ -102,6 +102,30 @@ CLI Python retains root Ruff/format rules and
 the existing strict CLI mypy gate; GUI Python retains its own compile gate and
 adds fatal-error Ruff checks without imposing unrelated root formatting.
 
+### macOS PR pytest routing
+
+Owner direction (2026-12-28): portable PR changes no longer repeat pytest on
+hosted macOS. `scripts/ci_macos_routes.py` retains that lane for macOS native or
+packaging paths, source files with platform-gated code, and dependency-selected
+Mac-only tests, including exFAT fixtures and MPS/Apple Silicon code. Objective-C++,
+Metal and Swift files always retain macOS; C++ and CMake/patch inputs are scanned
+for platform branches. Native `*_source.h.in` templates always retain macOS.
+The decision uses the affected selection **before** fast-tier
+expansion, shared by routing, certification and capacity forecasting. An `all`
+fallback scans only proven dependents for native tests, not the whole fast tier.
+The base-to-head diff also detects removed platform branches;
+unreadable source or diff evidence keeps the lane. Shared-input `all` fallbacks
+alone do not select macOS. Workflow/native-supervisor smoke remains routed.
+The capacity forecast treats removed non-Markdown files as relevant even when
+they still exist in the operator checkout.
+
+The router emits `macos_tests=[]` for a portable change. The existing caller
+skips that lane before allocation; ready-gate and `required` still require
+successful routing and every selected check. No job or shard is added on any
+OS. The existing main nightly macOS workflow retains the full suite; merge-group
+guards and release-only builds are unchanged. Exact-head Mac test certificates
+continue to satisfy a selected lane, independently of per-build certificates.
+
 ## Weekly CI reports
 
 `ci_weekly_reports.yml` routes its Monday UTC schedules separately. At 05:31,
@@ -210,7 +234,7 @@ they don't run the PR test matrix.
 | Any draft PR | No validation; API-only review request for eligible collaborators | 0 validation minutes |
 | Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | [Repository guards](#repository-guards) in the cheap docs lane, plus site-source validation if a site source changes | 1–2 (previously ~125) |
 | Generated API/command reference only | Its freshness check in the cheap docs lane | 1–3 |
-| CLI source/tests | Affected test files on Ubuntu, macOS and Windows, plus Linux ARM64 for platform-relevant edits, proven moves or broad fallback (fast tier for broad fallback; full ARM64 runs nightly), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
+| CLI source/tests | Affected test files on Ubuntu and Windows; macOS only for platform-specific changes (see below), plus Linux ARM64 for platform-relevant edits, proven moves or broad fallback (fast tier for broad fallback; full ARM64 runs nightly), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
 | `.github/**`, `scripts/ci_*.py` | actionlint and CI policy/routing/readiness; one-OS smoke for changed matrix workflow | Small checks, not the full CLI matrix |
 | Installer, packaging, Pixi lock/manifest, CLI entry points | Affected OS suites include setup and bundle checks; Install Lab is release-only | Depends on graph reachability |
 | `pyproject.toml`, package build hooks (`scripts/build_package_artifacts.py`, `scripts/gen_server_openapi.py`, `scripts/package_smoke.py`), console entry point (`src/wgsextract_cli/main.py`), reached modules, or deleted/moved `src/wgsextract_cli/` or `scripts/` `.py` files | `package-smoke` job (`pixi run -e dev --no-install package-smoke`) on `ubuntu-latest` for ready PRs and routed merge groups (skipped on drafts), gated by `required` | ~1 warm (39–49 s); slower on `pixi.lock` cache miss |
@@ -775,6 +799,13 @@ round (18-core Linux ARM64, 8-core and 5 GB lease):
 The policy results came within about 3 minutes. The `tests` stage took about
 8 minutes and found none of these failures.
 
+GitHub's PR commit connection stops at 250 nodes even when `totalCount` is
+larger. For that capped response, the metadata check requires a full-history
+checkout, walks every commit in the event's base-to-head range, and requires its
+count to equal GitHub's reported count. API-visible commit messages must match
+Git, and every Git commit receives the same attribution checks. Shallow history,
+a count mismatch or inconsistent API data still fails closed (#3176).
+
 #### Certifying a PR
 
 Keep owner PRs in draft while reviewing. Run the scoped local preflight, batch
@@ -937,6 +968,7 @@ platform = "windows-x64"
 [[certification.hosts]]
 alias = "mac-host"
 platform = "macos-arm64"
+checkout = "scratch/wgse-cert"
 ```
 
 Push the branch, then run from its clean **branch checkout** on the controller,
@@ -955,7 +987,13 @@ native-platform probe, or whose controller lock is busy. It does not retry a
 failed or interrupted test on another host. Only hosts listed in the
 remote-hosts configuration file are eligible; there is no built-in fallback.
 If `--remote-config` is omitted, the controller reads `config.toml` in its
-working directory.
+working directory. `checkout` is a directory relative to the SSH user's home;
+it defaults to `src/wgsextract-cli`. Use `scratch/wgse-cert` for an isolated
+Mac checkout under `~/scratch`. Absolute paths, traversal, spaces and shell
+syntax are rejected. Probe, bootstrap, heartbeat supervisor and cancellation
+all use the same configured checkout, including its retained inputs and logs.
+The probe rejects symlinked checkout directories (including parent directories
+below the resolved home).
 
 ##### macOS PR builds when hosted runners are unavailable
 
@@ -1048,8 +1086,9 @@ SSH agent, port and environment forwarding are disabled.
 Workers need neither `gh` nor a GitHub token; configure the worker checkout
 for public HTTPS, without credential-bearing remotes or extra Git hooks.
 
-Prepare an isolated clone at `~/src/wgsextract-cli` on each registered machine
-and ensure Git and locked-compatible Pixi are on the SSH user's PATH. Use a
+Prepare an isolated clone at the configured `checkout` on each registered
+machine (`~/src/wgsextract-cli` by default) and ensure Git and locked-compatible
+Pixi are on the SSH user's PATH. Use a
 dedicated **real directory** at that path, not a junction or symlink to another
 checkout: editable-package provenance compares resolved paths with the installed
 package URI. Pixi environments are not relocatable; after moving a checkout,
@@ -1062,7 +1101,7 @@ uses its resource lease and a worker-side `wgsextract-certification` lock.
 On hosts without it, coordinate explicitly with anyone else using the machine.
 
 The bootstrap fetches the exact pushed head and base SHAs over public HTTPS
-and creates `~/src/wgsextract-cli/scratch/certify-<head-sha>` as a detached
+and creates `<checkout>/scratch/certify-<head-sha>` as a detached
 worktree if absent. It starts the worker with isolated Python and puts the
 checkout after the standard library on the import path. Branch names never
 enter the remote command. Remote
@@ -1214,7 +1253,7 @@ coordinator releases the lock when the controller exits, even after SIGKILL.
 The worker admits only one bootstrap at a time and refuses retries until the
 previous run's cleanup is recorded. If the worker supervisor failed before
 recording cleanup, confirm the matching run and its descendants have stopped
-before removing `active` from `~/src/wgsextract-cli/out/certify/remote-control/`.
+before removing `active` from `<checkout>/out/certify/remote-control/`.
 The worker checks the native platform, clean tree and HEAD before and after
 execution. Logs stream to `out/certify/<sha>/remote-<alias>/<layer>/run.log`;
 only the controller publishes `local-ci/<platform>` and (if requested)
@@ -1603,7 +1642,12 @@ including docs: routing must not hide a secret in prose.
 
 A push to `main` starts gitleaks and the auto-merge conflict watch. CodeQL
 retains its Markdown exclusion; Release, Pages and Copilot setup retain
-their path filters. Daemon changes also start a Windows binary cache job.
+their path filters. Daemon, Pixi lock/manifest and setup-action changes also start the CLI cache
+warmer. Its matrix lists Windows, macOS, then Ubuntu; each job reads current main and builds
+and caches the daemon before installing the Pixi environments on that
+OS, with only one runner active at a time. Replaced pending runs therefore
+cover both cache families rather than dropping one. Admission reserves its
+pending macOS slot.
 No OS suite reruns on push. The full, uncached latest-main
 OS suites run nightly. The release workflow also dispatches the four full OS
 suites for the exact tag and blocks publication on failure.
@@ -1756,7 +1800,13 @@ startup import check, and the [repository guards](#repository-guards) for any
 non-empty diff: queued CLI lanes run no selected tests, so for CLI entries only
 the queue suite scans the merged tree. It imports the CLI and collects the
 regular suite,
-then executes the selected tests without a pass cache. The smoke job has a
+then executes the selected tests without a pass cache. During serial collection,
+`--warm-repo-scans` starts the existing content-keyed scan warmer in parallel.
+It caches content-keyed parsing results, never test verdicts; every guard still executes on the
+merged tree. An unfinished warmer is stopped when collection ends, and missing
+cache entries are rebuilt normally by the smoke tests. Collection reports whether
+the warmer finished, failed or was stopped, and echoes that status to the job
+log without changing the collection result. The smoke job has a
 10-minute budget; full suites run nightly and before release.
 
 Ubuntu scheduled regular pytest also passes `--real-stand-ins`, exercising caller
@@ -2232,8 +2282,10 @@ publish exact hit/miss and key in each job summary.
 |---|---|---|
 | Pixi | Overlapping default/dev/optional environment sets; the optional-tools archive alone was 1.07 GB in December | Four CLI OS/architecture sets plus separate Linux lint, policy and tool-only archives |
 | npm | actions/setup-node could save PR-scoped duplicates | One download cache per OS/arch and package-lock hash (~0.1 GB total) |
-| Cargo | The Tauri dependency cache plus a duplicate registry-download cache | One Tauri dependency cache per OS/arch; no cache of workspace crates or installers |
-| CLI daemon | Exact daemon-tree key, seeded by nightly tests | Same key and nightly fallback; a main push touching the daemon or its build action seeds the Windows x64 cache without running tests |
+| Cargo | The Tauri dependency cache plus a duplicate registry-download cache | Separate `tauri` installer and `tauri-check` dependency caches per OS/arch; no workspace crates or installers |
+| CLI daemon | Exact daemon-tree key, seeded by nightly tests | Same key and nightly fallback; the serialized current-main warmer seeds Linux x64, macOS ARM64 and Windows x64 without running tests |
+| Go inputs | No compiler reuse on daemon binary misses | Main-owned OS/arch/toolchain/module-keyed compiler and module inputs, opt-in only in CLI daemon setup; save after an actual successful build, never from tagged GUI release or fresh-setup callers |
+| Chromium | Both complete npm lockfiles | Both locked playwright-core versions plus OS/arch, shared by GUI and node-only bug replay; full browser/library installation retained |
 | mypy | One immutable cache entry per lint run | One per locked toolchain and typecheck configuration |
 | hs38 reference | One main-owned Actions cache (~0.8 GB), keyed to the genome catalog | Not cached; CI downloads the pinned FASTA and prebuilt indexes from GitHub Releases |
 | liftOver chain | A new run-id key on each download | One checksum key (<0.001 GB), main-only writes |
@@ -2271,8 +2323,8 @@ SHA-256 together; retain the old release for older CI revisions. Once this
 change lands and older runs have finished, obsolete `hs38-v1-*` Actions
 entries can be deleted without removing any other cache family.
 
-Only each OS matrix job seeds its CLI Pixi cache; other jobs restore that same
-set and install any missing optional environments without saving duplicate sets.
+The lead OS matrix job and the serialized current-main warmer seed each CLI
+Pixi cache; other jobs restore that same set and install any missing optional environments without saving duplicate sets.
 Pixi keys include the **whole lockfile hash**, pinned Pixi version, OS, architecture,
 scope and workspace-path hash (Conda environments are not relocatable).
 No prefix fallback restores an incompatible environment. GUI CI saves npm

@@ -18,10 +18,9 @@ const (
 	// DiskCacheFilename is the versioned SSD scan cache stored strictly inside the daemon's
 	// local state directory (never inside library or NAS folders).
 	DiskCacheFilename = "library-scan-cache.v1.json"
-	// Version 2 (#2787) persists content entries only when read outside the racily-clean
-	// window; loading discards version 1 files, which may hold a racily clean entry.
-	diskCacheSchemaVersion = 2
-	warmScopeVersion       = 1
+	// Version 3 discards VCF outcomes cached from interrupted or unverified probes.
+	diskCacheSchemaVersion = 3
+	warmScopeVersion       = 2
 	maxDiskCacheBytes      = 16 << 20 // 16 MiB fail-open ceiling
 	diskCacheFlushDebounce = 500 * time.Millisecond
 )
@@ -56,20 +55,21 @@ type diskVCFCopyEntry struct {
 // input that affects a Library snapshot. Any warm record lacking a valid ScopeVersion or
 // differing on any field is rejected as a warm cache miss.
 type snapshotScopeFingerprint struct {
-	WorkspaceDir     string             `json:"workspace_dir,omitempty"`
-	ScopeVersion     int                `json:"scope_version"`
-	Roots            []string           `json:"roots"`
-	BrowseRoots      []string           `json:"browse_roots"`
-	ReferenceRoots   []string           `json:"reference_roots,omitempty"`
-	MyGenomesRoot    string             `json:"mygenomes_root,omitempty"`
-	RegistryPath     string             `json:"registry_path,omitempty"`
-	RegistryStatus   RegistryReadStatus `json:"registry_status"`
-	RegistryStamp    *FileStamp         `json:"registry_stamp,omitempty"`
-	RegistryRevision string             `json:"registry_revision,omitempty"`
-	VerdictsStamp    *FileStamp         `json:"verdicts_stamp,omitempty"`
-	MaxDepth         int                `json:"max_depth"`
-	MaxEntries       int                `json:"max_entries"`
-	MaxFiles         int                `json:"max_files"`
+	AllowedRootsAccessOnly bool               `json:"allowed_roots_access_only"`
+	WorkspaceDir           string             `json:"workspace_dir,omitempty"`
+	ScopeVersion           int                `json:"scope_version"`
+	Roots                  []string           `json:"roots"`
+	BrowseRoots            []string           `json:"browse_roots"`
+	ReferenceRoots         []string           `json:"reference_roots,omitempty"`
+	MyGenomesRoot          string             `json:"mygenomes_root,omitempty"`
+	RegistryPath           string             `json:"registry_path,omitempty"`
+	RegistryStatus         RegistryReadStatus `json:"registry_status"`
+	RegistryStamp          *FileStamp         `json:"registry_stamp,omitempty"`
+	RegistryRevision       string             `json:"registry_revision,omitempty"`
+	VerdictsStamp          *FileStamp         `json:"verdicts_stamp,omitempty"`
+	MaxDepth               int                `json:"max_depth"`
+	MaxEntries             int                `json:"max_entries"`
+	MaxFiles               int                `json:"max_files"`
 }
 
 func (f snapshotScopeFingerprint) clone() snapshotScopeFingerprint {
@@ -96,6 +96,7 @@ func sameSnapshotScope(a, b snapshotScopeFingerprint) bool {
 		sameStringSlice(a.BrowseRoots, b.BrowseRoots) &&
 		sameStringSlice(a.ReferenceRoots, b.ReferenceRoots) &&
 		a.MyGenomesRoot == b.MyGenomesRoot &&
+		a.AllowedRootsAccessOnly == b.AllowedRootsAccessOnly &&
 		a.WorkspaceDir == b.WorkspaceDir &&
 		a.RegistryPath == b.RegistryPath &&
 		a.RegistryStatus == b.RegistryStatus &&
@@ -783,6 +784,9 @@ func (s *Service) buildDiskCachePayload() (*diskScanCachePayload, uint64) {
 		}
 	}
 
+	if s.cache.published != nil && s.cache.published.checksIncomplete {
+		payload.LastSnapshot = nil
+	}
 	return payload, seq
 }
 
@@ -803,7 +807,7 @@ func marshalBoundedDiskCache(payload *diskScanCachePayload) ([]byte, bool) {
 	}
 	for len(data) > maxDiskCacheBytes {
 		reduced := false
-		if len(trimmed.Headers) > 1 {
+		if len(trimmed.Headers) > 0 {
 			trimmed.Headers = trimmed.Headers[:len(trimmed.Headers)/2]
 			reduced = true
 		}
@@ -908,7 +912,7 @@ func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 	payload, seq := s.buildDiskCachePayload()
 	data, fits := marshalBoundedDiskCache(payload)
 	if !fits {
-		return nil
+		return errors.New("library disk cache exceeds size limit")
 	}
 
 	if err := confined.WriteFileAtomicInDir(dirFD, DiskCacheFilename, data, 0o600); err != nil {

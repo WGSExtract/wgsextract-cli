@@ -76,8 +76,9 @@ def test_2270_annotation_build_hint_ignores_oversized_fai(tmp_path: Path) -> Non
 
     # The normal index takes precedence over the name. Once it exceeds 8 MiB,
     # the filename hint identifies the already installed hg38 track instead.
-    (missing,) = missing_analysis_data(params, build=None)
-    assert dict(missing.download_options)["build"] == "hg19"
+    missing = missing_analysis_data(params, build=None)
+    assert len(missing) == 4
+    assert {dict(asset.download_options)["build"] for asset in missing} == {"hg19"}
     os.truncate(fai, (8 << 20) + 1)
     assert missing_analysis_data(params, build=None) == []
 

@@ -399,6 +399,24 @@ def test_missing_tool_exits_3(tmp_path, capsys):
     )
 
 
+def test_json_restores_stdout_after_flush_failure(tmp_path, monkeypatch):
+    def broken_pipe():
+        raise BrokenPipeError
+
+    path = tmp_path / "stdout"
+    with (
+        path.open("w") as out,
+        (tmp_path / "stderr").open("w") as err,
+        monkeypatch.context() as patch,
+    ):
+        patch.setattr(sys, "stdout", out)
+        patch.setattr(sys, "stderr", err)
+        with pytest.raises(BrokenPipeError), results.stdout_reserved() as real:
+            patch.setattr(real, "flush", broken_pipe)
+        print("later command")
+    assert path.read_text() == "later command\n"
+
+
 def test_json_stdout_is_one_document_despite_child_output(tmp_path):
     # Run in a real process so fd-level output from children is exercised.
     script = textwrap.dedent(
@@ -1280,4 +1298,35 @@ def test_3157_remote_fingerprint_matches_result_schema():
     schema = result_schema()
     Draft202012Validator({"$ref": "#/$defs/file", "$defs": schema["$defs"]}).validate(
         asdict(record)
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps the current directory open")
+def test_dispatch_reports_json_when_working_directory_was_deleted(
+    tmp_path, monkeypatch, capsys
+):
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.last_run import last_run_path
+
+    monkeypatch.setitem(settings, "state_directory", str(tmp_path / "state"))
+    original = Path.cwd()
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    try:
+        os.chdir(gone)
+        gone.rmdir()
+        with pytest.raises(OSError):
+            Path.cwd()
+        code = dispatch(
+            lambda args: os.chdir(original),
+            tmp_path / "out",
+            as_json=True,
+            _private_provenance=True,
+        )
+    finally:
+        os.chdir(original)
+    assert json.loads(capsys.readouterr().out)["exit_code"] == code
+    assert (
+        json.loads(last_run_path().read_text(encoding="utf-8"))["working_directory"]
+        is None
     )

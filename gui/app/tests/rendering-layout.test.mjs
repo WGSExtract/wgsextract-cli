@@ -1061,3 +1061,48 @@ test("Settings renders storage summary and per-folder size badges next to movabl
   );
   assert.match(settingHtml, /data-folder-storage-size="reference_library"[^>]*>256\.0 MB</);
 });
+
+test("M18 inline groups retain placed actions", async () => {
+  const { renderControls } = await clientView();
+  const html = renderControls([{ id: "group", kind: "checkboxGroup", layout: "inline", options: [] }], {}, {}, new Map(), undefined, "", new Map([["group", "<button>Run placed action</button>"]]));
+  assert.match(html, /<\/div><button>Run placed action<\/button>/);
+});
+
+for (const afterControl of ["first", "last"]) {
+  test(`inline selection buttons render once when Select All follows the ${afterControl} group`, async () => {
+    const { state, renderSection } = await clientView();
+    const section = {
+      id: "options", title: "Options", collapsible: false,
+      controls: ["first", "last"].map((id) => ({ id, kind: "checkboxGroup", layout: "inline", options: [{ id, title: id }] })),
+      actions: [
+        { id: "select", title: "Select All", afterControl, checkSelection: { control: "first", kind: "all" } },
+        { id: "clear", title: "Deselect All", checkSelection: { control: "first", kind: "none" } },
+      ],
+    };
+    const page = { id: "page", title: "Page", sections: [section] };
+    state.manifest = { id: "demo", pages: [page] };
+    const html = renderSection(section, page);
+    assert.deepEqual([...html.matchAll(/data-bulk="([^"]+)"/g)].map((m) => m[1]), ["all", "none"]);
+    assert.match(html, /class="action-row"[\s\S]*data-bulk="all"[\s\S]*class="control-row-actions"[\s\S]*data-bulk="none"/);
+  });
+}
+
+test("M18 null library facts are ignored", async () => {
+  const { renderLibraryFacts } = await clientView();
+  assert.match(renderLibraryFacts([null, { label: "CPU", value: "Ready" }]), /<dt>CPU<\/dt><dd>Ready<\/dd>/);
+});
+
+test("M18 collapsible sections retain section header actions", async () => {
+  const { state, renderSection } = await clientView();
+  state.uiMode = "advanced";
+  const actions = ["back", "edit", "add"].map((id) => ({ id, title: id, inSectionHeader: true, setFields: { view: id } }));
+  const section = { id: "entry", title: "Entry", actions };
+  const page = { id: "library", title: "Library", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+  state.sectionExpansion = { "library/entry": true };
+  const html = renderSection(section, page);
+  const buttons = /<\/header>\s*<div class="section-header-actions">([\s\S]*?)<\/div>\s*<div class="section-body"/.exec(html)?.[1];
+  assert.ok(buttons, "expanded header actions need a flex row before the body");
+  assert.deepEqual([...buttons.matchAll(/data-action-id="([^"]+)"/g)].map((m) => m[1]), ["back", "edit", "add"]);
+  assert.doesNotMatch(renderSection({ ...section, actions: [] }, page), /section-header-actions/);
+});

@@ -50,7 +50,6 @@ class CatalogMatch(NamedTuple):
     checksums: str | None = None
 
 
-@lru_cache(maxsize=256)
 def _catalog_models(signature: str) -> tuple[CatalogGenome, ...]:
     models: dict[str, CatalogGenome] = {}
     for row in get_available_genomes():

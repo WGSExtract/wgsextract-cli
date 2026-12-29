@@ -260,6 +260,15 @@ def _read_stretches(path: str) -> list[_Stretch]:
     return stretches
 
 
+@dataclass
+class _PumpCancellation:
+    shared: Event | None
+    local: Event = field(default_factory=Event)
+
+    def is_set(self) -> bool:
+        return self.local.is_set() or bool(self.shared and self.shared.is_set())
+
+
 def _pump(
     source: list[str],
     sinks: Sequence[list[list[str]]],
@@ -270,24 +279,37 @@ def _pump(
     env: Mapping[str, str] | None = None,
 ) -> None:
     """Run ``source`` and let ``copy`` feed its output to each sink pipeline."""
-    source_read, source_write = os.pipe()
-    pipes = [os.pipe() for _ in sinks]
+    descriptors: set[int] = set()
+    outputs: list[IO[bytes]] = []
+    threads = []
     errors: list[BaseException] = []
-    cancelled = cancel_event if cancel_event is not None else Event()
+    cancelled = _PumpCancellation(cancel_event)
     scope = current().process_scope
 
     def cancel() -> None:
-        cancelled.set()
+        cancelled.local.set()
+        if cancel_event is not None:
+            cancel_event.set()
         if scope is not None and stop.on_main_thread():
             proc_registry.cleanup(scope)
 
+    def allocate_pipe() -> tuple[int, int]:
+        pair = os.pipe()
+        descriptors.update(pair)
+        return pair
+
     def pipe(fd: int, mode: str) -> IO[bytes]:
-        stream = open(fd, mode)  # noqa: SIM115 -- owned by the pump below
-        if not stop.checkpoints_enabled():
-            return stream
-        wrapped = interruptible_pipe(stream, cancel)
-        assert wrapped is not None
-        return wrapped
+        stream = open(fd, mode)  # noqa: SIM115 -- ownership transferred below
+        descriptors.remove(fd)
+        try:
+            if not stop.checkpoints_enabled():
+                return stream
+            wrapped = interruptible_pipe(stream, cancel)
+            assert wrapped is not None
+            return wrapped
+        except BaseException:
+            stream.close()
+            raise
 
     def run(stages: list[list[str]], stdin: int | None, stdout: int | None) -> None:
         own = stdout if stdin is None else stdin
@@ -303,30 +325,49 @@ def _pump(
             )
         except BaseException as error:
             errors.append(error)
+            cancelled.local.set()
         finally:
             # Our copy of the child's end: closing it lets the reader see EOF,
             # or the writer see a broken pipe, once the child has gone.
             os.close(own)
 
-    threads = [
-        context_thread(target=run, args=([source], None, source_write), daemon=True)
-    ]
-    threads += [
-        context_thread(target=run, args=(stages, read, None), daemon=True)
-        for stages, (read, _) in zip(sinks, pipes, strict=True)
-    ]
-    for thread in threads:
-        thread.start()
-    outputs = [pipe(write, "wb") for _, write in pipes]
     failure: BaseException | None = None
+    failed_before_cleanup = False
+    setup_complete = False
     try:
+        source_read, source_write = allocate_pipe()
+        pipes = [allocate_pipe() for _ in sinks]
+        workers = [([source], None, source_write)] + [
+            (stages, read, None) for stages, (read, _) in zip(sinks, pipes, strict=True)
+        ]
+        for stages, stdin, stdout in workers:
+            thread = context_thread(
+                target=run, args=(stages, stdin, stdout), daemon=True
+            )
+            thread.start()
+            threads.append(thread)
+            own = stdout if stdin is None else stdin
+            assert own is not None
+            descriptors.remove(own)
+        for _, write in pipes:
+            outputs.append(pipe(write, "wb"))
         with pipe(source_read, "rb") as stream:
+            setup_complete = True
             copy(stream, outputs)
     except BaseException as error:
+        failed_before_cleanup = True
         failure = error
         if isinstance(error, KeyboardInterrupt):
             cancel()
+        else:
+            # Workers record their failure before closing their pipe end. Keep
+            # that cause rather than a resulting I/O error or incomplete record.
+            if setup_complete and errors:
+                failure = errors[0]
+            cancelled.local.set()
     finally:
+        for fd in descriptors:
+            os.close(fd)
         for output in outputs:
             try:
                 output.close()
@@ -348,7 +389,9 @@ def _pump(
             for thread in threads:
                 thread.join(timeout=2)
             raise
-    if isinstance(failure, KeyboardInterrupt):
+    if failure is not None and (
+        failed_before_cleanup or isinstance(failure, KeyboardInterrupt)
+    ):
         raise failure
     # A sink that exits early breaks the pipe; its own error says why.
     if errors:

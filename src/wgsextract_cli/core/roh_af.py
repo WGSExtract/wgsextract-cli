@@ -245,11 +245,17 @@ def _vcf_rows(
 
 def _table_rows(source: AfSource, contigs: Iterable[str]) -> Iterator[list[str]]:
     wanted = set(contigs)
-    for line in _open_text(source.path):
+    for number, line in enumerate(_open_text(source.path), 1):
         if line.startswith("#") or not line.strip():
             continue
         fields = line.rstrip("\n").split("\t")
         if bare(fields[0]) in wanted:
+            if len(fields) != 4:
+                raise CodedError(
+                    "roh_af_unreadable",
+                    f"{source.path.name}, line {number}: expected 4 tab-separated "
+                    "columns (CHROM, POS, REF,ALT, AF).",
+                )
             yield fields
 
 
@@ -342,8 +348,8 @@ def _key(source: AfSource, contigs: list[str], chr_prefix: bool) -> str:
     return short_key(hashlib.sha256(payload.encode()))
 
 
-def _reuse_reason(folder: Path, source: AfSource, current: FileIdentity) -> str | None:
-    """None when the cached table can be reused, else why it is rebuilt."""
+def _cached_rows(folder: Path, source: AfSource, current: FileIdentity) -> int | str:
+    """The cached row count when the table can be reused, else why it is rebuilt."""
     record_path = folder / "source.json"
     table = folder / "af.tab.gz"
     if not record_path.is_file() or not table.is_file():
@@ -352,13 +358,32 @@ def _reuse_reason(folder: Path, source: AfSource, current: FileIdentity) -> str 
         record = json.loads(record_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "its record is unreadable"
+    if not isinstance(record, dict):
+        return "its record is unreadable"
+    rows = record.get("rows")
+    if type(rows) is not int or rows < 0:
+        return "its record has an invalid row count"
+    for key in ("source", "table"):
+        identity = record.get(key)
+        if (
+            not isinstance(identity, dict)
+            or type(identity.get("size")) is not int
+            or type(identity.get("mtime_ns")) is not int
+            or not isinstance(identity.get("fingerprint"), str)
+            or identity.get("digest")
+            not in (
+                {"algorithm": "sha256", "strength": "full"},
+                {"algorithm": "wgse-fp1", "strength": "sampled"},
+            )
+        ):
+            return f"its record has an invalid {key} identity"
     if drift := file_drift(record["source"], current):
         return f"{source.path.name} {drift}"
     if not Path(str(table) + ".tbi").is_file():
         return "the prepared table's index is missing"
     if drift := file_drift(record["table"], file_identity(table)):
         return f"the prepared table {drift}"
-    return None
+    return rows
 
 
 @contextlib.contextmanager
@@ -386,10 +411,9 @@ def prepared(
     table = folder / "af.tab.gz"
     with build_lock(str(folder / "prepare.lock")):
         current = file_identity(source.path)
-        reason = _reuse_reason(folder, source, current)
-        if reason is None:
-            record = json.loads((folder / "source.json").read_text(encoding="utf-8"))
-            yield PreparedTable(table, int(record["rows"]), "reused", None, current)
+        reason = _cached_rows(folder, source, current)
+        if isinstance(reason, int):
+            yield PreparedTable(table, reason, "reused", None, current)
             return
         logging.info(
             f"Preparing allele frequencies from {source.path.name} ({reason})..."

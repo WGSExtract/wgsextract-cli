@@ -90,14 +90,28 @@ def test_2454_same_size_mutant_is_not_masked_by_existing_pyc(
     )
     assert len(mutation_sample.mutant(source, eq_site).encode()) == len(source.encode())
 
-    # Pre-populate .pyc within the same timestamp second as the same-size mutant.
+    # A same-size write must keep the timestamp encoded in the seeded pyc,
+    # even if baseline pytest takes several seconds.
+    fixed_time = 1_700_000_000
+    original_write_text = Path.write_text
+
+    def write_with_fixed_mtime(path, *args, **kwargs):
+        result = original_write_text(path, *args, **kwargs)
+        if path == module:
+            os.utime(path, (fixed_time, fixed_time))
+        return result
+
+    monkeypatch.setattr(Path, "write_text", write_with_fixed_mtime)
+    os.utime(module, (fixed_time, fixed_time))
+    # Seed timestamp bytecode even when SOURCE_DATE_EPOCH is set.
     if use_pycache_prefix:
         pyc_prefix = tmp_path / "pyc-prefix"
         subprocess.run(
             [
                 sys.executable,
                 "-c",
-                f"import py_compile; py_compile.compile({str(module)!r}, doraise=True)",
+                f"import py_compile; py_compile.compile({str(module)!r}, doraise=True, "
+                "invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)",
             ],
             env={**os.environ, "PYTHONPYCACHEPREFIX": str(pyc_prefix)},
             check=True,
@@ -105,7 +119,11 @@ def test_2454_same_size_mutant_is_not_masked_by_existing_pyc(
         monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(pyc_prefix))
     else:
         monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
-        py_compile.compile(str(module), doraise=True)
+        py_compile.compile(
+            str(module),
+            doraise=True,
+            invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+        )
     monkeypatch.setattr(mutation_sample, "ROOT", tmp_path)
 
     result = mutation_sample.score(

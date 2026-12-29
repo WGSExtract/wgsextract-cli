@@ -80,7 +80,9 @@ def test_native_python_tool_kill_stops_child_and_grandchild(tmp_path: Path):
 import json, os, subprocess, sys, time
 from pathlib import Path
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
-Path({str(ready)!r}).write_text(json.dumps([os.getpid(), child.pid]))
+staged = Path({str(ready.with_suffix(".tmp"))!r})
+staged.write_text(json.dumps([os.getpid(), child.pid]))
+staged.replace({str(ready)!r})
 time.sleep(60)
 """,
     )

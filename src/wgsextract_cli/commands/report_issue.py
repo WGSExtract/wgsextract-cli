@@ -45,6 +45,8 @@ def run(args: argparse.Namespace) -> None:
 def _preview(report: IssueReport, path: object) -> None:
     rule = "-" * 72
     removed = ", ".join(f"{n} {kind}" for kind, n in report.redactions.items())
+    for warning in report.privacy_warnings:
+        human_output(warning)
     human_output(f"Bug report about: {report.source}")
     human_output(f"Removed for privacy: {removed or 'nothing found'}")
     for note in report.notes:

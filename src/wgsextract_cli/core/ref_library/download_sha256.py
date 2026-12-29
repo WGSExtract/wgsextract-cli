@@ -10,7 +10,7 @@ from typing import BinaryIO
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import dataless_read_refused
 
-from .download_manifest import file_digest, stream_digest
+from .download_manifest import cached_file_sha256, stream_digest
 
 _filename: ContextVar[str | None] = ContextVar(
     "download_checksum_filename", default=None
@@ -35,7 +35,11 @@ def verify_sha256(
     filename: str | None = None,
     opened: BinaryIO | None = None,
 ) -> bool:
-    """Whether ``path``, or the file ``opened`` from it, has ``expected_sha256``."""
+    """Whether ``path``, or the file ``opened`` from it, has ``expected_sha256``.
+
+    Path checks share the guarded digest cache. An open staging file is always
+    read in full: publication verifies that held file, not its current pathname.
+    """
     filename = filename or _filename.get() or Path(path).name
     if not expected_sha256:
         logging.error("No expected SHA-256 for %s.", filename)
@@ -43,7 +47,7 @@ def verify_sha256(
 
     try:
         if opened is None:
-            actual_sha256, _ = file_digest(Path(path))
+            actual_sha256 = cached_file_sha256(Path(path), None)
         else:
             with reference_read(Path(path)):
                 actual_sha256, _ = stream_digest(opened, name=filename)

@@ -297,9 +297,16 @@ for (const [policyRegion, locale] of pairs) {
     const opts = {};
     if (policyRegion !== "") opts.policyRegion = policyRegion;
     if (locale !== "") opts.locale = locale;
-    const resolved = mode === "default"
-        ? await mod.resolveDefaultPolicyWithDigest(opts)
-        : await mod.resolvePolicyWithDigest(sources, opts);
+    let resolved;
+    try {
+        resolved = mode === "default"
+            ? await mod.resolveDefaultPolicyWithDigest(opts)
+            : await mod.resolvePolicyWithDigest(sources, opts);
+    } catch (error) {
+        process.stdout.write("POLICY_VALIDATION_REJECTED\n");
+        process.stderr.write(String(error));
+        process.exit(42);
+    }
     out.push({
         region: resolved.region.region_code,
         locale: resolved.locale,
@@ -891,7 +898,7 @@ def test_negative_fixtures_rejected_across_python_go_and_ts(
         pairs=((region, locale),),
         check=False,
     )
-    assert go_proc.returncode != 0, (
+    assert go_proc.returncode == 1 and f"Load({region}, {locale}):" in go_proc.stdout, (
         f"Go loader unexpectedly accepted negative fixture {fixture_name}:\n{go_proc.stdout}"
     )
 
@@ -903,7 +910,9 @@ def test_negative_fixtures_rejected_across_python_go_and_ts(
         use_bundled_default=False,
         check=False,
     )
-    assert ts_proc.returncode != 0, (
+    assert (
+        ts_proc.returncode == 42 and ts_proc.stdout == "POLICY_VALIDATION_REJECTED\n"
+    ), (
         f"TS loader unexpectedly accepted negative fixture {fixture_name}:\n{ts_proc.stdout}"
     )
 
@@ -956,3 +965,10 @@ def test_installed_go_binary_and_desktop_artifact_ignore_conflicting_cwd_policy(
     go_snap = _extract_go_snapshots(run_proc)[0]
     assert go_snap["digest"] == expected.digest
     assert go_snap["canonical_json"] == canonical_policy_json(expected)
+
+
+def test_schema_integer_bounds_preserve_large_integers():
+    from wgsextract_cli.policy.schema import _validate_node
+
+    node = {"type": "integer", "minimum": 1}
+    _validate_node(node, node, 10**400, "value")

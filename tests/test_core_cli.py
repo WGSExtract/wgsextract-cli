@@ -760,3 +760,15 @@ def test_version_flag(capsys):
         main(["--version"])
     assert exit_info.value.code == 0
     assert capsys.readouterr().out.strip() == f"wgsextract {__version__}"
+
+
+@pytest.mark.parametrize("option", ["--co", "--con", "--conf", "--confi", "--config"])
+def test_config_bootstrap_accepts_parser_config_prefixes(option):
+    assert (
+        parser.config_path_from_argv([f"{option}=alternate.toml", "inspect"])
+        == "alternate.toml"
+    )
+    assert (
+        parser.config_path_from_argv([option, "alternate.toml", "inspect"])
+        == "alternate.toml"
+    )

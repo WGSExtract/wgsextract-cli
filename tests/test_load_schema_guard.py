@@ -68,7 +68,7 @@ def test_2292_packaged_asset_readers_stay_declared() -> None:
         relevant = [
             (asset_path, regex, declared)
             for asset_path, (regex, declared) in patterns.items()
-            if Path(asset_path).name in text and rel not in declared
+            if rel not in declared
         ]
         if not relevant:
             continue
@@ -88,3 +88,20 @@ def test_2292_packaged_asset_readers_stay_declared() -> None:
         "Add new packaged asset readers to PACKAGED_ASSET_READERS in "
         f"scripts/ci_test_dependencies.py: {undisclosed}"
     )
+
+
+def test_packaged_asset_guard_reads_implicitly_concatenated_literals(
+    tmp_path, monkeypatch
+):
+    import pytest
+
+    import tests.test_load_schema_guard as guard
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "seed_genomes.csv").touch()
+    (tmp_path / "src" / "reader.py").write_text('ASSET = "seed_" "genomes.csv"\n')
+    monkeypatch.setattr(guard, "ROOT", tmp_path)
+    monkeypatch.setattr(guard, "PACKAGED_ASSET_READERS", {"data/seed_genomes.csv": []})
+    with pytest.raises(AssertionError, match="src/reader.py"):
+        guard.test_2292_packaged_asset_readers_stay_declared()

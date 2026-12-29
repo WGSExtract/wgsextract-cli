@@ -217,7 +217,7 @@ def test_1161_haplogroup_rows_learn_the_mitochondrion_by_sequence(
     assert origins[1] != "rCRS"
 
 
-@needs_tools("bcftools", "bgzip", "tabix")
+@needs_tools("bcftools", "bgzip", "tabix", "samtools")
 def test_vcf_viewer_picks_populated_contig_and_4kb_window(tmp_path: Path) -> None:
     """A chrY-only VCF whose header lists chr1 first opens on chrY around a variant,
     not an empty chr1 window, with a readable 4 kb zoom."""

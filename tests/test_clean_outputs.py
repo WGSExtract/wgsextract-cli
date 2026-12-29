@@ -59,7 +59,7 @@ def _assert_preserved(repo: Path) -> None:
         ".",
         "..",
         "../x",
-        "out/../source-files",
+        os.path.join("out", "..", "source-files"),
         "out/../../x",
         "out-other",
         "missing",

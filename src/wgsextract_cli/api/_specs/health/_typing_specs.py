@@ -170,8 +170,9 @@ class HealthRepeatsParams(_HealthTypingParams):
     those outside the normal range, with ExpansionHunter for short reads and
     LongTR (or STRkit) for Nanopore and PacBio; not a diagnosis. Metrics:
     ``sex``, ``x_copies``, ``declared_x_copies``, ``repeat_caller``,
-    ``disease_repeats``, ``flagged_repeats`` and
-    ``unconfirmed_repeats`` and ``normal_repeats``. The result's
+    ``disease_repeats``, ``flagged_repeats``, ``unconfirmed_repeats`` and
+    ``normal_repeats``. Custom catalogs also record ``unclassified_repeats``
+    for sized repeats without a disease classification. The result's
     ``details.repeat_calls`` holds the same per-locus rows as the summary table;
     each flagged repeat is a ``repeat_outside_normal_range`` warning
     (``repeat_unconfirmed`` for a low-support-only finding or an unresolved

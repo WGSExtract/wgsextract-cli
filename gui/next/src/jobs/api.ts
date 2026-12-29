@@ -629,7 +629,8 @@ function parseStreamStatus(value: unknown): (JobStatus | "cancelling") | undefin
 function parseSeq(raw?: string): number | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
-  return /^\d+$/.test(trimmed) ? Number(trimmed) : undefined;
+  const seq = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+  return Number.isSafeInteger(seq) ? seq : undefined;
 }
 
 export function decodeFrame(event: string, data: string, id?: string): StreamUpdate | undefined {

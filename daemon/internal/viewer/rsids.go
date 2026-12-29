@@ -130,7 +130,15 @@ func validateRsidDB(db *sqliteDB, expectedBuild string, budget *sqliteBudget) bo
 	err = db.scanBTree(rsidsRoot, 0, budget, 3, func(row sqliteRow) (bool, error) {
 		if len(row.cols) >= 3 && row.cols[1].kind == sqliteInt && row.cols[2].kind == sqliteInt {
 			if _, ok := chromIDs[row.cols[1].i]; ok {
-				foundSample = true
+				sample, err := db.lookupRowID(rsidsRoot, row.rowID, budget, 3)
+				if err != nil {
+					return false, err
+				}
+				chrom, err := db.lookupRowID(chromsRoot, row.cols[1].i, budget, 2)
+				if err != nil {
+					return false, err
+				}
+				foundSample = sample != nil && len(sample.cols) >= 3 && chrom != nil && len(chrom.cols) >= 2 && chrom.cols[1].kind == sqliteText
 				return false, nil
 			}
 		}

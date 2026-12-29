@@ -72,6 +72,7 @@ test(
     const server = createHttpServer((request, response) => {
       if (request.url !== "/poll") return response.end("<html><body></body></html>");
       reads += 1;
+      server.emit("poll-received");
       setTimeout(() => response.end("polled"), 500);
     });
     server.listen(0, "127.0.0.1");
@@ -83,6 +84,11 @@ test(
     await page.clock.install();
     await page.goto(url);
     const sent = page.waitForRequest(`${url}/poll`);
+    void sent.catch(() => undefined);
+    const received = once(server, "poll-received", {
+      signal: globalThis.AbortSignal.any([t.signal, globalThis.AbortSignal.timeout(5_000)]),
+    });
+    void received.catch(() => undefined);
     await page.evaluate(() => {
       // Like the jobs store: the next poll is scheduled only once this one has been answered.
       const poll = async () => {
@@ -92,7 +98,8 @@ test(
       void poll();
     });
     await sent;
-    while (reads === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await received;
+    assert.equal(reads, 1);
     await advancePoll(page, () => reads, `${url}/poll`);
     assert.equal(reads, 2);
   }
@@ -1093,8 +1100,9 @@ test(
       jobsPolls += 1;
       return route.fulfill({ json: { jobs } });
     });
-    await page.route(`${url}/v1/jobs/*`, (route) =>
-      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    await page.route(
+      (target) => target.origin === url && /^\/v1\/jobs\/(?!events$)[^/]+$/.test(target.pathname),
+      (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
     await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
     await page.route(`${url}/v1/ops/vcf/index`, (route) => {
@@ -2188,7 +2196,7 @@ test(
           })
         : route.fulfill({ json: { id: route.request().postDataJSON().dry_run ? "dry-fixture" : "run-fixture" } })
     );
-    await page.route("**/v1/jobs/*", (route) =>
+    await page.route(/\/v1\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) =>
       route.fulfill({
         json: {
           id: new URL(route.request().url()).pathname.split("/").at(-1),

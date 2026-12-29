@@ -59,13 +59,17 @@ def _load_viewer_script_module(script_name: str, module_name: str) -> Any:
         / script_name
     )
     scripts_dir = str(script.parent)
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    spec = importlib.util.spec_from_file_location(module_name, script)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    original_path = sys.path.copy()
+    try:
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        spec = importlib.util.spec_from_file_location(module_name, script)
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path[:] = original_path
 
 
 def _load_viewer_reference_module(name: str) -> Any:
@@ -717,6 +721,7 @@ def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitte
     must not implicitly approve reads of optional online-only cytoband/gene tables
     during initial locus selection (both alignment and VCF fallback paths)."""
     module = _load_viewer_reference_module("viewer_reference_2253_optional_tables")
+    monkeypatch.syspath_prepend(str(Path(module.__file__).parent))
     import viewer_region
 
     reflib = tmp_path / "reference"
@@ -991,3 +996,17 @@ def test_2269_cloud_stat_patch_keeps_windows_tree_removal_working(
     shutil.rmtree(tree)
 
     assert not tree.exists()
+
+
+@pytest.mark.parametrize("script", ["viewer_reference.py", "missing-viewer.py"])
+def test_viewer_loader_restores_import_path(script):
+    before = sys.path.copy()
+    try:
+        if script == "missing-viewer.py":
+            with pytest.raises(FileNotFoundError):
+                _load_viewer_script_module(script, "viewer_missing")
+        else:
+            _load_viewer_script_module(script, "viewer_path_regression")
+        assert sys.path == before
+    finally:
+        sys.path[:] = before

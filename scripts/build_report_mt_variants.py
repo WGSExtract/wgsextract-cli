@@ -28,9 +28,11 @@ review statuses and condition names.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -98,7 +100,7 @@ def gene_spans() -> dict[str, tuple[int, int]]:
 
 
 def clinvar_records(url: str) -> tuple[str, list[dict[str, object]]]:
-    # bcftools saves the remote index in its working directory.
+    # Use a targets filter so the verified local copy needs no downloaded index.
     work = ROOT / "out" / "build_report_mt_variants"
     work.mkdir(parents=True, exist_ok=True)
     header = subprocess.run(
@@ -115,7 +117,7 @@ def clinvar_records(url: str) -> tuple[str, list[dict[str, object]]]:
         if line.startswith("##fileDate=")
     )
     body = subprocess.run(
-        ["bcftools", "view", "-H", "-r", "MT", url],
+        ["bcftools", "view", "-H", "-t", "MT", url],
         check=True,
         capture_output=True,
         text=True,
@@ -177,7 +179,20 @@ def _entry(
 def build(release: str) -> dict[str, object]:
     url = CLINVAR.format(release=release)
     md5 = _fetch(f"{url}.md5").split()[0]
-    file_date, records = clinvar_records(url)
+    with tempfile.TemporaryDirectory(prefix="wgse-clinvar-") as temporary:
+        local = Path(temporary) / "clinvar.vcf.gz"
+        digest = hashlib.md5()
+        request = urllib.request.Request(url, headers={"User-Agent": "wgsextract"})
+        with (
+            urllib.request.urlopen(request, timeout=120) as response,
+            local.open("wb") as output,
+        ):
+            while block := response.read(1 << 20):
+                digest.update(block)
+                output.write(block)
+        if digest.hexdigest().lower() != md5.lower():
+            raise ValueError(f"ClinVar MD5 mismatch: {url}")
+        file_date, records = clinvar_records(str(local))
     spans = gene_spans()
     variants = []
     for record in records:

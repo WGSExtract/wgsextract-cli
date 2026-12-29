@@ -4,19 +4,22 @@ import contextlib
 import gzip
 import io
 import json
+import os
 import random
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
+from tests.cli_helpers import run_cli, run_wgsextract
 from tests.htslib_helpers import needs_tools
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+from wgsextract_cli.commands.qc import commands
 from wgsextract_cli.core import dependency_checks, windows_arm64
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
@@ -60,6 +63,50 @@ def test_fastp_filters_a_pair_and_reports(tmp_path):
     assert report["summary"]["before_filtering"]["total_reads"] == 20
     assert report["filtering_result"]["passed_filter_reads"] == 20
     assert (outdir / "sample_fastp.html").stat().st_size > 0
+
+
+@pytest.mark.parametrize("paired", [False, True], ids=["single", "paired"])
+@pytest.mark.parametrize(
+    "missing", ["all", "reads", "html", "json", "count", "truncated"]
+)
+def test_fastp_requires_fresh_outputs(tmp_path, monkeypatch, missing, paired):
+    r1 = _fastq(tmp_path / "sample_R1.fq", NAMES, 1)
+    r2 = _fastq(tmp_path / "sample_R2.fq", NAMES, 2) if paired else None
+    stem = commands.fastp_stem(r1, r2)
+    stale = tmp_path / f"{stem}_fp_{2 if paired else 1}.fastq.gz"
+    stale.write_bytes(b"prior run")
+
+    def incomplete(cmd):
+        if missing == "all":
+            return
+        absent = {"reads": "-O" if paired else "-o", "html": "-h"}.get(missing)
+        for flag in ("-o", "-O", "-h"):
+            if flag in cmd and flag != absent:
+                Path(cmd[cmd.index(flag) + 1]).write_bytes(b"output")
+        summary = {
+            "before_filtering": {} if missing == "count" else {"total_reads": 20},
+            "after_filtering": {"total_reads": 20, "q30_rate": 1},
+        }
+        if missing != "json":
+            Path(cmd[cmd.index("-j") + 1]).write_text(
+                '{"summary":'
+                if missing == "truncated"
+                else json.dumps({"summary": summary}),
+                encoding="utf-8",
+            )
+
+    monkeypatch.setattr(commands, "verify_dependencies", lambda tools: None)
+    monkeypatch.setattr(commands, "log_dependency_info", lambda tools: None)
+    monkeypatch.setattr(commands, "run_command", incomplete)
+    args = ["qc", "fastp", "--r1", r1, "--outdir", str(tmp_path)]
+    if r2:
+        args.extend(["--r2", r2])
+    with pytest.raises(WGSExtractError, match="fastp"):
+        run_wgsextract(*args)
+    assert stale.read_bytes() == b"prior run"
+    if paired:
+        assert not (tmp_path / f"{stem}_fp_1.fastq.gz").exists()
+    assert not (tmp_path / f"{stem}_fastp.json").exists()
 
 
 @needs_tools("fastp")
@@ -705,3 +752,126 @@ def test_vcf_convert_params_defaults_and_rejects_unknown_format(tmp_path):
     assert params.to == "vcf"
     with pytest.raises(UsageError, match="to"):
         VcfConvertParams(vcf_input=tmp_path / "sample.g.vcf.gz", to="bcf")  # type: ignore[arg-type]
+
+
+@needs_tools("fastp")
+@pytest.mark.parametrize("paired", [False, True], ids=["single", "paired"])
+@pytest.mark.parametrize("contents", ["passing", "filtered", "empty"])
+def test_fastp_read_count_edges(tmp_path, paired, contents):
+    paths = [tmp_path / "sample_R1.fq"]
+    if paired:
+        paths.append(tmp_path / "sample_R2.fq")
+    for number, path in enumerate(paths):
+        if contents == "passing":
+            _fastq(path, NAMES, number)
+        elif contents == "filtered":
+            path.write_text("@short\nACGT\n+\nIIII\n", encoding="utf-8")
+        else:
+            path.touch()
+    outdir = tmp_path / "out"
+    args = [
+        "qc",
+        "fastp",
+        "--r1",
+        str(paths[0]),
+        "--threads",
+        "1",
+        "--outdir",
+        str(outdir),
+    ]
+    if paired:
+        args.extend(["--r2", str(paths[1])])
+    if contents == "empty":
+        with pytest.raises(WGSExtractError, match="no reads in"):
+            run_wgsextract(*args)
+        assert not list(outdir.glob("*"))
+        return
+    run_wgsextract(*args)
+    stem = "sample" if paired else "sample_R1"
+    report = json.loads((outdir / f"{stem}_fastp.json").read_text())
+    expected = len(NAMES) * len(paths) if contents == "passing" else 0
+    assert report["summary"]["after_filtering"]["total_reads"] == expected
+    for mate in range(1, len(paths) + 1):
+        output = outdir / f"{stem}_fp_{mate}.fastq.gz"
+        assert output.is_file()
+        assert _names(output) == (NAMES if contents == "passing" else [])
+    assert (outdir / f"{stem}_fastp.html").stat().st_size > 0
+
+
+@needs_tools("fastp")
+@pytest.mark.parametrize(
+    "character",
+    [
+        pytest.param('"', id="quote"),
+        pytest.param("\\", id="backslash"),
+        pytest.param("\n", id="newline"),
+        pytest.param(
+            b"\xff",
+            id="non-utf8",
+            marks=pytest.mark.skipif(
+                sys.platform != "linux", reason="Linux byte filename"
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("paired", [False, True], ids=["single", "paired"])
+def test_fastp_paths_with_json_metacharacters(tmp_path, paired, character):
+    if os.name == "nt":
+        pytest.skip("quotes and backslashes are not Windows filename characters")
+    if isinstance(character, bytes):
+        character = os.fsdecode(character)
+    r1 = _fastq(tmp_path / f"sample{character}_R1.fq", NAMES, 1)
+    outdir = tmp_path / "out"
+    args = ["qc", "fastp", "--r1", r1, "--threads", "1", "--outdir", str(outdir)]
+    r2 = None
+    if paired:
+        r2 = _fastq(tmp_path / f"sample{character}_R2.fq", NAMES, 2)
+        args.extend(["--r2", r2])
+    # A byte filename must cross the real CLI's encoding boundary, not leak raw
+    # surrogates from in-process log records into xdist's UTF-8 report transport.
+    code, stdout, stderr = run_cli(["--debug", *args])
+    assert code == 0, repr((stdout, stderr))
+    stem = commands.fastp_stem(r1, r2)
+    report = json.loads((outdir / f"{stem}_fastp.json").read_text())
+    assert report["summary"]["after_filtering"]["total_reads"] == len(NAMES) * (
+        2 if paired else 1
+    )
+    assert r1 in report["command"]
+    assert _names(outdir / f"{stem}_fp_1.fastq.gz") == NAMES
+    if paired:
+        assert _names(outdir / f"{stem}_fp_2.fastq.gz") == NAMES
+
+
+def test_fastp_command_repair_writes_lf_json(tmp_path):
+    path = tmp_path / "fastp.json"
+    path.write_bytes(
+        b'{\r\n\t"summary": {"before_filtering": {"total_reads": 1}, '
+        b'"after_filtering": {"total_reads": 1, "q30_rate": 0.9}},\r\n'
+        b'\t"command": "fastp -i sample"quote.fq"\r\n}\r\n'
+    )
+
+    assert commands._fastp_summary(str(path)) == {
+        "reads_before_filtering": 1,
+        "reads_after_filtering": 1,
+        "q30_rate_after_filtering": 0.9,
+    }
+    repaired = path.read_bytes()
+    assert b"\r" not in repaired
+    assert repaired.endswith(b"\n")
+    assert json.loads(repaired)["command"] == 'fastp -i sample"quote.fq'
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        '{"summary":',
+        '{"summary": {},\n\t"command": "unterminated',
+        '{"summary": broken,\n\t"command": "bad"quote"\n}',
+        '{"summary": broken,\n\t"command": "line\nbreak"\n}',
+        '{"summary": {},\n\t"command": "line\nbreak',
+    ],
+)
+def test_fastp_command_repair_does_not_accept_truncated_reports(tmp_path, report):
+    path = tmp_path / "fastp.json"
+    path.write_text(report)
+    assert commands._fastp_summary(str(path)) == {}

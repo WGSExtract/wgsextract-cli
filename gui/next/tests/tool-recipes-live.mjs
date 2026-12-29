@@ -205,13 +205,20 @@ print(json.dumps({
 async function desktopSchemas(url) {
   const origin = new URL(url);
   assert.ok(origin.protocol === "http:" && origin.hostname === "127.0.0.1", "Use an isolated loopback desktop host");
-  const index = await fetch(new URL("/next/", origin), { redirect: "error" });
+  const index = await fetch(new URL("/next/", origin), {
+    redirect: "error",
+    signal: globalThis.AbortSignal.timeout(30_000),
+  });
   assert.ok(index.ok);
   const token = (await index.text()).match(/<meta name="gfc-api-token" content="([^"]+)"/)?.[1];
   assert.ok(token);
   return async (op) => {
     const path = `/v1/ops/${op}`;
-    const response = await fetch(new URL(path, origin), { headers: { "x-gfc-token": token }, redirect: "error" });
+    const response = await fetch(new URL(path, origin), {
+      headers: { "x-gfc-token": token },
+      redirect: "error",
+      signal: globalThis.AbortSignal.timeout(30_000),
+    });
     assert.ok(response.ok, `${path}: HTTP ${response.status}`);
     return response.json();
   };
@@ -250,6 +257,8 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       cwd: new URL("../../../", import.meta.url),
       encoding: "utf8",
       maxBuffer: 8 * 1024 * 1024,
+      timeout: 30_000,
+      killSignal: "SIGKILL",
       input: JSON.stringify({
         formats: typeof formats === "object" ? formats.choices.map(({ value }) => value) : [],
         previewCases,

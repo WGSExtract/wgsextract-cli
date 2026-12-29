@@ -2,7 +2,6 @@ package viewer
 
 import (
 	"bufio"
-	"bytes"
 	"compress/gzip"
 	"encoding/binary"
 	"fmt"
@@ -382,6 +381,23 @@ func decodeBfaByteToASCII(b byte) byte {
 	return ch
 }
 
+type bfaFooterReader struct {
+	source      uncompressedReader
+	offset, end int64
+}
+
+func (r *bfaFooterReader) Read(p []byte) (int, error) {
+	if r.offset >= r.end {
+		return 0, io.EOF
+	}
+	chunk, err := r.source.readAt(r.offset, min(int64(len(p)), r.end-r.offset))
+	if len(chunk) == 0 && err == nil {
+		return 0, io.ErrUnexpectedEOF
+	}
+	r.offset += int64(len(chunk))
+	return copy(p, chunk), err
+}
+
 func readBfaFooter(r uncompressedReader) (map[string]bfaIndexEntry, error) {
 	size, err := r.totalSize()
 	if err != nil {
@@ -401,16 +417,16 @@ func readBfaFooter(r uncompressedReader) (map[string]bfaIndexEntry, error) {
 	if footerStart < 0 || footerStart >= size-12 {
 		return nil, fmt.Errorf("invalid BFAI footer offset")
 	}
-	footerBytes, err := r.readAt(footerStart, (size-12)-footerStart)
-	if err != nil {
-		return nil, err
-	}
-	br := bytes.NewReader(footerBytes)
+	br := bufio.NewReaderSize(&bfaFooterReader{r, footerStart, size - 12}, 64<<10)
 	var nContigs uint32
 	if err := binary.Read(br, binary.LittleEndian, &nContigs); err != nil {
 		return nil, err
 	}
-	entries := make(map[string]bfaIndexEntry, nContigs)
+	const minRecordBytes = 2 + 3*8 // name length and three uint64 fields
+	if int64(nContigs) > (size-12-footerStart-4)/minRecordBytes {
+		return nil, fmt.Errorf("invalid BFAI contig count")
+	}
+	entries := make(map[string]bfaIndexEntry)
 	for i := uint32(0); i < nContigs; i++ {
 		var nameLen uint16
 		if err := binary.Read(br, binary.LittleEndian, &nameLen); err != nil {

@@ -17,7 +17,7 @@ import threading
 import time
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -105,21 +105,8 @@ class BootstrapNodeVersionTests(unittest.TestCase):
 
 
 class DesktopPrerequisiteTests(unittest.TestCase):
-    def test_issue_1154_closed_port_connect_timeout_confirms_smoke_shutdown(
-        self,
-    ) -> None:
-        connect = socket.socket.connect
-
-        def windows_connect(sock: socket.socket, address: tuple[str, int]) -> None:
-            try:
-                connect(sock, address)
-            except ConnectionRefusedError as error:
-                raise TimeoutError("closed port connection timed out") from error
-
-        with (
-            smoke_server(["html", "stop"]) as (url, received),
-            patch.object(socket.socket, "connect", windows_connect),
-        ):
+    def test_issue_1154_closed_port_confirms_smoke_shutdown(self) -> None:
+        with smoke_server(["html", "stop"]) as (url, received):
             source = f"print('Web UI: {url}', flush=True);import time; time.sleep(60)"
             setup.smoke([sys.executable, "-c", source])
             self.assertEqual(received, ["html", "stop"])
@@ -276,7 +263,9 @@ class DesktopPrerequisiteTests(unittest.TestCase):
                     "desktop_prerequisites",
                     return_value=["Install system libraries"],
                 ),
+                chdir(Path.cwd()),
                 patch.object(setup, "run"),
+                patch.object(setup, "run_npm_ci"),
                 patch.object(setup, "succeeds", return_value=True),
                 patch.object(setup, "smoke") as smoke,
             ):
@@ -1095,6 +1084,149 @@ class NpmCiRetryTests(unittest.TestCase):
                     self.assertEqual(mock_probe.call_count, 2)
                     self.assertEqual(mock_probe.call_args_list[1].args, (str(pixi_go),))
                     self.assertTrue(mock_probe.call_args_list[1].kwargs["clear_goroot"])
+
+
+class SmokeRuntimeTests(unittest.TestCase):
+    def test_3161_smoke_passes_selected_prebuilt_daemon(self):
+        tmp_path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        daemon = (
+            tmp_path / "out" / ("wgsextractd.exe" if os.name == "nt" else "wgsextractd")
+        )
+        daemon.parent.mkdir()
+        daemon.touch()
+        marker = tmp_path / "selected.txt"
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("WGSEXTRACTD_BIN", None)
+        self.enterContext(patch.object(setup, "ROOT", tmp_path / "gui"))
+        with (
+            patch.object(setup.shutil, "which", return_value=None),
+            patch.object(setup, "pixi_dev_go_path", return_value=None),
+        ):
+            fallback = setup.ensure_daemon_runtime(repo_root=tmp_path)
+        self.assertEqual(fallback, daemon)
+        with smoke_server(["html", "stop"]) as (url, _):
+            source = (
+                "import os,time,pathlib;"
+                f"pathlib.Path({str(marker)!r}).write_text(os.environ.get('WGSEXTRACTD_BIN',''));"
+                f"print('Web UI: {url}',flush=True);time.sleep(60)"
+            )
+            setup.smoke([sys.executable, "-c", source], prebuilt_daemon=fallback)
+        self.assertEqual(marker.read_text(), str(daemon.resolve()))
+
+    @unittest.skipIf(os.name == "nt", "POSIX listen backlog qualification")
+    def test_3161_smoke_retries_real_full_backlog_timeout(self):
+        tmp_path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(10)
+        address = listener.getsockname()
+        stop = threading.Event()
+        fillers = []
+        timeouts = []
+        connect = socket.socket.connect
+
+        def observed_connect(sock, target):
+            try:
+                return connect(sock, target)
+            except TimeoutError:
+                timeouts.append(target)
+                raise
+
+        def serve():
+            first, _ = listener.accept()
+            listener.settimeout(0.2)
+            first.recv(8192)
+            for _ in range(12):
+                filler = socket.socket()
+                filler.setblocking(False)
+                filler.connect_ex(address)
+                fillers.append(filler)
+            first.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>")
+            first.close()
+            stop.wait(2)
+            while not stop.is_set():
+                try:
+                    client, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                with client:
+                    client.settimeout(0.1)
+                    try:
+                        data = client.recv(8192)
+                        if data:
+                            client.sendall(
+                                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+                            )
+                    except OSError:
+                        pass
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        self.enterContext(patch.object(socket.socket, "connect", observed_connect))
+        self.enterContext(patch.object(setup, "ROOT", tmp_path))
+        source = f"print('Web UI: http://127.0.0.1:{address[1]}/',flush=True);import time;time.sleep(60)"
+        try:
+            with self.assertRaisesRegex(RuntimeError, "remained alive"):
+                setup.smoke([sys.executable, "-c", source])
+            self.assertTrue(timeouts)
+        finally:
+            stop.set()
+            thread.join(timeout=5)
+            for filler in fillers:
+                filler.close()
+            listener.close()
+
+    def test_3161_suitable_go_does_not_select_stale_prebuilt(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        daemon = (
+            root / "out" / ("wgsextractd.exe" if os.name == "nt" else "wgsextractd")
+        )
+        daemon.parent.mkdir()
+        daemon.write_bytes(b"stale build")
+        marker = root / "selected.txt"
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("WGSEXTRACTD_BIN", None)
+        self.enterContext(patch.object(setup, "ROOT", root / "gui"))
+        self.enterContext(patch.object(setup.shutil, "which", return_value="go"))
+        self.enterContext(
+            patch.object(
+                setup,
+                "probe_go_version",
+                return_value=("1.99.0", (1, 99, 0, 1, 0, 0), "go version go1.99.0"),
+            )
+        )
+        fallback = setup.ensure_daemon_runtime(repo_root=root)
+        self.assertIsNone(fallback)
+        with smoke_server(["html", "stop"]) as (url, _):
+            source = (
+                "import os,time,pathlib;"
+                f"pathlib.Path({str(marker)!r}).write_text(os.environ.get('WGSEXTRACTD_BIN',''));"
+                f"print('Web UI: {url}',flush=True);time.sleep(60)"
+            )
+            setup.smoke([sys.executable, "-c", source], prebuilt_daemon=fallback)
+        self.assertEqual(marker.read_text(), "")
+
+    @unittest.skipUnless(os.name == "nt", "Windows closed-port timeout behavior")
+    def test_3161_windows_closed_port_timeouts_retry_until_deadline(self):
+        connect = socket.socket.connect
+        timeouts = []
+
+        def observe_connect(sock, address):
+            try:
+                return connect(sock, address)
+            except TimeoutError:
+                timeouts.append(address)
+                raise
+
+        with (
+            smoke_server(["html", "stop"]) as (url, received),
+            patch.object(socket.socket, "connect", observe_connect),
+        ):
+            source = f"print('Web UI: {url}',flush=True);import time;time.sleep(60)"
+            setup.smoke([sys.executable, "-c", source])
+        self.assertEqual(received, ["html", "stop"])
+        self.assertGreaterEqual(len(timeouts), 2)
 
 
 if __name__ == "__main__":

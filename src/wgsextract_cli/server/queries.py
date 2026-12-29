@@ -320,11 +320,14 @@ class Query(Generic[InputT]):
         properties = self.properties
         for name, values in query.items():
             spec = properties.get(name)
-            value = values[-1]
             if spec is not None and spec["type"] == "array":
                 # Comma-separated, repeated, or both.
                 arguments[name] = [v for text in values for v in text.split(",") if v]
-            elif spec is None:
+                continue
+            if not values:
+                raise RequestError(400, "usage", f"{name} must have a value.")
+            value = values[-1]
+            if spec is None:
                 arguments[name] = value
             elif spec["type"] == "integer":
                 try:
@@ -667,7 +670,7 @@ def _query_limit() -> RequestError:
 def _iter_tsv_text(text_stream: io.TextIOBase) -> Iterator[tuple[int, dict[str, Any]]]:
     def lines() -> Iterator[str]:
         while line := text_stream.readline(_MAX_TSV_LINE + 1):
-            if len(line) > _MAX_TSV_LINE:
+            if len(line.encode("utf-8")) > _MAX_TSV_LINE:
                 raise _query_limit()
             yield line
 
@@ -1193,7 +1196,7 @@ def _format_report_section(
         raise RequestError(
             400, "usage", f"{path} is not a {personal_report.SCHEMA_ID} report."
         )
-    sections = document.get("sections") or {}
+    sections = document.get("sections", {})
     if not _is_object(sections) or not all(_is_object(s) for s in sections.values()):
         raise RequestError(400, "usage", f"{path} has malformed report sections.")
     section_objects = {

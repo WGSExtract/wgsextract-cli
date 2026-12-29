@@ -266,17 +266,25 @@ func startParityTestServer(
 
 func doParityRequest(t *testing.T, method, targetURL string, body any, headers map[string]string) (int, map[string]any) {
 	t.Helper()
+	status, result, err := parityRequest(method, targetURL, body, headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status, result
+}
+
+func parityRequest(method, targetURL string, body any, headers map[string]string) (int, map[string]any, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			t.Fatal(err)
+			return 0, nil, err
 		}
 		reader = strings.NewReader(string(raw))
 	}
 	req, err := http.NewRequest(method, targetURL, reader)
 	if err != nil {
-		t.Fatal(err)
+		return 0, nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -284,15 +292,15 @@ func doParityRequest(t *testing.T, method, targetURL string, body any, headers m
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, targetURL, err)
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
 	var parsed map[string]any
-	_ = json.Unmarshal(raw, &parsed)
-	return resp.StatusCode, parsed
+	err = json.NewDecoder(resp.Body).Decode(&parsed)
+	return resp.StatusCode, parsed, err
 }
 
 func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
@@ -474,10 +482,11 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	type launchOutcome struct {
 		status int
 		body   map[string]any
+		err    error
 	}
 	resCh := make(chan launchOutcome, 1)
 	go func() {
-		cst, cbody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/data/downloads",
+		cst, cbody, requestErr := parityRequest(http.MethodPost, ts.URL+"/v1/data/downloads",
 			map[string]any{
 				"kind": "analysis", "id": "health/pgs", "options": map[string]any{"outdir": allowedDir},
 				"plan": planDigest, "network": "full", "allow_large_download": false, "approval": ticketWait,
@@ -486,7 +495,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 				auth.APITokenHeader: testDesktopToken,
 				"X-WGSE-Job-ID":     "77777777-7777-4777-8777-777777777777",
 			})
-		resCh <- launchOutcome{status: cst, body: cbody}
+		resCh <- launchOutcome{status: cst, body: cbody, err: requestErr}
 	}()
 	time.Sleep(40 * time.Millisecond)
 	netMu.Lock()
@@ -494,7 +503,15 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	netMu.Unlock()
 	<-ws.admissionGate
 
-	out := <-resCh
+	var out launchOutcome
+	select {
+	case out = <-resCh:
+	case <-time.After(6 * time.Second):
+		t.Fatal("download request did not finish")
+	}
+	if out.err != nil {
+		t.Fatal(out.err)
+	}
 	if out.status != http.StatusForbidden || out.body["error"].(map[string]any)["code"] != "download_network_blocked" {
 		t.Fatalf("switch to Off while waiting on admissionGate: got %d %v, want 403 download_network_blocked", out.status, out.body)
 	}
@@ -713,6 +730,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 	}
 
 	// 4. Valid import forwards retained fingerprint to evaluator and releases scan_id.
+	// The stale attempt must leave the original reviewed scan usable.
 	snap, err := lib.Snapshot(context.Background(), library.SnapshotOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -916,9 +934,9 @@ origin = "generated"
 	}
 }
 
-func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
+func startVerifiedSourceRemoval(t *testing.T) (*Server, *httptest.Server, *jobs.Manager, string) {
+	t.Helper()
+	root := realServerTempDir(t)
 	genBAM := filepath.Join(root, "gen.bam")
 	_ = os.WriteFile(genBAM, []byte("bam-gen"), 0o644)
 
@@ -970,11 +988,19 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 		t.Fatalf("bam/verify-conversion: got %d %v", st, ver)
 	}
 
+	return srv, ts, mgr, ver["id"].(string)
+}
+
+func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
+	t.Parallel()
+	srv, ts, mgr, verificationID := startVerifiedSourceRemoval(t)
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
 	// 1. Direct mgr.Submit without CheckRemoveSource MUST fail closed.
 	_, directErr := mgr.Submit(jobs.SubmitRequest{
 		Op:     jobs.RemoveSourceOp,
 		Kind:   jobs.KindJob,
-		Params: map[string]any{"verification_job_id": ver["id"], "confirmed": true},
+		Params: map[string]any{"verification_job_id": verificationID, "confirmed": true},
 	})
 	if directErr == nil {
 		t.Fatalf("expected mgr.Submit(RemoveSourceOp) without CheckRemoveSource to fail closed")
@@ -983,7 +1009,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 	// 2. Detaching workspace clears nativeLibrary while retaining nativeJobs: HTTP route MUST refuse (503).
 	srv.detachWorkspaceForMove()
 	st, errBody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/remove-source",
-		map[string]any{"verification_job_id": ver["id"], "confirmed": true}, desktopHdr)
+		map[string]any{"verification_job_id": verificationID, "confirmed": true}, desktopHdr)
 	if st != http.StatusServiceUnavailable || errBody["error"].(map[string]any)["code"] != "library_unavailable" {
 		t.Fatalf("bam/remove-source without nativeLibrary: got %d %v, want 503 library_unavailable", st, errBody)
 	}
@@ -1221,11 +1247,11 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 		t.Fatalf("old deep scan cancel after workspace change: got %d %v, want 404", st, body)
 	}
 
-	newSnap, err := newLib.Snapshot(context.Background(), library.SnapshotOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, oldID := range []string{quickID, deepID} {
+		newSnap, err := newLib.Snapshot(context.Background(), library.SnapshotOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
 		st, body := doParityRequest(t, http.MethodPost, ts.URL+"/v1/library/import", map[string]any{
 			"version":   newSnap.Version,
 			"scan_id":   oldID,

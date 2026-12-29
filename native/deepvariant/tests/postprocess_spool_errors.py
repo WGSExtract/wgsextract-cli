@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from intermediate_read_errors import invalid_proto
 from make_examples_write_errors import write_count
 
 
@@ -83,9 +84,7 @@ def main() -> None:
             data[8 if case == "length-crc" else -1] ^= 1
         elif case == "invalid-call":
             cvo = expected = dest / "invalid.tfrecord"
-            calls = bytearray(original.read_bytes())
-            calls[12] = 0  # Invalid protobuf field number in the first call.
-            cvo.write_bytes(calls)
+            cvo.write_bytes(invalid_proto(original.read_bytes()))
             write_count(cvo)
         if case != "missing":
             shard.write_bytes(blocks)
@@ -120,6 +119,8 @@ def main() -> None:
                     raise AssertionError(f"missing control calls in {path}")
                 if path == gvcf and len(rows) == 18:
                     raise AssertionError("missing control reference blocks")
+        elif case == "invalid-call" and "Invalid CallVariantsOutput" not in log:
+            raise AssertionError("invalid-call: missing protobuf parse diagnostic")
         elif marker and marker not in log:
             raise AssertionError(f"{case}: fault did not reach {expected}")
         elif case == "prefix" and "WROTE_COMPLETE_RECORD_PREFIX" not in log:

@@ -94,6 +94,7 @@ def _pharmcat_findings(
 ) -> None:
     from wgsextract_cli.core.pharmcat_calls import summarize
 
+    ctx.pgx_source = source
     phenotypes = source.output("pharmcat_phenotypes")
     try:
         rows = summarize(str(phenotypes)) if phenotypes else []
@@ -366,6 +367,9 @@ def repeat_expansions(ctx: _Context) -> ReportSectionDocument:
         for metric, label in counts
         for count in [source.metrics.get(metric)]
     )
+    unclassified = source.metrics.get("unclassified_repeats")
+    if isinstance(unclassified, int):
+        summary += f", {unclassified} unclassified"
     loci = source.details.get("requested_loci")
     targeted = (
         f"; targeted: {', '.join(map(str, loci))}"

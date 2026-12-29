@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import signal
@@ -588,3 +589,162 @@ def test_bench_pair_shared_kill_deadline_warns_on_stuck_survivor(
     stderr = capsys.readouterr().err
     assert str(fake_proc.pid) in stderr
     assert str(stuck_child.pid) in stderr
+
+
+def test_detached_worktree_reports_locked_cleanup(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "base",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    wt = tmp_path / "wt-locked"
+    try:
+        with pytest.raises(RuntimeError, match="locked") as error:
+            with bench_pair._detached_worktree(
+                repo, "HEAD", tmp_path, "locked"
+            ) as work:
+                subprocess.run(
+                    ["git", "-C", str(repo), "worktree", "lock", str(work)], check=True
+                )
+        assert str(wt) in str(error.value)
+    finally:
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "worktree",
+                "remove",
+                "--force",
+                "--force",
+                str(wt),
+            ],
+            check=True,
+        )
+
+
+@pytest.mark.parametrize("benchmark_fails", [False, True])
+def test_main_preserves_results_and_errors_when_worktree_cleanup_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    benchmark_fails: bool,
+) -> None:
+    monkeypatch.setattr(bench_pair, "_git_repo_root", lambda _: tmp_path)
+
+    def git_run(argv, **kwargs):
+        removing = "remove" in argv
+        return subprocess.CompletedProcess(
+            argv, 1 if removing else 0, "", "worktree is locked" if removing else ""
+        )
+
+    monkeypatch.setattr(bench_pair.subprocess, "run", git_run)
+
+    def benchmark(**kwargs):
+        if benchmark_fails:
+            raise RuntimeError("original benchmark failure")
+        return bench_pair.BenchSummary(
+            "A",
+            "B",
+            "a",
+            "b",
+            1,
+            0,
+            False,
+            [],
+            [],
+            2,
+            2,
+            2,
+            1,
+            1,
+            1,
+            0.5,
+            0.5,
+            0.5,
+            50,
+            50,
+        )
+
+    monkeypatch.setattr(bench_pair, "run_abba", benchmark)
+    output = tmp_path / "results.json"
+    assert (
+        bench_pair.main(
+            [
+                "--ref-a",
+                "HEAD",
+                "--ref-b",
+                "HEAD",
+                "--cmd",
+                "benchmark",
+                "--json",
+                str(output),
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "worktree is locked" in captured.err
+    assert "wt-a" in captured.err and "wt-b" in captured.err
+    if benchmark_fails:
+        assert "original benchmark failure" in captured.err
+    else:
+        assert json.loads(output.read_text())["median_a"] == 2
+        assert "50.00%" in captured.out
+
+
+@pytest.mark.parametrize("ref_mode", [False, True])
+def test_main_keeps_finished_results_when_temporary_cleanup_is_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref_mode: bool
+) -> None:
+    from contextlib import contextmanager
+
+    temporary_directory = bench_pair.tempfile.TemporaryDirectory
+
+    @contextmanager
+    def busy_directory(*, ignore_cleanup_errors=False, **kwargs):
+        with temporary_directory(**kwargs) as directory:
+            try:
+                yield directory
+            finally:
+                if not ignore_cleanup_errors:
+                    raise PermissionError("Windows still holds a temporary file")
+
+    monkeypatch.setattr(bench_pair.tempfile, "TemporaryDirectory", busy_directory)
+    monkeypatch.setattr(bench_pair, "_measure_once", lambda *args, **kwargs: 1.0)
+    monkeypatch.setattr(bench_pair, "_git_repo_root", lambda _: tmp_path)
+    monkeypatch.setattr(
+        bench_pair.subprocess,
+        "run",
+        lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, "", ""),
+    )
+    output = tmp_path / "finished.json"
+    argv = [
+        "--cmd",
+        "benchmark",
+        "--rounds",
+        "1",
+        "--warmup",
+        "0",
+        "--json",
+        str(output),
+    ]
+    if ref_mode:
+        argv.extend(["--ref-a", "HEAD", "--ref-b", "HEAD"])
+    assert bench_pair.main(argv) == 0
+    assert json.loads(output.read_text(encoding="utf-8"))["median_a"] == 1.0

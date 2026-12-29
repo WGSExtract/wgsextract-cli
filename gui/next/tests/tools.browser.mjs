@@ -56,7 +56,9 @@ async function awaitClockedRequest(
   let paused = false;
   try {
     let startTime;
-    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+    const pauseDeadline = Date.now() + 5_000;
+    for (let leadMs = 10; ;) {
+      const attemptStarted = Date.now();
       const now = await page.evaluate(() => Date.now());
       try {
         startTime = now + leadMs;
@@ -64,7 +66,8 @@ async function awaitClockedRequest(
         paused = true;
         break;
       } catch (error) {
-        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+        if (!/Cannot fast-forward to the past/i.test(String(error)) || Date.now() >= pauseDeadline) throw error;
+        leadMs = Math.max(leadMs * 2, (Date.now() - attemptStarted) * 2);
       }
     }
     await trigger();
@@ -125,6 +128,26 @@ async function advanceJobPoll(page, url, pathname, expectedIntervalMs, { awaitRe
     awaitResponse,
   });
 }
+
+test("busy capabilities retry without replacing the tool form with an error", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage();
+  let calls = 0;
+  await page.route("**/v1/system", (route) => {
+    calls++;
+    return calls === 1
+      ? route.fulfill({ status: 429, json: { error: { code: "busy", message: "Server busy" } } })
+      : route.fulfill({ json: { architecture: "arm64", logical_cpus: 8, memory_bytes: 16e9 } });
+  });
+  const retried = page.waitForResponse(
+    (response) => response.url().endsWith("/v1/system") && response.status() === 200
+  );
+  await page.goto(`${url}${toolTaskHref("coverage")}`);
+  await retried;
+  await page.getByRole("region", { name: "Tool actions" }).getByRole("button", { name: "Check inputs" }).waitFor();
+  assert.equal(calls, 2);
+  assert.equal(await page.getByText("Server busy", { exact: true }).count(), 0); // locator-guard: dynamic — injected server error
+});
 
 test("the mobile tool action strip leaves output details in the page and fits one row of buttons", async (t) => {
   const url = await startPreview(t);
@@ -1573,7 +1596,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) =>
     route.fulfill({ json: { jobs: [...jobs.values()] } })
   );
-  await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+  await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1);
     const job = jobs.get(id);
     return job
@@ -1723,7 +1746,7 @@ test(
       route.fulfill({ json: microarrayReferencesFixture(aadrState) })
     );
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const found = jobList.find((item) => item.id === id);
       if (found) return route.fulfill({ json: found });
@@ -1871,7 +1894,7 @@ test(
       return route.fulfill({ json: microarrayReferencesFixture(aadrState) });
     });
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) =>
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
@@ -1953,7 +1976,7 @@ test(
       return route.fulfill({ json: microarrayReferencesFixture(aadrState) });
     });
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const found = jobList.find((item) => item.id === id);
       if (found) return route.fulfill({ json: found });
@@ -2171,7 +2194,7 @@ test(
       })
     );
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const found = jobList.find((item) => item.id === id);
       if (found) return route.fulfill({ json: found });
@@ -2300,7 +2323,7 @@ test(
     const jobList = [];
     const attempts = [];
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const found = jobList.find((item) => item.id === id);
       if (found) return route.fulfill({ json: found });
@@ -2575,7 +2598,7 @@ test(
     const jobList = [];
     const attempts = [];
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
-    await page.route(/\/(?:v1|api\/next)\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const found = jobList.find((item) => item.id === new URL(route.request().url()).pathname.split("/").at(-1));
       if (found) return route.fulfill({ json: found });
       return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });

@@ -217,3 +217,29 @@ func TestListExistingManifestFilesFindsSubtoolManifests(t *testing.T) {
 		t.Fatalf("listExistingManifestFiles(%q) = %v; want [%s]", outdir, got, mf)
 	}
 }
+
+func TestActionStatusKeyDistinguishesRowControls(t *testing.T) {
+	a := ActionReference{PageID: "p", SectionID: "s", ControlID: "a", ActionID: "run"}
+	b := a
+	b.ControlID = "b"
+	if ActionStatusKey(a) == ActionStatusKey(b) {
+		t.Fatal("row controls share status key")
+	}
+}
+
+func TestReadBAMIndexRejectsMissingLinearIntervals(t *testing.T) {
+	var b bytes.Buffer
+	b.WriteString("BAI\x01")
+	for _, v := range []int32{1, 0, 1} {
+		if err := binary.Write(&b, binary.LittleEndian, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "test.bai")
+	if err := os.WriteFile(path, b.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readBAMIndexActiveRefIDs(path, 1); ok {
+		t.Fatal("accepted missing linear interval")
+	}
+}

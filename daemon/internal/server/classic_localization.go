@@ -291,13 +291,14 @@ func (s *Server) collectLocaleOptions(ctx context.Context, manifest *runner.Bund
 		options = append(options, opt)
 	}
 	sort.Slice(options, func(i, j int) bool {
-		if options[i].Code == defaultCode {
-			return true
+		if (options[i].Code == defaultCode) != (options[j].Code == defaultCode) {
+			return options[i].Code == defaultCode
 		}
-		if options[j].Code == defaultCode {
-			return false
+		left, right := strings.ToLower(options[i].DisplayName), strings.ToLower(options[j].DisplayName)
+		if left != right {
+			return left < right
 		}
-		return strings.ToLower(options[i].DisplayName) < strings.ToLower(options[j].DisplayName)
+		return options[i].Code < options[j].Code
 	})
 	return defaultCode, options
 }

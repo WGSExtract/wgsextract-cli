@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import runpy
 import shutil
 import subprocess
@@ -81,6 +82,30 @@ esac
     assert any("127" in line and command in line for line in result.stderr.splitlines())
     assert f"command -v g++: {compiler}\n" in result.stderr
     assert f"PATH={tmp_path}:" in result.stderr
+
+
+def test_omp_fp_state_joins_workers_after_last_parallel_region():
+    source = (_GKL_TESTS_DIR / "omp_fp_state.cc").read_text(encoding="utf-8")
+    source = re.sub(r"//[^\n]*|/\*.*?\*/", "", source, flags=re.DOTALL)
+    pause = re.search(
+        r"if\s*\(\s*omp_pause_resource_all\(\s*omp_pause_hard\s*\)\s*!=\s*0\s*\)"
+        r"\s*\{(?P<failure>[^{}]*)\}",
+        source,
+    )
+    assert pause is not None, "FP probe must check hard OpenMP worker shutdown"
+    assert re.search(r"\breturn\s+[1-9][0-9]*\s*;", pause["failure"]), (
+        "Failed worker shutdown must fail the probe"
+    )
+    assert 0 <= source.rfind("#pragma omp parallel") < pause.start(), (
+        "Hard shutdown must follow the last parallel region"
+    )
+    # This probe has one main function: only its outer brace may remain open.
+    before_pause = source[: pause.start()]
+    assert before_pause.count("{") - before_pause.count("}") == 1, (
+        "Hard shutdown must be outside all parallel regions and their loops"
+    )
+    success = source.find('std::puts("FTZ/DAZ worker state/restoration passed:')
+    assert pause.end() < success, "Worker shutdown must finish before reporting success"
 
 
 @cache
@@ -171,3 +196,36 @@ def test_native_probe_comparison_rejects_regressions(tmp_path, regression):
         writer.writeheader()
         writer.writerows(records)
     assert not probe["compare"](candidate, _GKL_BASELINE)["pass"]
+
+
+@pytest.mark.parametrize("kind", ["pairhmm", "smithwaterman"])
+def test_vector_comparison_rejects_empty_cases(kind):
+    module = runpy.run_path(
+        str(
+            Path(__file__).resolve().parents[1]
+            / "packaging/arm64/gkl/tests/compare_vectors.py"
+        )
+    )
+    with pytest.raises(ValueError, match="case|pair|empty"):
+        module[kind]([], [])
+
+
+@pytest.mark.parametrize("indices", [["0", "0"], ["0", "2"]])
+def test_vector_comparison_rejects_wrong_case_identities(indices):
+    module = runpy.run_path(
+        str(
+            Path(__file__).resolve().parents[1]
+            / "packaging/arm64/gkl/tests/compare_vectors.py"
+        )
+    )
+    row = {
+        "strategy": "INDEL",
+        "native_cigar": "1M",
+        "native_offset": "0",
+        "java_cigar": "1M",
+        "java_offset": "0",
+    }
+    candidate = [dict(row, index=i) for i in indices]
+    reference = [dict(row, index=i) for i in ["0", "1"]]
+    with pytest.raises(ValueError, match="identit"):
+        module["smithwaterman"](candidate, reference)

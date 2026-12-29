@@ -146,6 +146,20 @@ func TestMainNTFSDiskCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Test historical NTFS identity bytes with the current cache envelope; older envelopes
+	// are deliberately discarded by TestDiskCacheDiscardsVersion1EntriesWrittenBeforeRacilyCleanChecks.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["version"], err = json.Marshal(diskCacheSchemaVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := realTempDir(t)
 	if err := os.WriteFile(filepath.Join(dir, DiskCacheFilename), data, 0600); err != nil {
 		t.Fatal(err)

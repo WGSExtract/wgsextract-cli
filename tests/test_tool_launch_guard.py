@@ -43,7 +43,6 @@ STARTERS = frozenset(
 )
 _STARTER_ENDINGS = tuple(f".{name}" for name in STARTERS)
 _STARTER_NAMES = frozenset(name.rpartition(".")[2] for name in STARTERS)
-_MODULES = frozenset(name.rpartition(".")[0] for name in STARTERS)
 
 _OWN_PYTHON = "our own interpreter, checked at startup"
 _CHECKED = "the image the ARM64 check returned"
@@ -262,11 +261,20 @@ def _is_launcher(names: set[str]) -> bool:
     )
 
 
+def _plain_reference(node: ast.expr) -> bool:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return isinstance(node, ast.Name)
+
+
 def _parts_outside(node: ast.AST) -> list[ast.expr]:
     """What a function or class evaluates in the scope around it, except types."""
     parts: list[ast.expr | None] = []
     if isinstance(node, _FUNCTIONS):
         parts += [*node.args.defaults, *node.args.kw_defaults]
+    if isinstance(node, ast.ClassDef):
+        parts.extend(base for base in node.bases if not _plain_reference(base))
+        parts.extend(keyword.value for keyword in node.keywords)
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         parts += node.decorator_list
     return [part for part in parts if part]
@@ -322,8 +330,8 @@ def direct_launches(source: str) -> Iterator[tuple[str, int]]:
                 skipped.append(node.value)
         elif isinstance(node, ast.Call):
             called = _meanings(node.func, scope)
-            if _is_launcher(called):
-                skipped += node.args[:1]
+            if _is_launcher(called) and node.args and _plain_reference(node.args[0]):
+                skipped.append(node.args[0])
             elif called == {"isinstance"}:
                 skipped += node.args[1:]
             elif called == {"getattr"}:
@@ -348,15 +356,13 @@ def direct_launches(source: str) -> Iterator[tuple[str, int]]:
     return iter(findings)
 
 
-def test_3066_external_tools_start_through_the_shared_launcher() -> None:
+def _check_repository(root: Path) -> None:
     found: Counter[tuple[str, str]] = Counter()
     lines: list[str] = []
-    for root in SCAN_ROOTS:
-        for path in sorted((ROOT / root).rglob("*.py")):
+    for directory in SCAN_ROOTS:
+        for path in sorted((root / directory).rglob("*.py")):
             source = path.read_text(encoding="utf-8")
-            if not any(module.split(".")[-1] in source for module in _MODULES):
-                continue
-            name = path.relative_to(ROOT).as_posix()
+            name = path.relative_to(root).as_posix()
             for function, line in direct_launches(source):
                 found[name, function] += 1
                 if (name, function) not in ALLOWED:
@@ -368,6 +374,10 @@ def test_3066_external_tools_start_through_the_shared_launcher() -> None:
         "add it to ALLOWED with the reason:\n" + "\n".join(lines)
     )
     assert found == {site: uses for site, (uses, _reason) in ALLOWED.items()}
+
+
+def test_3066_external_tools_start_through_the_shared_launcher() -> None:
+    _check_repository(ROOT)
 
 
 @pytest.mark.parametrize(
@@ -396,6 +406,7 @@ def test_3066_external_tools_start_through_the_shared_launcher() -> None:
         "import asyncio; asyncio.create_subprocess_exec(cmd)",
         "import importlib; importlib.import_module('subprocess').run(cmd)",
         "launch_program(callback, subprocess.run(cmd))",
+        "launch_program(make_factory(subprocess.run(cmd)), cmd)",
         "other.launch_program(subprocess.run, cmd)",
         "launch_program = other; launch_program(subprocess.run, cmd)",
         "launch_program(callback, cmd, executable=image)",
@@ -409,6 +420,27 @@ from wgsextract_cli.core.process_registry import launch_program
 def f(self, cmd, image, tools, other, registry): {body}
 """
     assert {function for function, _line in direct_launches(source)} == {"f"}
+
+
+def test_3066_repository_scan_finds_a_shadow_launcher(tmp_path: Path) -> None:
+    module = tmp_path / SCAN_ROOTS[0] / "shadow.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "def launch_program(factory, cmd): return factory(cmd)\n", encoding="utf-8"
+    )
+    with pytest.raises(AssertionError, match="shadow.py:1 in launch_program"):
+        _check_repository(tmp_path)
+
+
+def test_3066_guard_checks_class_creation_in_the_outer_scope() -> None:
+    source = """
+import subprocess
+def outer():
+    class Child(subprocess.Popen): ...
+    class Dynamic(make_base(subprocess.run(cmd)), option=subprocess.call(cmd)):
+        subprocess = None
+"""
+    assert list(direct_launches(source)) == [("outer", 5), ("outer", 5)]
 
 
 def test_3066_guard_keeps_each_scope_apart() -> None:

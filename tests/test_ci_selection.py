@@ -142,6 +142,7 @@ def _run_router_in_process(root: Path, base: str, *args: str) -> str:
             "docs_test_targets",
             "documentation_targets",
             "os_selection",
+            "macos_test_required",
             "package_smoke_required",
             "queue_test_targets",
             "ready_optional_tests",
@@ -595,7 +596,7 @@ def test_1778_shared_helper_edits_run_subprocess_test_consumers(
 ) -> None:
     paths = [helper]
     lanes = os_selection(paths, select_tests(paths), cli=routes(paths)["cli"])
-    for platform in ("ubuntu", "macos", "windows"):
+    for platform in ("ubuntu", "windows"):
         selected = lanes[platform]
         assert selected != "all" and tests <= set(selected)
     # Pure-Python maintainer scripts are not Linux ARM64 platform-relevant (#2292).
@@ -890,6 +891,36 @@ def test_2606_parameter_shadowed_type_checking_keeps_body_edges(
         },
     )
     assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        "import typing\ntyping.TYPE_CHECKING = True\n",
+        "import typing as t\nt.TYPE_CHECKING = True\n",
+        "import typing\nsetattr(typing, 'TYPE_CHECKING', True)\n",
+        "import typing\nmonkeypatch.setattr('typing.TYPE_CHECKING', True)\n",
+        "import typing\npatch.object(typing, 'TYPE_CHECKING', True)\n",
+        "import typing\nmonkeypatch.setattr(target=typing, name='TYPE_CHECKING', value=True)\n",
+        "import typing\npatch.object(target=typing, attribute='TYPE_CHECKING', new=True)\n",
+        "import typing\npatch(target='typing.TYPE_CHECKING', new=True)\n",
+    ],
+)
+def test_3155_assigned_type_checking_attribute_keeps_body_edges(
+    tmp_path: Path, write: str
+) -> None:
+    app = "src/wgsextract_cli"
+    name = "t" if " as t" in write else "typing"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/leaf.py": "VALUE = 1\n",
+            f"{app}/a.py": f"{write}if {name}.TYPE_CHECKING:\n    from . import leaf\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/leaf.py"], repository=root) == ["tests/test_a.py"]
 
 
 def test_2606_selector_keeps_subprocess_dependencies_for_mutated_argv(
@@ -1909,7 +1940,7 @@ def test_2292_arm64_pr_lane_routes_only_platform_relevant_changes(
 ) -> None:
     assert arm64_platform_relevant([path]) is relevant
     lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
-    for platform in ("ubuntu", "macos", "windows"):
+    for platform in ("ubuntu", "windows"):
         assert lanes[platform] == ["tests/test_table_writer.py"]
     assert lanes["arm64"] == (["tests/test_table_writer.py"] if relevant else [])
 
@@ -2048,6 +2079,57 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
         **extra_files,
     }
     return repository(tmp_path, files), app
+
+
+def test_2606_inspect_lazy_exports_retain_direct_transitive_and_registry_readers(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli"
+    package = f"{app}/commands/inspect"
+    root, _ = _lazy_cli_repo(
+        tmp_path,
+        {
+            f"{package}/__init__.py": (ROOT / package / "__init__.py").read_text(),
+            f"{package}/dispatch.py": (ROOT / package / "dispatch.py").read_text(),
+            f"{package}/vcf.py": "def run_vcf_info(params): pass\n",
+            f"{package}/metrics.py": "def sample_sex(): pass\n",
+            f"{app}/cli/registration/vcf.py": (
+                "from wgsextract_cli.cli._lazy import command_handler\n"
+                'cmd = command_handler("wgsextract_cli.commands.inspect", "cmd_inspect")\n'
+            ),
+            "tests/test_direct.py": (
+                "from wgsextract_cli.commands.inspect.vcf import run_vcf_info\n"
+            ),
+            "tests/inspect_helper.py": (
+                "from wgsextract_cli.commands.inspect import run_inspect\n"
+            ),
+            "tests/test_transitive.py": "from tests.inspect_helper import run_inspect\n",
+            "tests/test_alias.py": (
+                "from wgsextract_cli.commands import inspect as task\n"
+                "run = task.run_inspect\n"
+            ),
+            "tests/test_star.py": "from wgsextract_cli.commands.inspect import *\n",
+            "tests/test_registry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_inspect(): run_wgsextract("vcf")\n'
+            ),
+            "tests/test_metrics.py": (
+                "from wgsextract_cli.commands.inspect.metrics import sample_sex\n"
+            ),
+        },
+    )
+    selected = select_tests([f"{package}/vcf.py"], repository=root)
+    assert isinstance(selected, list)
+    assert set(selected) == {
+        "tests/test_direct.py",
+        "tests/test_transitive.py",
+        "tests/test_alias.py",
+        "tests/test_star.py",
+        "tests/test_registry.py",
+    }
+    assert "tests/test_metrics.py" in select_tests(
+        [f"{package}/metrics.py"], repository=root
+    )
 
 
 def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(
@@ -3325,6 +3407,38 @@ def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None
             ),
         ),
         (
+            "untrusted_parse_args_import",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "from wgsextract_cli.cli.parser import parse_args",
+                "from another_module import parse_args",
+            ),
+        ),
+        (
+            "untrusted_dispatch_command_import",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.removesuffix("    args.func(args)\n")
+            + "    from another_module import dispatch_command\n"
+            + "    dispatch_command(args, explicit)\n",
+        ),
+        (
+            "replaced_run_dispatch",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    args.func(args)\n",
+                "    parse_args(*cached_lazy_parser(), ['vcf'])[0].func(args)\n",
+                1,
+            ),
+        ),
+        (
+            "swapped_parse_targets",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    args, _ = parse_args", "    _, args = parse_args"
+            ).replace("    args.func(args)\n", "    _.func(args)\n", 1),
+        ),
+        (
+            "replaced_parse_and_dispatch",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.removesuffix("    args.func(args)\n")
+            + "    dispatch_command(explicit, args)\n",
+        ),
+        (
             "wildcard_module_import_shadows_parser",
             "from wgsextract_cli.cli.parser import build_parser\n"
             "from other_mod import *\n"
@@ -3710,7 +3824,7 @@ def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
         "def fast_parse_and_dispatch(argv):\n"
         "    from wgsextract_cli.cli.parser import parse_args\n"
         "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
-        "    return args, explicit\n"
+        "    args.func(args)\n"
     )
     root, app = _lazy_cli_repo(
         tmp_path / "good",
@@ -3972,7 +4086,7 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
         "def fast_parse_and_dispatch(argv):\n"
         "    from wgsextract_cli.cli.parser import parse_args\n"
         "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
-        "    return args, explicit\n"
+        "    args.func(args)\n"
     )
     tampered = mutate(verified_helper)  # type: ignore[operator]
     root, app = _lazy_cli_repo(
@@ -4314,7 +4428,7 @@ def test_2836_extraction_task_modules_select_real_consumers(
         ("src/wgsextract_cli/commands/inspect/fastq.py", "tests/test_fastq_info.py"),
         (
             "src/wgsextract_cli/commands/inspect/cfasta.py",
-            "tests/test_raw_cfasta_lineage_ancestry.py",
+            "tests/test_raw_cfasta_info.py",
         ),
         ("src/wgsextract_cli/commands/qc/coverage.py", "tests/test_info.py"),
         ("src/wgsextract_cli/commands/qc/bins.py", "tests/test_info_bins.py"),
@@ -4867,3 +4981,88 @@ def test_2836_vcf_qc_engines_select_consumers(expected: str) -> None:
     )
     assert isinstance(selected, list)
     assert expected in selected
+
+
+def test_dispatch_import_verifier_constants_are_not_runtime_imports() -> None:
+    edges = import_graph().edges["scripts._ci_select_verifiers"]
+    package = "wgsextract_cli"
+    assert f"{package}.cli.parser" not in edges
+    assert f"{package}.cli.dispatch" not in edges
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa/metal_device.mm",
+        "native/bwa/extend.metal",
+        "native/bench/metal_info.swift",
+    ],
+)
+def test_real_native_apple_paths_keep_macos_in_mixed_pr(path: str) -> None:
+    from scripts.ci_test_dependencies import ROOT
+
+    lanes = os_selection(
+        [path, "tests/test_table_writer.py"], "all", cli=True, repository=ROOT
+    )
+    assert lanes["macos"] == "all"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa/CMakeLists.txt",
+        "native/metal-common/CMakeLists.txt",
+        "native/bwa/seeding_source.h.in",
+        "native/bwa-mem2/kernel_source.h.in",
+        "native/bwa-mem3/extension_source.h.in",
+    ],
+)
+def test_real_cmake_and_metal_templates_keep_macos(path: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    assert (ROOT / path).is_file()
+    assert macos_platform_relevant([path], [], repository=ROOT)
+    assert os_selection([path], "all", cli=True, repository=ROOT)["macos"] == "all"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa-mem2/CMakeLists.txt",
+        "native/bwa/upstream_seams.cmake",
+        "native/bwa/seeding_engine.h",
+        "native/bwa/extend_engine.h",
+        "native/bwa/rescue_engine.h",
+        "native/metal-common/splitter.h",
+    ],
+)
+def test_real_native_metal_and_objc_sources_require_macos(path: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    assert macos_platform_relevant([path], [], repository=ROOT)
+
+
+@pytest.mark.parametrize("source", ["metal_backend.mm", "-fobjc-arc"])
+def test_native_metal_and_objc_tokens_are_scoped(tmp_path: Path, source: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    (tmp_path / "native").mkdir()
+    (tmp_path / "native/device.h").write_text(source, encoding="utf-8")
+    (tmp_path / "portable.h").write_text(source, encoding="utf-8")
+    assert macos_platform_relevant(["native/device.h"], [], repository=tmp_path)
+    assert not macos_platform_relevant(["portable.h"], [], repository=tmp_path)
+
+
+@pytest.mark.parametrize("native_patch", ["", "-metal_backend.mm"])
+def test_removed_native_signal_is_scanned_only_in_native_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native_patch: str
+) -> None:
+    from scripts import ci_macos_routes
+
+    def diff(command: list[str], **_kwargs: object) -> str:
+        return native_patch if "native/" in command else "+metal is a portable label"
+
+    monkeypatch.setattr(ci_macos_routes.subprocess, "check_output", diff)
+    assert ci_macos_routes.macos_diff_relevant(
+        "base", "head", repository=tmp_path
+    ) is bool(native_patch)

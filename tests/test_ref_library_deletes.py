@@ -483,3 +483,11 @@ def test_2194_gnomad_delete_scopes_to_selected_release(tmp_path: Path) -> None:
         assert not path.exists(), path
     for path in v41_files:
         assert path.is_file(), path
+
+
+def test_3161_annotation_partial_before_index(tmp_path):
+    from wgsextract_cli.core.ref_library.removal import annotation_resource_paths
+
+    fragment = tmp_path / "downloads/clinvar_hg38.vcf.gz.partial.tbi"
+    _touch(fragment)
+    assert fragment in annotation_resource_paths(str(tmp_path), "clinvar")

@@ -50,17 +50,25 @@ def _n_runs(ref: str, contig: str, work: Path) -> list[tuple[int, int]]:
             ["samtools", "faidx", ref, contig], stdout=subprocess.PIPE, stderr=stderr
         )
         assert query.stdout is not None
-        query.stdout.readline()  # the FASTA header
-        runs: list[tuple[int, int]] = []
-        offset = 0
-        while chunk := query.stdout.read(1 << 20):
-            bases = chunk.replace(b"\n", b"").replace(b"\r", b"")
-            for match in _N_RUN.finditer(bases):
-                start, end = offset + match.start(), offset + match.end()
-                if runs and runs[-1][1] == start:
-                    start = runs.pop()[0]  # a run split across reads
-                runs.append((start, end))
-            offset += len(bases)
+        try:
+            query.stdout.readline()  # the FASTA header
+            runs: list[tuple[int, int]] = []
+            offset = 0
+            while chunk := query.stdout.read(1 << 20):
+                bases = chunk.replace(b"\n", b"").replace(b"\r", b"")
+                for match in _N_RUN.finditer(bases):
+                    start, end = offset + match.start(), offset + match.end()
+                    if runs and runs[-1][1] == start:
+                        start = runs.pop()[0]  # a run split across reads
+                    runs.append((start, end))
+                offset += len(bases)
+        except BaseException:
+            if query.poll() is None:
+                query.kill()
+            raise
+        finally:
+            query.stdout.close()
+            query.wait()
     if query.wait() != 0:
         detail = errors.read_text(encoding="utf-8", errors="replace").strip()
         raise WGSExtractError(f"samtools faidx could not read {contig}: {detail}")

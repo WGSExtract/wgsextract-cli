@@ -3,6 +3,29 @@ import test from "node:test";
 import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
+async function submitPgs(t, page, url, button) {
+  const endpoint = `${url}/v1/ops/health/pgs`;
+  const gate = Promise.withResolvers();
+  t.after(gate.resolve);
+  const holdPost = async (route) => {
+    if (route.request().method() === "POST") await gate.promise;
+    await route.fallback();
+  };
+  await page.route(endpoint, holdPost);
+  const submitted = page.waitForResponse(
+    (response) => response.url() === endpoint && response.request().method() === "POST"
+  );
+  void submitted.catch(() => undefined);
+  try {
+    await button.and(page.locator(":enabled")).click();
+    gate.resolve();
+    await (await submitted).finished();
+  } finally {
+    gate.resolve();
+    await page.unroute(endpoint, holdPost);
+  }
+}
+
 const fixtureLibrary = {
   people: [
     {
@@ -397,7 +420,7 @@ test(
     // Submitting attributes the job ONLY to Ken McDonald (never Byron).
     await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
     const runBtn = page.getByRole("button", { name: "Calculate scores", exact: true }); // locator-guard: dynamic — PGS recipe action label
-    await runBtn.and(page.locator(":enabled")).click();
+    await submitPgs(t, page, url, runBtn);
     assert.equal(submittedOrigins.length, 1);
     const originHeader = JSON.parse(decodeURIComponent(submittedOrigins[0].origin));
     assert.deepEqual(originHeader.people, ["Ken McDonald"]);
@@ -567,7 +590,7 @@ test(
 
     // Fresh GRCh37 estimate runs and enables Run with GRCh37.
     const runBtn = page.getByRole("button", { name: "Calculate scores", exact: true }); // locator-guard: dynamic — PGS recipe action label
-    await runBtn.and(page.locator(":enabled")).click();
+    await submitPgs(t, page, url, runBtn);
     assert.equal(submitted.length, 1);
     assert.equal(submitted[0].build, "GRCh37");
     assert.ok(estimateBuilds.includes("GRCh37"), `Expected fresh GRCh37 estimate, saw ${estimateBuilds.join(", ")}`);
@@ -645,7 +668,7 @@ test(
 
     await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — PGS recipe field label
     const runBtn = page.getByRole("button", { name: "Calculate scores", exact: true }); // locator-guard: dynamic — PGS recipe action label
-    await runBtn.and(page.locator(":enabled")).click();
+    await submitPgs(t, page, url, runBtn);
     assert.equal(submittedPgs.length, 1);
     assert.equal(submittedPgs[0].input, "/data/byron_calls.vcf.gz");
     assert.equal(submittedPgs[0].build, "GRCh38");
@@ -667,7 +690,7 @@ test(
 
     await buildGroup.getByRole("radio", { name: "GRCh37", exact: true, checked: true }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Scoring file" }).inputValue(), "/data/custom_weights.tsv");
-    await runBtn.and(page.locator(":enabled")).click();
+    await submitPgs(t, page, url, runBtn);
     assert.equal(submittedPgs.length, 2);
     assert.equal(submittedPgs[1].input, "/data/ken_hg19.vcf.gz");
     assert.equal(submittedPgs[1].scoring_file, "/data/custom_weights.tsv");

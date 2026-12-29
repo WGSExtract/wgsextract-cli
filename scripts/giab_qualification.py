@@ -291,9 +291,15 @@ def check_query(query: Path, scope: Bed, lengths: dict[str, int]) -> None:
         raise ValueError(
             "Provide a variant-only VCF containing exactly one HG002 sample"
         )
-    declared = dict(
-        re.findall(r"^##contig=<ID=([^,>]+),length=(\d+)", header, flags=re.M)
-    )
+    declared = {}
+    for line in header.splitlines():
+        if not line.startswith("##contig=<") or not line.endswith(">"):
+            continue
+        fields = dict(
+            re.findall(r'(?:^|,)([^=,]+)=("(?:[^"\\]|\\.)*"|[^,]*)', line[10:-1])
+        )
+        if "ID" in fields and "length" in fields:
+            declared[fields["ID"]] = fields["length"]
     for chrom in scope:
         if declared.get(chrom) != str(lengths[chrom]):
             raise ValueError(

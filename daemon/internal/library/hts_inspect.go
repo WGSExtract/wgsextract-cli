@@ -147,6 +147,7 @@ type inspectedFile struct {
 	Unaligned          bool
 	FastqUncompressed  bool
 	VariantProblem     string
+	RetryInspection    bool
 	HeaderOnlySkipped  bool
 	OnlineOnly         bool
 }
@@ -283,9 +284,10 @@ func inspectAlignment(f *os.File, kind FileKind, size int64) inspectedFile {
 	return res
 }
 
-func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspectedFile {
+func inspectVCF(f io.ReadSeeker, kind FileKind, lowerName string, size int64) inspectedFile {
 	res := inspectedFile{Kind: kind}
 	probe := probeVCFHeaderHandle(f, size)
+	res.RetryInspection = probe.RetryInspection
 	if probe.OnlineOnly {
 		res.OnlineOnly = true
 		return res
@@ -311,15 +313,23 @@ func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspect
 	res.VariantHeader = parseVariantHeader(probe.HeaderText)
 
 	if res.Indexable {
-		missing, online := checkBGZFEOFMissing(f, size)
+		missing, online, verified := checkBGZFEOFMissing(f, size)
 		if online {
+			res.RetryInspection = true
 			res.OnlineOnly = true
+			return res
+		}
+		if !verified {
+			res.Indexable = false
+			res.RetryInspection = true
+			res.VariantProblem = "The VCF trailer could not be read."
 			return res
 		}
 		res.BGZFEOFMissing = missing
 	} else {
 		if !res.PlainVCFHeader {
-			state, online := checkGzipCopyHandle(f, size)
+			state, online, completed := checkGzipCopyHandle(f, size)
+			res.RetryInspection = !completed
 			if online {
 				res.OnlineOnly = true
 				return res
@@ -327,7 +337,8 @@ func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspect
 			res.GzipCopyState = state
 		}
 		if res.PlainVCFHeader || res.GzipCopyState == gzipCopyOK {
-			orderProb, online := checkVCFOrderHandle(f, size, !res.PlainVCFHeader)
+			orderProb, online, completed := checkVCFOrderHandleResult(f, size, !res.PlainVCFHeader)
+			res.RetryInspection = res.RetryInspection || !completed
 			if online {
 				res.OnlineOnly = true
 				return res
@@ -338,33 +349,11 @@ func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspect
 	return res
 }
 
-var vcfContigLineRe = regexp.MustCompile(`^##contig=<([^>]+)>`)
-
 func parseVCFContigLengths(headerText string) map[string]int64 {
-	contigs := make(map[string]int64)
-	for _, line := range splitLinesCompat(headerText) {
-		m := vcfContigLineRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		var id string
-		var length int64
-		for _, part := range strings.Split(m[1], ",") {
-			k, v, ok := strings.Cut(part, "=")
-			if !ok {
-				continue
-			}
-			switch strings.TrimSpace(k) {
-			case "ID":
-				id = strings.TrimSpace(v)
-			case "length":
-				if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
-					length = n
-				}
-			}
-		}
-		if id != "" && length > 0 {
-			contigs[id] = length
+	contigs := hts.ParseVCFContigs(headerText)
+	for id, length := range contigs {
+		if length <= 0 {
+			delete(contigs, id)
 		}
 	}
 	return contigs

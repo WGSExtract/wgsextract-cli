@@ -856,20 +856,39 @@ def _run_fake_pbrun(
 
         def pipe(stages: list[list[str]], out_path: str) -> tuple[int, str, str]:
             procs: list[subprocess.Popen[Any]] = []
-            for stage in stages:
-                stdin_arg = procs[-1].stdout if procs else subprocess.DEVNULL
-                procs.append(
-                    _REAL_POPEN(stage, stdin=stdin_arg, stdout=subprocess.PIPE)
+            try:
+                for stage in stages:
+                    stdin_arg = procs[-1].stdout if procs else subprocess.DEVNULL
+                    procs.append(
+                        _REAL_POPEN(stage, stdin=stdin_arg, stdout=subprocess.PIPE)
+                    )
+                    if len(procs) > 1 and procs[-2].stdout is not None:
+                        procs[-2].stdout.close()
+                cram = (
+                    ["-O", "cram", "--reference", ref]
+                    if out_path.endswith(".cram")
+                    else []
                 )
-            cram = (
-                ["-O", "cram", "--reference", ref] if out_path.endswith(".cram") else []
-            )
-            sort = _REAL_RUN(
-                [tools_map["samtools"], "sort", *cram, "-o", out_path, "-"],
-                stdin=procs[-1].stdout,
-            )
-            if any(p.wait() for p in procs) or sort.returncode:
-                return 1, "", f"pbrun {tool}: alignment failed\n"
+                sort = _REAL_POPEN(
+                    [tools_map["samtools"], "sort", *cram, "-o", out_path, "-"],
+                    stdin=procs[-1].stdout,
+                )
+                procs.append(sort)
+                if procs[-2].stdout is not None:
+                    procs[-2].stdout.close()
+                if sort.wait() != 0:
+                    return 1, "", f"pbrun {tool}: alignment failed\n"
+                statuses = [process.wait() for process in procs[:-1]]
+                if any(statuses):
+                    return 1, "", f"pbrun {tool}: alignment failed\n"
+            finally:
+                for process in procs:
+                    if process.stdout is not None:
+                        process.stdout.close()
+                    if process.poll() is None:
+                        process.kill()
+                for process in procs:
+                    process.wait()
             _REAL_RUN([tools_map["samtools"], "index", out_path], check=True)
             Path(out_path.rsplit(".", 1)[0] + "_chrs.txt").write_text(
                 "chr1\n", encoding="utf-8"
@@ -1592,7 +1611,9 @@ def _try_cached_samtools_header(
         else:
             positional.append(arg)
             i += 1
-    if len(positional) != 1:
+    # Without --no-PG, samtools adds the invocation (including input paths).
+    # A content digest cannot identify that path-dependent header.
+    if not no_pg or len(positional) != 1:
         return None
     cwd = kwargs.get("cwd")
     base = Path(str(cwd)) if cwd is not None else None

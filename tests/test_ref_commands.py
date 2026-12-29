@@ -200,6 +200,23 @@ def test_index_builds_fai_dict_and_bwa_index(tmp_path):
     assert not bwa_mem2.has_index(str(ref))
 
 
+@needs_tools("samtools", "bgzip", "bwa")
+def test_reindex_bgz_creates_canonical_dictionary_beside_legacy(tmp_path):
+    ref = _bgzipped_fasta(tmp_path, _random_seqs()).rename(tmp_path / "ref.fa.bgz")
+    legacy = Path(f"{ref}.dict")
+    run_command(["samtools", "dict", str(ref), "-o", str(legacy)])
+    previous = legacy.read_bytes()
+    canonical = tmp_path / "ref.dict"
+    assert not canonical.exists()
+
+    result = api.ref.index(RefIndexParams(ref=ref, aligner="bwa"))
+
+    assert canonical.is_file()
+    assert legacy.read_bytes() == previous
+    assert canonical in {Path(output.path) for output in result.outputs}
+    assert read_fai_lengths(ref) == {"chr1": 3000, "chr2": 1200}
+
+
 @needs_tools("samtools", "bgzip", "bwa-mem2")
 def test_index_with_bwa_mem2_builds_its_index_not_bwas(tmp_path, monkeypatch):
     ref = _bgzipped_fasta(tmp_path, _random_seqs())
@@ -1230,6 +1247,7 @@ def test_installed_resources_are_found_for_the_requested_build_or_release(
     from types import SimpleNamespace
 
     from wgsextract_cli.api import _platform_support
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
     monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     for urls in (PHYLOP_URLS, GERP_URLS, GNOMAD_URLS):
@@ -1238,7 +1256,30 @@ def test_installed_resources_are_found_for_the_requested_build_or_release(
     monkeypatch.setattr(annotation_resources, "CADD_BASE_URL", server.base)
     (tmp_path / "downloads").mkdir()
     for file in installed:
-        (tmp_path / "downloads" / file).write_bytes(b"installed")
+        target = tmp_path / "downloads" / file
+        if target.suffix == ".bw":
+            # A completed install has valid track bytes and its integrity receipt;
+            # reusing it must not require pyBigWig or fetch another build.
+            content = (
+                Path(__file__).parent / "fixtures/viewer_tracks/coverage.bw"
+            ).read_bytes()
+            target.write_bytes(content)
+            url = (PHYLOP_URLS if command == "phylop" else GERP_URLS)[extra["build"]]
+            manifest_path(target).write_text(
+                json.dumps(
+                    {
+                        "verification": "trust-on-first-use",
+                        "url_sha256": hashlib.sha256(url.encode("utf-8")).hexdigest(),
+                        "sha256": hashlib.sha256(content).hexdigest(),
+                        "size": len(content),
+                        "etag": None,
+                    }
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+        else:
+            target.write_bytes(b"installed")
 
     _resource(command, ref=tmp_path, **extra)
 
@@ -1315,3 +1356,11 @@ def test_ref_list_catalog_does_not_report_unchecked_genomes_as_missing(
     assert "REFERENCE CATALOG (local status not checked)" in out
     assert _rows(out)["hs38"][2] == "not checked"
     assert "Install a genome with: wgsextract ref get <CODE>\n" in out
+
+
+def test_check_dict_matches_rejects_duplicate_contigs(tmp_path):
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\n" + "A" * 100 + "\n")
+    ref.with_suffix(".dict").write_text("@SQ\tSN:chr1\tLN:99\n@SQ\tSN:chr1\tLN:100\n")
+    with pytest.raises(core_commands.WGSExtractError, match="duplicate|repeated"):
+        core_commands._check_dict_matches(str(ref), {"chr1": 100})

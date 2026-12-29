@@ -200,9 +200,13 @@
       );
       libraryEdit.changed(message("next.files.originUpdated"));
     } catch (reason) {
-      if (reason instanceof LibraryError && reason.code === "library_changed") {
-        actionError = text.libraryChanged;
-        libraryEdit.changed(text.libraryChanged);
+      if (
+        reason instanceof LibraryError &&
+        (reason.code === "library_changed" || reason.code === "library_saved_refresh_required")
+      ) {
+        actionError =
+          reason.code === "library_saved_refresh_required" ? text.librarySavedRefreshRequired : text.libraryChanged;
+        libraryEdit.changed(actionError);
       } else {
         actionError = text.libraryEditFailed;
       }

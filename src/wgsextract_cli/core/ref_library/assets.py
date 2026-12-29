@@ -203,7 +203,20 @@ def n_count_paths(fasta: PathInput, outdir: PathInput | None = None) -> tuple[st
     prefix = fasta_prefix(fasta)
     if outdir:
         prefix = str(Path(outdir, Path(prefix).name))
-    return prefix + "_ncnt.csv", prefix + "_nbin.csv"
+
+    def sidecar(suffix: str) -> str:
+        canonical = prefix + suffix
+        legacy = fspath(fasta) + suffix
+        if (
+            not outdir
+            and fspath(fasta).lower().endswith(".bgz")
+            and not Path(canonical).is_file()
+            and Path(legacy).is_file()
+        ):
+            return legacy
+        return canonical
+
+    return sidecar("_ncnt.csv"), sidecar("_nbin.csv")
 
 
 def default_reference_library() -> str:
@@ -519,7 +532,7 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
     try:
         with (
             gzip.open(target, "rb")
-            if path.lower().endswith(".gz")
+            if path.lower().endswith((".gz", ".bgz"))
             else target.open("rb")
         ) as handle:
             line = handle.readline(4096)
@@ -585,7 +598,7 @@ def _candidate_confirms_chry_m5(
     try:
         with _open_reference_metadata(dict_path, probe) as handle:
             text = handle.read(256 * 1024)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return False
     return header_md5(text, "chrY") == expected_chry_m5
 

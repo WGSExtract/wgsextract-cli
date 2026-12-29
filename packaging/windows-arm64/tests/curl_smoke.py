@@ -46,6 +46,8 @@ def main() -> None:
             [
                 str(args.curl.resolve()),
                 "-q",
+                "--noproxy",
+                "127.0.0.1",
                 "--fail",
                 "--silent",
                 "--show-error",

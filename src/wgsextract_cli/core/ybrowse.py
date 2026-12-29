@@ -358,22 +358,27 @@ def publish(
 ) -> Path:
     """Move the staged ``resource`` to ``root/version`` (unless ``keep`` says
     the copy already there stays) and point ``root/current.json`` at it."""
-    destination = root / version
-    require_allowed_paths(resource_paths(destination))
-    if not destination.exists():
-        resource.rename(destination)
-    elif not keep(destination):
-        previous = stage / "previous"
-        destination.rename(previous)
-        try:
+    from wgsextract_cli.core.file_lock import exclusive_lock
+
+    with exclusive_lock(root / ".publish"):
+        destination = root / version
+        require_allowed_paths(resource_paths(destination))
+        if not destination.exists():
             resource.rename(destination)
-        except OSError:
-            previous.rename(destination)
-            raise
-    pointer = stage / "current.json"
-    pointer.write_text(json.dumps({"version": version}), encoding="utf-8", newline="\n")
-    pointer.replace(root / "current.json")
-    return destination
+        elif not keep(destination):
+            previous = stage / "previous"
+            destination.rename(previous)
+            try:
+                resource.rename(destination)
+            except OSError:
+                previous.rename(destination)
+                raise
+        pointer = stage / "current.json"
+        pointer.write_text(
+            json.dumps({"version": version}), encoding="utf-8", newline="\n"
+        )
+        pointer.replace(root / "current.json")
+        return destination
 
 
 def current_version(root: Path, *, guard_reads: bool = True) -> str | None:

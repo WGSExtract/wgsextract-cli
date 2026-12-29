@@ -373,7 +373,8 @@ class Params:
             if length is not None and value is not None:
                 if not isinstance(value, (tuple, list)) or len(value) != length:
                     raise UsageError(f"{item.flags[0]} takes {length} values.")
-                object.__setattr__(self, item.name, tuple(value))
+                value = tuple(value)
+                object.__setattr__(self, item.name, value)
             if item.spec.minimum is not None and value is not None:
                 for one in value if isinstance(value, tuple) else (value,):
                     if isinstance(one, int | float) and not one >= item.spec.minimum:

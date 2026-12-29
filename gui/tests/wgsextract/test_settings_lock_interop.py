@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import json
 import os
+import queue
+import threading
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -52,6 +55,36 @@ sys.stdin.readline()
 for index in range(count):
     config.save_config({keys[index % len(keys)]: f"/cli/{index}"})
 """
+
+
+def _stop_child(process: subprocess.Popen[str]) -> None:
+    try:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=10)
+    finally:
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+
+
+def _start_child(test: unittest.TestCase, *args, **kwargs) -> subprocess.Popen[str]:
+    process = subprocess.Popen(*args, **kwargs)
+    test.addCleanup(_stop_child, process)
+    return process
+
+
+def _wait_ready(process: subprocess.Popen[str], timeout: float = 20) -> str:
+    assert process.stdout is not None
+    lines: queue.Queue[str] = queue.Queue()
+    reader = threading.Thread(
+        target=lambda: lines.put(process.stdout.readline()), daemon=True
+    )
+    reader.start()
+    try:
+        return lines.get(timeout=timeout)
+    except queue.Empty as error:
+        raise TimeoutError("child did not report ready") from error
 
 
 def _find_or_build_daemon() -> Path | None:
@@ -128,7 +161,8 @@ class SettingsLockInteropTests(unittest.TestCase):
                 json.dumps(manifest), encoding="utf-8"
             )
             port_file = root / "daemon.port"
-            daemon = subprocess.Popen(
+            daemon = _start_child(
+                self,
                 [
                     str(daemon_bin),
                     "--host",
@@ -151,7 +185,6 @@ class SettingsLockInteropTests(unittest.TestCase):
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            self.addCleanup(lambda: (daemon.terminate(), daemon.wait(timeout=10)))
             port = 0
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
@@ -169,7 +202,8 @@ class SettingsLockInteropTests(unittest.TestCase):
             base_url = f"http://127.0.0.1:{port}"
 
             savers = [
-                subprocess.Popen(
+                _start_child(
+                    self,
                     [
                         str(python),
                         "-c",
@@ -183,7 +217,8 @@ class SettingsLockInteropTests(unittest.TestCase):
                     stdout=subprocess.PIPE,
                     text=True,
                 ),
-                subprocess.Popen(
+                _start_child(
+                    self,
                     [
                         str(python),
                         "-c",
@@ -199,10 +234,8 @@ class SettingsLockInteropTests(unittest.TestCase):
                 ),
             ]
             for saver in savers:
-                self.addCleanup(saver.kill)
-            for saver in savers:
                 assert saver.stdout is not None
-                self.assertEqual(saver.stdout.readline(), "ready\n")
+                self.assertEqual(_wait_ready(saver), "ready\n")
             for saver in savers:
                 assert saver.stdin is not None
                 saver.stdin.write("go\n")
@@ -230,6 +263,30 @@ class SettingsLockInteropTests(unittest.TestCase):
                 ),
                 ["config.toml"],
             )
+
+
+class ChildLifecycleTests(unittest.TestCase):
+    def test_stalled_readiness_is_bounded_and_child_is_reaped(self):
+        process = _start_child(
+            self,
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        watchdog = threading.Timer(5, process.kill)
+        watchdog.start()
+        try:
+            with self.assertRaises(TimeoutError):
+                _wait_ready(process, timeout=0.1)
+            _stop_child(process)
+            self.assertIsNotNone(process.returncode)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                self.assertTrue(stream.closed)
+        finally:
+            watchdog.cancel()
+            watchdog.join()
 
 
 if __name__ == "__main__":

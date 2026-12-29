@@ -96,11 +96,8 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         # dev
         "dev fake-data": _n(
             SECONDS,
-            "bcftools",
-            "bgzip",
             "samtools",
-            "tabix",
-            optional="sambamba",
+            optional="bgzip sambamba tabix",
             scale=_SMALL,
         ),
         "dev benchmark": _n(

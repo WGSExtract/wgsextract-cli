@@ -161,7 +161,10 @@ def _print_failure_log_excerpt(result: BenchmarkResult) -> None:
     stderr_path = Path(result.stderr_log)
     if not stderr_path.exists():
         return
-    lines = stderr_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    with stderr_path.open("rb") as handle:
+        handle.seek(0, 2)
+        handle.seek(max(0, handle.tell() - 65536))
+        lines = handle.read(65536).decode("utf-8", errors="replace").splitlines()
     if not lines:
         return
     _say(f"Failure stderr excerpt ({stderr_path}):")

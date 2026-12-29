@@ -99,7 +99,16 @@ def _is_cfasta_inspect(source: Source) -> bool:
 
 
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest_vcf(_is_alignment_inspect) or ctx.latest_vcf(_is_cfasta_inspect)
+    alignment_info = ctx.latest_vcf(_is_alignment_inspect)
+    cfasta_info = ctx.latest_vcf(_is_cfasta_inspect)
+    info = next(
+        (
+            source
+            for source in (alignment_info, cfasta_info)
+            if source is not None and source.status == "ok"
+        ),
+        alignment_info or cfasta_info,
+    )
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
     repeat_run = ctx.latest(_command("health repeats"))

@@ -27,12 +27,13 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--url" && argv[i + 1]) opts.url = argv[++i].replace(/\/$/, "");
-    else if (arg === "--widths" && argv[i + 1])
-      opts.widths = argv[++i]
-        .split(",")
-        .map((n) => Number(n.trim()))
-        .filter((n) => Number.isFinite(n) && n >= 240);
-    else if (arg === "--perf-width" && argv[i + 1]) opts.perfWidth = Number(argv[++i]);
+    else if (arg === "--widths") {
+      const widths = argv[++i]?.split(",").map((n) => Number(n.trim())) ?? [];
+      if (!widths.length || widths.some((n) => !Number.isSafeInteger(n) || n < 240)) {
+        throw new Error("--widths requires comma-separated integers of at least 240 pixels");
+      }
+      opts.widths = widths;
+    } else if (arg === "--perf-width" && argv[i + 1]) opts.perfWidth = Number(argv[++i]);
     else if (arg === "--routes" && argv[i + 1])
       opts.routes = argv[++i]
         .split(",")

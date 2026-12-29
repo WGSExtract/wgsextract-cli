@@ -40,6 +40,16 @@ def _first_existing_recursive(root: Path, patterns: list[str]) -> Path | None:
     return None
 
 
+def _matching_fastq_pair(paths: list[Path]) -> tuple[Path | None, Path | None]:
+    available = set(paths)
+    for r1 in sorted(paths):
+        if r1.name.endswith("_R1.fastq.gz"):
+            r2 = r1.with_name(r1.name.removesuffix("_R1.fastq.gz") + "_R2.fastq.gz")
+            if r1.is_file() and r2 in available and r2.is_file():
+                return r1, r2
+    return None, None
+
+
 def _latest_benchmark_dataset() -> Path | None:
     run_roots = [
         REPO_ROOT / "out" / "ci-real-data" / "benchmark" / "runs",
@@ -85,14 +95,14 @@ def dataset_from_config() -> RealDataset | None:
     ref = _existing_path(str(ref_value)) if ref_value else None
     if not bam or not vcf or not ref:
         return None
-    fastqs = sorted(root.rglob("*_R[12].fastq.gz"))
+    r1, r2 = _matching_fastq_pair(list(root.rglob("*_R[12].fastq.gz")))
     return RealDataset(
         bam=bam,
         vcf=vcf,
         ref=ref,
         target_tab=_first_existing_recursive(root, ["*.targets.tab.gz"]),
-        fastq_r1=fastqs[0] if len(fastqs) >= 2 else None,
-        fastq_r2=fastqs[1] if len(fastqs) >= 2 else None,
+        fastq_r1=r1,
+        fastq_r2=r2,
         cram=bam
         if bam.suffix == ".cram"
         else _first_existing_recursive(root, ["*.cram"]),
@@ -110,13 +120,13 @@ def dataset_from_benchmark_cache() -> RealDataset | None:
     )
     if not bam or not vcf or not ref:
         return None
-    fastqs = sorted(dataset_dir.glob("*_R[12].fastq.gz"))
+    r1, r2 = _matching_fastq_pair(list(dataset_dir.glob("*_R[12].fastq.gz")))
     return RealDataset(
         bam=bam,
         vcf=vcf,
         ref=ref,
         target_tab=_first_existing(list(dataset_dir.glob("*.targets.tab.gz"))),
-        fastq_r1=fastqs[0] if len(fastqs) >= 2 else None,
-        fastq_r2=fastqs[1] if len(fastqs) >= 2 else None,
+        fastq_r1=r1,
+        fastq_r2=r2,
         cram=_first_existing(list(dataset_dir.glob("*.cram"))),
     )

@@ -121,7 +121,9 @@ def _vep_input_files(input_path: str) -> list[str]:
     input_files = sorted(
         str(Path(input_path, f))
         for f in os.listdir(input_path)
-        if f.lower().endswith(GENOMIC_SUFFIXES) and not _is_vep_output(f)
+        if f.lower().endswith(GENOMIC_SUFFIXES)
+        and not _is_vep_output(f)
+        and Path(input_path, f).is_file()
     )
     if not input_files:
         raise WGSExtractError(f"No valid genomic files found in {input_path}")
@@ -408,10 +410,15 @@ def _warn_about_cache_gaps(version_dir: Path) -> None:
         info = json.loads(Path(version_dir, "info.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         info = {}
+    if not isinstance(info, dict):
+        info = {}
+    variation_cols = info.get("variation_cols")
+    if not isinstance(variation_cols, list):
+        variation_cols = []
     gaps = []
     if not Path(version_dir, "variations").is_dir():
         gaps.append("Existing_variation and the frequency columns")
-    elif not any(str(c).startswith("gnomAD") for c in info.get("variation_cols", [])):
+    elif not any(str(c).startswith("gnomAD") for c in variation_cols):
         # vep-cache-builder reads 1000 Genomes frequencies only (#1354).
         gaps.append(
             "gnomAD frequencies (gnomADe_*, gnomADg_*: use 'annotate gnomad'; "
@@ -539,11 +546,11 @@ def _run_vep_on_input(
                 preprocess_vcf_chr_prefix(vep_input_vcf, chr_vcf, threads)
                 vep_input_vcf = chr_vcf
 
-            vcf_type = (
-                detect_vcf_type(current_input)
-                if params.vcf_type == "auto"
-                else params.vcf_type
-            )
+            vcf_type = params.vcf_type
+            if vcf_type == "auto":
+                # Alignment calling above makes small variants regardless of the
+                # BAM/CRAM name; only supplied callsets need filename inference.
+                vcf_type = "snp-indel" if is_bam else detect_vcf_type(current_input)
             # Reports stay in scratch until the result and index publish successfully.
             with atomic_output(final_output, private_staging=True) as vep_output:
                 vep_cmd = _build_vep_command(
@@ -592,6 +599,8 @@ def _run_vep_on_input(
                 report = Path(work, "report" + suffix)
                 if report.exists():
                     move_file(str(report), output_file + suffix)
+                else:
+                    Path(output_file + suffix).unlink(missing_ok=True)
     except _VepCacheMissingError:
         raise
     except (OSError, subprocess.SubprocessError, WGSExtractError, ValueError) as e:

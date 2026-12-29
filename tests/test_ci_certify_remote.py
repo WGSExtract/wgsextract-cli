@@ -24,6 +24,7 @@ import pytest
 from scripts import ci_certify, ci_certify_remote_worker
 from scripts.ci_certifications import MACOS_CERTIFIER_INPUTS
 from scripts.ci_certify import HeadSelection, host_platform
+from scripts.ci_certify_hosts import RemoteHost
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
 from tests.ci_certify_helpers import build_tree, mark_environments_present
@@ -1541,3 +1542,189 @@ def test_3010_timeout_snapshot_does_not_wait_for_stuck_ps(
     finally:
         release.set()
     assert killed.wait(10)
+
+
+def test_supervisor_tracks_original_group_after_bootstrap_exit():
+    import ast
+    from types import SimpleNamespace
+
+    from scripts import ci_certify_ssh as ssh
+
+    tree = ast.parse(ssh.SUPERVISOR)
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "active_posix_groups"
+    )
+    namespace = {
+        "child": SimpleNamespace(pid=1234, poll=lambda: 1),
+        "observed": {},
+        "posix_processes": lambda: {1235: (1, 1234, "S", "start")},
+    }
+    exec(
+        compile(ast.Module(body=[function], type_ignores=[]), "supervisor", "exec"),
+        namespace,
+    )
+    assert namespace["active_posix_groups"]() == {1234}
+
+
+def test_heartbeat_join_is_bounded_before_cancellation(tmp_path, monkeypatch):
+    import io
+    from types import SimpleNamespace
+
+    from scripts import ci_certify_ssh as ssh
+
+    joins = []
+
+    class Watcher:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def join(self, timeout=None):
+            joins.append(timeout)
+            assert timeout is not None and timeout > 0
+
+    process = SimpleNamespace(
+        stdin=io.StringIO(),
+        stdout=io.StringIO(),
+        wait=lambda **kwargs: 0,
+        poll=lambda: 0,
+    )
+    monkeypatch.setattr(
+        ssh, "threading", SimpleNamespace(Thread=Watcher, Event=ssh.threading.Event)
+    )
+    monkeypatch.setattr(ssh.subprocess, "Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr(
+        ssh.subprocess, "check_output", lambda *args, **kwargs: "stopped"
+    )
+    monkeypatch.setattr(ssh, "ssh_command", lambda host: ["ssh"])
+    assert ssh.stream_remote(
+        RemoteHost("guest", "linux-arm64"), "pass", tmp_path / "log"
+    ) == (0, "")
+    assert joins
+
+
+@pytest.mark.parametrize(
+    "error", [KeyboardInterrupt(), subprocess.TimeoutExpired("ssh", 10)]
+)
+def test_transport_stop_failure_retains_remote_lock(tmp_path, monkeypatch, error):
+    import io
+    from types import SimpleNamespace
+
+    from scripts import ci_certify_ssh as ssh
+
+    class Watcher:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def join(self, timeout=None):
+            pass
+
+    calls = []
+
+    def wait(**kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            return 0
+        raise error
+
+    process = SimpleNamespace(
+        stdin=io.StringIO(),
+        stdout=io.StringIO(),
+        wait=wait,
+        poll=lambda: None,
+        terminate=lambda: None,
+        kill=lambda: None,
+    )
+    monkeypatch.setattr(
+        ssh, "threading", SimpleNamespace(Thread=Watcher, Event=ssh.threading.Event)
+    )
+    monkeypatch.setattr(ssh.subprocess, "Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr(
+        ssh.subprocess, "check_output", lambda *args, **kwargs: "stopped"
+    )
+    monkeypatch.setattr(ssh, "ssh_command", lambda host: ["ssh"])
+    with pytest.raises(ssh.RemoteStillRunning) as stopped:
+        ssh.stream_remote(RemoteHost("guest", "linux-arm64"), "pass", tmp_path / "log")
+    assert stopped.value.__cause__ is error
+
+
+@pytest.mark.parametrize(
+    "checkout",
+    [
+        "/tmp/repo",
+        "../repo",
+        "scratch/../repo",
+        "scratch/a b",
+        "scratch/a;id",
+        "",
+        "scratch//repo",
+    ],
+)
+def test_host_checkout_refuses_unsafe_paths(checkout: str) -> None:
+    from scripts.ci_certify_hosts import RemoteHost
+
+    with pytest.raises(ValueError, match="home-relative"):
+        RemoteHost("mac-a", "macos-arm64", checkout=checkout)
+
+
+def test_host_checkout_applies_to_every_remote_phase(tmp_path: Path) -> None:
+    from scripts.ci_certify_hosts import hosts_for
+    from scripts.ci_certify_ssh import host_program
+
+    config = tmp_path / "config.toml"
+    config.write_text(
+        '[[certification.hosts]]\nalias="mac-a"\nplatform="macos-arm64"\ncheckout="scratch/certify"\n',
+        encoding="utf-8",
+    )
+    host = hosts_for("mac-a", config)[0]
+    assert host.checkout == "scratch/certify"
+    for program in (PROBE, BOOTSTRAP, SUPERVISOR, CANCEL):
+        rendered = host_program(program, host)
+        assert "src/wgsextract-cli" not in rendered
+        assert "pathlib.Path.home() / 'scratch/certify'" in rendered
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX directory symlinks")
+@pytest.mark.parametrize("linked", ["scratch", "checkout"])
+def test_host_probe_rejects_symlinked_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
+) -> None:
+    from scripts.ci_certify_hosts import RemoteHost
+    from scripts.ci_certify_ssh import host_program
+
+    home = tmp_path / "home"
+    home.mkdir()
+    target = tmp_path / "target"
+    target.mkdir()
+    if linked == "scratch":
+        (home / "scratch").symlink_to(target, target_is_directory=True)
+        (target / "checkout").mkdir()
+    else:
+        (home / "scratch").mkdir()
+        (home / "scratch/checkout").symlink_to(target, target_is_directory=True)
+    (home / "scratch/checkout/.git").mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    host = RemoteHost("mac-a", "macos-arm64", checkout="scratch/checkout")
+    with pytest.raises(ValueError, match="symlinked"):
+        exec(host_program(PROBE, host), {})
+
+
+def test_windows_checkout_path_is_in_encoded_powershell_launcher() -> None:
+    import base64
+
+    from scripts.ci_certify_hosts import RemoteHost
+    from scripts.ci_certify_ssh import ssh_command
+
+    host = RemoteHost("win-a", "windows-x64", checkout="scratch/certify")
+    command = ssh_command(host)
+    source = base64.b64decode(command[-1].split()[-1]).decode("utf-16-le")
+    assert "$root = Join-Path $HOME 'scratch/certify'" in source
+    assert "Set-Location -LiteralPath $root" in source
+    assert "src/wgsextract-cli" not in source

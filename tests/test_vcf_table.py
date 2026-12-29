@@ -857,3 +857,129 @@ def test_1354_vep_gnomad_frequency_fills_gnomad_af():
     row = _rows(records, VEP_RS_CSQ)["100", "G"]
     # gnomAD genomes first, then exomes; never the 1000 Genomes AF.
     assert (row["gnomad_af"], row["kg_af"], row["max_af"]) == (0.03, 0.1, 0.2)
+
+
+@pytest.mark.parametrize("quality", ["inf", "nan", "1e9999"])
+def test_3157_export_nonfinite_gq_is_missing_with_one_file_warning(tmp_path, quality):
+    source = tmp_path / "nonfinite.vcf"
+    source.write_text(
+        HEADER.replace("ID=GQ,Number=1,Type=Integer", "ID=GQ,Number=1,Type=String")
+        + "".join(
+            _record(
+                "chr1", str(pos), ".", "A", "C", "50", "PASS", ".", "GT:GQ", f"0/1:{gq}"
+            )
+            for pos, gq in enumerate([quality, quality, "20", "20.5"], 1)
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    result = CommandResult("vcf export")
+    with collecting(result):
+        run_wgsextract(
+            "vcf", "export", "--vcf-input", str(source), "--outdir", str(out)
+        )
+    rows = _tsv(out / "nonfinite_variants.tsv")
+    assert [rows[str(pos), "C"]["gq"] for pos in range(1, 5)] == ["", "", "20", "20"]
+    with contextlib.closing(sqlite3.connect(out / "nonfinite_variants.sqlite")) as db:
+        assert db.execute("SELECT gq FROM variants ORDER BY pos").fetchall() == [
+            (None,),
+            (None,),
+            (20,),
+            (20,),
+        ]
+    warnings = [
+        warning
+        for warning in result.warnings
+        if warning.code == "nonfinite_genotype_quality"
+    ]
+    assert len(warnings) == 1
+    assert str(source) in warnings[0].message
+    assert warnings[0].details["path"] == str(source)
+
+
+@pytest.mark.parametrize("depth", ["inf", "nan", "1e9999"])
+def test_3157_nonfinite_depth_is_not_replaced_by_ad_or_info(depth):
+    record = _record(
+        "chr1",
+        "1",
+        ".",
+        "A",
+        "C",
+        "50",
+        "PASS",
+        "DP=37",
+        "GT:AD:DP:GQ",
+        f"0/1:10,12:{depth}:20",
+    )
+    (row,) = variant_rows([record], parse_header(HEADER.splitlines()))
+    assert row[COLUMN_NAMES.index("depth")] is None
+    assert row[COLUMN_NAMES.index("gq")] == 20
+
+
+@pytest.fixture
+def nonfinite_gq_vcf(tmp_path):
+    header = HEADER.replace("ID=GQ,Number=1,Type=Integer", "ID=GQ,Number=1,Type=String")
+    header = header.replace(
+        "#CHROM",
+        '##INFO=<ID=ACMG_CLASS,Number=A,Type=String,Description="Class">\n#CHROM',
+    )
+    record = _record(
+        "chr1",
+        "1",
+        ".",
+        "A",
+        "C",
+        "50",
+        "PASS",
+        "ACMG_CLASS=P;CSQ=C|missense_variant|MODERATE|GENE",
+        "GT:GQ",
+        "0/1:inf",
+    )
+    path = tmp_path / "nonfinite.vcf"
+    path.write_text(header + record, encoding="utf-8")
+    return path, header, record
+
+
+@needs_htslib
+def test_3157_gene_summary_keeps_nonfinite_gq_missing(nonfinite_gq_vcf):
+    from wgsextract_cli.core import gene_summary, panel
+
+    path, _, _ = nonfinite_gq_vcf
+    variants = gene_summary.read_variants(
+        gene_summary.GeneQuery("GENE", vcf=str(path)),
+        gene_summary.GeneRegion(panel.Locus("chr1", 0, 20, "GENE"), {"chr1": "chr1"}),
+    )
+    assert len(variants.rows) == 1
+    assert variants.rows[0][COLUMN_NAMES.index("gq")] is None
+
+
+def test_3157_panel_audit_keeps_nonfinite_gq_missing(nonfinite_gq_vcf):
+    from wgsextract_cli.core import panel, panel_audit
+
+    _, header, record = nonfinite_gq_vcf
+    notes = panel.Annotations(
+        "hg38",
+        "test",
+        {"chr1": 20},
+        {"GENE": (panel.Locus("chr1", 0, 20, "GENE"),)},
+        {},
+        {},
+        {},
+    )
+    alleles = list(
+        panel_audit.gene_alleles(
+            [record], parse_header(header.splitlines()), notes, {"GENE"}
+        )
+    )
+    assert len(alleles) == 1
+    assert alleles[0].get("gq") is None
+
+
+def test_3157_acmg_calls_keeps_nonfinite_gq_missing(nonfinite_gq_vcf):
+    from wgsextract_cli.core import variant_confidence
+    from wgsextract_cli.core.personal_report import acmg_calls
+
+    path, _, _ = nonfinite_gq_vcf
+    result = acmg_calls.scan(path, variant_confidence.Thresholds(10, 20, 20, 30))
+    assert result is not None and len(result.calls) == 1
+    assert result.calls[0].row["gq"] is None

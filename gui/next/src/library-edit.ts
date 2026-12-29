@@ -115,8 +115,15 @@ export type LibraryAction =
   | { kind: "move"; file: GenomeFile; currentPersonId?: string };
 
 export class LibraryError extends DesktopApiError {
-  constructor(status: number, code?: string, path?: string, folderDiagnostic?: RootDiagnostic, reason?: string) {
-    super(status, { code, path, folderDiagnostic, reason, message: code ?? "library_request_failed" });
+  constructor(
+    status: number,
+    code?: string,
+    path?: string,
+    folderDiagnostic?: RootDiagnostic,
+    reason?: string,
+    deleted?: string[]
+  ) {
+    super(status, { code, path, folderDiagnostic, reason, deleted, message: code ?? "library_request_failed" });
   }
 }
 
@@ -129,10 +136,27 @@ async function request<T>(path: `/v1/${string}`, signal: AbortSignal, data?: obj
     return desktopJson<T>(response);
   } catch (error) {
     if (error instanceof DesktopApiError) {
-      throw new LibraryError(error.status, error.code, error.path, error.folderDiagnostic, error.reason);
+      throw new LibraryError(error.status, error.code, error.path, error.folderDiagnostic, error.reason, error.deleted);
     }
     throw error;
   }
+}
+
+// A saved receipt is not a failed write. Keep committed details for callers,
+// while existing edit controls switch to their refresh-only state.
+export class LibrarySavedRefreshRequired extends LibraryError {
+  readonly receipt: object;
+
+  constructor(receipt: object) {
+    super(200, "library_saved_refresh_required");
+    this.receipt = receipt;
+  }
+}
+
+async function mutationRequest<T extends object>(path: `/v1/${string}`, signal: AbortSignal, data: object): Promise<T> {
+  const receipt = await request<T & { refresh_required?: boolean }>(path, signal, data);
+  if (receipt.refresh_required) throw new LibrarySavedRefreshRequired(receipt);
+  return receipt;
 }
 
 export function browse(location: Location | undefined, signal: AbortSignal) {
@@ -140,12 +164,12 @@ export function browse(location: Location | undefined, signal: AbortSignal) {
   return request<FolderListing>(`/v1/browse${query}`, signal);
 }
 
-export type Registration = { person_id: string; file_id: string; version?: string };
+export type Registration = { person_id: string; file_id: string; version?: string; refresh_required?: boolean };
 
 export type PersonCreated = { person_id: string; version: string };
 
 export function createPerson(name: string, note: string, relationship: string, version: string, signal: AbortSignal) {
-  return request<PersonCreated>("/v1/library/people", signal, {
+  return mutationRequest<PersonCreated>("/v1/library/people", signal, {
     name,
     ...(note ? { note } : {}),
     ...(relationship ? { relationship } : {}),
@@ -197,7 +221,7 @@ export function savePerson(
   signal: AbortSignal,
   firstTested?: string
 ) {
-  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}`, signal, {
+  return mutationRequest<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}`, signal, {
     name,
     note,
     relationship,
@@ -211,7 +235,7 @@ export function previewRemovableOutputs(id: string, signal: AbortSignal) {
 }
 
 export function removePerson(id: string, version: string, signal: AbortSignal, options?: PersonRemoveOptions) {
-  return request<PersonRemoveResult>(`/v1/library/people/${encodeURIComponent(id)}/remove`, signal, {
+  return mutationRequest<PersonRemoveResult>(`/v1/library/people/${encodeURIComponent(id)}/remove`, signal, {
     confirmed: true,
     version,
     ...(options ? { delete_outputs: true, delete_file_ids: options.deleteFileIds } : {}),
@@ -225,7 +249,7 @@ export function setPrimaryFile(
   signal: AbortSignal,
   mateFileId?: string
 ) {
-  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(personId)}/primary`, signal, {
+  return mutationRequest<{ version: string }>(`/v1/library/people/${encodeURIComponent(personId)}/primary`, signal, {
     file_id: fileId,
     ...(mateFileId ? { mate_file_id: mateFileId } : {}),
     version,
@@ -233,7 +257,7 @@ export function setPrimaryFile(
 }
 
 export function setFilesOrigin(fileIds: string[], origin: FileOrigin, version: string, signal: AbortSignal) {
-  return request<{ version: string }>("/v1/library/files/origin", signal, {
+  return mutationRequest<{ version: string }>("/v1/library/files/origin", signal, {
     file_ids: fileIds,
     origin,
     version,
@@ -241,7 +265,7 @@ export function setFilesOrigin(fileIds: string[], origin: FileOrigin, version: s
 }
 
 export function changeVisibility(id: string, listed: boolean, version: string, signal: AbortSignal) {
-  return request<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/visibility`, signal, {
+  return mutationRequest<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/visibility`, signal, {
     confirmed: true,
     listed,
     version,
@@ -249,7 +273,7 @@ export function changeVisibility(id: string, listed: boolean, version: string, s
 }
 
 export function changeFilesVisibility(fileIds: string[], listed: boolean, version: string, signal: AbortSignal) {
-  return request<{ version: string }>("/v1/library/files/visibility", signal, {
+  return mutationRequest<{ version: string }>("/v1/library/files/visibility", signal, {
     confirmed: true,
     listed,
     file_ids: fileIds,
@@ -258,7 +282,7 @@ export function changeFilesVisibility(fileIds: string[], listed: boolean, versio
 }
 
 export function setFileOrigin(id: string, origin: "lab" | "generated", version: string, signal: AbortSignal) {
-  return request<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/origin`, signal, {
+  return mutationRequest<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/origin`, signal, {
     origin,
     version,
   });
@@ -270,10 +294,14 @@ export function moveFilePerson(
   version: string,
   signal: AbortSignal
 ) {
-  return request<{ version: string; person_id: string }>(`/v1/library/files/${encodeURIComponent(id)}/person`, signal, {
-    ...destination,
-    version,
-  });
+  return mutationRequest<{ version: string; person_id: string }>(
+    `/v1/library/files/${encodeURIComponent(id)}/person`,
+    signal,
+    {
+      ...destination,
+      version,
+    }
+  );
 }
 
 export function scanFolder(path: string, layout: ScanLayoutMode, originMode: ScanOriginMode, signal: AbortSignal) {
@@ -323,7 +351,7 @@ export type ScanDecision = { key: string; lab: number[]; generated: number[] } &
   { person_id: string } | { name: string }
 );
 
-type ImportResult = { version: string; imported: ImportItem[] };
+type ImportResult = { version: string; imported: ImportItem[]; refresh_required?: boolean };
 
 // A scan plan can be too large to send back, so it is imported by its scan ID.
 export function importScannedPlan(scanId: string, decisions: ScanDecision[], version: string, signal: AbortSignal) {

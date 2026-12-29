@@ -38,6 +38,7 @@ from wgsextract_cli.api import (
     VcfIndexParams,
     VcfUnindexParams,
 )
+from wgsextract_cli.commands.qc import vcf_tools
 from wgsextract_cli.core import dependency_checks, process_registry
 from wgsextract_cli.core.alignment.splice import BGZF_EOF
 from wgsextract_cli.core.atomic_output import (
@@ -706,6 +707,35 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
     assert "TiTv" in gqc_result.text
 
 
+@pytest.mark.parametrize("payload", ['{"sample":', "null", "[]"])
+def test_granite_rejects_unusable_report(tmp_path, payload):
+    report = tmp_path / "sample.granite_qc.json"
+    report.write_text(payload, encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="granite.*JSON"):
+        vcf_tools._summarize_granite_json(report)
+
+
+@needs_tools("bcftools")
+def test_granite_failed_diploid_probe_is_not_all_haploid(tmp_path, monkeypatch):
+    original = vcf_tools.run_command
+
+    def run(cmd, **kwargs):
+        if cmd[0] == "granite":
+            return subprocess.CompletedProcess(
+                cmd, 1, "", "not enough values to unpack: GT.split"
+            )
+        if "-e" in cmd:
+            # The filtered file disappeared before the probe.
+            return subprocess.CompletedProcess(cmd, 0)
+        return original(cmd, **kwargs)
+
+    monkeypatch.setattr(vcf_tools, "run_command", run)
+    with pytest.raises(WGSExtractError, match="bcftools"):
+        vcf_tools._run_granite_with_diploid_fallback(
+            ["granite"], tmp_path / "input.vcf", tmp_path / "report.json", str(tmp_path)
+        )
+
+
 def test_variantqc_input_falls_back_only_when_tabix_fails(tmp_path, monkeypatch):
     """A VCF that changed while it was indexed stops VariantQC (an old TBI
     could pass as fresh); a tabix run that failed falls back to a copy."""
@@ -1094,3 +1124,19 @@ def test_vcf_convert_keeps_the_span_of_symbolic_calls(tmp_path):
         ("100", "<DEL>", "END=200;AC=1;AN=2")
     ]
     assert "##INFO=<ID=END," in view
+
+
+def test_unindexed_counts_ignores_blank_lines(tmp_path):
+    from wgsextract_cli.commands.inspect.vcf import _unindexed_counts
+
+    path = tmp_path / "blank.vcf"
+    path.write_text("##fileformat=VCFv4.2\n\n \t\nchr1\t1\t.\tA\tC\t.\t.\t.\n")
+    assert _unindexed_counts(path) == (1, {"chr1": 1}, ["chr1"])
+
+
+def test_unindexed_counts_truncated_gzip(tmp_path):
+    from wgsextract_cli.commands.inspect.vcf import _unindexed_counts
+
+    path = tmp_path / "truncated.vcf.gz"
+    path.write_bytes(gzip.compress(b"##fileformat=VCFv4.2\n", mtime=0)[:-8])
+    assert _unindexed_counts(path) == (None, {}, [])

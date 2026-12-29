@@ -6,6 +6,8 @@ import (
 	"os"
 )
 
+const nonBlockingReadFlag = 0
+
 // OpenRegularReadOnlyNonBlocking verifies filePath is a regular disk file without blocking
 // on pipes/devices, opens it read-only, and re-verifies the open handle via GetFileType.
 func OpenRegularReadOnlyNonBlocking(filePath string) (*os.File, os.FileInfo, error) {

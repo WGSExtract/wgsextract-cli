@@ -34,19 +34,20 @@ try {
   const shot = (name) => page.screenshot({ path: join(out, `${name}.png`), animations: "disabled" });
   const go = (route) => page.goto(new URL(route.replace(/^\/+/, ""), url).href);
 
-  async function request(path, data) {
+  async function request(path, data, timeoutMs = 30_000) {
     const result = await page.evaluate(
-      async ({ path, data }) => {
+      async ({ path, data, timeoutMs }) => {
         const token =
           globalThis.__GFC_API_TOKEN__ ?? globalThis.document.querySelector('meta[name="gfc-api-token"]')?.content;
         const response = await fetch(path, {
           method: data ? "POST" : "GET",
+          signal: globalThis.AbortSignal.timeout(timeoutMs),
           headers: { "x-gfc-token": token, ...(data ? { "content-type": "application/json" } : {}) },
           body: data ? JSON.stringify(data) : undefined,
         });
         return { status: response.status, body: await response.json() };
       },
-      { path, data }
+      { path, data, timeoutMs }
     );
     assert.ok(result.status < 300, `${path}: ${JSON.stringify(result.body)}`);
     return result.body;
@@ -75,13 +76,13 @@ try {
     const { id } = await request("/v1/ops/qc/coverage", { ...params, ...options });
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
-      const job = await request(`/api/next/jobs/${id}`);
+      const job = await request(`/api/next/jobs/${id}`, undefined, Math.max(1, deadline - Date.now()));
       if (job.status === "succeeded") {
         await go(`jobs/${id}`);
         return;
       }
       assert.ok(["queued", "running"].includes(job.status), JSON.stringify(job.error));
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(300, Math.max(0, deadline - Date.now()))));
     }
     assert.fail(`Coverage job did not finish: ${label}`);
   }

@@ -133,7 +133,11 @@ def _git_repo_root(cwd: Path) -> Path:
 
 @contextmanager
 def _detached_worktree(
-    repo_root: Path, ref: str, base_tmp: Path, tag: str
+    repo_root: Path,
+    ref: str,
+    base_tmp: Path,
+    tag: str,
+    cleanup_errors: list[str] | None = None,
 ) -> Iterator[Path]:
     wt_dir = base_tmp / f"wt-{tag}"
     add = subprocess.run(
@@ -150,13 +154,25 @@ def _detached_worktree(
     try:
         yield wt_dir
     finally:
-        subprocess.run(
+        active_error = sys.exc_info()[0] is not None
+        remove = subprocess.run(
             ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(wt_dir)],
             capture_output=True,
             text=True,
             encoding="utf-8",
             check=False,
         )
+
+        if remove.returncode != 0:
+            message = (
+                f"Failed to remove detached worktree {wt_dir}: {remove.stderr.strip()}"
+            )
+            if cleanup_errors is not None:
+                cleanup_errors.append(message)
+            elif active_error:
+                print(message, file=sys.stderr)
+            else:
+                raise RuntimeError(message)
 
 
 def _parse_env(entries: list[str]) -> dict[str, str]:
@@ -517,7 +533,9 @@ def run_abba(
     runs: list[RunRecord] = []
     pairs: list[PairRecord] = []
 
-    with tempfile.TemporaryDirectory(prefix="wgse-bench-pair-timing-") as tmp:
+    with tempfile.TemporaryDirectory(
+        prefix="wgse-bench-pair-timing-", ignore_cleanup_errors=True
+    ) as tmp:
         timing_dir = Path(tmp)
 
         for warm_idx in range(1, warmup + 1):
@@ -844,13 +862,20 @@ def main(argv: list[str] | None = None) -> int:
         or (args.worktree_b.name if args.worktree_b is not None else "B")
     )
 
+    cleanup_errors: list[str] = []
     try:
         if args.ref_a is not None and args.ref_b is not None:
             repo_root = _git_repo_root(Path.cwd())
             with (
-                tempfile.TemporaryDirectory(prefix="wgse-bench-pair-wt-") as wt_base,
-                _detached_worktree(repo_root, args.ref_a, Path(wt_base), "a") as cwd_a,
-                _detached_worktree(repo_root, args.ref_b, Path(wt_base), "b") as cwd_b,
+                tempfile.TemporaryDirectory(
+                    prefix="wgse-bench-pair-wt-", ignore_cleanup_errors=True
+                ) as wt_base,
+                _detached_worktree(
+                    repo_root, args.ref_a, Path(wt_base), "a", cleanup_errors
+                ) as cwd_a,
+                _detached_worktree(
+                    repo_root, args.ref_b, Path(wt_base), "b", cleanup_errors
+                ) as cwd_b,
             ):
                 summary = run_abba(
                     cmd_a=cmd_a,
@@ -896,16 +921,20 @@ def main(argv: list[str] | None = None) -> int:
                 verbose=args.verbose,
             )
     except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        for message in cleanup_errors:
+            print(message, file=sys.stderr)
         print(f"Benchmark error: {exc}", file=sys.stderr)
         return 1
 
+    for message in cleanup_errors:
+        print(message, file=sys.stderr)
     print(format_markdown(summary))
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(
             json.dumps(asdict(summary), indent=2) + "\n", encoding="utf-8"
         )
-    return 0
+    return int(bool(cleanup_errors))
 
 
 if __name__ == "__main__":

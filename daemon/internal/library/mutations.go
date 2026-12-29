@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
@@ -194,7 +195,7 @@ func primarySlotForFile(kind FileKind, filePath string) string {
 	case KindFASTQ:
 		lower := strings.ToLower(filepath.Base(filePath))
 		if strings.Contains(lower, "_r2.") || strings.Contains(lower, "_r2_") ||
-			strings.Contains(lower, "_2.f") || strings.Contains(lower, ".r2.") {
+			strings.Contains(lower, "_2.f") || strings.LastIndex(lower, ".r2.") > strings.LastIndex(lower, ".r1.") {
 			return "fastq_r2"
 		}
 		return "fastq_r1"
@@ -230,7 +231,11 @@ func safeEntryFolderName(name, kind string) string {
 	cleaned = strings.Trim(cleaned, " .")
 	cleaned = multiSpaceRe.ReplaceAllString(cleaned, " ")
 	if len(cleaned) > 80 {
-		cleaned = cleaned[:80]
+		end := 80
+		for end > 0 && !utf8.RuneStart(cleaned[end]) {
+			end--
+		}
+		cleaned = cleaned[:end]
 	}
 	cleaned = strings.TrimRight(cleaned, " .")
 	if cleaned == "" {
@@ -522,6 +527,15 @@ func (inv *mutationInventory) writeRegistry(ctx context.Context) error {
 	return err
 }
 
+// A saved receipt retains the reviewed inventory token when no fresh scan is
+// available. RefreshRequired distinguishes it from a token for the new state.
+func mutationReceiptVersion(fresh, reviewed string) string {
+	if fresh == "" {
+		return reviewed
+	}
+	return fresh
+}
+
 func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutationInventory, requireRegistry bool) (string, error) {
 	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
 		if requireRegistry {
@@ -536,16 +550,18 @@ func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutati
 		}
 	}
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return "", ierr
+		return "", nil
 	}
 	// A cancellation during the catalog transfer must not strand the edit
 	// without its receipt. Never carry a write deadline into the fresh scan.
-	if inv.ownershipTransferred && ctx != nil && ctx.Err() != nil {
+	if inv.ownershipTransferred && ctx != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
 	fresh, err := s.scanForMutationLocked(ctx)
 	if err != nil {
-		return "", err
+		// The guarded write committed. No fresh version exists; callers return
+		// a saved receipt that requires a read, never a replay of the mutation.
+		return "", nil
 	}
 	return fresh.lib.Version, nil
 }
@@ -589,8 +605,9 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 			return nil, verr
 		}
 		return &LibraryPersonCreated{
-			PersonID: PathID(entry.Folder),
-			Version:  newVersion,
+			PersonID:        PathID(entry.Folder),
+			Version:         mutationReceiptVersion(newVersion, inv.lib.Version),
+			RefreshRequired: newVersion == "",
 		}, nil
 	}
 
@@ -612,8 +629,9 @@ func (s *Service) CreatePerson(ctx context.Context, req CreatePersonRequest) (*L
 		return nil, verr
 	}
 	return &LibraryPersonCreated{
-		PersonID: personID,
-		Version:  newVersion,
+		PersonID:        personID,
+		Version:         mutationReceiptVersion(newVersion, inv.lib.Version),
+		RefreshRequired: newVersion == "",
 	}, nil
 }
 
@@ -703,7 +721,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 		if verr != nil {
 			return nil, verr
 		}
-		return &LibraryRevision{Version: newVersion}, nil
+		return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 	}
 
 	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
@@ -729,7 +747,7 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }
 
 // RemovePerson implements POST /v1/library/people/{id}/remove (and DELETE /v1/library/people/{id}).
@@ -827,7 +845,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
 	}
 
-	if _, exists := inv.reg.People[personID]; !exists && len(inv.reg.People) >= MaxRegistryRecords {
+	if _, exists := inv.reg.People[personID]; personCatalog == nil && !exists && len(inv.reg.People) >= MaxRegistryRecords {
 		return nil, errEditLimit()
 	}
 
@@ -838,6 +856,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 			personFileMap[f.ID] = f
 		}
 		deleted, err = deleteVerifiedOutputsLocked(
+			s.unlinkOutput,
 			req.DeleteFileIDs,
 			personFileMap,
 			inv.locations,
@@ -850,21 +869,12 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 			sidecarStamps,
 			nil,
 		)
-		if err != nil {
+		if len(deleted) == 0 {
 			return nil, err
 		}
-		delPaths := make([]string, 0, len(req.DeleteFileIDs))
-		for _, fid := range req.DeleteFileIDs {
-			if loc, ok := inv.locations[fid]; ok {
-				delPaths = append(delPaths, loc)
-			}
-		}
-		syncDeletedOutputCatalogs(ctx, personID, delPaths, inv)
-		for _, fid := range req.DeleteFileIDs {
-			delete(inv.reg.Assignments, fid)
-			delete(inv.reg.Visibility, fid)
-			delete(inv.reg.Origins, fid)
-			dropFileFromAllRegistryPrimaries(fid, inv.reg)
+		if err := errors.Join(err, inv.reconcileDeletedOutputs(ctx, deleted)); err != nil {
+			// Do not remove the person after a partial deletion.
+			return &LibraryPersonRemoved{Deleted: deleted}, errors.Join(err, s.persistOutputDeletion(ctx, inv))
 		}
 	}
 
@@ -875,6 +885,9 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		personCatalog.PrimaryBySlot = map[string]string{}
 		personCatalog.PrimaryByPathKey = map[string]string{}
 		if werr := WriteGenomeConfigConfined(ctx, personCatalog, inv.isOnlineOnly); werr != nil {
+			if len(deleted) != 0 {
+				return &LibraryPersonRemoved{Deleted: deleted}, errors.Join(werr, s.persistOutputDeletion(ctx, inv))
+			}
 			return nil, werr
 		}
 		catalogHandled = true
@@ -892,14 +905,14 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	}
 
 	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, !catalogHandled)
-	if verr != nil {
+	if verr != nil && len(deleted) == 0 {
 		return nil, verr
 	}
-	res := &LibraryPersonRemoved{Version: newVersion}
+	res := &LibraryPersonRemoved{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}
 	if req.DeleteOutputs {
 		res.Deleted = deleted
 	}
-	return res, nil
+	return res, verr
 }
 
 // SetPrimary implements POST /v1/library/people/{id}/primary.
@@ -1070,7 +1083,7 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }
 
 func isEmptyPersonEdit(e RegistryPerson) bool {
@@ -1130,20 +1143,14 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 				validOwners[f.ID] = p.ID
 			}
 		}
-		newVisKeys := 0
 		for _, fid := range req.FileIDs {
 			if _, ok := validOwners[fid]; !ok {
 				return nil, errNotFound("This file is no longer available.")
 			}
-			if _, exists := inv.reg.Visibility[fid]; !exists {
-				newVisKeys++
-			}
-		}
-		if len(inv.reg.Visibility)+newVisKeys > MaxRegistryRecords {
-			return nil, errEditLimit()
 		}
 
 		// Pre-validate all affected catalogs (and registry persistence requirement) BEFORE mutating anything.
+		projected := len(inv.reg.Visibility)
 		catalogAuthoritative := make(map[string]bool)
 		for _, fid := range req.FileIDs {
 			loc := inv.locations[fid]
@@ -1178,9 +1185,18 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 			if _, hasRegAssign := inv.reg.Assignments[fid]; hasRegAssign {
 				catalogAuthoritative[fid] = false
 			}
+			_, exists := inv.reg.Visibility[fid]
 			if !catalogAuthoritative[fid] {
 				needsRegistry = true
+				if !exists {
+					projected++
+				}
+			} else if exists {
+				projected--
 			}
+		}
+		if projected > MaxRegistryRecords {
+			return nil, errEditLimit()
 		}
 		if needsRegistry && strings.TrimSpace(inv.opts.RegistryPath) == "" {
 			return nil, errLibraryReadOnly("Library edits require a configured library state path.")
@@ -1244,7 +1260,10 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		for _, fid := range req.FileIDs {
 			if catalogAuthoritative[fid] {
 				delete(inv.reg.Visibility, fid)
-				dropFileFromAllRegistryPrimaries(fid, inv.reg)
+			}
+		}
+		for _, fid := range req.FileIDs {
+			if catalogAuthoritative[fid] {
 				continue
 			}
 			pid := validOwners[fid]
@@ -1274,6 +1293,9 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 				}
 			}
 			inv.reg.Visibility[fid] = visEntry
+		}
+		// Capture both defaults before dropping R1, which clears the pair.
+		for _, fid := range req.FileIDs {
 			dropFileFromAllRegistryPrimaries(fid, inv.reg)
 		}
 	} else {
@@ -1374,8 +1396,16 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 						edit.Primary = map[string]string{}
 					}
 					for _, slot := range saved.Primary.Slots {
-						if edit.Primary[slot] == "" {
+						if edit.Primary[slot] != "" {
+							continue
+						}
+						if slot != "fastq_r2" {
 							edit.Primary[slot] = fid
+						}
+						if mateSlot := fastqMateSlot(slot); mateSlot != "" {
+							mate := saved.Primary.Mate[mateSlot]
+							_, pending := unlistedSet[mate]
+							inv.restoreFastqMate(edit.Primary, saved.Primary.PersonID, fid, slot, mate, pending)
 						}
 					}
 					inv.reg.People[saved.Primary.PersonID] = edit
@@ -1389,6 +1419,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 					delete(inv.reg.Visibility, fid)
 				}
 			}
+			delete(unlistedSet, fid)
 		}
 	}
 
@@ -1396,7 +1427,60 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
+}
+
+func (inv *mutationInventory) restoreFastqMate(primary map[string]string, personID, fid, slot, mate string, stillUnlisted bool) {
+	if mate == "" || primary["fastq_r2"] != "" || inv.unlistedOwners[fid] != personID {
+		return
+	}
+	r1, r2 := fid, mate
+	if slot == "fastq_r2" {
+		r1, r2 = mate, fid
+	}
+	if !areFastqMates(inv.locations[r1], inv.locations[r2]) {
+		return
+	}
+	if owner, unlisted := inv.unlistedOwners[mate]; unlisted {
+		if owner != personID {
+			return
+		}
+		if stillUnlisted {
+			pending := inv.reg.Visibility[mate]
+			if !pending.Hidden {
+				return
+			}
+			// Separate unlists may leave only the first file holding the pair.
+			// Keep that association on the still-hidden file until it is restored.
+			if pending.Primary == nil && slot == "fastq_r1" {
+				pending.Primary = &RemovedPrimaryRecord{PersonID: personID, Slots: []string{"fastq_r2"}}
+			}
+			if held := pending.Primary; held != nil && held.PersonID == personID && held.Mate[slot] == "" {
+				if held.Mate == nil {
+					held.Mate = map[string]string{}
+				}
+				held.Mate[slot] = fid
+				inv.reg.Visibility[mate] = pending
+			}
+			return
+		}
+	} else if !inv.listedFastqMate(personID, mate, fastqMateSlot(slot)) {
+		return
+	}
+	if primary["fastq_r1"] == r1 {
+		primary["fastq_r2"] = r2
+	}
+}
+
+func (inv *mutationInventory) listedFastqMate(personID, mate, slot string) bool {
+	if person := findPerson(inv.lib, personID); person != nil {
+		for _, file := range person.Files {
+			if file.ID == mate {
+				return primarySlotForFile(file.Kind, inv.locations[mate]) == slot
+			}
+		}
+	}
+	return false
 }
 
 // SetFileOrigin implements POST /v1/library/files/{id}/origin.
@@ -1448,20 +1532,14 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 			knownFiles[f.ID] = f
 		}
 	}
-	newKeys := 0
 	for _, fid := range req.FileIDs {
 		if _, ok := knownFiles[fid]; !ok {
 			return nil, errNotFound("This file is no longer available.")
 		}
-		if _, exists := inv.reg.Origins[fid]; !exists {
-			newKeys++
-		}
-	}
-	if len(inv.reg.Origins)+newKeys > MaxRegistryRecords {
-		return nil, errEditLimit()
 	}
 
 	// Pre-validate every affected catalog BEFORE mutating or writing any file.
+	projected := len(inv.reg.Origins)
 	affectedByFID := make(map[string][]*MyGenomesEntry, len(req.FileIDs))
 	needsRegistry := false
 	for _, fid := range req.FileIDs {
@@ -1488,9 +1566,18 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 			}
 			affectedByFID[fid] = append(affectedByFID[fid], ov)
 		}
+		_, exists := inv.reg.Origins[fid]
 		if len(affectedByFID[fid]) == 0 {
 			needsRegistry = true
+			if !exists {
+				projected++
+			}
+		} else if exists {
+			projected--
 		}
+	}
+	if projected > MaxRegistryRecords {
+		return nil, errEditLimit()
 	}
 	if needsRegistry && strings.TrimSpace(inv.opts.RegistryPath) == "" {
 		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
@@ -1498,7 +1585,6 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 
 	// Update validated My Genomes catalogs recording or enclosing each file.
 	touchedEntries := make(map[string]*MyGenomesEntry)
-	catalogDecided := make(map[string]bool)
 	for _, fid := range req.FileIDs {
 		loc := inv.locations[fid]
 		pk := PathKey(loc)
@@ -1523,7 +1609,6 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 			}
 			ov.OriginByPathKey[pk] = req.Origin
 			touchedEntries[ov.Folder] = ov
-			catalogDecided[fid] = true
 		}
 	}
 	for _, ov := range touchedEntries {
@@ -1532,10 +1617,11 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 		}
 	}
 
+	for fid := range affectedByFID {
+		delete(inv.reg.Origins, fid)
+	}
 	for _, fid := range req.FileIDs {
-		if catalogDecided[fid] {
-			delete(inv.reg.Origins, fid)
-		} else {
+		if len(affectedByFID[fid]) == 0 {
 			inv.reg.Origins[fid] = req.Origin
 		}
 	}
@@ -1544,7 +1630,7 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }
 
 // MoveFilePerson implements POST /v1/library/files/{id}/person.
@@ -1697,7 +1783,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			if verr != nil {
 				return nil, verr
 			}
-			return &LibraryFileMoved{Version: newVersion, PersonID: destPersonID}, nil
+			return &LibraryFileMoved{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == "", PersonID: destPersonID}, nil
 		}
 	}
 
@@ -1748,7 +1834,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryFileMoved{Version: newVersion, PersonID: destPersonID}, nil
+	return &LibraryFileMoved{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == "", PersonID: destPersonID}, nil
 }
 
 // Register implements POST /v1/library/register.
@@ -1937,11 +2023,12 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 		return nil, err
 	}
 	receipt := &LibraryRegistration{
-		PersonID: personID,
-		FileID:   fileID,
-		Version:  version,
+		PersonID:        personID,
+		FileID:          fileID,
+		Version:         mutationReceiptVersion(version, inv.lib.Version),
+		RefreshRequired: version == "",
 	}
-	if strings.TrimSpace(inv.opts.RegistryPath) != "" {
+	if version != "" && strings.TrimSpace(inv.opts.RegistryPath) != "" {
 		inv.reg.Registration = &RegistrationReplay{
 			Request:  requestID,
 			PersonID: personID,
@@ -1951,10 +2038,12 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 		// Keep the revision so the returned version stays valid for the next edit.
 		if werr := inv.writeRegistry(ctx); werr != nil {
 			_ = s.invalidateCacheDurable()
-			return nil, werr
+			receipt.Version, receipt.RefreshRequired = inv.lib.Version, true
+			return receipt, nil
 		}
 		if ierr := s.invalidateCacheDurable(); ierr != nil {
-			return nil, ierr
+			receipt.Version, receipt.RefreshRequired = inv.lib.Version, true
+			return receipt, nil
 		}
 	}
 	return receipt, nil
@@ -2056,5 +2145,5 @@ func (s *Service) SetFileFactOverrides(ctx context.Context, fileID string, req S
 	if verr != nil {
 		return nil, verr
 	}
-	return &LibraryRevision{Version: newVersion}, nil
+	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
 }

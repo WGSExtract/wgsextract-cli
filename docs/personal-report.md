@@ -75,7 +75,7 @@ sample name.
 | Pharmacogenomics | `health pgx`, `health cyp2d6` (Cyrius), `health hla` (T1K) | one per PharmCAT gene (diplotype and phenotype); the CYP2D6 diplotype; the HLA-A and HLA-B alleles |
 | Medication review (only with `--pgx-context`) | the pharmacogenomics runs above, the CPIC database | for each listed medication, CPIC's guidance or why none is given; each gene's genetic and medication-adjusted phenotype. See [below](#medication-review-cpic-not-a-prescription) |
 | Carrier screening by copy number | `health smn` (SMNCopyNumberCaller) | SMA carrier status from the SMN1 copy number, with SMN2 and g.27134T>G; two SMN1 copies carry the silent (2+0) carrier caveat |
-| Repeat Expansions | `health repeats` (ExpansionHunter, LongTR or STRkit) | Flagged and unconfirmed repeat sizes, counts of flagged, unconfirmed and normal calls, and caller and coverage caveats |
+| Repeat Expansions | `health repeats` (ExpansionHunter, LongTR or STRkit) | Flagged and unconfirmed repeat sizes, counts of flagged, unconfirmed and normal calls, the unclassified count for custom catalogs, and caller and coverage caveats |
 | ClinVar | `annotate clinvar` | each carried ClinVar pathogenic or likely-pathogenic call in a gene of the gene list (default ACMG SF v3.3), and per gene the calls by zygosity, with recessive genes marked carrier or (possibly) biallelic |
 | Exon callability | `health callability` | none: per gene of its gene list, whether every coding exon was read (callable, partial, not readable, not run) and what the ClinVar section's silence means: reported, not reported (every coding exon read; never a negative result), not readable or not run, with the exons not read. See [exon-callability.md](exon-callability.md) |
 | Mitochondrial DNA: heteroplasmy at reviewed variants | `lineage mt --contamination` on a BAM or CRAM (mutserve) | each reviewed mtDNA variant (ClinVar expert-panel pathogenic SNVs, CPIC's MT-RNR1 aminoglycoside-risk alleles) found homoplasmic, heteroplasmic or with weak evidence, with its level; every reviewed variant's state in `sites`. See [below](#mitochondrial-dna-heteroplasmy-at-reviewed-variants) |
@@ -90,7 +90,9 @@ shown with their section.
 Repeat Expansions uses the latest successful `health repeats` result for this
 sample. It does not run a repeat caller or read the alignment. A targeted
 `--loci` run only describes the selected loci; counts say nothing about the
-rest of the catalog. A locus can be both unconfirmed and flagged when clipped
+rest of the catalog. For [custom catalogs](str-catalogs.md), the unclassified
+count includes repeats the caller sized without matching disease thresholds.
+It excludes no calls. A locus can be both unconfirmed and flagged when clipped
 reads also suggest an expansion. Older manifests may report a flagged finding
 but lack its structured sizes, coverage or the normal count.
 

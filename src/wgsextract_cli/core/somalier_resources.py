@@ -240,6 +240,23 @@ def install(
     """Download and verify every resource; returns what is installed."""
     base = folder(reflib)
     base.mkdir(parents=True, exist_ok=True)
+    from wgsextract_cli.core.download_progress import DownloadCancelled
+    from wgsextract_cli.core.file_lock import exclusive_lock
+    from wgsextract_cli.core.operation_signals import checkpoint
+
+    def check_cancel() -> None:
+        checkpoint()
+        if cancel and cancel.is_set():
+            raise DownloadCancelled("Somalier installation cancelled.")
+
+    # Downloads and sketch hashing can take minutes on a shared library.
+    with exclusive_lock(base / ".install", timeout=1800, checkpoint=check_cancel):
+        return _install_locked(base, progress, cancel)
+
+
+def _install_locked(
+    base: Path, progress: ProgressCallback | None, cancel: CancelEvent | None
+) -> list[Path]:
     paths = []
     for resource in (*SITES.values(), LABELS):
         _fetch(resource, base / resource.name, progress, cancel)

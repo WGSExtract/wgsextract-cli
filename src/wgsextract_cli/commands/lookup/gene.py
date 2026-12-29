@@ -27,7 +27,12 @@ _VCF_SUFFIX = re.compile(r"\.(g?vcf(\.b?gz)?|bcf)$", re.IGNORECASE)
 
 
 def _export(params: LookupGeneParams, summary: GeneSummary) -> None:
-    assert params.export and params.vcf_input and summary.variants
+    assert params.export and params.vcf_input
+    if summary.variants is None:
+        human_output(
+            "Variant export is unavailable: the VCF has no matching gene contig."
+        )
+        return
     choice = params.export.replace("-", "_")
     annotations = summary.variants.header.annotations
     rows = [

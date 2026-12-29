@@ -610,3 +610,32 @@ test("Report issue panel lazy load is preloaded during capture, has no layout fa
   assert.equal(await page.evaluate(() => globalThis.__reportCaptures.length), 2);
   assert.deepEqual(pageErrors, []);
 });
+
+test("unreadable batch privacy warning leads the report preview", async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await stubDesktopSettings(page, new URL(url).origin);
+  const warning =
+    "WARNING: Sample names from <path>/<file>.csv could not be redacted. Check this report before sharing.";
+  await page.route("**/api/next/problem-report/preview", (route) =>
+    route.fulfill({
+      json: {
+        id: "privacy-draft",
+        title: "Failed workflow",
+        description: "Details",
+        diagnostics: `> ${warning}\n\n### Run\nExisting evidence`,
+        shortened: false,
+        privacy_warnings: [warning],
+      },
+    })
+  );
+  await page.goto(`${url}/next/settings`);
+  await page.locator('nav a[href*="report-issue"]').click();
+  await page.locator('.problem-report form button[type="submit"]').click();
+  const field = page.locator("#report-preview");
+  await field.waitFor();
+  assert.equal(await page.locator('.report-preview [role="alert"]').textContent(), warning);
+  assert.ok((await field.inputValue()).startsWith(`> ${warning}`));
+});

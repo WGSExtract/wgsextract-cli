@@ -1012,7 +1012,7 @@
 "next.data.catalog.sort-vcf" = "Ordenar VCF"  # i18n-source-hash:96ac0450
 "next.data.catalog.structural-variant-frequencies" = "Frequências estruturais variáveis"  # i18n-source-hash:6da61eb0
 "next.data.catalog.structural-variants" = "Variantes estruturais"  # i18n-source-hash:854d71a4
-"next.data.catalog.trio-phase-cfasta" = "Fasear cFASTA em trio (.hfna)"  # i18n-source-hash:50548113
+"next.data.catalog.trio-phase-cfasta" = "Fasear cFASTA em trio (.cfa)"  # i18n-source-hash:2f75d679
 "next.data.catalog.unmapped-reads" = "Leituras não mapeadas"  # i18n-source-hash:846f82ca
 "next.data.catalog.variant-calling" = "Chamada de variante"  # i18n-source-hash:4e84e735
 "next.data.catalog.variant-table" = "Mesa variável"  # i18n-source-hash:33d184cb
@@ -2408,7 +2408,7 @@
 "next.data.run.raw-from-fasta.output" = "Chamadas variáveis (VCF)"  # i18n-source-hash:08222661
 "next.data.run.raw-phase.action" = "Fasear em FASTAs haploides"  # i18n-source-hash:d5d9bda3
 "next.data.run.raw-phase.lesson" = "Usa herança mendeliana de um ou ambos os cFASTAs parentais para separar a sequência diploide do filho em haplótipos materno e paterno."  # i18n-source-hash:d55c083a
-"next.data.run.raw-phase.output" = "FASTAs haploides materno e paterno (.hfna.gz) e resumo"  # i18n-source-hash:20de2c07
+"next.data.run.raw-phase.output" = "cFASTAs haploides materno e paterno (.cfa.gz) e resumo"  # i18n-source-hash:f9a1d084
 "next.data.run.raw-to-fasta.action" = "Codificar o FASTA diplóide"  # i18n-source-hash:1dde317b
 "next.data.run.raw-to-fasta.lesson" = "A codificação diplóide retém ambos os alelos onde representados. Não é um conjunto de fases padrão."  # i18n-source-hash:11958808
 "next.data.run.raw-to-fasta.output" = "Consenso diplóide FASTA"  # i18n-source-hash:e64f67d4
@@ -2988,7 +2988,7 @@
 "next.jobs.task.bamRemoveSource" = "Remover original verificado"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Verificar conversão"  # i18n-source-hash:fa1474f8
 "next.jobs.task.checkTestGenome" = "Verificar genoma de teste"  # i18n-source-hash:27f77c23
-"next.jobs.task.consensusHfasta" = "Gerar hFASTA (FASTA consenso haploide, .hfna)"  # i18n-source-hash:f8370580
+"next.jobs.task.consensusHfasta" = "Gerar cFASTA haploide (.cfa)"  # i18n-source-hash:5e6b0404
 "next.jobs.task.dataCheck" = "Verificar conjunto de dados de referência"  # i18n-source-hash:93a450a2
 "next.jobs.task.dataGet" = "Baixar conjunto de dados de referência"  # i18n-source-hash:cd2c69a8
 "next.jobs.task.dataList" = "Listar conjuntos de dados de referência"  # i18n-source-hash:af2b27ca
@@ -4156,6 +4156,7 @@
 "next.libraryMeta.deleteOutputsPathBlocked" = "Recusada a exclusão de um arquivo fora das pastas permitidas ou por meio de um link simbólico."  # i18n-source-hash:1ae5ba0c
 "next.libraryMeta.deleteOutputsToggle.one" = "Também excluir %{count} arquivo de saída gerado"  # i18n-source-hash:4e15f137
 "next.libraryMeta.deleteOutputsToggle.other" = "Também excluir %{count} arquivos de saída gerados"  # i18n-source-hash:2a1d4b10
+"next.libraryMeta.deletedBeforeError" = "Estes arquivos foram excluídos permanentemente antes de ocorrer o erro:"  # i18n-source-hash:b47cc702
 "next.libraryMeta.editorOpenFailed" = "Não foi possível abrir o editor. Tente novamente."  # i18n-source-hash:e38b5103
 "next.libraryMeta.firstTested" = "Primeiro teste"  # i18n-source-hash:0367a5de
 "next.libraryMeta.firstTestedPlaceholder" = "ex.: 2021 ou 2021-06"  # i18n-source-hash:176beaf7
@@ -4237,7 +4238,7 @@
 "next.personPhoto.resetCrop" = "Redefinir"  # i18n-source-hash:44c57abd
 "next.personPhoto.save" = "Salvar foto"  # i18n-source-hash:9badd716
 "next.personPhoto.saveFailed" = "Não foi possível salvar essa foto. Tente outra imagem."  # i18n-source-hash:dd12a428
-"next.personPhoto.savedNotSelected" = "A foto foi salva, mas não pôde ser selecionada porque a unidade não forneceu um ID de arquivo. Verifique se a pasta da pessoa contém arquivos person_photo antigos antes de tentar novamente."  # i18n-source-hash:ac74e93d
+"next.personPhoto.savedNotSelected" = "A foto foi salva, mas não pôde ser selecionada. Verifique se a pasta da pessoa contém arquivos person_photo antigos antes de tentar novamente."  # i18n-source-hash:3d0305c8
 "next.personPhoto.tooLarge" = "Essa foto é maior que o limite de 20 MB. Escolha uma imagem menor."  # i18n-source-hash:a2348c9b
 "next.personPhoto.unsupportedFormat" = "Formato de imagem não suportado. Escolha uma imagem JPEG, PNG, WebP, GIF, AVIF ou HEIC (SVG não é suportado)."  # i18n-source-hash:57f9c2b5
 "next.personPhoto.uploading" = "Salvando foto…"  # i18n-source-hash:48870194
@@ -4977,6 +4978,8 @@
 "next.settings.remoteAccess.signedOutAllNotice" = "Todos os dispositivos conectados foram desconectados."  # i18n-source-hash:49ff9836
 "next.settings.remoteAccess.signedOutNotice" = "Dispositivo desconectado."  # i18n-source-hash:7b73be24
 "next.settings.remoteAccess.title" = "Acesso remoto"  # i18n-source-hash:d78a6045
+"next.settings.remoteAccess.tlsActive" = "As conexões remotas usam HTTPS (TLS)."  # i18n-source-hash:6dcb29c4
+"next.settings.remoteAccess.tlsError" = "Não foi possível carregar o certificado e a chave TLS. Confira server.remote_tls_cert e server.remote_tls_key em config.toml. Os arquivos devem ser legíveis, corresponder entre si e conter um certificado válido e uma chave sem criptografia."  # i18n-source-hash:4013ca91
 "next.settings.remoteAccess.urlKindHostname" = "Nome local"  # i18n-source-hash:4d900651
 "next.settings.remoteAccess.urlKindLan" = "Rede local"  # i18n-source-hash:0a1fc0d3
 "next.settings.remoteAccess.urlKindTailscale" = "Tailscale"  # i18n-ignore
@@ -5290,6 +5293,7 @@
 "next.shell.libraryCounts" = "%{people}, %{files}."  # i18n-ignore
 "next.shell.libraryEditFailed" = "Não foi possível salvar a mudança. Verifique se a biblioteca ainda está disponível e tente novamente."  # i18n-source-hash:2b119010
 "next.shell.libraryHelp" = "Eles ficam onde estão em seus discos; nada é copiado ou enviado."  # i18n-source-hash:e3fd09bb
+"next.shell.librarySavedRefreshRequired" = "Sua alteração foi salva, mas não foi possível atualizar a biblioteca. Atualize a biblioteca; não envie a alteração novamente."  # i18n-source-hash:c43bd227
 "next.shell.librarySource" = "Fonte da biblioteca"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marcador: %{marker}"  # i18n-source-hash:f5c3dacd
 "next.shell.lineageQuality" = "Qualidade reportada: %{quality}"  # i18n-source-hash:319a7ccf
@@ -7229,6 +7233,7 @@
 "next.verify.errors.this-verification-receipt-is-no-longer-current-verify" = "Esta verificação não é mais atual. Verifique a conversão novamente. Se o WGS Extract foi reiniciado, execute primeiro uma nova conversão."  # i18n-source-hash:616175f8
 "next.verify.errors.verification-did-not-finish-keep-the-original" = "A verificação não terminou. Mantenha o original."  # i18n-source-hash:94f0b503
 "next.verify.errors.wgs-extract-is-applying-your-folder-changes" = "O WGS Extract está aplicando suas alterações de pastas e não iniciou a solicitação. Tente novamente em instantes."  # i18n-source-hash:673049e6
+"next.verify.errors.workspaceChanged" = "Nada foi iniciado. Tente novamente."  # i18n-source-hash:c8b31e2b
 "next.verify.failedWithRecovery" = "Ocorreu um problema durante a movimentação. O arquivo está preservado no caminho de recuperação abaixo. O caminho original também pode ter sido restaurado; verifique ambos antes de restaurá-lo por conta própria."  # i18n-source-hash:6e4d68aa
 "next.verify.heading" = "Verificar o novo arquivo"  # i18n-source-hash:d0874837
 "next.verify.ineligible.bam-sort" = "A ordenação reescreve o BAM. Apenas uma conversão BAM/CRAM completa verificada pode substituir o original."  # i18n-source-hash:995b9863
@@ -7315,6 +7320,7 @@
 "viewer.ideogram" = "Ideograma"  # i18n-source-hash:9d7bf32b
 "viewer.ideogramTooltip" = "Ativar ou desativar a visão geral do ideograma cromossômico."  # i18n-source-hash:684d403f
 "viewer.indexMissing" = "Índice ausente para %{file}. Selecione também seu BAI/CSI, CRAI ou TBI/CSI correspondente. Crie um índice primeiro se necessário."  # i18n-source-hash:f6375924
+"viewer.installNotStarted" = "A instalação não foi iniciada. Tente novamente em Dados de referência."  # i18n-source-hash:33537b0b
 "viewer.invalidLocus" = "Digite cromossomo:início-fim, com coordenadas de base 1 inclusivas (por exemplo chr1:1000-2000). A busca por gene e rsID não está disponível."  # i18n-source-hash:391ccefc
 "viewer.libraryHelp" = "Digite o caminho completo de um BAM, CRAM ou VCF/gVCF bgzip indexado neste computador. A referência instalada é escolhida pelo cabeçalho. Deixe a posição vazia para ampliar uma região mapeada de 100 pb no primeiro cromossomo."  # i18n-source-hash:fc72741c
 "viewer.libraryPath" = "Caminho do arquivo local"  # i18n-source-hash:ee9c8b77
@@ -7367,6 +7373,7 @@
 "viewer.remoteReferenceSelected" = "Referência remota escolhida: %{file}."  # i18n-source-hash:e81a22f0
 "viewer.remoteTitle" = "Ver arquivos em um servidor remoto"  # i18n-source-hash:9766f53f
 "viewer.remoteUnavailable" = "A visualização remota falhou. Verifique a URL do servidor, o token, as pastas permitidas e a configuração de visualização remota e escolha a configuração novamente."  # i18n-source-hash:7f756055
+"viewer.resourceMissing" = "Não instalado"  # i18n-source-hash:1aab9f18
 "viewer.rowIndexMissing" = "%{file} não tem um índice ao lado. Indexe-o (samtools index para BAM/CRAM, tabix para VCF) e execute esta etapa novamente."  # i18n-source-hash:8a7045d3
 "viewer.rowNoLocus" = "Esta linha não tem uma posição única no genoma."  # i18n-source-hash:ceacc8d8
 "viewer.rowNoTrack" = "Esta execução não indica nenhum BAM, CRAM ou VCF para mostrar no visualizador."  # i18n-source-hash:12e91f03

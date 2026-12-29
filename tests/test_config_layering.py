@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -323,33 +325,52 @@ def test_2753_config_show_origin_reports_effective_source_including_y_trees(
     assert "[DEFAULT/UNSET]" in explicit_rows["output_directory"]
 
 
-def _run_worker_request(request: dict[str, object]) -> list[dict[str, object]]:
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "wgsextract_cli.server.worker"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    )
-    assert (
-        proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-    )
-    events: list[dict[str, object]] = []
-    try:
-        proc.stdin.write(json.dumps(request) + "\n")
-        proc.stdin.flush()
-        for line in proc.stdout:
-            if line.strip().startswith("{"):
-                event = json.loads(line)
-                events.append(event)
-                if event.get("event") == "result":
-                    break
-    finally:
-        proc.stdin.close()
-        stderr = proc.stderr.read()
-        proc.wait(timeout=30)
-    assert proc.returncode == 0, stderr or str(events)
+def _run_worker_request(
+    request: dict[str, object], *, data_root: Path
+) -> list[dict[str, object]]:
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stderr_file:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import runpy, sys; from pathlib import Path; "
+                "from wgsextract_cli.core import runtime; "
+                "runtime.shared_data_root = lambda: Path(sys.argv[1]); "
+                "runpy.run_module('wgsextract_cli.server.worker', run_name='__main__')",
+                str(data_root),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr_file,
+            text=True,
+            encoding="utf-8",
+        )
+        watchdog = threading.Timer(30, proc.kill)
+        watchdog.start()
+        events: list[dict[str, object]] = []
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(json.dumps(request) + "\n")
+            proc.stdin.flush()
+            for line in proc.stdout:
+                if line.strip().startswith("{"):
+                    event = json.loads(line)
+                    events.append(event)
+                    if event.get("event") == "result":
+                        break
+        finally:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            proc.wait(timeout=30)
+            watchdog.cancel()
+            watchdog.join()
+            if proc.stdout is not None:
+                proc.stdout.close()
+        stderr_file.seek(0)
+        assert proc.returncode == 0, stderr_file.read() or str(events)
+    results = [event["result"] for event in events if event.get("event") == "result"]
+    assert len(results) == 1, events
+    assert results[0]["status"] == "ok", json.dumps(results[0])
     return events
 
 
@@ -413,7 +434,8 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
             "params": {},
             "config": None,
             "allowed": [str(tmp_path)],
-        }
+        },
+        data_root=tmp_path,
     )
     ws_finish = next(ev for ev in ws_events if ev.get("event") == "result")
     ws_result = ws_finish["result"]
@@ -429,7 +451,8 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
             "params": {},
             "config": None,
             "allowed": [str(tmp_path)],
-        }
+        },
+        data_root=tmp_path,
     )
     layered_finish = next(ev for ev in layered_events if ev.get("event") == "result")
     assert json.dumps(str(legacy_ref)) in json.dumps(layered_finish["result"])
@@ -441,7 +464,8 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
             "params": {},
             "config": str(explicit_cfg),
             "allowed": [str(tmp_path)],
-        }
+        },
+        data_root=tmp_path,
     )
     explicit_finish = next(ev for ev in explicit_events if ev.get("event") == "result")
     assert json.dumps(str(explicit_ref)) in json.dumps(explicit_finish["result"])
@@ -456,10 +480,13 @@ def test_2753_serve_and_worker_preserve_default_discovery_vs_explicit_config(
             "params": {},
             "config": str(explicit_empty),
             "allowed": [str(tmp_path)],
-        }
+        },
+        data_root=tmp_path,
     )
     empty_finish = next(ev for ev in empty_events if ev.get("event") == "result")
     assert json.dumps(str(legacy_ref)) not in json.dumps(empty_finish["result"])
+
+    assert json.dumps(str(tmp_path / "reference")) in json.dumps(empty_finish["result"])
 
 
 def test_2764_dev_only_workspace_location_discovered_without_explicit_flags(

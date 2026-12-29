@@ -119,3 +119,67 @@ def test_2848_bad_log_does_not_silently_drop_requests(tmp_path: Path) -> None:
     path.write_text('{"request_id":')
     with pytest.raises(ValueError, match="invalid admission event"):
         ci_admission.report(path, START, END)
+
+
+def test_link_request_serializes_with_other_publishers(tmp_path):
+    import subprocess
+    import sys
+
+    from scripts import ci_admission
+    from wgsextract_cli.core.file_lock import exclusive_lock
+
+    path = tmp_path / "admission.jsonl"
+    request = ci_admission.Request(path, "owner/repo", 1, "ready")
+    request.finish("admitted")
+    command = [
+        sys.executable,
+        "-m",
+        "scripts.ci_admission",
+        "--admission-log",
+        str(path),
+        "--link-request",
+        request.request_id,
+        "--run-id",
+        "2",
+    ]
+    with exclusive_lock(path):
+        child = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        try:
+            child.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            ci_admission.append(path, {"request_id": request.request_id, "run_id": 1})
+        else:
+            raise AssertionError("Concurrent linker bypassed the publication lock")
+    stdout, stderr = child.communicate(timeout=10)
+    assert child.returncode == 1, (stdout, stderr)
+    assert ci_admission.records(path)[request.request_id]["run_id"] == 1
+
+
+def test_link_lock_timeout_is_reported_without_traceback(tmp_path, monkeypatch, capsys):
+    from contextlib import contextmanager
+
+    from scripts import ci_admission
+    from wgsextract_cli.core import file_lock
+
+    @contextmanager
+    def locked(*args):
+        raise file_lock.LockTimeoutError("busy")
+        yield
+
+    monkeypatch.setattr(file_lock, "exclusive_lock", locked)
+    assert (
+        ci_admission.main(
+            [
+                "--admission-log",
+                str(tmp_path / "log"),
+                "--link-request",
+                "id",
+                "--run-id",
+                "1",
+            ]
+        )
+        == 1
+    )
+    assert "busy" in capsys.readouterr().err

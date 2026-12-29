@@ -281,12 +281,25 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 	if pctx.Network != "off" {
 		t.Fatalf("expected buildPreflightContext Network=off, got %q", pctx.Network)
 	}
+	pctx.ConfigPath = filepath.Join(allowedDir, "config.toml")
+	if err := os.WriteFile(pctx.ConfigPath, []byte("mygenomes_library = "+mustJSON(t, allowedDir)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	sub, pyErr := pyPF.PrepareSubmission(context.Background(), jobs.PrepareRequest{
 		Op:      "library/examples/get",
 		Params:  map[string]any{"example_ids": []string{"phase3-chrmt-vcf"}, "network": "full"},
 		Context: pctx,
 	})
-	if pyErr == nil && sub != nil {
+	if pyErr != nil {
+		if refusal, ok := pyErr.(*jobs.RequestError); ok && refusal.Code == "network_off" {
+			return
+		}
+		t.Fatalf("real Python prepare: %v", pyErr)
+	}
+	if sub == nil {
+		t.Fatal("real Python prepare returned nil submission")
+	}
+	{
 		if sub.Params["network"] != "off" {
 			t.Fatalf("SECURITY REGRESSION: real Python prepare_submission did not cap download network to off, got %v", sub.Params["network"])
 		}
@@ -392,12 +405,14 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 	if err != nil {
 		t.Fatalf("New srvRW: %v", err)
 	}
+	t.Cleanup(func() { _ = srvRW.Close() })
 	mcpTempDir := srvRW.MCPJobManager().JobsDir()
 	if mcpTempDir == desktopMgr.JobsDir() {
 		t.Fatal("SECURITY REGRESSION: MCP must not share desktop manager JobsDir")
 	}
 
 	tsRW := httptest.NewServer(srvRW.Handler())
+	t.Cleanup(tsRW.Close)
 	parsedRW, _ := url.Parse(tsRW.URL)
 	srvRW.SetListenPort(mustParsePort(t, parsedRW.Port()))
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
@@ -669,6 +684,8 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 	srv.SetListenPort(mustParsePort(t, parsed.Port()))
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 
+	releaseEstimate := sync.OnceFunc(func() { close(estRelease) })
+	defer releaseEstimate()
 	// Initialize MCP session first while slot is free.
 	initReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`))
 	initReq.Header.Set("Content-Type", "application/json")
@@ -683,14 +700,24 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 
 	// Hold the single preflight slot inside POST /v1/estimate.
 	estDone := make(chan int, 1)
+	estErrors := make(chan error, 1)
 	go func() {
-		resp, _ := doJSONString(t, client, http.MethodPost, ts.URL+"/v1/estimate",
-			map[string]any{"op": "tools/list", "params": map[string]any{}},
-			map[string]string{auth.APITokenHeader: testDesktopToken},
-		)
-		estDone <- resp.StatusCode
+		code, _, err := parityRequest(http.MethodPost, ts.URL+"/v1/estimate", map[string]any{"op": "tools/list", "params": map[string]any{}}, map[string]string{auth.APITokenHeader: testDesktopToken})
+		if err != nil {
+			estErrors <- err
+			return
+		}
+		estDone <- code
 	}()
-	<-estEntered
+	select {
+	case <-estEntered:
+	case code := <-estDone:
+		t.Fatalf("estimate completed before evaluator entry: %d", code)
+	case err := <-estErrors:
+		t.Fatalf("estimate request: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("estimate did not enter evaluator")
+	}
 
 	// While /v1/estimate holds the slot, MCP tools/list MUST immediately return JSON-RPC -32000 (CodeServerBusy)!
 	mcpReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
@@ -720,8 +747,15 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 		t.Fatalf("expected 429 busy for concurrent /v1/estimate, got %d: %s", busyResp.StatusCode, busyBody)
 	}
 
-	close(estRelease)
-	if code := <-estDone; code != http.StatusOK {
-		t.Fatalf("expected initial /v1/estimate to finish 200, got %d", code)
+	releaseEstimate()
+	select {
+	case code := <-estDone:
+		if code != http.StatusOK {
+			t.Fatalf("expected initial /v1/estimate to finish 200, got %d", code)
+		}
+	case err := <-estErrors:
+		t.Fatalf("estimate request: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("estimate did not finish")
 	}
 }

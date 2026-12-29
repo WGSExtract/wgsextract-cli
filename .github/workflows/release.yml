@@ -23,6 +23,11 @@ on:
     branches: [ main ]
     paths: [ "pyproject.toml" ]
   workflow_dispatch:
+    inputs:
+      allow_rolling_catalog_removals:
+        description: Allow removing rolling catalog entries or narrowing their app compatibility
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -271,6 +276,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
+          ALLOW_ROLLING_REMOVALS: ${{ inputs.allow_rolling_catalog_removals }}
         run: |
           mkdir -p out
           existing_args=()
@@ -301,12 +307,16 @@ jobs:
             echo "::error::Failed to inspect data-catalog release."
             exit 1
           fi
+          if [ "$ALLOW_ROLLING_REMOVALS" = true ]; then
+            existing_args+=(--allow-rolling-removals)
+          fi
           PYTHONPATH=src pixi run -e default python run-helpers/scripts/data_catalog.py sync-release \
             --tag "$TAG" \
             "${existing_args[@]}" \
             --output release-assets/data-catalog.json \
             --ref-output release-assets/data-catalog-ref.json \
-            --github-output "$GITHUB_OUTPUT"
+            --github-output "$GITHUB_OUTPUT" \
+            --github-summary "$GITHUB_STEP_SUMMARY"
       - name: Stage the validated draft and its app
         env:
           GH_TOKEN: ${{ github.token }}
@@ -355,7 +365,7 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file out/release-body.md \
             --draft=false --latest="$make_latest"
       - name: Update rolling data-catalog release when catalog changed
-        if: steps.data_catalog.outputs.action == 'create'
+        if: steps.data_catalog.outputs.action == 'create' && steps.data_catalog.outputs.update_rolling == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}

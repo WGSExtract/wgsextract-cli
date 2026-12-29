@@ -195,8 +195,10 @@ complete = [event for event in events if event.get("type") == "complete"][-1]
 with open(sys.argv[2], "w") as output:
     json.dump(complete["result"], output)
 EOF
+    conversion_status=$?
     screencapture -x "$R/app-window.png" 2>/dev/null || true
-    close_app "setup complete"
+    close_app "setup complete" || return 1
+    return "$conversion_status"
 }
 
 install_runner() {

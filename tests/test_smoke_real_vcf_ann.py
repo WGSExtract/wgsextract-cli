@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 
+from tests.htslib_helpers import needs_tools
 from tests.smoke_utils import check_tool, ensure_fake_data, verify_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
@@ -15,6 +16,7 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     in_process_cli_children as in_process_cli_children,
 )
+from wgsextract_cli.core.utils import run_command
 
 pytestmark = [
     pytest.mark.shared_fake_data,
@@ -255,6 +257,7 @@ class TestVcfAnnotationSmoke:
             assert "PHYLOP=2.5" in content
 
 
+@needs_tools("bcftools", "samtools")
 class TestVcfChainAnnotateSmoke:
     """Ported from test_vcf_chain_annotate.sh"""
 
@@ -278,7 +281,7 @@ class TestVcfChainAnnotateSmoke:
 
         self.ref_to_use += ".gz"
         fast_bgzip(self.ref_to_use, ref_text)
-        subprocess.run(["samtools", "faidx", self.ref_to_use], check=True)
+        run_command(["samtools", "faidx", self.ref_to_use], check=True)
 
         # VCF
         self.input_vcf = os.path.join(self.outdir, "input.vcf.gz")

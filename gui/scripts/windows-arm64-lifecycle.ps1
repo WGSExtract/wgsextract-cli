@@ -46,6 +46,10 @@ function Assert-NativeArm64App {
     if (-not (Test-Path -LiteralPath $Report -PathType Leaf)) { throw $auditError }
     $result = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json
     $uninstaller = Join-Path $Directory "uninstall.exe"
+    $uninstallerRows = @($result.files | Where-Object { $_.path -eq $uninstaller })
+    if ($uninstallerRows.Count -ne 1 -or $uninstallerRows[0].machine -ne "014C") {
+        throw "Expected one x86 (014C) uninstaller report row: $uninstaller"
+    }
     $foreign = @($result.failures | Where-Object { $_ -ne $uninstaller })
     if ($foreign.Count -gt 0) { throw "Not native ARM64: $($foreign -join ', ')" }
     return "$(@($result.files).Count - 1) programs, processes: wgsextract-gui.exe, $($audited.Name -join ', ')"

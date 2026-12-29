@@ -18,7 +18,7 @@ globalThis.document = {
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { configSettingChanged, ensureDataSource, fieldValueChanged, openBundleWorkspace, retryDataSource, runAction, runSetup } = await import("../dist/web/src/client/operations.js");
-const { beginActionPrecheckRender, endActionPrecheckRender, ensureActionPrecheck } = await import("../dist/web/src/client/operations-data.js");
+const { actionStatusRefKey, beginActionPrecheckRender, endActionPrecheckRender, ensureActionPrecheck } = await import("../dist/web/src/client/operations-data.js");
 const { blockSetupDuringContextChange } = await import("../dist/web/src/client/operations-setup.js");
 const { ensureSetupPreflight } = await import("../dist/web/src/client/operations-setup-preflight.js");
 const { renderIconTitle, renderInlineError } = await import("../dist/web/src/client/model.js");
@@ -1767,6 +1767,9 @@ function setupStreamResponse() {
     close() {
       controller.close();
     },
+    error(error) {
+      controller.error(error);
+    },
   };
 }
 
@@ -3012,3 +3015,111 @@ test("1087 Basic mode ignores advanced-only overrides without erasing shared set
     globalThis.fetch = originalFetch;
   }
 });
+
+test("#3159 item 68: picker history failure cannot interrupt a committed bundle switch", async (t) => {
+  resetState();
+  state.networkSettings = { ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" };
+  t.mock.method(globalThis.localStorage, "setItem", () => { throw new Error("storage full"); });
+  t.mock.method(globalThis, "fetch", async (url) => Response.json(
+    url === "/api/path/pick" ? { path: "/bundles/new" } : {},
+  ));
+  const { completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  t.after(() => completeBundleInstall());
+  let bootstrapped = false;
+  await loadBundleFromPicker(async () => { bootstrapped = true; return true; });
+  assert.equal(bootstrapped, true);
+});
+
+test("#3159 item 71: quiet actions forward Force Run Again", async (t) => {
+  resetState();
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    const stream = setupStreamResponse();
+    stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    stream.close();
+    return stream.response;
+  });
+  for (const forceRerun of [true, false]) {
+    await runAction({ title: "Quiet", quiet: true, command: { executable: "tool" } }, {}, actionReference,
+      { forceRerun, prerequisitesChecked: true });
+  }
+  assert.equal(bodies[0].force, true);
+  assert.equal(Object.hasOwn(bodies[1], "force"), false);
+});
+
+for (const disconnected of [false, true]) {
+  test(`#3159 item 72: a failed post-run save is attempted only once and shown in Jobs (disconnected: ${disconnected})`, async (t) => {
+    resetState();
+    state.labels.terminalProcessErrorTitle = "Process error";
+    let saves = 0;
+    t.mock.method(globalThis, "fetch", async (url) => {
+      if (url === "/api/state/save") {
+        saves += 1;
+        return Response.json({ error: "save failed" }, { status: 500 });
+      }
+      assert.equal(url, "/api/run/stream");
+      const stream = setupStreamResponse();
+      stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+      if (disconnected) setImmediate(() => stream.error(new Error("connection dropped after complete")));
+      else stream.close();
+      return stream.response;
+    });
+    await assert.rejects(runAction({ title: "Run", command: { executable: "tool" }, afterSuccessSetFields: { sample: "done" } },
+      {}, actionReference, { prerequisitesChecked: true }), /save failed/);
+    assert.equal(saves, 1);
+    const errors = state.terminalEntries.filter(entry => entry.kind === "error");
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].title, "Process error");
+    assert.match(errors[0].body, /save failed/);
+  });
+
+  test(`#3159 item 72: a stale post-run save failure neither rejects nor appears in the replacement bundle (disconnected: ${disconnected})`, async (t) => {
+    const { beginBundleSwitch } = await import("../dist/web/src/client/operations-state.js");
+    const { streamCommand } = await import("../dist/web/src/client/operations-actions.js");
+    resetState();
+    const saving = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    let saves = 0;
+    t.mock.method(globalThis, "fetch", async (url) => {
+      if (url === "/api/state/save") {
+        saves += 1;
+        saving.resolve();
+        await release.promise;
+        return Response.json({ error: "old bundle save failed" }, { status: 500 });
+      }
+      assert.equal(url, "/api/run/stream");
+      const stream = setupStreamResponse();
+      stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+      if (disconnected) setImmediate(() => stream.error(new Error("connection dropped after complete")));
+      else stream.close();
+      return stream.response;
+    });
+    const outcome = streamCommand({ title: "Run", command: { executable: "tool" }, afterSuccessSetFields: { sample: "done" } },
+      {}, "/api/run/stream", { action: actionReference }).then(
+      value => ({ status: "fulfilled", value }), error => ({ status: "rejected", error }),
+    );
+    await saving.promise;
+    const guard = beginBundleSwitch();
+    guard.commit();
+    Object.assign(state, {
+      bundleRootPath: "/replacement", bundleGeneration: state.bundleGeneration + 1,
+      terminalEntries: [], jobHistory: [], fieldValues: { sample: "replacement" },
+    });
+    guard.finish();
+    release.resolve();
+    assert.deepEqual(await outcome, { status: "fulfilled", value: null });
+    assert.equal(saves, 1);
+    assert.deepEqual(state.terminalEntries, []);
+    assert.deepEqual(state.jobHistory, []);
+    assert.deepEqual(state.fieldValues, { sample: "replacement" });
+  });
+}
+
+ test("row action status keys include control identity", () => {
+ const ref = {pageID:"p", sectionID:"s", actionID:"run"};
+ assert.equal(actionStatusRefKey(ref), "p/s/run");
+ assert.equal(actionStatusRefKey({...ref, controlID:"a"}), "p/s/a/run");
+ assert.notEqual(actionStatusRefKey({...ref, controlID:"a"}), actionStatusRefKey({...ref, controlID:"b"}));
+ });

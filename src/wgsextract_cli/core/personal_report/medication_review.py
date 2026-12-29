@@ -147,7 +147,7 @@ def medication_review(
 ) -> ReportMedicationReviewDocument:
     """The ``medication_review`` section; ``ctx.pgx_genes`` must already hold
     the pharmacogenomics section's gene results."""
-    pharmcat = ctx.latest_vcf(lambda s: s.command == "health pgx" and s.status == "ok")
+    pharmcat = ctx.pgx_source
     files = (
         ctx.rel(pharmcat.output("pharmcat_phenotypes")) if pharmcat else None,
         ctx.rel(pharmcat.manifest) if pharmcat else None,

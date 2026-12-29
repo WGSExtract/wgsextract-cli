@@ -20,9 +20,16 @@ from .fake_data import (
 
 
 def run_fake_data(params: DevFakeDataParams) -> None:
-    verify_dependencies(["samtools", "bcftools", "bgzip", "tabix"])
-    log_dependency_info(["samtools", "bcftools"])
+    # Parse types
+    types = [t.strip().lower() for t in params.types.split(",")]
+    if "all" in types:
+        types = ["vcf", "cram", "bam", "fastq"]
 
+    tools = ["samtools"] if any(t in types for t in ("bam", "cram", "fastq")) else []
+    if "vcf" in types:
+        tools.extend(["bgzip", "tabix"])
+        if not params.full_size and "samtools" not in tools:
+            tools.insert(0, "samtools")
     outdir = fspath(params.outdir) if params.outdir else os.getcwd()
     Path(outdir).mkdir(parents=True, exist_ok=True)
 
@@ -63,10 +70,10 @@ def run_fake_data(params: DevFakeDataParams) -> None:
     if ref_path and Path(ref_path).is_dir():
         ref_path = None
 
-    # Parse types
-    types = [t.strip().lower() for t in params.types.split(",")]
-    if "all" in types:
-        types = ["vcf", "cram", "bam", "fastq"]
+    if ref_path and "samtools" not in tools:
+        tools.insert(0, "samtools")
+    verify_dependencies(tools)
+    log_dependency_info(tools)
 
     result = current_result()
     result.set_manifest_stem(Path(outdir, "fake_data"))

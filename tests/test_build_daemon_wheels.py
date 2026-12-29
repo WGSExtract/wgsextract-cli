@@ -105,3 +105,21 @@ def test_cross_compile_daemon_embeds_release_version(tmp_path, monkeypatch):
     assert "-ldflags=-s -w -X main.releaseVersion=0.17.2" in args[0]
     assert kwargs["cwd"] == tmp_path
     assert kwargs["env"]["CGO_ENABLED"] == "0"
+
+
+def test_package_wheel_cleans_temporary_archive_on_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        wheels.package_wheel(
+            wheels.TARGETS_BY_KEY["linux/amd64"],
+            b"binary",
+            "1.2.3",
+            tmp_path,
+            repo_root=tmp_path,
+        )
+    assert list(tmp_path.glob(".wgsextract-wheel-*")) == []

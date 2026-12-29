@@ -125,6 +125,12 @@
         },
         "message": {
           "type": "string"
+        },
+        "deleted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -1288,7 +1294,11 @@
         },
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1413,12 +1423,32 @@
       ],
       "additionalProperties": false
     },
+    "LibraryMutationResult": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
     "LibraryPersonCreated": {
       "type": "object",
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "person_id": {
           "type": "string"
@@ -1511,7 +1541,11 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "deleted": {
           "type": "array",
@@ -1727,7 +1761,11 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "person_id": {
           "type": "string"
@@ -3031,7 +3069,11 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "imported": {
           "type": "array",

@@ -127,7 +127,7 @@ Responses are compact JSON, except viewer file bytes. Errors are
 | 401 | Missing or wrong token |
 | 403 | A path outside the allowed folders (`path_not_allowed`), a request that deletes data (`destructive`), or a bad Host or Origin |
 | 404 | Unknown operation or job |
-| 409 | Cancelling a finished job, rerunning active work, unsupported resume, unavailable conversion or verification receipt, `in_use` during guarded removal, or a stale library edit (`library_changed`) |
+| 409 | Cancelling a finished job, rerunning active work, unsupported resume, unavailable conversion or verification receipt, `in_use` during guarded removal, a stale library edit (`library_changed`), or a change of job server before the job was accepted (`workspace_changed`; refresh and try again) |
 | 411 | Missing `Content-Length` on an operation submission |
 
 A failed analysis is not an HTTP error. Its job finishes with status
@@ -202,7 +202,7 @@ external locations or replace config values.
 | `GET /v1/jobs/{id}/log?tail=N&max_bytes=B` | The last N lines of the job's log (default 200; 0 for all), optionally limited to the last B source bytes (default 0: no byte limit). `X-WGSE-Log-Truncated: 1` means earlier text was omitted. |
 | `GET`, `HEAD /v1/jobs/{id}/log?raw=1` | The exact saved log bytes or metadata, with optional `Range: bytes=…` for a resumable download. Do not combine `raw` with `tail` or `max_bytes`. |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
-| `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
+| `POST /v1/jobs/{id}/rerun?resume=1` | Request a rerun with step resume, or a download-resume consent disclosure. CLI-only query options use an empty body; approved downloads use the JSON approval exchange below. |
 | `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
 | `POST /v1/ref/downloads` | Review a catalog reference-genome download offline, or start the reviewed transfer (`kind: reference`) |
 | `POST /v1/data/downloads` | Review a public dataset, example or analysis download offline, or start the reviewed transfer (all other download kinds) |
@@ -644,13 +644,18 @@ the next server replaces it on startup.
 ### Library and disk inventory
 
 The optional `root_diagnostics` array describes allowed scan folders that could
-not be used. `reason` is `link`, `missing` or `unreadable`. Only the local
-full-path view (`include_unlisted=1`) includes `root` and an optional
-`suggested_folder`; other views expose only the reason. Link suggestions read
-the first link's stored target and never approve or open it. A missing configured
-My Genomes folder strictly inside an existing workspace is treated as not yet
-created; this exception does not apply to other allowed scan roots. Links and
-unreadable folders are still reported.
+not be used, including unreadable subfolders. `reason` is `link`, `missing`
+or `unreadable`. Only the local full-path view (`include_unlisted=1`) includes
+`root` and an optional `suggested_folder`; other views expose only the reason.
+Link suggestions read the first link's stored target and never approve or open
+it. A missing configured My Genomes folder strictly inside an existing workspace
+is treated as not yet created; this exception does not apply to other allowed
+scan roots.
+
+If a folder is unreadable, the server returns the readable folders without
+caching the incomplete scan. If permission is denied for `lost+found` directly
+at a filesystem or drive root, the server skips that folder without a warning
+and can still cache the scan.
 
 The service does not record whether that My Genomes folder existed before.
 Renaming or removing it, or losing a drive mounted there, can therefore leave an
@@ -807,7 +812,7 @@ aren't needed or accepted.
 To register an existing file, send its `root`, `path` and `file_version` from
 the directory listing with a library `version` and exactly one of `person_id`
 (from `GET /v1/library`) or `name` (to create a new person). The response contains
-`person_id`, `file_id`, and the resulting library `version`. Use that version
+`person_id`, `file_id`, and a library `version`. Unless `refresh_required` is true, use that version
 for the next file in the same reviewed selection. Do not fetch a newer version
 and continue automatically if the server reports a conflict. An exact replay
 of a receipt saved by an older server may omit `version`.
@@ -826,7 +831,9 @@ another client has made an edit or the scan has changed, the server refuses
 the request (409 `library_changed`). Refresh the inventory and review the
 change again; don't resubmit with a new version automatically. An exact
 retry of the latest successful registration can recover its receipt
-without making another edit.
+without making another edit, if its replay receipt was persisted. A registration
+with `refresh_required: true` may have no replay receipt; refresh instead of
+retrying it (a retry can return 409 `library_changed`).
 
 The display limit doesn't prevent registration or reassignment. For incomplete
 lists, the server checks for additional person catalogs, including nested
@@ -867,7 +874,9 @@ must appear in the regular scan for the server to update it.
   verified inside its allowed folder without following symbolic links and
   checked against the stamp reviewed in the preview; a file that changed or
   disappeared meanwhile is refused (409 `library_changed`), and an OS unlink
-  failure returns 500 `delete_failed`.
+  failure returns 500 `delete_failed`. If removal or `POST /v1/library/outputs/delete`
+  fails after deleting files, `error.deleted` lists the paths already deleted,
+  including any deleted indexes. Refresh the library before trying again.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on
@@ -877,9 +886,36 @@ must appear in the regular scan for the server to update it.
   entry. A replaced file doesn't inherit the previous manual assignment, and
   restoring a file doesn't change future automatic grouping.
 
-Person and visibility edits return the resulting `{version}`, which can also
-be used for an immediate undo of unlisting. These operations only write the
-server's private registry, not the genome folders, and make no network calls.
+Library mutations, including direct output deletion and folder-scan import,
+return `refresh_required: true` when the write completed but the following
+inventory refresh or cache invalidation failed. Direct output deletion also
+returns this saved result if the subsequent registry cleanup fails: the files
+are already deleted even though metadata cleanup could not finish. Committed details (`deleted`,
+`imported`, person and file IDs as applicable) are retained. The required
+`version` field then contains the **stale pre-commit inventory version**, not
+proof of a fresh scan or a version for another write. Do not replay the saved
+mutation or use this receipt for undo: refresh the inventory and review it.
+Following guarded edits and deletes reject that stale version with 409
+`library_changed`.
+
+Folder imports compare the requested version before reserving a new guarded
+registry revision and starting their callback, including merges invisible in a
+truncated inventory. A stale request returns 409 `library_changed` without
+changing the registry or its saved registration receipt. Once the version is
+accepted and reserved, a callback failure also consumes that reviewed version;
+refresh before trying again. If the registry reservation fails, no import
+callback runs and the request fails rather
+than claiming a saved result. All shipped native server modes configure a registry
+(explicitly, or under the workspace/app-support directory); constructing a native
+library service without one is unsupported for edits, including imports.
+
+If a newer inventory refresh replaces a pending one, the app waits for the newer
+result rather than displaying a failed-refresh notice for the replaced read.
+An actual failed refresh keeps the saved notice and Refresh library button.
+
+Otherwise, person and visibility edits return the resulting `{version}`, which
+can also be used for an immediate undo of unlisting. Edits can write the private
+registry and person catalogs; these operations make no network calls.
 
 `GET /v1/disks` returns one entry per filesystem containing an allowed
 folder. `id` and `name` use the first allowed path on that filesystem.
@@ -1070,6 +1106,22 @@ curl -H "Authorization: ******" \
   the job record so older versions still read both attempts if you roll back.
   HTTP discovery also reports `concurrent_job_events`; use job snapshots
   rather than an event stream if only one connection is available.
+- **Rerun request options.** In CLI-only mode, POST accepts `resume`,
+  `offline`, `review`, `allow_online_only` and `online_only_digest` as query
+  parameters with an empty body. Flags accept only `0` or `1`; each parameter
+  may occur once. `review=1` requests the public-data review for a failed or
+  interrupted analysis and cannot be combined with `resume=1`.
+  `online_only_digest` requires `allow_online_only=1` and a nonempty, lowercase
+  64-digit hexadecimal digest. `offline` is a compatibility flag: either value
+  leaves ordinary dispatch offline and neither bypasses a download consent
+  response. Omitting every option requests an offline rerun.
+  POST does not accept `full`, `download`, `allow_large_download`, `plan` or
+  `network` query options. Fetch the new job separately with `full=1` for its
+  parameters and provenance. `download=1` remains a GET plan-review option,
+  not a POST download approval.
+  Alternatively, POST a JSON object with required boolean `resume` and optional
+  `review`, `approval`, `allowOnlineOnly` and `onlineOnlyDigest`, without query
+  parameters. The desktop requires this JSON form and rejects query options.
 - **Alternate output.** A failed or interrupted Align, Realign, BAM sort or
   microarray job with a saved output location can use `alternate-output`.
   Choose an empty or new allowed folder. The server resolves aliases and
@@ -1094,14 +1146,14 @@ curl -H "Authorization: ******" \
   across both lanes because commands use fixed file names there. `ref/index`,
   `ref/check` saves beside its FASTA; given a library folder
   they also hold its `genomes` folder. Library installers hold both folders.
-- **Resuming downloads.** `POST /v1/jobs/{id}/rerun?resume=1&download=1`
-  explicitly starts a new attempt for a cancelled, failed or interrupted
-  download. It never accepts a source URL from the caller. The installer uses
-  its existing partial only when it matches the source URL and integrity
-  checks; when it cannot resume, it starts again. `offline=1` cannot be used to
-  authorize a transfer. The original job's network mode (bounded by the current
-  server's mode) still applies. In Low mode, also send `allow_large_download=1`
-  after confirming the bulk transfer; the old job's bulk consent isn't reused.
+- **Resuming downloads.** `POST /v1/jobs/{id}/rerun?resume=1` requests
+  a new attempt for a cancelled, failed or interrupted download. A supported
+  public download returns a consent disclosure, not a running job. After
+  approval, use the JSON exchange below to start it. The route never accepts
+  a source URL from the caller. The installer uses its existing partial only
+  when it matches the source URL and integrity checks; when it cannot resume,
+  it starts again. The current server network mode applies; neither the old
+  job's network mode nor its bulk-transfer approval is reused.
   A forced example download can leave some previous files untouched; restart it
   with `force` rather than resuming it here. Aspera does not report live byte
   counts or ETA, and older Aspera partials with no source record restart once
@@ -1117,18 +1169,28 @@ curl -H "Authorization: ******" \
   subsequent POST must confirm both when both apply.
   Plans are available for previously started, unfinished catalog reference
   installs and HTTP example downloads, not forced replacements or Aspera
-  transfers. After disclosing the plan and obtaining fresh consent, add its
-  `plan` ID and the current `network=low` or `network=full` to the explicit
-  download-resume request. The server rejects a changed plan and restricts
-  the worker to public reads at the disclosed origins, including redirects.
+  transfers. To request download-resume approval, POST `resume=1` with an
+  empty body (or `{"resume": true}` without query parameters). In Low or Full
+  mode, the server returns 409 `job_network_consent_required` with `consent`:
+  `mode`, `origins`, `files`, `folders`, `downloadBytes`, optional `licences`,
+  and a single-use `approval` ticket. Disclose those details and obtain fresh
+  consent before POSTing `{"resume": true, "approval": "<ticket>"}` without
+  query parameters. Off mode returns 403 `job_network_blocked` with no ticket.
+  The ticket is bound to the job, workspace, plan, review choice and current
+  network mode; an expired, consumed or changed approval requires another
+  review. The daemon supplies the approved plan and transfer options to the
+  worker, including bulk-transfer approval in Low mode, and restricts public
+  reads to the disclosed origins, including redirects. A GET plan ID alone
+  does not authorize a transfer.
   For failed or interrupted Polygenic scores or Ancestry analyses, use
-  `GET /v1/jobs/{id}/rerun?download=1` to review the possible catalog and
-  reference downloads. After fresh consent, submit `download=1` with the
-  current `network` and plan ID, without `resume=1`. This starts the saved
-  analysis again; it does not promise to resume partial downloads. Other
-  analyses may require installing the reference data separately.
-  The caller still enforces consent and supplies `allow_large_download=1`
-  when approved in Low mode; a plan ID is not a credential.
+  `GET /v1/jobs/{id}/rerun?download=1` to inspect possible catalog and reference
+  downloads, then POST `review=1` to request a consent ticket. After fresh
+  consent, POST `{"resume": false, "review": true, "approval": "<ticket>"}`.
+  This starts the saved analysis again; it does not promise to resume partial
+  downloads. Other analyses may require installing reference data separately.
+  When online-only file approval also applies, include `allowOnlineOnly` and
+  `onlineOnlyDigest` in the final JSON request; download consent does not
+  replace that separate approval.
 - **Isolation.** Each job runs the API function in its own worker process.
   A crash or a cancel affects only that job. Its log, at the CLI's log level
   (`--debug` for more), is `<state>/server/jobs/<id>.log`. A worker gets its

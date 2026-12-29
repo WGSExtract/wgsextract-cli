@@ -89,14 +89,16 @@ def is_consensus_fasta_path(path: str | Path) -> bool:
 
 
 def is_hfasta_header(header: FastaHeader | str | None) -> bool:
-    """Whether a parsed header (or raw ``>`` line) declares the ``.hfna`` format."""
+    """Whether a parsed header (or raw ``>`` line) declares a haploid consensus FASTA."""
     if header is None:
         return False
     parsed = parse_fasta_header(header) if isinstance(header, str) else header
     fmt = parsed.modifiers.get("format", "")
     if fmt.startswith("wgse-haploid-fasta/"):
         return True
-    return parsed.modifiers.get("assembly_type", "").lower() == "haploid"
+    if parsed.modifiers.get("assembly_type", "").lower() == "haploid":
+        return True
+    return parsed.modifiers.get("ploidy", "").lower() == "haploid"
 
 
 def is_cfasta_header(header: FastaHeader | str | None) -> bool:
@@ -127,13 +129,13 @@ def is_cfasta_file(path: str | Path) -> bool:
 
 
 def is_hfasta_file(path: str | Path) -> bool:
-    """Recognize a ``.hfna`` file by suffix or first-line haploid header tags."""
+    """Recognize a haploid consensus FASTA by legacy ``.hfna`` suffix or header tags."""
     if is_hfasta_path(path):
         return True
-    if is_cfasta_path(path):
-        return False
     target = Path(path)
     if not target.is_file():
+        return False
+    if is_bfa_file(target):
         return False
     return is_hfasta_header(peek_cfa_header(target))
 

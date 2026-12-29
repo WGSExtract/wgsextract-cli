@@ -78,12 +78,15 @@ class Trees:
             self.directory.rmdir()
 
 
-def ready_runs(repository: str, branch: str) -> list[tuple[str, str]]:
+def ready_runs(repository: str, pr: dict[str, Any]) -> list[tuple[str, str]]:
+    head_repository = (pr["headRepository"] or {}).get("nameWithOwner")
+    if not head_repository:
+        return []
     pages = gh_json(
         "api",
         "--paginate",
         "--slurp",
-        f"repos/{repository}/actions/runs?branch={branch}&event=pull_request&per_page=100",
+        f"repos/{repository}/actions/runs?branch={pr['headRefName']}&event=pull_request&per_page=100",
     )
     runs = sorted(
         (
@@ -93,12 +96,29 @@ def ready_runs(repository: str, branch: str) -> list[tuple[str, str]]:
             if run["path"] == ".github/workflows/pr_ci.yml"
             and run["display_title"].endswith("/ ready")
             and "labeled" not in run["display_title"]
+            and (
+                any(link["number"] == pr["number"] for link in run["pull_requests"])
+                if run["pull_requests"]
+                else (
+                    run["head_branch"] == pr["headRefName"]
+                    and (run.get("head_repository") or {}).get("full_name")
+                    == head_repository
+                    and pr["createdAt"] <= run["created_at"] <= pr["mergedAt"]
+                )
+            )
         ),
         key=lambda run: run["created_at"],
     )
     # Ready runs in order; a re-run of an unchanged head (ready -> draft ->
     # ready) is a pair too, whose hashes are all unchanged.
     return [(run["head_sha"], run["conclusion"] or "") for run in runs]
+
+
+def changed_paths(base: str, head: str) -> list[str]:
+    raw = git_text(
+        "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}", cwd=ROOT
+    )
+    return [path for path in raw.split("\0") if path]
 
 
 def replay(
@@ -114,13 +134,13 @@ def replay(
         "--limit",
         str(limit),
         "--json",
-        "number,mergedAt,headRefName,baseRefOid,mergeCommit",
+        "number,createdAt,mergedAt,headRefName,headRepository,baseRefOid,mergeCommit",
     )
     trees = Trees(ROOT / "scratch" / "cache-replay-trees")
     records = []
     try:
         for pr in sorted(prs, key=lambda pr: pr["mergedAt"]):
-            heads = ready_runs(repository, pr["headRefName"])
+            heads = ready_runs(repository, pr)
             for (previous, conclusion), (head, _) in itertools.pairwise(heads):
                 if conclusion != "success":
                     continue
@@ -130,9 +150,7 @@ def replay(
                     base = git("merge-base", f"{pr['mergeCommit']['oid']}^1", head)
                 except subprocess.CalledProcessError:
                     continue
-                paths = git(
-                    "diff", "--no-renames", "--name-only", f"{base}...{head}"
-                ).split()
+                paths = changed_paths(base, head)
                 all_tests = set(selection_context(tree.resolve()).tests)
                 selection = select_tests(paths, repository=tree)
                 selected = all_tests if selection == "all" else set(selection)

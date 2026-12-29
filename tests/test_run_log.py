@@ -110,6 +110,26 @@ def test_log_directory_generates_unique_runs_and_rejects_output_collision(tmp_pa
     assert "unused" not in collision.read_text(encoding="utf-8")
 
 
+def test_log_directory_can_be_writable_but_not_listable(tmp_path, monkeypatch):
+    args = argparse.Namespace(log_file=None, log_dir=str(tmp_path), ref=None)
+    original = Path.iterdir
+
+    def restricted(path):
+        if path == tmp_path:
+            raise PermissionError("listing denied")
+        return original(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", restricted)
+        with run_logging(args, ["info"]):
+            logging.info("command ran")
+    (log,) = tmp_path.glob("*.log")
+    text = log.read_text(encoding="utf-8")
+    assert "listing denied" in text and "command ran" in text
+    metadata = Path(f"{log}.provenance.json").read_text(encoding="utf-8")
+    assert json.loads(metadata)["status"] == "success"
+
+
 def test_log_directory_keeps_only_the_newest_runs(tmp_path, monkeypatch):
     # PR #531: the desktop app turns log_dir on by default, so it must not grow forever.
     monkeypatch.setattr(run_log, "LOG_DIR_KEPT_RUNS", 3)
@@ -183,3 +203,76 @@ def test_2969_run_log_does_not_record_unknown_as_a_version(
     assert metadata["tool_versions"] == {
         "samtools": version if version == "samtools 1.25" else None
     }
+
+
+def test_run_log_keeps_starting_working_directory(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(origin)
+    path = tmp_path / "run.log"
+    args = argparse.Namespace(log_file=str(path), log_dir=None, ref=None)
+    with run_logging(args, ["workflow", "run", "--batch", "people.csv"]):
+        running = json.loads(
+            Path(f"{path}.provenance.json").read_text(encoding="utf-8")
+        )
+        assert running.get("working_directory") == str(origin)
+        monkeypatch.chdir(other)
+    assert json.loads(Path(f"{path}.provenance.json").read_text(encoding="utf-8")).get(
+        "working_directory"
+    ) == str(origin)
+    assert str(origin) in path.read_text(encoding="utf-8")
+
+
+def test_private_provenance_omits_working_directory(tmp_path):
+    path = tmp_path / "private.log"
+    args = argparse.Namespace(
+        log_file=str(path),
+        log_dir=None,
+        ref=None,
+        _private_provenance=True,
+        _command="cohort summarize",
+    )
+    with run_logging(args, ["cohort", "summarize"]):
+        assert (
+            json.loads(Path(f"{path}.provenance.json").read_text(encoding="utf-8")).get(
+                "working_directory"
+            )
+            is None
+        )
+    assert (
+        json.loads(Path(f"{path}.provenance.json").read_text(encoding="utf-8")).get(
+            "working_directory"
+        )
+        is None
+    )
+    assert "Run working directory:" not in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps the current directory open")
+def test_run_log_records_null_when_working_directory_was_deleted(tmp_path):
+    original = Path.cwd()
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    path = tmp_path / "run.log"
+    try:
+        os.chdir(gone)
+        gone.rmdir()
+        with pytest.raises(OSError):
+            Path.cwd()
+        with run_logging(
+            argparse.Namespace(log_file=str(path), log_dir=None, ref=None), ["inspect"]
+        ):
+            metadata = json.loads(
+                Path(f"{path}.provenance.json").read_text(encoding="utf-8")
+            )
+            assert metadata["working_directory"] is None
+        assert (
+            json.loads(Path(f"{path}.provenance.json").read_text(encoding="utf-8"))[
+                "working_directory"
+            ]
+            is None
+        )
+    finally:
+        os.chdir(original)

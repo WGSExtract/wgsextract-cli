@@ -10,6 +10,7 @@ import sys
 import urllib.request
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -34,7 +35,7 @@ def fetch_verified(url: str, destination: Path, expected: str) -> None:
     if destination.is_file() and digest(destination) == expected:
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
-    partial = destination.with_suffix(destination.suffix + ".part")
+    partial = destination.with_name(f".{destination.name}.{uuid4().hex}.part")
     try:
         with (
             urllib.request.urlopen(url, timeout=120) as source,

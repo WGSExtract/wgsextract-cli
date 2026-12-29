@@ -1,6 +1,7 @@
 """Repository scan cache regressions across synthetic checkouts."""
 
 import ast
+import errno
 import json
 import os
 import random
@@ -24,6 +25,68 @@ CI_POLICY = True
 @pytest.fixture(autouse=True)
 def scan_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ci_scan_cache, "DIRECTORY", tmp_path / "scan-cache")
+
+
+@pytest.mark.parametrize("directory", sorted(ci_test_dependencies.IGNORED))
+@pytest.mark.parametrize("cached", [False, True])
+def test_3168_generated_directories_do_not_change_input_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str, cached: bool
+) -> None:
+    root = tmp_path / "checkout"
+    (root / "tests").mkdir(parents=True)
+    (root / "pkg").mkdir()
+    reader = "tests/test_reader.py"
+    fixture = "tests/test_fixture.py"
+    (root / reader).write_text(
+        f'INPUT = "{directory}/../pkg/data.txt"\n', encoding="utf-8"
+    )
+    (root / fixture).write_text(
+        'import os\nINPUT = os.path.join("out", "..", "pkg")\n',
+        encoding="utf-8",
+    )
+    if not cached:
+        monkeypatch.setattr(ci_scan_cache, "DIRECTORY", None)
+
+    def snapshot() -> tuple[dict[str, frozenset[str]], list[str] | str]:
+        with pytest.MonkeyPatch.context() as mp:
+            _isolate_ci_caches(mp)
+            return referenced_inputs.__wrapped__(root), select_tests(
+                ["pkg/data.txt"], repository=root
+            )
+
+    absent = snapshot()
+    (root / directory).mkdir()
+    present = snapshot()
+    (root / directory).rmdir()
+    removed = snapshot()
+    assert absent == present == removed
+    assert absent[0]["pkg/data.txt"] == {reader}
+    assert reader in absent[1]
+    assert fixture not in absent[1]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '"out/../pkg/data.txt"',
+        'Path("out/../pkg/data.txt")',
+        'Path("out") / ".." / "pkg" / "data.txt"',
+        'Path("out").joinpath("..", "pkg", "data.txt")',
+        'Path("out").glob("../pkg/*.txt")',
+        'Path(__file__).resolve().parents[1] / "out" / ".." / "pkg" / "data.txt"',
+    ],
+)
+def test_3168_normalized_repository_reads_selected_without_output_directory(
+    tmp_path: Path, expression: str
+) -> None:
+    root = tmp_path / "checkout"
+    (root / "tests").mkdir(parents=True)
+    (root / "pkg").mkdir()
+    reader = "tests/test_reader.py"
+    (root / reader).write_text(
+        f"from pathlib import Path\nread({expression})\n", encoding="utf-8"
+    )
+    assert reader in select_tests(["pkg/data.txt"], repository=root)
 
 
 def test_3112_only_rescan_changed_sources_and_invalidated_probes(
@@ -299,6 +362,7 @@ def test_3112_scanner_versions_do_not_share_scans(tmp_path: Path) -> None:
     # Test-input scans depend on the marker rules, which no entry key covers.
     scripts = tmp_path / "scripts"
     scripts.mkdir()
+    (scripts / "__init__.py").write_text("", encoding="utf-8")
     source = Path(ci_scan_cache.__file__).parent
     for name in ("ci_scan_cache.py", "ci_test_dependencies.py", "ci_test_markers.py"):
         shutil.copyfile(source / name, scripts / name)
@@ -312,6 +376,9 @@ def test_3112_scanner_versions_do_not_share_scans(tmp_path: Path) -> None:
                 "print(c.shared_directory(Path('shared'), Path('fallback')))",
             ],
             cwd=tmp_path,
+            env={
+                key: value for key, value in os.environ.items() if key != "PYTHONPATH"
+            },
             text=True,
         )
 
@@ -329,3 +396,67 @@ def test_3112_unwritable_user_cache_falls_back_to_the_checkout(tmp_path: Path) -
         ci_scan_cache.shared_directory(tmp_path / "blocked" / "cache", fallback)
         == fallback
     )
+
+
+def test_failed_replacement_removes_staging(tmp_path, monkeypatch):
+    from scripts import ci_scan_cache as cache
+
+    def denied(*args):
+        raise PermissionError("busy")
+
+    monkeypatch.setattr(cache.os, "replace", denied)
+    with pytest.raises(PermissionError):
+        cache._write(tmp_path / "entry.json", [1])
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("error", [errno.ENOTSUP, errno.EACCES])
+def test_windows_lock_errors_are_bounded(tmp_path, monkeypatch, error):
+    from types import SimpleNamespace
+
+    from scripts import ci_scan_cache as cache
+
+    attempts = []
+
+    def lock(*args):
+        attempts.append(1)
+        if len(attempts) > 4:
+            pytest.fail("lock retry was unbounded")
+        raise OSError(error, "unavailable")
+
+    clock = iter([0, 61, 122, 183])
+    monkeypatch.setattr(cache.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(cache.sys, "platform", "win32")
+    monkeypatch.setitem(
+        cache.sys.modules,
+        "msvcrt",
+        SimpleNamespace(locking=lock, LK_LOCK=1, LK_UNLCK=0),
+    )
+    with pytest.raises(OSError):
+        with cache._exclusive(tmp_path / "entry.lock"):
+            pytest.fail("unacquired lock")
+
+
+def test_windows_lock_retries_contention_then_unlocks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import ci_scan_cache as cache
+
+    calls = []
+
+    def lock(fd, operation, size):
+        calls.append(operation)
+        if len(calls) == 1:
+            raise OSError(errno.EACCES, "busy")
+
+    monkeypatch.setattr(cache.time, "monotonic", lambda: 0)
+    monkeypatch.setattr(cache.time, "sleep", lambda _: None)
+    monkeypatch.setattr(cache.sys, "platform", "win32")
+    monkeypatch.setitem(
+        cache.sys.modules,
+        "msvcrt",
+        SimpleNamespace(locking=lock, LK_LOCK=1, LK_UNLCK=0),
+    )
+    with cache._exclusive(tmp_path / "entry.lock"):
+        assert calls == [1, 1]
+    assert calls == [1, 1, 0]

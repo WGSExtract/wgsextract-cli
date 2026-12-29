@@ -52,6 +52,8 @@ def _print_fast(data: dict[str, Any], sample: tuple[str, str]) -> None:
 
 # Cache bookkeeping that isn't a result.
 _PRIVATE_KEYS = {
+    "body_sample_version",
+    "wes_screen_version",
     "chrom_table_csv",
     "contig_bases",
     "depth_needs_index",

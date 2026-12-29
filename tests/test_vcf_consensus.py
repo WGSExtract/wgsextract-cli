@@ -760,3 +760,31 @@ def test_2642_match_ambiguous_preserves_records_with_stale_index(tmp_path):
         + _rec(13, "A", "G", "0/1")
         + _rec(21, "AC", "A", "1/1")
     )
+
+
+def test_uncalled_mask_reaps_query_on_stream_error(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import time; print('malformed', flush=True); time.sleep(60)",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    monkeypatch.setattr(consensus, "popen", lambda *args, **kwargs: proc)
+    try:
+        with pytest.raises(ValueError):
+            consensus.write_uncalled_mask(
+                "input.vcf", {"chr1": 20}, str(tmp_path / "mask.bed")
+            )
+        assert proc.poll() is not None, "query process was not reaped"
+        assert proc.stdout.closed
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        proc.stdout.close()

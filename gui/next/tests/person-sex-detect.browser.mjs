@@ -86,7 +86,7 @@ async function withSexDetectApp(
       return route.fulfill({ json: { jobs: jobList } });
     });
     await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [] } }));
-    await page.route(/\/v1\/jobs\/[^/?]+$/, async (route) => {
+    await page.route(/\/v1\/jobs\/(?!events$)[^/?]+$/, async (route) => {
       const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
       if (customDetailHandler) {
         const handled = await customDetailHandler(route, id, jobDetailsById);

@@ -43,14 +43,30 @@ type declarations struct {
 
 func isTest(fn *ast.FuncDecl) bool {
 	rest, ok := strings.CutPrefix(fn.Name.Name, "Test")
-	if !ok || fn.Recv != nil || fn.Name.Name == "TestMain" {
+	if !ok || fn.Recv != nil {
 		return false
 	}
 	if first, _ := utf8.DecodeRuneInString(rest); rest != "" && unicode.IsLower(first) {
 		return false
 	}
 	params := fn.Type.Params.List
-	return len(params) == 1 && len(params[0].Names) <= 1
+	if len(params) != 1 || len(params[0].Names) > 1 {
+		return false
+	}
+	if fn.Name.Name == "TestMain" {
+		pointer, ok := params[0].Type.(*ast.StarExpr)
+		if !ok {
+			return false
+		}
+		switch typ := pointer.X.(type) {
+		case *ast.SelectorExpr:
+			return typ.Sel.Name == "T"
+		case *ast.Ident:
+			return typ.Name == "T"
+		}
+		return false
+	}
+	return true
 }
 
 // tokens drops comments, plus the trailing commas and semicolons that depend

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.htslib_helpers import needs_tools
 from wgsextract_cli.commands.reads._yfull import y_mt_from_cfasta, y_mt_from_gvcf
 from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 from wgsextract_cli.core.results import current_result
@@ -17,6 +18,7 @@ def _write_indexed_cfa(path: Path, text: str) -> Path:
     return path
 
 
+@needs_tools("samtools", "bgzip")
 def test_y_mt_from_cfasta_male_writes_haploid_y_and_mt_cfasta(tmp_path: Path) -> None:
     src = _write_indexed_cfa(
         tmp_path / "male.cfa",
@@ -55,6 +57,7 @@ def test_y_mt_from_cfasta_male_writes_haploid_y_and_mt_cfasta(tmp_path: Path) ->
         assert 5 in m_reg.insertions and m_reg.insertions[5].seq == "A"
 
 
+@needs_tools("samtools", "bgzip")
 def test_y_mt_from_cfasta_female_omits_all_n_y(tmp_path: Path) -> None:
     src = _write_indexed_cfa(
         tmp_path / "female.cfa",
@@ -77,6 +80,7 @@ def test_y_mt_from_cfasta_female_omits_all_n_y(tmp_path: Path) -> None:
     _ = current_result()
 
 
+@needs_tools("samtools", "bgzip", "bcftools", "tabix")
 def test_y_mt_from_gvcf_fills_uncalled_with_n_and_preserves_coordinates(
     tmp_path: Path,
 ) -> None:
@@ -126,3 +130,49 @@ def test_y_mt_from_gvcf_fills_uncalled_with_n_and_preserves_coordinates(
         m_reg = reader.fetch_region("chrM", 1, 8)
         # Positions 1-3 ref-block T, pos 4 alt C, pos 5-8 uncalled -> NNNN
         assert m_reg.sequence == "TTTCNNNN"
+
+
+@needs_tools("samtools", "bgzip")
+def test_unindexed_ln_header_does_not_hide_y_mt(tmp_path):
+    src = tmp_path / "sample.cfa"
+    src.write_text(
+        ">chr1 [LN=4] [format=wgse-consensus-fasta/1]\nAAAA\n>chrY [LN=4]\nACGT\n>chrM [LN=4]\nTGCA\n"
+    )
+    out = tmp_path / "out"
+    y_mt_from_cfasta(str(src), str(out))
+    with ConsensusFastaReader(out / "sample_Y_MT.cfa.gz") as reader:
+        assert set(reader.main_contigs) == {"chrY", "chrM"}
+
+
+@needs_tools("samtools", "bgzip")
+def test_y_mt_from_cfasta_masks_y_par_and_drops_par_insertions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from wgsextract_cli.core import par_regions
+
+    monkeypatch.setattr(
+        par_regions,
+        "y_par_mask_intervals_0based",
+        lambda y_length, **_kw: [(0, 2), (6, 8)],
+    )
+    src = _write_indexed_cfa(
+        tmp_path / "male_par.cfa",
+        ">chrY [LN=8] [M5=1111] [format=wgse-consensus-fasta/1]\n"
+        "AcGTaCGT\n"
+        ">chrM [LN=4] [M5=2222]\n"
+        "ACGT\n"
+        ">chrY_2 [LN=2] [anchor=chrY:2]\n"
+        "GG\n"
+        ">chrY_5 [LN=2] [anchor=chrY:5]\n"
+        "TT\n",
+    )
+    outdir = tmp_path / "out_par"
+    y_mt_from_cfasta(str(src), str(outdir))
+
+    out_cfa = outdir / "male_par_Y_MT.cfa.gz"
+    assert out_cfa.is_file()
+    with ConsensusFastaReader(out_cfa) as reader:
+        y_reg = reader.fetch_region("chrY", 1, 8, include_insertions=True)
+        assert y_reg.sequence == "NNGTaCNN"
+        assert 2 not in y_reg.insertions
+        assert 5 in y_reg.insertions and y_reg.insertions[5].seq == "TT"

@@ -312,8 +312,9 @@ def _rewrite_trailing_subcommand(
 
 
 def _vcf_info_argv(args: list[str]) -> list[str]:
+    options = args[: args.index("--")] if "--" in args else args
     has_vcf_input = any(
-        arg == "--vcf-input" or arg.startswith("--vcf-input=") for arg in args
+        arg == "--vcf-input" or arg.startswith("--vcf-input=") for arg in options
     )
     rewritten: list[str] = []
     index = 0
@@ -464,7 +465,7 @@ def _current_argv(argv: list[str], *, renamed: bool) -> list[str] | None:
             verb,
             *_strip_value_flag_argv(
                 options[2:],
-                {"--interval", "--aligner", "--preset"},
+                {"--interval", "--aligner", "--preset", "--threads", "-t"},
                 {"--list", "--delete", "--download", "--no-download"},
             ),
         ]

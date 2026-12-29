@@ -20,6 +20,7 @@ from common import REPO_ROOT, repo, reset_dir
 TARGET = "x86_64-pc-windows-msvc"
 TAURI_DIR = Path("app/web/packagers/tauri")
 REQUIRED_TOOLS = {
+    "rustup": "Install Rust with rustup",
     "cargo-xwin": "cargo install --locked cargo-xwin",
     "makensis": "brew install makensis (macOS) or apt install nsis (Linux)",
     "lld-link": "brew install lld (macOS) or apt install lld (Linux)",
@@ -57,12 +58,16 @@ def check_prerequisites() -> None:
         missing.append("  Node packages: npm ci --prefix app")
     if not (REPO_ROOT / "next/node_modules/.bin/vite").exists():
         missing.append("  Next UI packages: npm ci --prefix next --ignore-scripts")
-    targets = subprocess.run(
-        ["rustup", "target", "list", "--installed"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.split()
+    targets = (
+        subprocess.run(
+            ["rustup", "target", "list", "--installed"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.split()
+        if shutil.which("rustup")
+        else []
+    )
     if TARGET not in targets:
         missing.append(f"  Rust target {TARGET}: rustup target add {TARGET}")
     if missing:

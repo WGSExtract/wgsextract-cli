@@ -212,7 +212,7 @@ def _prebuilt_groups(sample):
     }
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def groups(sample, _prebuilt_groups, monkeypatch):
     """Painting's file, installed beside the test reference: the continental
     groups of a 10-region view (``CODES``), kept outside the library, which
@@ -314,7 +314,7 @@ def cfasta(
 
 
 @pytest.fixture
-def run_admixture(packaged_templates: Context):
+def run_admixture(groups, packaged_templates: Context):
     def invoke(dataset: dict, input: Path, outdir: Path, **kwargs):
         params = api.AncestryAdmixtureParams(
             input=input,
@@ -338,7 +338,7 @@ def _segments(path: Path) -> list[dict[str, str]]:
 
 
 @needs_htslib
-def test_cfasta_input_is_read_like_the_vcf_calls(tmp_path, sample):
+def test_cfasta_input_is_read_like_the_vcf_calls(tmp_path, sample, groups):
     unread = frozenset(range(0, 3300, 10))
     path = cfasta(sample, tmp_path / "person.cfa.gz", unread=unread)
     reference = ancestry_reference.load(str(sample["reflib"]))
@@ -352,7 +352,9 @@ def test_cfasta_input_is_read_like_the_vcf_calls(tmp_path, sample):
 
 
 @needs_htslib
-def test_cfasta_deletions_are_unread_and_insertion_flags_are_read(tmp_path, sample):
+def test_cfasta_deletions_are_unread_and_insertion_flags_are_read(
+    tmp_path, sample, groups
+):
     """A deletion (``-``) or het deletion (B, D, H, V) is no call; a lowercase
     base only flags an insertion after the site, whose own call stands."""
     reference = ancestry_reference.load(str(sample["reflib"]))
@@ -792,3 +794,29 @@ def test_painting_file_for_another_base_is_not_used(
         result = run_admixture(sample, raw, tmp_path / "out", paint="continental")
     assert result.exit_code != 0
     assert "chromosome painting reference" in str(result.error)
+
+
+@needs_htslib
+def test_empty_chip_overlap_uses_base_painting_sites(
+    tmp_path, sample, raw_kit, groups, monkeypatch, run_admixture
+):
+    import hashlib
+
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 0.9)
+    path = groups["file"]
+    with np.load(path) as data:
+        arrays = {key: data[key] for key in data.files}
+    for key in arrays:
+        if key.startswith("pos"):
+            arrays[key] = arrays[key] + 1
+    np.savez_compressed(path, **arrays)
+    monkeypatch.setattr(
+        ancestry_reference,
+        "PAINTING_SHA256",
+        hashlib.sha256(path.read_bytes()).hexdigest(),
+    )
+    raw = Path(shutil.copyfile(raw_kit, tmp_path / "kit.txt"))
+    result = run_admixture(sample, raw, tmp_path / "out", paint="continental")
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_reference"] == "base"
+    assert result.metrics["ancestry_painting_sites"] > 0

@@ -35,7 +35,6 @@ from wgsextract_cli.core.ref_library.assets import (
     genome_restart_dir,
     is_configured_reference,
     managed_genome_files,
-    reference_dict_path,
     reference_genomes_dir,
     reference_work_lock,
     verified_indexes,
@@ -138,6 +137,7 @@ def annotation_resource_paths(
         "",
         ".download.json",
         *_DOWNLOAD_LEFTOVERS,
+        *(f".partial{index}" for index in _INDEXES),
         *(
             f"{index}{extra}"
             for index in _INDEXES
@@ -347,10 +347,12 @@ def genome_paths(fasta: Path) -> list[Path]:
     its sequence dictionary and their run manifests, and staging from an
     interrupted replacement or index build. Not its N counts, which the library bootstrap
     ships for every catalog genome."""
+    from .index_paths import fasta_prefix
+
     made = [
         fasta,
         *managed_genome_files(fasta),
-        Path(reference_dict_path(fasta)),
+        Path(fasta_prefix(fasta) + ".dict"),
     ]
     name = escape(fasta.name)
     arrays = sorted(

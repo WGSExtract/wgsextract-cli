@@ -188,7 +188,11 @@ end) as its `locus` ID.
   motif or evidence of an unsized expansion. `not_assessed` does not mean
   high confidence.
   `normal_max` and `pathogenic_min` are nullable integers (`-` in TSV);
-  custom loci without thresholds are sized but not classified.
+  `unclassified` means the caller sized a custom repeat but its build,
+  chromosome, interval or motif did not match a repeat with disease
+  thresholds. See the [custom catalog matching rules](str-catalogs.md#when-a-repeat-gets-a-disease-classification).
+- For custom catalogs, `unclassified_repeats` counts these measured sizes
+  separately from normal results. It excludes `no call` rows.
 - `normal_repeats`, `flagged_repeats` and `unconfirmed_repeats` summarize
   the calls. An unconfirmed call can also be flagged, for example when
   clipped reads suggest an expansion. The personal report reads this

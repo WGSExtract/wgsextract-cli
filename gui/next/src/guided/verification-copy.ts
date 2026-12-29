@@ -121,6 +121,8 @@ export function followUpError(op: FollowUpOp, code?: string) {
     case "in_use":
     case "workspace_busy":
       return message("next.verify.errors.another-job-is-using-the-server-wait-for");
+    case "workspace_changed":
+      return message("next.verify.errors.workspaceChanged");
     case "conversion_changed":
       return op === moveOp
         ? verificationText.staleMove

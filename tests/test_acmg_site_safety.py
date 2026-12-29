@@ -658,3 +658,65 @@ def test_2181_acmg_check_is_strictly_non_mutating(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.error
     assert manifest_path.read_bytes() == before
+
+
+def test_3157_fill_drains_verbose_compressor_diagnostics(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from wgsextract_cli.core import acmg_sites
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    processes = []
+    timers = []
+
+    def launch(argv, **kwargs):
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('diagnostic\\n' * 65536); "
+                "sys.stderr.flush(); sys.stdin.buffer.read(); "
+                "sys.stderr.write('compressor failed'); sys.exit(1)",
+            ],
+            **kwargs,
+        )
+        processes.append(proc)
+        timer = threading.Timer(5, proc.kill)
+        timer.start()
+        timers.append(timer)
+        return proc
+
+    monkeypatch.setattr(acmg_sites, "popen", launch)
+    file = SimpleNamespace(
+        header=lambda: b"##fileformat=VCFv4.2\n",
+        local_sweeps=0,
+        records_at=lambda *args, **kwargs: kwargs["on_group"]([b"x" * 262144]),
+    )
+    try:
+        with pytest.raises(WGSExtractError, match="compressor failed"):
+            acmg_sites._fill(
+                tmp_path,
+                "gnomad",
+                "chr1",
+                file,
+                "chr1",
+                np.array([[1, 2]]),
+                1,
+                None,
+                None,
+                {},
+            )
+    finally:
+        for timer in timers:
+            timer.cancel()
+            timer.join()
+        for proc in processes:
+            proc.kill()
+            proc.wait()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()

@@ -32,6 +32,7 @@ from wgsextract_cli.core.ref_library.assets import (
     fasta_index_build,
     resolve_reference_library,
 )
+from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -469,6 +470,36 @@ def _track_missing(
 
     if resolve_annotation_track(track, resource_roots, resolved_build, exists=present):
         return []
+    if track == "cadd":
+        # Only the SNV table is required to annotate. If it is absent, estimate
+        # the files data get cadd transfers, including its optional companions.
+        assets = []
+        for component, url in zip(
+            ("cadd", "cadd_indel"), _annotation_urls(track, target_build), strict=True
+        ):
+            if component == "cadd_indel" and resolved_build is not None:
+                # The installer does not reuse resolver overrides or aliases.
+                installed = download_path(root, f"cadd_indel_{target_build}.tsv.gz")
+                component_path = str(installed) if present(installed) else None
+            else:
+                component_path = resolve_annotation_track(
+                    component, resource_roots, resolved_build, exists=present
+                )
+            for suffix in ("", ".tbi"):
+                if component_path and present(Path(f"{component_path}{suffix}")):
+                    continue
+                assets.append(
+                    Asset(
+                        f"{label} {component}{suffix}",
+                        (f"{url}{suffix}",),
+                        root,
+                        "resource",
+                        track,
+                        label,
+                        _resource_options(root, (("build", target_build),)),
+                    )
+                )
+        return assets
     options = _resource_options(root, (("build", target_build),) if per_build else ())
     if track == "pharmgkb":
         from wgsextract_cli.core import pharmgkb

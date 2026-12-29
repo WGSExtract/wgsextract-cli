@@ -336,6 +336,7 @@ def analyze_cfasta_file(
     is_haploid = (
         is_hfasta_path(target)
         or (assembly_type or "").lower() == "haploid"
+        or (meta.get("ploidy") or "").lower() == "haploid"
         or (format_version or "").startswith("wgse-haploid-fasta/")
     )
     if is_haploid and not assembly_type:
@@ -365,9 +366,35 @@ def analyze_cfasta_file(
             total_bases = sum(contig_lengths.values())
             ins_count = len(fai_insertions)
             build = infer_cfasta_build(meta, contig_lengths)
+        elif is_binary:
+            from .bfa import iter_bfa_file
+
+            known: set[str] = set()
+            contig_lengths = {}
+            ins_count = 0
+            try:
+                for header, sequence in iter_bfa_file(target, sample=True):
+                    checkpoint()
+                    if parse_insertion_anchor(header, known) is not None:
+                        ins_count += 1
+                    else:
+                        base_chrom, _, _ = parse_region_spec(
+                            header.name, known_contigs=known, strict=False
+                        )
+                        known.update((base_chrom, header.name))
+                        contig_lengths[header.name] = len(sequence)
+            except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
+                raise WGSExtractError(
+                    f"Could not read consensus FASTA {target.name}: {exc}"
+                ) from exc
+            contig_count = len(contig_lengths)
+            if not contig_count:
+                raise WGSExtractError(f"No reference sequences found in {target.name}.")
+            total_bases = sum(contig_lengths.values())
+            build = infer_cfasta_build(meta, contig_lengths)
         else:
             # Unindexed (or stale-index) fast path: stream headers and fallback lengths.
-            known: set[str] = set()
+            known = set()
             contig_lengths = {}
             actual_fast_lengths: dict[str, int] = {}
             ins_count = 0
