@@ -172,10 +172,84 @@ func TestCacheAdmissionOverlapDiagnosticOnce(t *testing.T) {
 			defer restore()
 			svc := NewService(Options{CacheDir: filepath.Join(root, "cache"), ReferenceRoots: []string{root + "-reference"}})
 			defer svc.Close()
-			svc.cacheDirConfig()
 			if strings.Count(logs.String(), "overlap could not be verified") != 1 {
 				t.Errorf("want one cache diagnostic, got %q", logs.String())
 			}
 		})
+	}
+}
+
+func TestDiskCacheExistingParentSymlinkAllowsCreatePerson(t *testing.T) {
+	for _, absolute := range []bool{false, true} {
+		t.Run(fmt.Sprintf("absolute=%v", absolute), func(t *testing.T) {
+			base := realTempDir(t)
+			genomes := filepath.Join(base, "genomes")
+			state, cache := filepath.Join(base, "state"), filepath.Join(base, "cache")
+			for _, dir := range []string{filepath.Join(base, "sub"), genomes, state, cache} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := "sub/../genomes"
+			if absolute {
+				target = base + "/" + target // Preserve the raw parent segment.
+			}
+			alias := filepath.Join(base, "alias")
+			if err := os.Symlink(target, alias); err != nil {
+				t.Fatal(err)
+			}
+			svc := NewService(Options{
+				AllowedRoots: []string{alias}, MyGenomesRoot: genomes,
+				RegistryPath: filepath.Join(state, "library.json"), CacheDir: cache,
+			})
+			defer svc.Close()
+			if _, _, ok, err := svc.cacheDirConfig(); err != nil || !ok {
+				t.Errorf("existing symlink root disabled cache: ok=%v err=%v", ok, err)
+			}
+			snap, err := svc.Snapshot(t.Context(), SnapshotOptions{IncludeUnlisted: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			created, err := svc.CreatePerson(t.Context(), CreatePersonRequest{Version: snap.Version, Name: "Imported"})
+			if err != nil {
+				t.Fatalf("existing symlink root caused CreatePerson to fail: %v", err)
+			}
+			if created.PersonID == "" {
+				t.Fatal("CreatePerson returned no person")
+			}
+			if _, err := os.Stat(filepath.Join(genomes, "Imported", GenomeConfigFileName)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestDiskCacheMissingRelativeParentSymlinkRefused(t *testing.T) {
+	base := realTempDir(t)
+	realNested := filepath.Join(base, "real", "nested")
+	if err := os.MkdirAll(realNested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realNested, filepath.Join(base, "sub_link")); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink("sub_link/../future", alias); err != nil {
+		t.Fatal(err)
+	}
+	// Cleaning the target first would project base/future, not real/future.
+	// A parent following a named component must remain unverifiable when missing.
+	specs := resolveProtectedRootSpecs([]string{alias})
+	if len(specs) != 1 || !specs[0].uncertain {
+		t.Errorf("missing relative parent target was verified: %+v", specs)
+	}
+	cache := filepath.Join(base, "real", "future", "cache")
+	fd, err := openSafeCacheDir(cache, []string{alias}, true)
+	if err == nil {
+		fd.Close()
+		t.Error("missing relative parent target admitted cache creation")
+	}
+	if _, err := os.Stat(filepath.Dir(cache)); !os.IsNotExist(err) {
+		t.Errorf("unverifiable target created a directory: %v", err)
 	}
 }

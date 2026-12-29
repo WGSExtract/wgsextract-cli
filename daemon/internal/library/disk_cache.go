@@ -293,8 +293,8 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 				continue
 			}
 			cleanR := mapDarwinSystemRootAlias(filepath.Clean(absR))
-			expandedR, ok := expandSymlinksIncludingDangling(cleanR)
-			if !ok {
+			expandedR, err := resolveOverlapPath(cleanR)
+			if err != nil {
 				specs = append(specs, protectedRootSpec{uncertain: true})
 				continue
 			}
