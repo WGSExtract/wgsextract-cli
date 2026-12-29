@@ -824,6 +824,9 @@ func (s *Service) uploadPersonPhoto(ctx context.Context, personID string, data [
 	}
 	defer dirFD.Close()
 
+	if err := preparePhotoFileEdit(dirFD, targetName); err != nil {
+		return nil, mapPhotoWriteError(err, "Could not save person photo.")
+	}
 	if werr := confined.WriteFileAtomicInDirPreserveMode(dirFD, targetName, data); werr != nil {
 		return nil, mapPhotoWriteError(werr, "Could not save person photo.")
 	}
@@ -869,7 +872,12 @@ func (s *Service) uploadPersonPhoto(ctx context.Context, personID string, data [
 	} else {
 		cleanupErr = cleanupSupersededPhotos(names, targetName, savedMeta,
 			func(name string) (confined.FileMeta, error) { return confined.StatChildNoFollow(dirFD, name) },
-			func(name string) error { return confined.UnlinkChildNoFollow(dirFD, name) })
+			func(name string) error {
+				if err := preparePhotoFileEdit(dirFD, name); err != nil {
+					return err
+				}
+				return confined.UnlinkChildNoFollow(dirFD, name)
+			})
 	}
 
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
@@ -938,6 +946,10 @@ func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool,
 		}
 		if em.IsSymlink || !em.IsRegular {
 			continue
+		}
+		if err := preparePhotoFileEdit(dirFD, name); err != nil {
+			deleteErr = mapPhotoWriteError(err, "Could not remove person photo.")
+			break
 		}
 		if uerr := s.unlinkPhoto(dirFD, name); uerr != nil {
 			if errors.Is(uerr, os.ErrNotExist) {
