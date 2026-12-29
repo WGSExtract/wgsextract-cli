@@ -22,15 +22,22 @@ installations and removes an empty destination created for a fresh attempt.
 
 ## Supported phase-1 commands
 
-The default environment includes native BWA, bwa-mem2, minimap2, samtools,
+The default environment includes wgse-bwa, stock BWA, bwa-mem2, minimap2, samtools,
 HTSlib, bcftools, fastp, samblaster, Haplogrep 3 and haplocheck, alongside native Yleaf-derived
 Y-DNA analysis (reference tables download on demand). This covers `reads align`,
 `reads realign`, BAM/CRAM sorting/indexing/conversion, bcftools calling, microarray
 export, `info`/coverage and Y/mtDNA lineage commands. BWA uses NEON KSW;
 bwa-mem2's native ARM build uses sse2neon (an intrinsics translation library,
-not an x86 emulator); minimap2 uses its NEON backend. With the optional
-`bwa-mem3` environment (`pixi install --locked -e bwa-mem3`), bwa-mem3 writes
-bwa's exact records about five times as fast, in its place
+not an x86 emulator); minimap2 uses its NEON backend. When auto selects BWA,
+it prefers usable bwa-mem3 if installed and its index and working pipeline fit
+available memory, then wgse-bwa, then stock bwa. Install Bioconda's optional
+bwa-mem3 with `pixi install --locked -e bwa-mem3`; there is no published Linux ARM64
+`wgse-bwa-mem3` conda package yet. bwa-mem3 writes bwa's exact records and was about
+five times as fast in the measured ARM64 comparison. **With a complete, fitting
+bwa-mem2 index, auto still chooses bwa-mem2's records.** Bioconda's bwa-mem3
+cannot safely produce those records because it lacks the reference-start fix,
+so bwa-mem2 runs even when bwa-mem3 is installed and fits. Auto does not switch
+to bwa's records just to use bwa-mem3
 ([bwa-mem3 on Linux](hardware.md#bwa-mem3-on-linux)).
 
 VEP is available separately: run `pixi install --locked -e vep` before

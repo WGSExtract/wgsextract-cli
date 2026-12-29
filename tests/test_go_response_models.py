@@ -272,8 +272,9 @@ def test_library_inventory_envelopes_preserve_references_and_field_order() -> No
         schema_defs(), gen_go_responses.LIBRARY, "library"
     )
     person = rendered.split("type LibraryPerson struct {", 1)[1].split("}", 1)[0]
-    assert 'Files             []LibraryFile  `json:"files"`' in person
-    assert 'Avatar            *LibraryAvatar `json:"avatar,omitempty"`' in person
+    fields = [line.split() for line in person.splitlines() if line.strip()]
+    assert ["Files", "[]LibraryFile", '`json:"files"`'] in fields
+    assert ["Avatar", "*LibraryAvatar", '`json:"avatar,omitempty"`'] in fields
     assert person.index('json:"avatar,') < person.index('json:"sex_evidence,')
     assert "type LibraryFile struct" in rendered
     inventory = rendered.split("type Library struct {", 1)[1].split("}", 1)[0]
@@ -295,8 +296,9 @@ def test_library_person_order_metadata_still_follows_schema_changes() -> None:
     defs["LibraryPerson"]["required"].append("note")
     rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
     person = rendered.split("type LibraryPerson struct {", 1)[1].split("}", 1)[0]
-    assert 'Note              string         `json:"note"`' in person
-    assert 'NewField          string         `json:"new_field,omitempty"`' in person
+    fields = [line.split() for line in person.splitlines() if line.strip()]
+    assert ["Note", "string", '`json:"note"`'] in fields
+    assert ["NewField", "string", '`json:"new_field,omitempty"`'] in fields
     assert 'json:"location' not in person
     assert person.index('json:"catalog_unreadable,') < person.index('json:"new_field,')
 
@@ -773,14 +775,6 @@ def test_disk_estimate_closure_and_dynamic_components() -> None:
 
     defs = schema_defs()
     assert defs["DiskEstimate"]["additionalProperties"] is False
-    for name in (
-        "Estimate",
-        "Diagnostic",
-        "PublicDownloadTarget",
-        "DownloadRerun",
-        "OfflineRerun",
-    ):
-        assert defs[name].get("additionalProperties") is not False
     valid = {
         "paths": [],
         "estimated_bytes": None,
@@ -902,3 +896,62 @@ def test_variant_page_is_closed_with_open_rows_and_map_order() -> None:
         ["Path", "string", '`json:"path"`'],
         ["Rows", "[]map[string]any", '`json:"rows"`'],
     ]
+
+
+def test_closed_preflight_models_preserve_open_nested_data() -> None:
+    from tests.server_contract_validation import _response_validator
+
+    defs = schema_defs()
+    for name in ("RepairHint", "RepairTarget", "OnlineOnlyDisclosure"):
+        assert defs[name].get("additionalProperties") is not False
+    target = {
+        "kind": "resource",
+        "id": "x",
+        "label": "X",
+        "options": {"build": "hg38", "future": False},
+    }
+    issue = {
+        "code": "x",
+        "field": "path",
+        "severity": "error",
+        "message": "missing",
+        "download": target,
+        "repair": {"op": "ref/get", "path": "", "params": {}, "future": [None]},
+    }
+    estimate = {
+        "ready": False,
+        "params": {"future": {"nested": [1, None]}},
+        "working_copy_mode": "",
+        "diagnostics": [issue],
+        "steps": [],
+        "memory_bytes": None,
+        "output_bytes": None,
+        "temp_bytes": None,
+        "download_bytes": None,
+        "uncertainty": [],
+        "disk": None,
+        "threads": None,
+        "wall_time_class": None,
+        "unknown": [],
+        "retains_combined_kit": False,
+    }
+    download = {
+        "kind": "public-download",
+        "plan": "p",
+        "origins": [],
+        "files": [],
+        "folders": [],
+        "download_bytes": None,
+    }
+    for name, reply in (
+        ("Estimate", estimate),
+        ("Diagnostic", issue),
+        ("PublicDownloadTarget", target),
+        ("DownloadRerun", download),
+        ("OfflineRerun", {"kind": "offline"}),
+    ):
+        validator = _response_validator(name)
+        validator.validate(reply)
+        assert not validator.is_valid({**reply, "future": True})
+        for key in defs[name]["required"]:
+            assert not validator.is_valid({k: v for k, v in reply.items() if k != key})

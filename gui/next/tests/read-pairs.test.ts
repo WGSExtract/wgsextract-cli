@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import type { GenomeFile } from "../src/library.ts";
 import { genomeGroups, onlineOnlyReason } from "../src/routes/library/model.ts";
+import { fastqReadName } from "../src/routes/library/read-names.ts";
 import { parentPath, readGroups } from "../src/routes/library/read-pairs.ts";
 
 const entry = (name: string, folder = "/samples/input/") => ({ name, path: `${folder}${name}` });
@@ -86,3 +88,58 @@ test("#2253: onlineOnlyReason names only the online-only members of a paired FAS
   const localR2 = makeFastq("sample_R2.fq.gz", "ready");
   assert.equal(onlineOnlyReason([localR1, localR2]), undefined);
 });
+
+const names = JSON.parse(
+  readFileSync(new URL("../../../tests/fixtures/read_set/names.json", import.meta.url), "utf8")
+) as { path: string; role: string; family: string; extension: string }[];
+const nameSets = JSON.parse(
+  readFileSync(new URL("../../../tests/fixtures/read_set/name_sets.json", import.meta.url), "utf8")
+) as { name: string; files: string[] }[];
+for (const a of names.filter((item) => item.role === "r1")) {
+  for (const b of names.filter((item) => item.role === "r2")) {
+    test(`shared read families group ${a.path} with ${b.path}`, () => {
+      const files = [entry(a.path), entry(b.path)];
+      const paired = a.family === b.family && a.extension === b.extension;
+      assert.deepEqual(
+        group(files).map((item) => item.files),
+        paired ? [files] : files.map((file) => [file])
+      );
+    });
+  }
+}
+for (const set of nameSets) {
+  test(`shared read set grouping: ${set.name}`, () => {
+    const files = set.files.map((name) => entry(name));
+    const expected = files
+      .filter((file) => names.find((item) => item.path === file.name)?.role === "r1")
+      .map((file) => {
+        const observation = names.find((item) => item.path === file.name);
+        const mate = files.find((candidate) =>
+          names.some(
+            (item) => item.path === candidate.name && item.role === "r2" && item.family === observation?.family
+          )
+        );
+        return mate ? [file, mate] : [file];
+      });
+    assert.deepEqual(
+      group(files).map((item) => item.files),
+      expected
+    );
+  });
+}
+test("paired labels retain original case and optional Trim Galore chunks", () => {
+  const files = [entry("Sample_S1_L001_R1_001_val_1.fq.gz"), entry("Sample_S1_L001_R2_001_val_2.fq.gz")];
+  assert.deepEqual(group(files), [{ name: "Sample_S1_L001_R1/R2_001_val_1/2.fq.gz", files }]);
+});
+
+for (const item of names.filter((item) => !["alignment", "pacbio_reads"].includes(item.role))) {
+  test(`shared read name observation: ${item.path}`, () => {
+    const read = fastqReadName(item.path);
+    if (item.role === "unlabelled") assert.equal(read, undefined);
+    else {
+      assert.equal(`r${read?.side}`, item.role);
+      assert.equal(read?.family.toLowerCase(), item.family);
+      assert.equal(read?.extension, item.extension);
+    }
+  });
+}

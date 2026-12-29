@@ -56,7 +56,12 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
         for name in ("list", "show", "scan", "remove", "import")
     },
     "library/add": {"mygenomes_library": _DATA, "paths": [_FILE]},
-    "library/set": {"mygenomes_library": _DATA, "name": "Joe Bloggs"},
+    "library/set": {
+        "mygenomes_library": _DATA,
+        "name": "Joe Bloggs",
+        "r1": _DATA + r"\reads_R1.fq",
+        "r2": _DATA + r"\reads_R2.fq",
+    },
     "ref/get": {"genome": "hs38"},
     "ref/remove": {"genome": "hs38", "ref": _DATA},
     "ref/list": {"ref": _DATA},

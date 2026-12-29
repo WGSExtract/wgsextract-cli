@@ -180,7 +180,7 @@ type PreparedSubmission struct {
 type PreflightEvaluator interface {
 	ListOperations(ctx context.Context, pctx PreflightContext) ([]OperationSpec, error)
 	DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (*OperationDescription, error)
-	Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error)
+	Estimate(ctx context.Context, req EstimateRequest) (*Estimate, error)
 	PrepareSubmission(ctx context.Context, req PrepareRequest) (*PreparedSubmission, error)
 }
 
@@ -266,14 +266,14 @@ type AlternateOutputRequest struct {
 // AlternateOutputResult is the typed response from prepare_alternate_output.
 type AlternateOutputResult struct {
 	Check      bool                `json:"check"`
-	Estimate   map[string]any      `json:"estimate,omitempty"`
+	Estimate   *Estimate           `json:"estimate,omitempty"`
 	Submission *PreparedSubmission `json:"submission,omitempty"`
 }
 
 // PublicDownloadResult is the typed response from prepare_public_download.
 type PublicDownloadResult struct {
 	Review     bool                `json:"review"`
-	Plan       map[string]any      `json:"plan,omitempty"`
+	Plan       *DownloadRerun      `json:"plan,omitempty"`
 	Submission *PreparedSubmission `json:"submission,omitempty"`
 }
 
@@ -472,7 +472,7 @@ func RunLibraryImport(ctx context.Context, eval PreflightEvaluator, req LibraryI
 type JobWorkflowEvaluator interface {
 	JobCoverage(ctx context.Context, req JobCoverageRequest) (*CoverageOutcome, error)
 	PrepareAnalysisBatch(ctx context.Context, body map[string]any, allowOnlineOnly bool, onlineOnlyDigest string, pctx PreflightContext) (*PreparedAnalysisBatch, error)
-	DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error)
+	DescribeRerun(ctx context.Context, req RerunPlanRequest) (RerunDescription, error)
 	PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error)
 	PrepareAlternateOutput(ctx context.Context, req AlternateOutputRequest) (*AlternateOutputResult, error)
 }
@@ -1442,7 +1442,7 @@ func (m *limitedWorkflowMixin) PrepareAnalysisBatch(ctx context.Context, body ma
 	return m.workflow.PrepareAnalysisBatch(ctx, body, allowOnlineOnly, onlineOnlyDigest, pctx)
 }
 
-func (m *limitedWorkflowMixin) DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error) {
+func (m *limitedWorkflowMixin) DescribeRerun(ctx context.Context, req RerunPlanRequest) (RerunDescription, error) {
 	release, err := m.base.acquire()
 	if err != nil {
 		return nil, err
@@ -1567,7 +1567,7 @@ func (l *limitedPreflightEvaluator) DescribeOperation(ctx context.Context, opNam
 	return l.inner.DescribeOperation(ctx, opName, pctx)
 }
 
-func (l *limitedPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error) {
+func (l *limitedPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (*Estimate, error) {
 	release, err := l.acquire()
 	if err != nil {
 		return nil, err
@@ -1605,6 +1605,7 @@ type PythonPreflightEvaluator struct {
 	capsCache              staticPreflightCache[*Capabilities]
 	openapiCache           staticPreflightCache[map[string]any]
 	pool                   preflightWorkerPool
+	stderrRate             preflightStderrRate
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
@@ -1729,7 +1730,6 @@ func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName
 	return out, nil
 }
 
-// Estimate delegates POST /v1/estimate to Python preflight.estimate().
 // OpenAPI returns the server OpenAPI 3.1 document from plan_helper, cached per resolved runtime identity.
 func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any, error) {
 	if e.pool.isClosed() {
@@ -1752,7 +1752,8 @@ func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any,
 	}, cloneMap)
 }
 
-func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error) {
+// Estimate delegates POST /v1/estimate to Python preflight.estimate().
+func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (*Estimate, error) {
 	params := req.Params
 	if params == nil {
 		params = map[string]any{}
@@ -1771,14 +1772,11 @@ func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateReq
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid estimate response from preflight."}
+	fields, err := responseObject(raw)
+	if err != nil {
+		return nil, invalidPreflightReply("estimate", err)
 	}
-	if err := decodeEstimateDisks(raw, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return decodeEstimate(fields)
 }
 
 // PrepareSubmission delegates job_paths.prepare_submission() to Python without acquiring owner.guard.
@@ -1967,7 +1965,7 @@ func (e *PythonPreflightEvaluator) PrepareAnalysisBatch(
 }
 
 // DescribeRerun delegates GET /v1/jobs/{id}/rerun plan computation to Python job_rerun_plan.describe_rerun().
-func (e *PythonPreflightEvaluator) DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) DescribeRerun(ctx context.Context, req RerunPlanRequest) (RerunDescription, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:           preflightActionDescribeRerun,
 		Job:              req.Job,
@@ -1979,11 +1977,7 @@ func (e *PythonPreflightEvaluator) DescribeRerun(ctx context.Context, req RerunP
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid rerun plan response from preflight."}
-	}
-	return out, nil
+	return DecodeRerunDescription(raw)
 }
 
 // PrepareRerun delegates guarded rerun parameter preparation to Python without calling JobManager.
@@ -2029,26 +2023,31 @@ func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, r
 	if err != nil {
 		return nil, err
 	}
-	return parseAlternateOutputResponse(raw)
+	out, err := parseAlternateOutputResponse(raw)
+	if err == nil && req.Check && out.Estimate == nil {
+		return nil, invalidPreflightReply("alternate-output", errors.New("missing estimate"))
+	}
+	return out, err
 }
 
 func parseAlternateOutputResponse(raw []byte) (*AlternateOutputResult, error) {
-	var out AlternateOutputResult
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid alternate-output response from preflight."}
+	// Preserve the internal wrapper's field matching and map merging. Decode
+	// the resulting estimate from raw fields so integers are checked exactly.
+	var wire struct {
+		Check      bool                       `json:"check"`
+		Estimate   map[string]json.RawMessage `json:"estimate"`
+		Submission *PreparedSubmission        `json:"submission"`
 	}
-	if out.Estimate != nil {
-		// Mirror the wrapper's case-insensitive field matching and map merging
-		// so validation sees exactly the disk array retained in out.Estimate.
-		var fields struct {
-			Estimate map[string]json.RawMessage `json:"estimate"`
-		}
-		if err := json.Unmarshal(raw, &fields); err != nil {
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, invalidPreflightReply("alternate-output", err)
+	}
+	out := AlternateOutputResult{Check: wire.Check, Submission: wire.Submission}
+	if wire.Check || wire.Estimate != nil {
+		est, err := decodeEstimate(wire.Estimate)
+		if err != nil {
 			return nil, err
 		}
-		if err := decodeEstimateDiskValue(fields.Estimate["disk"], out.Estimate); err != nil {
-			return nil, err
-		}
+		out.Estimate = est
 	}
 	if out.Submission != nil && out.Submission.Params == nil {
 		out.Submission.Params = map[string]any{}
@@ -2072,10 +2071,19 @@ func (e *PythonPreflightEvaluator) PreparePublicDownload(
 	if err != nil {
 		return nil, err
 	}
-	var out PublicDownloadResult
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid public download response from preflight."}
+	var wire struct {
+		Review     bool                `json:"review"`
+		Plan       json.RawMessage     `json:"plan"`
+		Submission *PreparedSubmission `json:"submission"`
 	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, invalidPreflightReply("public download", err)
+	}
+	plan, err := DecodeDownloadRerun(wire.Plan)
+	if err != nil {
+		return nil, err
+	}
+	out := PublicDownloadResult{Review: wire.Review, Plan: plan, Submission: wire.Submission}
 	if out.Submission != nil && out.Submission.Params == nil {
 		out.Submission.Params = map[string]any{}
 	}
@@ -2137,7 +2145,7 @@ func (e *PythonPreflightEvaluator) LibraryScanQuick(ctx context.Context, req Lib
 		return nil, err
 	}
 	invalid := &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library scan response from preflight."}
-	fields, err := scanObject(raw)
+	fields, err := responseObject(raw)
 	if err != nil {
 		return nil, invalid
 	}
@@ -2190,7 +2198,7 @@ func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req Librar
 		return nil, err
 	}
 	invalid := &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library import response from preflight."}
-	fields, err := scanObject(raw)
+	fields, err := responseObject(raw)
 	if err != nil {
 		return nil, invalid
 	}
@@ -2356,6 +2364,7 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 	}
 
 	if !resp.OK {
+		e.drainPreflightStderr(bytes.NewReader(stderrBuf), "one-shot")
 		if resp.Error == nil {
 			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight refused the request."}
 		}

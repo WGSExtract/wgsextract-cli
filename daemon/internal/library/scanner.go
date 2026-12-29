@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -199,11 +200,12 @@ type Service struct {
 	scanMu   sync.Mutex
 	cache    *scanCache
 
-	readDir      func(*os.File, int) ([]os.DirEntry, error)
-	readDirNames func(*os.File, int) ([]string, error)
-	openChildDir func(*os.File, string) (*os.File, error)
-	unlinkPhoto  func(*os.File, string) error
-	unlinkOutput func(VerifiedFile, []string, *FileStamp) error
+	readDir              func(*os.File, int) ([]os.DirEntry, error)
+	readDirNames         func(*os.File, int) ([]string, error)
+	openChildDir         func(*os.File, string) (*os.File, error)
+	unlinkPhoto          func(*os.File, string) error
+	unlinkOutput         func(VerifiedFile, []string, *FileStamp) error
+	overlapLookupWarning sync.Once
 
 	inflightMu sync.Mutex
 	inflight   *inflightScan
@@ -281,8 +283,8 @@ func NewService(opts Options) *Service {
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
-		if cacheDir, protected, ok := svc.cacheDirConfig(); ok {
-			if payload := loadDiskCache(cacheDir, protected); payload != nil {
+		if cacheDir, protected, ok, _ := svc.cacheDirConfig(); ok {
+			if payload := svc.loadDiskCache(cacheDir, protected); payload != nil {
 				svc.applyDiskCachePayload(payload)
 			}
 		}
@@ -471,7 +473,8 @@ func (s *Service) RelocateOptions(oldRoot, newRoot string) Options {
 
 // StateDirInAllowedRoots reports whether the library.json parent directory falls inside
 // any configured allowed root, browse root, or authorized My Genomes root (matching
-// library_browse.py:state_dir_in_library_roots).
+// library_browse.py:state_dir_in_library_roots). Unverifiable containment also
+// returns true, so callers cannot authorize work on an unprotected state directory.
 func (s *Service) StateDirInAllowedRoots() bool {
 	s.cfgMu.RLock()
 	regPath := strings.TrimSpace(s.opts.RegistryPath)
@@ -481,13 +484,21 @@ func (s *Service) StateDirInAllowedRoots() bool {
 	s.cfgMu.RUnlock()
 	normRoots := normalizeConfiguredRoots(roots)
 	normMG := normalizeConfiguredPath(mgRoot)
-	if stateDirInRoots(regPath, effectiveScanRoots(normRoots, normMG)) {
-		return true
+	protected := append(effectiveScanRoots(normRoots, normMG), normalizeConfiguredRoots(browseRoots)...)
+	overlap, err := stateDirOverlap(regPath, protected)
+	if err != nil {
+		_ = s.unverifiableOverlap()
 	}
-	if len(browseRoots) > 0 {
-		return stateDirInRoots(regPath, normalizeConfiguredRoots(browseRoots))
-	}
-	return false
+	return overlap || err != nil
+}
+
+var errUnverifiableOverlap = errors.New("state-directory overlap could not be verified")
+
+func (s *Service) unverifiableOverlap() error {
+	s.overlapLookupWarning.Do(func() {
+		log.Print("wgsextractd: library and cache work deferred: state-directory overlap could not be verified")
+	})
+	return errUnverifiableOverlap
 }
 
 func (s *Service) maxEntriesBudget() int {
@@ -500,30 +511,59 @@ func (s *Service) maxEntriesBudget() int {
 	return n
 }
 
+// stateDirInRoots fails closed for callers that only need admission, not diagnostics.
 func stateDirInRoots(regPath string, roots []string) bool {
-	if strings.TrimSpace(regPath) == "" {
-		return false
-	}
+	overlap, err := stateDirOverlap(regPath, roots)
+	return overlap || err != nil
+}
+
+func stateDirOverlap(regPath string, roots []string) (bool, error) {
 	normReg := normalizeConfiguredPath(regPath)
-	if normReg == "" {
-		return false
+	if normReg == "" || len(roots) == 0 {
+		return false, nil
 	}
 	stateDir := filepath.Dir(normReg)
-	realState := ""
-	if resolved, err := filepath.EvalSymlinks(stateDir); err == nil {
-		realState = filepath.Clean(resolved)
-	}
+	// Lexical overlap needs no filesystem access, including for missing folders.
 	for _, r := range roots {
 		if isPathWithinRoot(stateDir, r) {
-			return true
-		}
-		if realState != "" {
-			if realR, err := filepath.EvalSymlinks(r); err == nil && isPathWithinRoot(realState, filepath.Clean(realR)) {
-				return true
-			}
+			return true, nil
 		}
 	}
-	return false
+	var overlap bool
+	err := dataless.WithoutMaterialization(func() error {
+		realState, err := resolveOverlapPath(stateDir)
+		if err != nil {
+			return err
+		}
+		for _, r := range roots {
+			realRoot, err := resolveOverlapPath(r)
+			if err != nil {
+				return err
+			}
+			if isPathWithinRoot(realState, realRoot) {
+				overlap = true
+				return nil
+			}
+		}
+		return nil
+	})
+	return overlap, err
+}
+
+// resolveOverlapPath must run inside WithoutMaterialization. Missing directories
+// are supported: use the protected-root resolver's symlink expansion to project
+// their nonexistent suffix, rather than treating ENOENT as proof of non-overlap.
+func resolveOverlapPath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return filepath.Clean(resolved), nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if projected, ok := expandSymlinksIncludingDangling(path); ok {
+			return projected, nil
+		}
+	}
+	return "", err
 }
 
 // effectiveScanRoots returns the roots scanned for library inventory and catalog provenance:
@@ -3201,6 +3241,7 @@ type assembledMeta struct {
 }
 
 type mutationInventory struct {
+	verifiedReadStamps   map[string]FileStamp
 	opts                 Options
 	normRoots            []string
 	scanRoots            []string
@@ -3211,6 +3252,7 @@ type mutationInventory struct {
 	regStamp             *FileStamp
 	regLoadedRevision    string
 	ownershipTransferred bool
+	catalogWrites        []catalogWrite
 	lib                  *Library
 	locations            map[string]string
 	stamps               map[string]FileStamp
@@ -5345,6 +5387,7 @@ func (s *Service) assembleLibrary(
 	for pid, p := range peopleMap {
 		SortFiles(p.Files)
 		applyPrimaryMarks(p, personOverlay[pid], reg, locationsByID)
+		applyReadDiagnostics(p, personOverlay[pid], reg, locationsByID, fullStampsByID)
 		people = append(people, *p)
 	}
 	SortPeople(people)
@@ -5845,7 +5888,22 @@ func applyPrimaryMarks(person *LibraryPerson, ov *MyGenomesEntry, reg *RegistryF
 	}
 	if reg != nil {
 		if edit, ok := reg.People[person.ID]; ok {
+			readPaths, hasReads, conflict := registryReadOverride(entryReadPaths(ov), edit.Primary, locations)
+			if conflict {
+				person.ReadDefaultsUnresolved = true
+			}
+			if hasReads && !conflict {
+				for _, slot := range readSlotNames {
+					delete(chosen, slot)
+					if fid := byPathKey[PathKey(readPaths[slot])]; fid != "" {
+						chosen[slot] = fid
+					}
+				}
+			}
 			for slot, fid := range edit.Primary {
+				if isReadSlot(slot) {
+					continue
+				}
 				if fid == "" {
 					delete(chosen, slot)
 				} else if _, ok := byID[fid]; ok {
@@ -5853,7 +5911,17 @@ func applyPrimaryMarks(person *LibraryPerson, ov *MyGenomesEntry, reg *RegistryF
 				}
 			}
 		}
+		for _, visibility := range reg.Visibility {
+			if !visibility.Hidden && visibility.Primary != nil && visibility.Primary.PersonID == person.ID {
+				for _, slot := range visibility.Primary.Slots {
+					if isReadSlot(slot) {
+						person.ReadDefaultsUnresolved = true
+					}
+				}
+			}
+		}
 	}
+
 	for _, fid := range chosen {
 		if idx, ok := byID[fid]; ok {
 			person.Files[idx].Primary = true
@@ -6082,61 +6150,52 @@ func relateFASTQCompanions(files []LibraryFile, locations map[string]string) {
 	if len(files) < 2 {
 		return
 	}
-	type dirKey struct {
-		dir  string
-		name string
-	}
-	byDirName := make(map[dirKey]int, len(files))
+	type familyKey struct{ dir, family, extension string }
+	groups := make(map[familyKey][]int)
 	for i, f := range files {
-		if f.Kind != KindFASTQ {
-			continue
-		}
 		loc := locations[f.ID]
-		if loc == "" {
+		if f.Kind != KindFASTQ || loc == "" {
 			continue
 		}
-		byDirName[dirKey{dir: filepath.Dir(loc), name: strings.ToLower(f.Name)}] = i
+		role, family, ext := readNameParts(f.Name)
+		if role != "r1" && role != "r2" {
+			continue
+		}
+		key := familyKey{filepath.Dir(loc), family, ext}
+		groups[key] = append(groups[key], i)
 	}
-	for i := range files {
-		f := &files[i]
-		if f.Kind != KindFASTQ {
+	for _, indices := range groups {
+		if len(indices) != 2 {
 			continue
 		}
-		loc := locations[f.ID]
-		if loc == "" {
+		a, b := &files[indices[0]], &files[indices[1]]
+		mate, ok := fastqMateCandidate(strings.ToLower(a.Name))
+		if !ok || mate != strings.ToLower(b.Name) {
 			continue
 		}
-		if mateName, ok := fastqMateCandidate(strings.ToLower(f.Name)); ok {
-			if idx, exists := byDirName[dirKey{dir: filepath.Dir(loc), name: mateName}]; exists && idx != i {
-				f.CompanionIDs = append(f.CompanionIDs, files[idx].ID)
-			}
-		}
+		a.CompanionIDs = append(a.CompanionIDs, b.ID)
+		b.CompanionIDs = append(b.CompanionIDs, a.ID)
 	}
 }
 
 func fastqMateCandidate(lowerName string) (string, bool) {
-	pairs := [][2]string{
-		{"_r1.", "_r2."},
-		{"_r2.", "_r1."},
-		{"_r1_", "_r2_"},
-		{"_r2_", "_r1_"},
-		{"_1.f", "_2.f"},
-		{"_2.f", "_1.f"},
+	role, family, extension := readNameParts(lowerName)
+	if role != "r1" && role != "r2" {
+		return "", false
 	}
-	for _, p := range pairs {
-		if strings.Contains(lowerName, p[0]) {
-			return strings.Replace(lowerName, p[0], p[1], 1), true
+	stem := strings.TrimSuffix(lowerName, extension)
+	mate := byte('2')
+	if role == "r2" {
+		mate = '1'
+	}
+	candidate := []byte(stem)
+	// Only the digits folded by the shared parser change (literal '#' stays).
+	for i := range stem {
+		if family[i] == '#' && stem[i] != '#' {
+			candidate[i] = mate
 		}
 	}
-	// Earlier dot-delimited tokens can be part of the run name.
-	if i := max(strings.LastIndex(lowerName, ".r1."), strings.LastIndex(lowerName, ".r2.")); i >= 0 {
-		mate := "2"
-		if lowerName[i+2] == '2' {
-			mate = "1"
-		}
-		return lowerName[:i+2] + mate + lowerName[i+3:], true
-	}
-	return "", false
+	return string(candidate) + extension, true
 }
 
 func isIndexSidecarName(name string) bool {

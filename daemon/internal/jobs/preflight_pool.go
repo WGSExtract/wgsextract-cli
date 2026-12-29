@@ -604,7 +604,7 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 		lastUsed: time.Now(),
 	}
 	go func() {
-		_, _ = io.Copy(io.Discard, stderrPipe)
+		e.drainPreflightStderr(stderrPipe, fmt.Sprintf("warm worker %d", cmd.Process.Pid))
 		close(w.exited)
 	}()
 

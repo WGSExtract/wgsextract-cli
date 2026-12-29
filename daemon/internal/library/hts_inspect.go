@@ -491,7 +491,7 @@ func inspectMicroarrayCandidate(f *os.File, parentName, name string, size int64)
 			if isDatalessReadRefused(rerr) {
 				return inspectedFile{Kind: KindUnknown, OnlineOnly: true}, nil
 			}
-			return inspectedFile{}, nil
+			return inspectedFile{}, rerr
 		}
 		memberHead, ok := zipTextHead(raw, rawHeaderLimit)
 		if !ok {
@@ -504,7 +504,7 @@ func inspectMicroarrayCandidate(f *os.File, parentName, name string, size int64)
 			if isDatalessReadRefused(err) {
 				return inspectedFile{Kind: KindUnknown, OnlineOnly: true}, nil
 			}
-			return inspectedFile{}, nil
+			return inspectedFile{}, err
 		}
 	}
 	if !looksLikeMicroarrayHead(head) {
@@ -543,6 +543,9 @@ func inspectRawFile(f *os.File, parentName, name string, size int64) inspectedFi
 	}
 }
 
+// Only decoding the buffered content produces this error; file I/O errors stay distinct.
+var errInvalidGzipContent = errors.New("invalid gzip content")
+
 func readPossiblyGzippedHead(f *os.File, lowerName string, limit int64) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(f, limit))
 	if err != nil {
@@ -552,12 +555,12 @@ func readPossiblyGzippedHead(f *os.File, lowerName string, limit int64) ([]byte,
 	if gzCandidate && len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
 		gz, err := gzip.NewReader(bytes.NewReader(raw))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errInvalidGzipContent, err)
 		}
 		defer gz.Close()
 		out, rerr := io.ReadAll(io.LimitReader(gz, limit))
 		if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
-			return nil, rerr
+			return nil, fmt.Errorf("%w: %w", errInvalidGzipContent, rerr)
 		}
 		return out, nil
 	}

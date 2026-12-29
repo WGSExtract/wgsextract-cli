@@ -1,3 +1,4 @@
+import type { LibraryReadDiagnostics } from "../../app/shared/generated/server-transport.ts";
 import { DesktopApiError, desktopJson, desktopRequest, type ApiPath, type DesktopRequestInit } from "./desktop-api.ts";
 import { HttpStatusError } from "./settings/api.ts";
 import { readProgress as readJobProgress, type Progress } from "./jobs/api.ts";
@@ -80,6 +81,8 @@ export interface Person {
   sex_evidence?: SexEvidence;
   avatar?: PersonAvatar;
   catalog_unreadable?: boolean;
+  read_defaults_unresolved?: boolean;
+  read_diagnostics?: LibraryReadDiagnostics;
   files: GenomeFile[];
 }
 

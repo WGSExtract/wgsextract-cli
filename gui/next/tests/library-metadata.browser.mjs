@@ -1063,3 +1063,37 @@ test(
     assert.equal(remoteBodyText.includes(secretFallbackPath), false, "Remote session must not leak fallback path");
   }
 );
+
+test("#3170: entry-local read diagnostics explain defaults and unresolved choices", { timeout: 60_000 }, async (t) => {
+  const { people } = await startMetadataFixture();
+  Object.assign(people[0], {
+    read_defaults_unresolved: true,
+    read_diagnostics: {
+      status: "complete_pair",
+      selected: ["/data/Alice/lane_R1.fq", "/data/Alice/lane_R2.fq"],
+      alternative_sets: 2,
+      choice: "default",
+      warnings: [],
+    },
+  });
+  const [url, browser] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t)]);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(`${url}${personRoute}`);
+  await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+  await page
+    .locator(".read-diagnostic")
+    .filter({ hasText: "Default read set: /data/Alice/lane_R1.fq + /data/Alice/lane_R2.fq." })
+    .waitFor();
+  await page.locator(".read-diagnostic").filter({ hasText: "2 other read sets are available." }).waitFor();
+  await page.locator(".read-diagnostic").filter({ hasText: "Some saved read choices could not be applied." }).waitFor();
+  assert.equal(
+    (await page.locator(".read-diagnostic").allTextContents()).filter((note) => note.includes("Set as default")).length,
+    1
+  );
+  await assertMainFits(page);
+  await mkdir(new URL("../../../out/3170/", import.meta.url), { recursive: true });
+  await page.screenshot({
+    path: fileURLToPath(new URL("../../../out/3170/read-diagnostics.png", import.meta.url)),
+    fullPage: true,
+  });
+});

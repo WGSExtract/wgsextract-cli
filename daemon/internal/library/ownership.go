@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
@@ -179,27 +176,20 @@ func preserveOwnershipCancellation(ctx context.Context, err *error) {
 	}
 }
 
-// Save a copy so the original file records, exclusions and primary slots
-// remain available for a stamp-checked rollback.
-func ownershipCopy(entry *MyGenomesEntry) *MyGenomesEntry {
-	next := *entry
-	next.Files = slices.Clone(entry.Files)
-	next.Excluded = slices.Clone(entry.Excluded)
-	next.ExcludedPathKeys = maps.Clone(entry.ExcludedPathKeys)
-	next.PrimaryBySlot = maps.Clone(entry.PrimaryBySlot)
-	next.PrimaryByPathKey = maps.Clone(entry.PrimaryByPathKey)
-	next.OriginByPathKey = maps.Clone(entry.OriginByPathKey)
-	return &next
-}
-
 func (inv *mutationInventory) transferOwnership(ctx context.Context, dest *MyGenomesEntry, sources []*MyGenomesEntry, rec CatalogFileRecord) error {
-	next := ownershipCopy(dest)
-	addFileToEntry(next, rec)
-	if err := WriteGenomeConfigConfined(ctx, next, inv.isOnlineOnly); err != nil {
+	// A new destination already has a catalog to roll back if this save fails.
+	inv.ownershipTransferred = true
+	addFileToEntry(dest, rec)
+	if rec.Role == "fastq" {
+		observations, err := inv.readObservationsForEntry(ctx, dest)
+		if err != nil {
+			return err
+		}
+		chooseEntryReadDefaults(dest, observations)
+	}
+	if err := inv.saveCatalog(ctx, dest); err != nil {
 		return err
 	}
-	dest.ConfigStamp = next.ConfigStamp
-	written := []*MyGenomesEntry{dest}
 
 	// After the first save, finish or restore even on disconnect. Each
 	// confined lock has its own timeout, including stale-lock recovery.
@@ -208,33 +198,13 @@ func (inv *mutationInventory) transferOwnership(ctx context.Context, dest *MyGen
 	}
 	nearest := nearestOwnershipCatalog(rec.Path, inv.catalogByFolder)
 	for _, entry := range sources {
-		next := ownershipCopy(entry)
-		if !removeFilesFromEntryOpt(next, []string{rec.Path}, entry == nearest) {
+		if !removeFilesFromEntryOpt(entry, []string{rec.Path}, entry == nearest) {
 			continue
 		}
-		if err := WriteGenomeConfigConfined(ctx, next, inv.isOnlineOnly); err != nil {
-			var failed []string
-			for _, original := range slices.Backward(written) {
-				if restoreErr := WriteGenomeConfigConfined(ctx, original, inv.isOnlineOnly); restoreErr != nil {
-					path := filepath.Join(original.Folder, GenomeConfigFileName)
-					log.Printf("wgsextractd: ownership transfer failed (%v); could not restore %q: %v", err, path, restoreErr)
-					failed = append(failed, path)
-				}
-			}
-			if len(failed) != 0 {
-				paths := strings.Join(failed, "; ")
-				return &APIError{
-					Status: http.StatusInternalServerError, Code: "ownership_restore_failed",
-					Reason: "restore_failed", Path: paths,
-					Message: fmt.Sprintf("Could not restore these catalogs: %s. Refresh the Library, then move the file again.", paths),
-				}
-			}
+		if err := inv.saveCatalog(ctx, entry); err != nil {
 			return err
 		}
-		entry.ConfigStamp = next.ConfigStamp
-		written = append(written, entry)
 	}
-	inv.ownershipTransferred = true
 	delete(inv.reg.Assignments, PathID(rec.Path))
 	return nil
 }

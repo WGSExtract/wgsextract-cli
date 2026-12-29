@@ -732,10 +732,14 @@ def test_realign_keeps_streaming_when_only_metal_would_not_fit(tmp_path, bwa_bin
 
 
 @pytest.mark.usefixtures("apple_silicon")
-@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac package executables")
-def test_completed_upstream_realign_survives_mac_install_with_gpu_config(
-    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="POSIX package executables")
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_3058_completed_upstream_realign_survives_package_install_with_gpu_config(
+    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines, system
 ):
+    monkeypatch.setattr(native_aligners.platform, "system", lambda: system)
+    if system == "Linux":
+        monkeypatch.setattr(native_aligners.platform, "machine", lambda: "x86_64")
     reads = _genome_sized_reads(tmp_path, monkeypatch)
     source = _copy_bam(_bwa_baselines(without_samblaster=True).bam, tmp_path / "old")
     ram(2 * GIB + _needed(reads, "256M") - GIB // 4)
@@ -758,12 +762,28 @@ def test_completed_upstream_realign_survives_mac_install_with_gpu_config(
     first = run()
     (bam,) = out.glob("*_aligned.bam")
     written = bam.stat().st_mtime_ns
-    _install_build(
-        tmp_path / "libexec" / "wgse-aligners", "bwa", real=str(bwa_bin / "bwa")
+    package = (
+        tmp_path / "bin"
+        if system == "Linux"
+        else tmp_path / "libexec" / "wgse-aligners"
+    )
+    installed = _install_build(
+        package,
+        "bwa",
+        _cuda_capabilities("bwa") if system == "Linux" else None,
+        real=str(bwa_bin / "bwa"),
+    )
+    if system == "Linux":
+        monkeypatch.setenv("PATH", str(package) + os.pathsep + os.environ["PATH"])
+    # Linux keeps name-based execution; Mac's private libexec uses its path.
+    assert native_aligners.installed_build("bwa").command == (
+        "wgse-bwa" if system == "Linux" else str(installed)
     )
     resumed = run()
     assert not _native(first) and not _native(resumed)
     assert bam.stat().st_mtime_ns == written
+    journal = json.loads(bam.with_suffix(".bam.steps.json").read_text(encoding="utf-8"))
+    assert "prefer_native_gpu" not in journal["steps"]["align"]["params"]
 
 
 @pytest.mark.usefixtures("apple_silicon")

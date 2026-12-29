@@ -13,7 +13,6 @@ import json
 import os
 import signal
 import sys
-import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -842,16 +841,77 @@ _ACTION_HANDLERS: dict[str, _ActionHandler] = {
 }
 
 
+_MAX_LOOKUP_REDACTION_CHARS = 4 << 10
+_MAX_LOOKUP_SUMMARY_BYTES = (
+    1024  # Leaves room for the prefix in the daemon's 4 KiB line buffer.
+)
+
+
+def _lookup_failure_summary(req: Mapping[str, Any], exc: Exception) -> str:
+    kind = type(exc).__name__
+    try:
+        message = exc.strerror if isinstance(exc, OSError) else str(exc)
+        if message is None:
+            return kind
+        omitted = f"{kind}: lookup message omitted ({len(message)} characters)"
+        if len(message) > _MAX_LOOKUP_REDACTION_CHARS:
+            return omitted
+
+        args = req.get("args")
+        query = req.get("query")
+        raw_paths = query.get("path") if isinstance(query, Mapping) else None
+        if not isinstance(raw_paths, list):
+            raw_paths = [args.get("path")] if isinstance(args, Mapping) else []
+        paths = [path for path in raw_paths if isinstance(path, str)]
+        if sum(map(len, paths)) > _MAX_LOOKUP_REDACTION_CHARS:
+            return omitted
+
+        from wgsextract_cli.core.issue_report import path_components
+        from wgsextract_cli.core.issue_report.redaction import Redactor, file_stems
+
+        stems = {stem for path in paths for stem in file_stems(path)}
+        redactor = Redactor.for_this_computer(sensitive=stems | path_components(paths))
+        summary = " ".join(redactor.text(f"{kind}: {message}").splitlines())
+        # Do not cut through a value that the daemon's scrubber has yet to examine.
+        return (
+            summary
+            if len(summary.encode("utf-8")) <= _MAX_LOOKUP_SUMMARY_BYTES
+            else omitted
+        )
+    except Exception:
+        return kind
+
+
+def _request_action(req: Mapping[str, Any]) -> str | None:
+    raw_action = req.get("action")
+    return (
+        _ACTION_ALIASES.get(raw_action, raw_action)
+        if isinstance(raw_action, str)
+        else None
+    )
+
+
+def _lookup_failure(
+    req: Mapping[str, Any], exc: Exception, *, handler_started: bool
+) -> ErrorResponse:
+    # Before dispatch, exception text can name a config file outside the lookup path.
+    # Keep the error response generic even if stderr fails.
+    with contextlib.suppress(Exception):
+        summary = (
+            _lookup_failure_summary(req, exc)
+            if handler_started
+            else f"{type(exc).__name__}: lookup configuration failed"
+        )
+        print(f"preflight lookup: {summary}", file=sys.stderr)
+    return _error_response(500, "internal", "Lookup failed.")
+
+
 def handle_request(req: Mapping[str, Any]) -> HelperResponse:
     """Dispatch one decoded JSON preflight request and return the response envelope."""
     action = None
+    handler_started = False
     try:
-        raw_action = req.get("action")
-        action = (
-            _ACTION_ALIASES.get(raw_action, raw_action)
-            if isinstance(raw_action, str)
-            else None
-        )
+        action = _request_action(req)
         ctx = parse_context(req.get("context"))
         if ctx.config_path or ctx.workspace_dir:
             use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
@@ -859,8 +919,9 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
         handler = _ACTION_HANDLERS.get(action) if action is not None else None
         if handler is None:
             raise RequestError(
-                400, "usage", f"Unknown preflight action {raw_action!r}."
+                400, "usage", f"Unknown preflight action {req.get('action')!r}."
             )
+        handler_started = True
         return {"ok": True, "data": handler(req, ctx, guard)}
     except RequestError as err:
         online_only: OnlineOnlyErrorPayload | None = None
@@ -878,8 +939,7 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
         return response
     except Exception as exc:
         if action == ACTION_LOOKUP:
-            traceback.print_exc(file=sys.stderr)
-            return _error_response(500, "internal", "Lookup failed.")
+            return _lookup_failure(req, exc, handler_started=handler_started)
         return _error_response(500, "internal", f"Preflight failed: {exc}")
 
 
@@ -1109,7 +1169,12 @@ def run_serve_loop(
                 with scoped_config(cfg_path, workspace_dir=ws_dir):
                     response = handle_request(decoded)
             except Exception as exc:
-                response = _error_response(500, "internal", f"Preflight failed: {exc}")
+                if _request_action(decoded) == ACTION_LOOKUP:
+                    response = _lookup_failure(decoded, exc, handler_started=False)
+                else:
+                    response = _error_response(
+                        500, "internal", f"Preflight failed: {exc}"
+                    )
             finally:
                 library_mygenomes.clear_allowed_cache()
         _write_response(out_stream, response)

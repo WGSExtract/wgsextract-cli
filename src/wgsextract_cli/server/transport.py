@@ -309,6 +309,18 @@ class LibraryAvatarRemoval(TypedDict):
     avatar: LibraryAvatar | None
 
 
+class LibraryReadDiagnosticsRequired(TypedDict):
+    status: str
+    selected: list[str]
+    alternative_sets: int
+    choice: str
+    warnings: list[str]
+
+
+class LibraryReadDiagnostics(LibraryReadDiagnosticsRequired, total=False):
+    pacbio_ambiguity: bool
+
+
 class LibraryPersonRequired(TypedDict):
     id: str
     name: str
@@ -324,6 +336,8 @@ class LibraryPerson(LibraryPersonRequired, total=False):
     sex_evidence: LibrarySex
     avatar: LibraryAvatar
     catalog_unreadable: bool
+    read_defaults_unresolved: bool
+    read_diagnostics: LibraryReadDiagnostics
 
 
 class LibraryRootDiagnosticRequired(TypedDict):

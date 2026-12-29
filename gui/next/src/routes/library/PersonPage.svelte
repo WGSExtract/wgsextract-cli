@@ -13,6 +13,7 @@
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
+  import { staleLibraryMessage } from "../../library-limit.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import {
     createLinkedTimeoutSignal,
@@ -148,13 +149,10 @@
       );
       libraryEdit.changed(message("next.files.originUpdated"));
     } catch (reason) {
-      if (
-        reason instanceof LibraryError &&
-        (reason.code === "library_changed" || reason.code === "library_saved_refresh_required")
-      ) {
-        originError =
-          reason.code === "library_saved_refresh_required" ? text.librarySavedRefreshRequired : text.libraryChanged;
-        libraryEdit.changed(originError);
+      const problem = staleLibraryMessage(reason);
+      if (problem) {
+        originError = problem;
+        libraryEdit.changed(problem);
       } else {
         originError = text.libraryEditFailed;
       }

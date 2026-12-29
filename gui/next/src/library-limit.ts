@@ -1,6 +1,17 @@
 import type { GenomeFile, Library, Person } from "./library.ts";
-import type { LibraryError } from "./library-edit.ts";
+import { LibraryError } from "./library-edit.ts";
 import { message, plural } from "./locale.ts";
+import { text } from "./strings.ts";
+
+export function staleLibraryMessage(reason: unknown): string | undefined {
+  if (!(reason instanceof LibraryError)) return undefined;
+  if (reason.code === "library_changed") return text.libraryChanged;
+  if (reason.code === "library_saved_refresh_required") return text.librarySavedRefreshRequired;
+  if (reason.code === "catalog_restore_failed")
+    return message("next.library.limit.catalogRestore", { path: reason.path ?? "" });
+  if (reason.code === "ownership_restore_failed") return ownershipProblem(reason);
+  return undefined;
+}
 
 export function ownershipProblem(error: LibraryError): string {
   const path = error.path;

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 const (
@@ -135,7 +136,9 @@ func hasDotDotSegment(p string) bool {
 	return false
 }
 
-func (s *Service) cacheDirConfig() (string, []string, bool) {
+// cacheDirConfig distinguishes disabled/overlapping caches (ok=false) from
+// unverifiable containment (err!=nil), which must retain pending writes for retry.
+func (s *Service) cacheDirConfig() (string, []string, bool, error) {
 	s.cfgMu.RLock()
 	cacheDir := strings.TrimSpace(s.opts.CacheDir)
 	roots := append([]string(nil), s.opts.AllowedRoots...)
@@ -144,12 +147,12 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 	mgRoot := s.opts.MyGenomesRoot
 	s.cfgMu.RUnlock()
 	if cacheDir == "" || hasDotDotSegment(cacheDir) || hasDotDotSegment(mgRoot) {
-		return "", nil, false
+		return "", nil, false, nil
 	}
 	for _, list := range [][]string{roots, browseRoots, refRoots} {
 		for _, raw := range list {
 			if hasDotDotSegment(raw) {
-				return "", nil, false
+				return "", nil, false, nil
 			}
 		}
 	}
@@ -165,8 +168,12 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 	protected = append(protected, normRef...)
 
 	probePath := filepath.Join(cacheDir, DiskCacheFilename)
-	if stateDirInRoots(probePath, protected) {
-		return "", nil, false
+	overlap, err := stateDirOverlap(probePath, protected)
+	if err != nil {
+		return "", nil, false, s.unverifiableOverlap()
+	}
+	if overlap {
+		return "", nil, false, nil
 	}
 	// Also check canonicalized missing-root projections (deepest existing ancestor resolved
 	// via EvalSymlinks + remaining non-existent suffix) against the cache directory.
@@ -174,12 +181,16 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 	if absCache, err := filepath.Abs(canonCache); err == nil {
 		canonCache = mapDarwinSystemRootAlias(filepath.Clean(absCache))
 	}
-	for _, spec := range resolveProtectedRootSpecs(protected) {
-		if spec.uncertain || (spec.canonicalPath != "" && isPathWithinRoot(canonCache, spec.canonicalPath)) {
-			return "", nil, false
+	specs := resolveProtectedRootSpecs(protected)
+	if protectedRootsUncertain(specs) {
+		return "", nil, false, s.unverifiableOverlap()
+	}
+	for _, spec := range specs {
+		if spec.canonicalPath != "" && isPathWithinRoot(canonCache, spec.canonicalPath) {
+			return "", nil, false, nil
 		}
 	}
-	return cacheDir, protected, true
+	return cacheDir, protected, true, nil
 }
 
 // protectedRootSpec captures both existing protected roots (verified by file identity) and
@@ -232,10 +243,17 @@ func expandSymlinksIncludingDangling(cleanAbs string) (string, bool) {
 				if rerr != nil {
 					return "", false
 				}
-				// Fail closed on any raw link target containing a ".." segment: lexical
-				// Join/Clean would collapse ".." before resolving preceding symlinks.
-				if hasDotDotSegment(target) {
-					return "", false
+				// Leading parents in a relative target walk the already symlink-free
+				// prefix. Parents after a name could cross an unresolved symlink.
+				namedSegment := filepath.IsAbs(target)
+				for _, part := range strings.FieldsFunc(target, func(r rune) bool { return r == '/' || r == '\\' }) {
+					if part == ".." {
+						if namedSegment {
+							return "", false
+						}
+					} else if part != "." {
+						namedSegment = true
+					}
 				}
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(prefix, target)
@@ -261,75 +279,96 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 		return nil
 	}
 	specs := make([]protectedRootSpec, 0, len(protectedRoots))
-	for _, raw := range protectedRoots {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		if hasDotDotSegment(raw) {
-			specs = append(specs, protectedRootSpec{uncertain: true})
-			continue
-		}
-		absR, err := filepath.Abs(raw)
-		if err != nil {
-			specs = append(specs, protectedRootSpec{uncertain: true})
-			continue
-		}
-		cleanR := mapDarwinSystemRootAlias(filepath.Clean(absR))
-		expandedR, ok := expandSymlinksIncludingDangling(cleanR)
-		if !ok {
-			specs = append(specs, protectedRootSpec{uncertain: true})
-			continue
-		}
-		var revPending []string
-		cur := expandedR
-		var found *confined.FileMeta
-		var statErr error
-		for {
-			if _, serr := os.Stat(cur); serr == nil {
-				var meta confined.FileMeta
-				if meta, statErr = confined.StatPath(cur, true); statErr == nil {
-					found = &meta
+	err := dataless.WithoutMaterialization(func() error {
+		for _, raw := range protectedRoots {
+			if strings.TrimSpace(raw) == "" {
+				continue
+			}
+			if hasDotDotSegment(raw) {
+				specs = append(specs, protectedRootSpec{uncertain: true})
+				continue
+			}
+			absR, err := filepath.Abs(raw)
+			if err != nil {
+				specs = append(specs, protectedRootSpec{uncertain: true})
+				continue
+			}
+			cleanR := mapDarwinSystemRootAlias(filepath.Clean(absR))
+			expandedR, err := resolveOverlapPath(cleanR)
+			if err != nil {
+				specs = append(specs, protectedRootSpec{uncertain: true})
+				continue
+			}
+			var revPending []string
+			cur := expandedR
+			var found *confined.FileMeta
+			var statErr error
+			for {
+				if _, serr := os.Stat(cur); serr == nil {
+					var meta confined.FileMeta
+					if meta, statErr = confined.StatPath(cur, true); statErr == nil {
+						found = &meta
+					}
+					break
+				} else if !errors.Is(serr, os.ErrNotExist) {
+					statErr = serr
+					break
 				}
-				break
+				parent := filepath.Dir(cur)
+				if parent == cur {
+					break
+				}
+				revPending = append(revPending, filepath.Base(cur))
+				cur = parent
 			}
-			parent := filepath.Dir(cur)
-			if parent == cur {
-				break
+			if statErr != nil {
+				specs = append(specs, protectedRootSpec{uncertain: true})
+				continue
 			}
-			revPending = append(revPending, filepath.Base(cur))
-			cur = parent
-		}
-		if statErr != nil {
-			specs = append(specs, protectedRootSpec{uncertain: true})
-			continue
-		}
-		if found == nil {
-			specs = append(specs, protectedRootSpec{canonicalPath: expandedR})
-			continue
-		}
-		canonCur := cur
-		if resolved, rerr := filepath.EvalSymlinks(cur); rerr == nil {
-			canonCur = mapDarwinSystemRootAlias(filepath.Clean(resolved))
-		}
-		if len(revPending) == 0 {
+			if found == nil {
+				specs = append(specs, protectedRootSpec{canonicalPath: expandedR})
+				continue
+			}
+			canonCur := cur
+			if resolved, rerr := filepath.EvalSymlinks(cur); rerr == nil {
+				canonCur = mapDarwinSystemRootAlias(filepath.Clean(resolved))
+			} else {
+				specs = append(specs, protectedRootSpec{uncertain: true})
+				continue
+			}
+			if len(revPending) == 0 {
+				specs = append(specs, protectedRootSpec{
+					existing:      found,
+					canonicalPath: canonCur,
+				})
+				continue
+			}
+			pending := make([]string, len(revPending))
+			for i := range revPending {
+				pending[i] = revPending[len(revPending)-1-i]
+			}
+			canonParts := append([]string{canonCur}, pending...)
 			specs = append(specs, protectedRootSpec{
-				existing:      found,
-				canonicalPath: canonCur,
+				ancestor:        found,
+				pendingSegments: pending,
+				canonicalPath:   filepath.Clean(filepath.Join(canonParts...)),
 			})
-			continue
 		}
-		pending := make([]string, len(revPending))
-		for i := range revPending {
-			pending[i] = revPending[len(revPending)-1-i]
-		}
-		canonParts := append([]string{canonCur}, pending...)
-		specs = append(specs, protectedRootSpec{
-			ancestor:        found,
-			pendingSegments: pending,
-			canonicalPath:   filepath.Clean(filepath.Join(canonParts...)),
-		})
+		return nil
+	})
+	if err != nil {
+		return []protectedRootSpec{{uncertain: true}}
 	}
 	return specs
+}
+
+func protectedRootsUncertain(specs []protectedRootSpec) bool {
+	for _, spec := range specs {
+		if spec.uncertain {
+			return true
+		}
+	}
+	return false
 }
 
 func handleMatchesAnySpec(dirFD *os.File, curPath string, specs []protectedRootSpec) bool {
@@ -433,6 +472,9 @@ func openSafeCacheDir(cacheDir string, protectedRoots []string, create bool) (*o
 	}
 
 	specs := resolveProtectedRootSpecs(protectedRoots)
+	if protectedRootsUncertain(specs) {
+		return nil, errUnverifiableOverlap
+	}
 
 	cur, err := confined.OpenDirNoFollow(volRoot)
 	if err != nil {
@@ -501,9 +543,12 @@ func openSafeCacheDir(cacheDir string, protectedRoots []string, create bool) (*o
 	return cur, nil
 }
 
-func loadDiskCache(cacheDir string, protectedRoots []string) *diskScanCachePayload {
+func (s *Service) loadDiskCache(cacheDir string, protectedRoots []string) *diskScanCachePayload {
 	dirFD, err := openSafeCacheDir(cacheDir, protectedRoots, false)
 	if err != nil {
+		if errors.Is(err, errUnverifiableOverlap) {
+			_ = s.unverifiableOverlap()
+		}
 		return nil
 	}
 	defer dirFD.Close()
@@ -863,7 +908,10 @@ func (s *Service) flushDiskCacheSync() error {
 // admission, per-step protected-root identity checks, and atomic rename against root/option
 // changes. dirty is cleared ONLY AFTER atomic rename succeeds.
 func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
-	cacheDir, protected, ok := s.cacheDirConfig()
+	cacheDir, protected, ok, configErr := s.cacheDirConfig()
+	if configErr != nil {
+		return configErr
+	}
 	if !ok {
 		s.cache.mu.Lock()
 		s.cache.dirty = false
@@ -877,6 +925,9 @@ func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 
 	dirFD, err := openSafeCacheDir(cacheDir, protected, dirty)
 	if err != nil {
+		if errors.Is(err, errUnverifiableOverlap) {
+			return s.unverifiableOverlap()
+		}
 		if !dirty && errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -901,8 +952,15 @@ func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 	}
 
 	// Re-verify protected-root identity on the opened handle before writing.
-	latestCacheDir, latestProtected, stillOK := s.cacheDirConfig()
-	if !stillOK || handleMatchesAnySpec(dirFD, latestCacheDir, resolveProtectedRootSpecs(latestProtected)) {
+	latestCacheDir, latestProtected, stillOK, configErr := s.cacheDirConfig()
+	if configErr != nil {
+		return configErr
+	}
+	latestSpecs := resolveProtectedRootSpecs(latestProtected)
+	if protectedRootsUncertain(latestSpecs) {
+		return s.unverifiableOverlap()
+	}
+	if !stillOK || handleMatchesAnySpec(dirFD, latestCacheDir, latestSpecs) {
 		s.cache.mu.Lock()
 		s.cache.dirty = false
 		s.cache.mu.Unlock()
@@ -932,12 +990,18 @@ func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 // cache directory when atomic rewrite fails during invalidation so a stale last_snapshot
 // cannot be silently served after restart.
 func (s *Service) unlinkStaleDiskCacheLocked() error {
-	cacheDir, protected, ok := s.cacheDirConfig()
+	cacheDir, protected, ok, configErr := s.cacheDirConfig()
+	if configErr != nil {
+		return configErr
+	}
 	if !ok {
 		return nil
 	}
 	dirFD, err := openSafeCacheDir(cacheDir, protected, false)
 	if err != nil {
+		if errors.Is(err, errUnverifiableOverlap) {
+			return s.unverifiableOverlap()
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

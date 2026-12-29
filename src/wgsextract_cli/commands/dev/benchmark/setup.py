@@ -182,7 +182,7 @@ def _run_core_benchmark_setup_steps(
     align_r2 = (
         real_dataset.fastq_r2 if real_dataset and real_dataset.fastq_r2 else unalign_r2
     )
-    aligned_bam = align_dir / f"{_align_output_stem(align_r1)}_aligned.bam"
+    aligned_bam = align_dir / f"{_align_output_stem(align_r1, align_r2)}_aligned.bam"
     record(
         _run_cli_step(
             job,
@@ -212,6 +212,6 @@ def _run_core_benchmark_setup_steps(
     return analysis_bam, unalign_r1, unalign_r2
 
 
-def _align_output_stem(fastq_path: Path) -> str:
+def _align_output_stem(fastq_path: Path, mate_path: Path) -> str:
     # The name align gives a paired run's output, computed the way align does.
-    return pair_stem(reads_stem(str(fastq_path)))
+    return pair_stem(reads_stem(str(fastq_path)), str(fastq_path), str(mate_path))

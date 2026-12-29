@@ -93,6 +93,7 @@ def test_estimate_succeeds_and_fails_closed_for_unallowed_paths(tmp_path: Path) 
         }
     )
     assert ok["ok"] is True
+    validate(ok["data"], "Estimate")
     assert ok["data"]["ready"] is True
 
     # Non-nil empty allowed=[] MUST fail closed with 403 path_not_allowed.
@@ -1068,6 +1069,7 @@ def test_prepare_analysis_batch_rerun_and_alternate_output(tmp_path: Path) -> No
         }
     )
     assert plan["ok"] is True
+    validate(plan["data"], "OfflineRerun")
     assert plan["data"]["kind"] == "offline"
 
     prep_rerun = plan_helper.handle_request(
@@ -1121,6 +1123,7 @@ def test_prepare_analysis_batch_rerun_and_alternate_output(tmp_path: Path) -> No
     assert alt_check["ok"] is True
     assert alt_check["data"]["check"] is True
     assert isinstance(alt_check["data"]["estimate"], dict)
+    validate(alt_check["data"]["estimate"], "Estimate")
 
     alt_sub = plan_helper.handle_request(
         {

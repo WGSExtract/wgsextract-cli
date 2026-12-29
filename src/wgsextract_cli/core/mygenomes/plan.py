@@ -22,8 +22,6 @@ from wgsextract_cli.core.dataless_io import (
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     GenomeConfigChanged,
-    fastq_mate,
-    fastq_pairs,
 )
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
@@ -61,6 +59,15 @@ from wgsextract_cli.core.paths import (
     is_reparse_link,
 )
 from wgsextract_cli.core.pinned_folder import pin_folder
+from wgsextract_cli.core.read_inventory import (
+    READ_SLOTS,
+    observe_read,
+    ranked_read_default,
+    resolve_library_reads,
+)
+from wgsextract_cli.core.read_names import read_name
+from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
+from wgsextract_cli.core.read_set import ReadChoice, ReadSetRequest, resolve_read_set
 from wgsextract_cli.core.result_files import OUTSIDE_CALL_SOURCE_SUFFIX
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -202,6 +209,14 @@ def add_files(target: Entry, files: list[CatalogFile]) -> list[CatalogFile]:
 def remove_files(target: Entry, paths: list[Path]) -> list[Path]:
     """Take files out of an entry. A file inside the entry folder stays on
     disk, listed as excluded; nothing is deleted."""
+    previous = target.primary
+    removed_keys = {path_key(path) for path in paths}
+    keep_r1_only = (
+        "fastq_r1" in previous
+        and "fastq_r2" in previous
+        and path_key(previous["fastq_r2"]) in removed_keys
+        and path_key(previous["fastq_r1"]) not in removed_keys
+    )
     removed = []
     for path in paths:
         f = target.find(path)
@@ -217,7 +232,7 @@ def remove_files(target: Entry, paths: list[Path]) -> list[Path]:
         for key, chosen in target.primary.items():
             if path_key(chosen) == path_key(path):
                 target.set_primary(key, None)
-    choose_primary(target)
+    choose_primary(target, infer_reads=not keep_r1_only)
     return removed
 
 
@@ -252,7 +267,10 @@ _PARTIAL_SUBTYPES = frozenset(
 
 
 def infer_typed_defaults(
-    files: list[CatalogFile], existing: dict[str, Path] | None = None
+    files: list[CatalogFile],
+    existing: dict[str, Path] | None = None,
+    *,
+    infer_reads: bool = True,
 ) -> dict[str, Path]:
     """Compute typed default slots for an entry's files without mutating it."""
     usable = [f for f in files if not f.hidden and not f.archive and f.path.is_file()]
@@ -260,7 +278,9 @@ def infer_typed_defaults(
         path_key(f.path): classify_subtype(f.path, f.role, origin=f.origin)
         for f in usable
     }
-    chosen: dict[str, Path] = {k: p for k, p in (existing or {}).items() if p.is_file()}
+    chosen: dict[str, Path] = {
+        k: p for k, p in (existing or {}).items() if k in READ_SLOTS or p.is_file()
+    }
 
     if "alignment" not in chosen:
         alignments = sorted(
@@ -301,26 +321,47 @@ def infer_typed_defaults(
         if raws:
             chosen["microarray"] = raws[0].path
 
-    if "fastq_r1" not in chosen:
-        reads = sorted((f for f in usable if f.role == "fastq"), key=_rank_size)
-        pairs = fastq_pairs([f.path for f in reads])
-        if pairs:
-            r1, r2 = pairs[0]
-            if r1 is not None:
-                chosen["fastq_r1"] = r1
-            if r2 is not None:
-                chosen["fastq_r2"] = r2
+    if not infer_reads:
+        return chosen
+
+    reads = sorted(
+        (f for f in files if f.role == "fastq" and not f.hidden and not f.archive),
+        key=_rank_size,
+    )
+    resolution = resolve_library_reads(
+        tuple(observe_read(f.path, f.origin) for f in reads),
+        {key: value for key, value in chosen.items() if key in READ_SLOTS},
+    )
+    if not any(slot in chosen for slot in READ_SLOTS):
+        resolution = ranked_read_default(resolution)
+    if resolution.status in {"complete_pair", "single_end"}:
+        assert resolution.selected is not None
+        for slot, file in zip(
+            READ_SLOTS, (resolution.selected.r1, resolution.selected.r2), strict=True
+        ):
+            if file is not None:
+                chosen[slot] = Path(file.path)
+            else:
+                chosen.pop(slot, None)
 
     return chosen
 
 
-def choose_primary(target: Entry) -> None:
+def choose_primary(target: Entry, *, infer_reads: bool = True) -> None:
     """Pick the alignment, VCF (overall and SNP/InDel/CNV/SV/chrY/chrM), FASTA,
     microarray, and read set defaults where unset or gone."""
-    inferred = infer_typed_defaults(target.files, target.primary)
+    current = target.primary
+    inferred = infer_typed_defaults(target.files, current, infer_reads=infer_reads)
     for slot, path in inferred.items():
-        if slot not in target.primary or not target.primary[slot].is_file():
+        if slot not in READ_SLOTS and (
+            slot not in current or not current[slot].is_file()
+        ):
             target.set_primary(slot, path)
+    # Both read slots are one proposal. The caller saves once with its existing
+    # catalogue stamp/lock; unchanged saved spellings are left untouched.
+    for slot in READ_SLOTS:
+        if current.get(slot) != inferred.get(slot):
+            target.set_primary(slot, inferred.get(slot))
 
 
 def _included_plan_files(item: dict[str, Any]) -> Iterator[tuple[Path, dict[str, Any]]]:
@@ -519,7 +560,7 @@ def primary_slot(role: str, path: Path) -> str | None:
     if role == "microarray":
         return "microarray"
     if role == "fastq":
-        return "fastq_r2" if fastq_mate(path) == 2 else "fastq_r1"
+        return "fastq_r2" if read_name(path)[0] == "r2" else "fastq_r1"
     return None
 
 
@@ -545,10 +586,123 @@ def set_primary(target: Entry, path: Path, *, library: Path | None = None) -> st
     slot = primary_slot(f.role, f.path)
     if slot is None:
         raise UsageError(f"{path.name} is {f.role}; choose an alignment, VCF or FASTQ.")
+    if f.role == "fastq":
+        set_primary_defaults(target, (f.path,))
+        return slot
     target.set_primary(slot, f.path)
     if f.role == "vcf" and slot != "vcf":
         target.set_primary("vcf", f.path)
     return slot
+
+
+def set_primary_defaults(
+    target: Entry,
+    paths: tuple[Path, ...],
+    *,
+    r1: Path | None = None,
+    r2: Path | None = None,
+) -> None:
+    """Plan a whole read choice before mutating any default slots."""
+    if not paths and r1 is None and r2 is None:
+        return
+    from wgsextract_cli.core.mygenomes.library import entry_files
+
+    views = entry_files(target)
+    available = {
+        path_key(view.file.path): view.file
+        for view in views
+        if not view.file.hidden and not view.file.archive
+    }
+
+    def member(path: Path) -> CatalogFile:
+        found = available.get(path_key(path))
+        if found is None:
+            raise UsageError(f"{path} is not a file of {target.id}; add it first.")
+        return found
+
+    selected = [member(path) for path in paths]
+    read_edits = [file for file in selected if file.role == "fastq"]
+    if (r1 is None) != (r2 is None):
+        raise UsageError(
+            "Give --r1 and --r2 together; use --primary PATH for a single read file."
+        )
+    if r1 is not None and read_edits:
+        raise UsageError(
+            "Use --r1 and --r2, or FASTQ --primary edits, not both in one call."
+        )
+    choice = None
+    if r1 is not None and r2 is not None:
+        first, second = member(r1), member(r2)
+        if first.role != "fastq" or second.role != "fastq":
+            raise UsageError("--r1 and --r2 must name FASTQ files of this entry.")
+        choice = ReadChoice(
+            observe_read(first.path, first.origin),
+            observe_read(second.path, second.origin),
+            "explicit_default",
+        )
+    elif len(read_edits) == 1:
+        file = read_edits[0]
+        observed = observe_read(file.path, file.origin)
+        choice = (
+            ReadChoice(None, observed, "explicit_default")
+            if observed.role == "r2"
+            else ReadChoice(observed, origin="explicit_default")
+        )
+    elif read_edits:
+        r1_files = [file for file in read_edits if read_name(file.path)[0] == "r1"]
+        r2_files = [file for file in read_edits if read_name(file.path)[0] == "r2"]
+        if len(read_edits) != 2 or len(r1_files) != 1 or len(r2_files) != 1:
+            raise UsageError(
+                "Choose one labelled R1/R2 pair with --primary, or use --r1 PATH --r2 PATH for an unlabelled pair."
+            )
+        choice = ReadChoice(
+            observe_read(r1_files[0].path, r1_files[0].origin),
+            observe_read(r2_files[0].path, r2_files[0].origin),
+            "explicit_default",
+        )
+    resolved = None
+    if choice is not None:
+        result = resolve_read_set(
+            ReadSetRequest(
+                tuple(
+                    observe_read(view.file.path, view.file.origin)
+                    for view in views
+                    if view.file.role == "fastq"
+                    and not view.file.hidden
+                    and not view.file.archive
+                ),
+                explicit=choice,
+            )
+        )
+        if result.status not in {"complete_pair", "single_end"}:
+            raise UsageError(
+                f"Read defaults are {result.status.replace('_', ' ')}; choose --r1 PATH --r2 PATH together."
+            )
+        resolved = result.selected
+        assert resolved is not None
+        validate_read_pair_inputs(
+            "reads align",
+            Path(resolved.r1.path) if resolved.r1 else None,
+            Path(resolved.r2.path) if resolved.r2 else None,
+        )
+    # All validation succeeded. The caller performs one stamp-checked save.
+    for file in selected:
+        if file.role != "fastq":
+            if target.find(file.path) is None:
+                target.files.append(file)
+            set_primary(target, file.path)
+    if resolved is not None:
+        for slot, selected_read in zip(
+            READ_SLOTS, (resolved.r1, resolved.r2), strict=True
+        ):
+            target.set_primary(
+                slot, Path(selected_read.path) if selected_read else None
+            )
+            if (
+                selected_read is not None
+                and target.find(Path(selected_read.path)) is None
+            ):
+                target.files.append(member(Path(selected_read.path)))
 
 
 def set_origin(target: Entry, path: Path, origin: Origin, library: Path) -> CatalogFile:

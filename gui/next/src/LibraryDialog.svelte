@@ -16,7 +16,7 @@
   } from "./library-edit.ts";
   import type { Person } from "./library.ts";
   import { useLibraryCatalog } from "./library-catalog-context.ts";
-  import { ownershipProblem } from "./library-limit.ts";
+  import { ownershipProblem, staleLibraryMessage } from "./library-limit.ts";
   import { message } from "./locale.ts";
   import PersonRemoveConfirm from "./routes/library/PersonRemoveConfirm.svelte";
   import { metaText, removeOutputsErrorMessage, type RemoveOutputsState } from "./routes/library/metadata-text.ts";
@@ -199,26 +199,18 @@
       }
     } catch (reason) {
       if (scope.signal.aborted) return;
-      if (
-        action.kind === "move" &&
-        reason instanceof LibraryError &&
-        (reason.code === "library_truncated" || reason.code === "ownership_restore_failed")
-      ) {
-        stale = reason.code === "ownership_restore_failed";
+      if (action.kind === "move" && reason instanceof LibraryError && reason.code === "library_truncated") {
         error = ownershipProblem(reason);
       } else if (action.kind === "move" && reason instanceof LibraryError && reason.code === "file_unlisted") {
         error = text.addUnlisted;
       } else if (action.kind === "new_person") {
-        const code = reason instanceof LibraryError ? reason.code : undefined;
-        stale = code === "library_changed" || code === "library_saved_refresh_required";
+        const problem = staleLibraryMessage(reason);
+        stale = Boolean(problem);
         error =
-          code === "library_saved_refresh_required"
-            ? text.librarySavedRefreshRequired
-            : stale
-              ? text.libraryChanged
-              : code === "library_read_only"
-                ? message("next.library.personCreate.readOnly")
-                : message("next.library.personCreate.failed");
+          problem ??
+          (reason instanceof LibraryError && reason.code === "library_read_only"
+            ? message("next.library.personCreate.readOnly")
+            : message("next.library.personCreate.failed"));
       } else {
         const mapped = removeOutputsErrorMessage(reason);
         if (removing && reason instanceof LibraryError && reason.deleted?.length) {

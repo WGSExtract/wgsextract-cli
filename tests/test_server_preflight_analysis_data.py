@@ -18,6 +18,7 @@ from tests.htslib_helpers import (
     write_build_vcf,
     write_fasta,
 )
+from tests.server_contract_validation import validate
 from tests.server_helpers import _serve
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -270,6 +271,7 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
         missing = next(
             d for d in preflight["diagnostics"] if d["code"] == "analysis_data_missing"
         )
+        validate(preflight, "Estimate")
         assert missing["download"] == {
             "kind": "analysis",
             "id": "health/pgs",
@@ -282,6 +284,7 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
             {"kind": "analysis", "id": "health/pgs", "options": params},
         )
         assert status == 200 and plan["kind"] == "public-download"
+        validate(plan, "DownloadRerun")
         assert set(plan["origins"]) == {
             "https://www.pgscatalog.org",
             "https://ftp.ebi.ac.uk",
@@ -407,6 +410,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             missing = next(
                 d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
             )
+            validate(body, "Estimate")
             assert missing["download"]["kind"] == "analysis"
             assert missing["download"]["id"] == expected_id
 
@@ -416,6 +420,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
                 {"kind": "analysis", "id": expected_id, "options": req_params},
             )
             assert status == 200 and plan["kind"] == "public-download", (op, plan)
+            validate(plan, "DownloadRerun")
             assert plan["origins"] and plan["files"] and plan["folders"]
             assert plan["licences"]
 
@@ -424,6 +429,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             "GET", f"/jobs/{failed_y.id}/rerun?download=1"
         )
         assert status == 200 and rerun_plan["kind"] == "public-download"
+        validate(rerun_plan, "DownloadRerun")
         assert rerun_plan["download_bytes"] and rerun_plan["licences"]
 
         # Annotation tools report scoped resource download targets and review via POST /data/downloads.
@@ -444,6 +450,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             missing = next(
                 d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
             )
+            validate(body, "Estimate")
             assert missing["download"]["kind"] == "resource"
             assert missing["download"]["id"] == expected_resource
             assert missing["download"].get("options") == expected_options
@@ -456,6 +463,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
                 review_body["options"] = expected_options
             status, plan = client.request("POST", "/data/downloads", review_body)
             assert status == 200 and plan["kind"] == "public-download", (op, plan)
+            validate(plan, "DownloadRerun")
             assert plan["origins"] and plan["files"] and plan["folders"]
             assert plan["licences"]
 

@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -155,19 +156,61 @@ func TestLibraryScanStreamMatchesWholePlan(t *testing.T) {
 	}
 }
 
-// The generated tags carry properties and requiredness; literals and minimums
-// must follow the schema too.
-func TestLibraryScanConstraintsMatchSchema(t *testing.T) {
+type preflightDefinition struct {
+	Type       string                       `json:"type"`
+	Properties map[string]preflightProperty `json:"properties"`
+	Required   []string                     `json:"required"`
+	Additional *bool                        `json:"additionalProperties"`
+}
+
+// DisallowUnknownFields applies recursively, so a new schema keyword on an
+// array item, union member or dynamic map value cannot silently go unchecked.
+type preflightProperty struct {
+	Type       string              `json:"type,omitempty"`
+	Ref        string              `json:"$ref,omitempty"`
+	Items      *preflightProperty  `json:"items,omitempty"`
+	AnyOf      []preflightProperty `json:"anyOf,omitempty"`
+	Additional *preflightProperty  `json:"additionalProperties,omitempty"`
+	Enum       []string            `json:"enum,omitempty"`
+	Const      json.RawMessage     `json:"const,omitempty"`
+	Pattern    *string             `json:"pattern,omitempty"`
+	Minimum    *float64            `json:"minimum,omitempty"`
+}
+
+// Only plain types, references and arrays need no extra decoder rules.
+func (p preflightProperty) structural() bool {
+	return p.Enum == nil && p.Const == nil && p.Pattern == nil && p.Minimum == nil &&
+		p.Additional == nil && p.AnyOf == nil && (p.Items == nil || p.Items.structural())
+}
+
+// Enum and union order has no effect on validation. Sort copies, never the
+// slices used by the production decoder.
+func (p preflightProperty) normalized() preflightProperty {
+	p.Enum = slices.Sorted(slices.Values(p.Enum))
+	p.AnyOf = slices.Clone(p.AnyOf)
+	for i, member := range p.AnyOf {
+		p.AnyOf[i] = member.normalized()
+	}
+	slices.SortFunc(p.AnyOf, func(a, b preflightProperty) int { return strings.Compare(a.Type, b.Type) })
+	if p.Items != nil {
+		p.Items = new(p.Items.normalized())
+	}
+	if p.Additional != nil {
+		p.Additional = new(p.Additional.normalized())
+	}
+	return p
+}
+
+func (p preflightProperty) String() string {
+	raw, _ := json.Marshal(p)
+	return string(raw)
+}
+
+func preflightDefinitions(t *testing.T, names []string) map[string]preflightDefinition {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "src", "wgsextract_cli", "assets", "schemas", "wgsextract.server.responses.1.schema.json"))
 	if err != nil {
 		t.Fatal(err)
-	}
-	type property struct {
-		Enum      []string `json:"enum"`
-		Minimum   *float64 `json:"minimum"`
-		Maximum   *float64 `json:"maximum"`
-		Pattern   string   `json:"pattern"`
-		MinLength *int     `json:"minLength"`
 	}
 	var schema struct {
 		Defs map[string]json.RawMessage `json:"$defs"`
@@ -175,27 +218,45 @@ func TestLibraryScanConstraintsMatchSchema(t *testing.T) {
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		t.Fatal(err)
 	}
-	enums, minimums := map[scanField][]string{}, map[scanField]float64{}
-	for _, name := range []string{"LibraryScanFile", "LibraryScanProposal", "LibraryScanLimited", "LibraryScanResult", "LibraryScanProgress", "LibraryImportItem"} {
-		var definition struct {
-			Properties map[string]property `json:"properties"`
-			Additional *bool               `json:"additionalProperties"`
+	defs := make(map[string]preflightDefinition)
+	for _, name := range names {
+		var def preflightDefinition
+		decoder := json.NewDecoder(bytes.NewReader(schema.Defs[name]))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&def); err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
-		if err := json.Unmarshal(schema.Defs[name], &definition); err != nil {
-			t.Fatal(err)
+		if def.Type != "object" || def.Properties == nil {
+			t.Fatalf("%s: expected an object definition", name)
 		}
-		if definition.Additional == nil || *definition.Additional {
+		defs[name] = def
+	}
+	return defs
+}
+
+// All models decoded by decodeResponseFields must be closed. The generated
+// tags carry requiredness; the decoder must also enforce schema constraints.
+func TestLibraryScanConstraintsMatchSchema(t *testing.T) {
+	scans := []string{"LibraryScanFile", "LibraryScanProposal", "LibraryScanLimited", "LibraryScanResult", "LibraryScanProgress", "LibraryImportItem"}
+	defs := preflightDefinitions(t, slices.Concat(scans, estimateModels))
+	for name, def := range defs {
+		if def.Additional == nil || *def.Additional {
 			t.Errorf("%s is not closed", name)
 		}
-		for field, prop := range definition.Properties {
+	}
+	enums, minimums := map[responseField][]string{}, map[responseField]float64{}
+	for _, name := range scans {
+		for field, prop := range defs[name].Properties {
 			if prop.Enum != nil {
-				enums[scanField{name, field}] = prop.Enum
+				enums[responseField{name, field}] = prop.Enum
 			}
 			if prop.Minimum != nil {
-				minimums[scanField{name, field}] = *prop.Minimum
+				minimums[responseField{name, field}] = *prop.Minimum
 			}
-			if prop.Maximum != nil || prop.Pattern != "" || prop.MinLength != nil {
-				t.Errorf("%s.%s has a constraint the decoder doesn't check", name, field)
+			prop.Enum = nil
+			prop.Minimum = nil
+			if !prop.structural() {
+				t.Errorf("%s.%s: unhandled constraint: %s", name, field, prop)
 			}
 		}
 	}

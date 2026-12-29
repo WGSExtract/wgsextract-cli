@@ -875,3 +875,61 @@ def test_fastp_command_repair_does_not_accept_truncated_reports(tmp_path, report
     path = tmp_path / "fastp.json"
     path.write_text(report)
     assert commands._fastp_summary(str(path)) == {}
+
+
+@needs_tools("fastp")
+def test_fastp_run_local_pairs_publish_distinct_outputs(tmp_path):
+    outdir = tmp_path / "out"
+    for run in ("R1", "R2"):
+        r1 = _fastq(tmp_path / f"run.{run}.sample_1.fastq", NAMES, 1)
+        r2 = _fastq(tmp_path / f"run.{run}.sample_2.fastq", NAMES, 2)
+        run_wgsextract(
+            "qc",
+            "fastp",
+            "--r1",
+            r1,
+            "--r2",
+            r2,
+            "--threads",
+            "1",
+            "--outdir",
+            str(outdir),
+        )
+    for run in ("R1", "R2"):
+        stem = f"run.{run}.sample"
+        assert _names(outdir / f"{stem}_fp_1.fastq.gz") == NAMES
+        assert _names(outdir / f"{stem}_fp_2.fastq.gz") == NAMES
+        report = json.loads((outdir / f"{stem}_fastp.json").read_text())
+        assert report["filtering_result"]["passed_filter_reads"] == 20
+        assert (outdir / f"{stem}_fastp.html").stat().st_size > 0
+
+
+@needs_tools("fastp")
+@pytest.mark.parametrize("extension", [".fastq", ".fa", ".txt"])
+def test_fastp_keeps_explicit_replicate_and_pretrimmed_names(tmp_path, extension):
+    outdir = tmp_path / "out"
+    for r1_name, r2_name in [
+        ("s_R1_rep_1", "s_R2_rep_1"),
+        ("s_R1_rep_2", "s_R2_rep_2"),
+        ("s_R1.trimmed_val_1", "s_R2.trimmed_val_2"),
+    ]:
+        r1 = _fastq(tmp_path / f"{r1_name}{extension}", NAMES, 1)
+        r2 = _fastq(tmp_path / f"{r2_name}{extension}", NAMES, 2)
+        run_wgsextract(
+            "qc",
+            "fastp",
+            "--r1",
+            r1,
+            "--r2",
+            r2,
+            "--threads",
+            "1",
+            "--outdir",
+            str(outdir),
+        )
+    for expected in ("s_rep_1", "s_rep_2", "s.trimmed_val_1"):
+        assert _names(outdir / f"{expected}_fp_1.fastq.gz") == NAMES
+        assert _names(outdir / f"{expected}_fp_2.fastq.gz") == NAMES
+        report = json.loads((outdir / f"{expected}_fastp.json").read_text())
+        assert report["filtering_result"]["passed_filter_reads"] == 20
+        assert (outdir / f"{expected}_fastp.html").stat().st_size > 0

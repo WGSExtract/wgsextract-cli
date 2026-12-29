@@ -27,7 +27,7 @@ type stubParityPreflight struct {
 	mu                 sync.Mutex
 	downloadCalls      []map[string]any
 	downloadErr        error
-	downloadReviewPlan map[string]any
+	downloadReviewPlan *jobs.DownloadRerun
 	downloadSub        *jobs.PreparedSubmission
 
 	scanQuickCalls  []jobs.LibraryScanRequest
@@ -49,8 +49,8 @@ func (s *stubParityPreflight) DescribeOperation(_ context.Context, opName string
 	return &jobs.OperationDescription{Op: opName, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
 
-func (s *stubParityPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {
-	return map[string]any{"ready": true}, nil
+func (s *stubParityPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (*jobs.Estimate, error) {
+	return readyEstimate(map[string]any{}), nil
 }
 
 func (s *stubParityPreflight) PrepareSubmission(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
@@ -79,7 +79,7 @@ func (s *stubParityPreflight) PreparePublicDownload(_ context.Context, body map[
 	if _, hasPlan := body["plan"]; !hasPlan {
 		return &jobs.PublicDownloadResult{Review: true, Plan: plan}, nil
 	}
-	if planStr, _ := plan["plan"].(string); planStr != "" && body["plan"] != planStr {
+	if plan != nil && plan.Plan != "" && body["plan"] != plan.Plan {
 		return nil, &jobs.RequestError{Status: http.StatusConflict, Code: "download_plan_changed", Message: "Review the download again."}
 	}
 	return &jobs.PublicDownloadResult{Review: false, Plan: plan, Submission: sub}, nil
@@ -311,12 +311,12 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	netMode := "full"
 
 	stub := &stubParityPreflight{
-		downloadReviewPlan: map[string]any{
-			"kind":    "public-download",
-			"plan":    planDigest,
-			"origins": []string{"https://example.org"},
-			"files":   []string{"hs38.fa.gz"},
-			"folders": []string{allowedDir},
+		downloadReviewPlan: &jobs.DownloadRerun{
+			Kind:    "public-download",
+			Plan:    planDigest,
+			Origins: []string{"https://example.org"},
+			Files:   []string{"hs38.fa.gz"},
+			Folders: []string{allowedDir},
 		},
 		downloadSub: &jobs.PreparedSubmission{
 			Op:                   "health/pgs",
@@ -531,12 +531,12 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 
 	spawner := &recordingWorkerSpawner{}
 	stub := &stubParityPreflight{
-		downloadReviewPlan: map[string]any{
-			"kind":    "public-download",
-			"plan":    planDigest,
-			"origins": []string{"https://example.org"},
-			"files":   []string{"hs38.fa.gz"},
-			"folders": []string{allowedDir},
+		downloadReviewPlan: &jobs.DownloadRerun{
+			Kind:    "public-download",
+			Plan:    planDigest,
+			Origins: []string{"https://example.org"},
+			Files:   []string{"hs38.fa.gz"},
+			Folders: []string{allowedDir},
 		},
 		downloadSub: &jobs.PreparedSubmission{
 			Op:                   "ref/get",

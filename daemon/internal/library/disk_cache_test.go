@@ -443,7 +443,7 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 			AllowedRoots: []string{root, subLink + "/../future"},
 			CacheDir:     cacheInsideDotDot,
 		})
-		if _, _, ok := svcDotDot.cacheDirConfig(); ok {
+		if _, _, ok, _ := svcDotDot.cacheDirConfig(); ok {
 			t.Fatal("cacheDirConfig must fail closed (ok=false) when raw configured protected root contains '..'")
 		}
 		_ = svcDotDot.Close()
@@ -853,6 +853,8 @@ func TestDiskCacheDurableMutationInvalidationBeforeRestart(t *testing.T) {
 	// 2. Reopen svc2, run a real mutation (EditPerson renaming Alice -> Alicia), then DO NOT call Close()
 	//    (simulating immediate process exit / crash right after mutation completes!).
 	svc2 := NewService(opts)
+	// Stop its timer only after the restart assertions, before later policy-hook tests.
+	defer svc2.Close()
 	before, err := svc2.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 	if err != nil || len(before.People) != 1 {
 		t.Fatalf("svc2 Snapshot: err=%v", err)

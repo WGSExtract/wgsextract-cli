@@ -550,7 +550,7 @@ To test WGS calls with the existing DeepVariant 1.10.0 weights in `out/weights`:
 
 ```bash
 pixi exec -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
-  --spec 'wgse-deepvariant==0.4.2=linuxaarch64_cpu_wgse_0' --spec samtools \
+  --spec 'wgse-deepvariant==0.4.3=linuxaarch64_cpu_wgse_0' --spec samtools \
   -- bash -c 'bash native/deepvariant/tests/smoke.sh "$(command -v wgse-deepvariant)" out/weights out/smoke-arm64'
 ```
 
@@ -558,7 +558,7 @@ To call with it from WGS Extract, put it on `PATH`:
 
 ```bash
 pixi global install -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
-  'wgse-deepvariant==0.4.2=linuxaarch64_cpu_wgse_0'
+  'wgse-deepvariant==0.4.3=linuxaarch64_cpu_wgse_0'
 ```
 
 Then set `deepvariant_weights` in `config.toml` to the weights folder.
@@ -974,3 +974,45 @@ libssw and sse2neon (MIT). The Linux packages link their dependencies from
 conda-forge, whose packages carry their own licences: ONNX Runtime (MIT), and
 in the CUDA build NVIDIA's CUDA runtime, cuBLAS and cuDNN (NVIDIA's
 redistributable licences), which conda-forge distributes.
+
+## ONNX shutdown regression (0.4.3)
+
+Patch **0026** (#3166) owns the ONNX Runtime environment with each model rather
+than keeping it until static destruction. Sessions and memory handles are
+released before the environment. ORT 1.31.1's `OrtEnv::GetOrCreateInstance` and
+`Release` share an underlying environment by reference count and reset it after
+the last owner releases it. This supports overlapping models and subsequent
+model creation without relying on process-exit ordering. The Metal backend does
+not use this environment.
+
+Run the installed-package shutdown regression with the indexed
+reference and BAM from `tests/smoke.sh`, a separately qualified CPU executable,
+and the WGS weights. It checks process exit status as well as complete VCF/gVCF
+record equality, for BAM and CRAM, automatic CPU fallback, explicit CPU, automatic
+CUDA and explicit CUDA. Both the all-small-model smoke and nonempty big-model
+inference are required. Leave off `--cuda` for CPU-only package checks.
+
+```sh
+python native/deepvariant/tests/onnx_shutdown.py \
+  /path/to/candidate/wgse-deepvariant /path/to/cpu-reference/wgse-deepvariant \
+  /path/to/smoke/reference.fa /path/to/smoke/reads.bam /path/to/weights \
+  out/onnx-shutdown --cuda
+```
+
+The port's optional `wgse_onnx_environment_lifetime` target (source supplied by
+`WGSE_ONNX_LIFETIME_TEST`) also exercises two overlapping models, destroying one
+before using the other, followed by another creation/destruction cycle. Run the
+same fixture linked to the old and patched inference libraries with
+`weights/wgs.dvw cuda` (and `cpu` or CUDA-hidden `auto`). Under Memcheck the old
+static environment reports a freed kernel registry read in
+`CUDA_Provider::Shutdown`; the scoped environment must not. Keep full reports:
+WSL driver mappings may produce unrelated Memcheck reports, so a nonzero
+Memcheck exit is not by itself proof of this regression or a clean result.
+`python native/deepvariant/tests/check_onnx_shutdown_memcheck.py REPORT` checks
+this specific freed-registry defect while rejecting incomplete or signalled
+fixture runs. Keep the complete report alongside its result.
+
+`pytest tests/test_deepvariant_patch_series.py` applies the full common and
+Windows patch series to pinned upstream files offline, using `--fuzz=0` for
+Windows. In particular, Windows patch 0003 must preserve both telemetry
+controls when adapting the scoped environment.

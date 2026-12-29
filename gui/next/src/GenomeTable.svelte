@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReadDiagnostics from "./routes/library/ReadDiagnostics.svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ChevronRight, UserPlus, Wrench } from "@lucide/svelte";
   import Avatar from "./components/Avatar.svelte";
@@ -450,6 +451,7 @@
                       {#if person.relationship}<small class="person-role">{person.relationship}</small>{/if}
                     </div>
                     {@render lineageBadges(person)}
+                    <ReadDiagnostics {person} />
                   </div>
                   <ChevronRight size={16} class="person-chevron" aria-hidden="true" />
                 </div>

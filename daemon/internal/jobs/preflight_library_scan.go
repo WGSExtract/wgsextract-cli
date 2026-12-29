@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
-	"strings"
 )
 
 // LibraryScanPlan is a validated scan plan with the file fingerprints kept for
@@ -16,12 +14,10 @@ type LibraryScanPlan struct {
 	Fingerprints map[string]string `json:"-"`
 }
 
-type scanField struct{ definition, field string }
-
 // The response schema's literals and minimums for the closed scan and import
 // definitions. A test compares them with the checked-in schema.
 var (
-	scanEnums = map[scanField][]string{
+	scanEnums = map[responseField][]string{
 		{"LibraryScanFile", "origin"}:        {"lab", "generated"},
 		{"LibraryScanProposal", "kind"}:      {"genome", "microarray"},
 		{"LibraryScanLimited", "reason"}:     {"depth", "entries", "files"},
@@ -29,7 +25,7 @@ var (
 		{"LibraryScanResult", "origin_mode"}: {"auto", "top-lab-subfolders-generated", "mixed"},
 		{"LibraryScanResult", "depth"}:       {"quick", "deep"},
 	}
-	scanMinimums = map[scanField]float64{
+	scanMinimums = map[responseField]float64{
 		{"LibraryScanFile", "id"}:              0,
 		{"LibraryScanResult", "skipped_links"}: 1,
 	}
@@ -38,7 +34,7 @@ var (
 // DecodeLibraryScanPlan decodes a complete helper plan, including its private
 // fingerprints.
 func DecodeLibraryScanPlan(raw json.RawMessage) (*LibraryScanPlan, error) {
-	fields, err := scanObject(raw)
+	fields, err := responseObject(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +45,7 @@ func DecodeLibraryScanPlan(raw json.RawMessage) (*LibraryScanPlan, error) {
 		}
 		delete(fields, "fingerprints")
 	}
-	if err := decodeScanFields(fields, reflect.ValueOf(&plan.LibraryScanResult).Elem()); err != nil {
+	if err := decodeResponseFields(fields, reflect.ValueOf(&plan.LibraryScanResult).Elem()); err != nil {
 		return nil, err
 	}
 	return plan, nil
@@ -58,7 +54,7 @@ func DecodeLibraryScanPlan(raw json.RawMessage) (*LibraryScanPlan, error) {
 // DecodeLibraryScanMeta starts a streamed plan, whose proposals, files and
 // fingerprints arrive in later events.
 func DecodeLibraryScanMeta(raw json.RawMessage) (*LibraryScanPlan, error) {
-	fields, err := scanObject(raw)
+	fields, err := responseObject(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +62,7 @@ func DecodeLibraryScanMeta(raw json.RawMessage) (*LibraryScanPlan, error) {
 	fields["singlets"] = json.RawMessage("[]")
 	delete(fields, "fingerprints")
 	plan := &LibraryScanPlan{Fingerprints: map[string]string{}}
-	if err := decodeScanFields(fields, reflect.ValueOf(&plan.LibraryScanResult).Elem()); err != nil {
+	if err := decodeResponseFields(fields, reflect.ValueOf(&plan.LibraryScanResult).Elem()); err != nil {
 		return nil, err
 	}
 	return plan, nil
@@ -75,7 +71,7 @@ func DecodeLibraryScanMeta(raw json.RawMessage) (*LibraryScanPlan, error) {
 // DecodeLibraryScanProgress decodes the helper's progress counts.
 func DecodeLibraryScanProgress(raw json.RawMessage) (*LibraryScanProgress, error) {
 	progress := &LibraryScanProgress{}
-	if err := decodeScanValue(raw, reflect.ValueOf(progress).Elem()); err != nil {
+	if err := decodeResponseValue(raw, reflect.ValueOf(progress).Elem()); err != nil {
 		return nil, err
 	}
 	return progress, nil
@@ -83,7 +79,7 @@ func DecodeLibraryScanProgress(raw json.RawMessage) (*LibraryScanProgress, error
 
 func decodeLibraryImportItems(raw json.RawMessage) ([]LibraryImportItem, error) {
 	var items []LibraryImportItem
-	if err := decodeScanValue(raw, reflect.ValueOf(&items).Elem()); err != nil {
+	if err := decodeResponseValue(raw, reflect.ValueOf(&items).Elem()); err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -105,7 +101,7 @@ func (p *LibraryScanPlan) AddProposal(section string, raw json.RawMessage) error
 	if err != nil {
 		return err
 	}
-	fields, err := scanObject(raw)
+	fields, err := responseObject(raw)
 	if err != nil {
 		return err
 	}
@@ -113,7 +109,7 @@ func (p *LibraryScanPlan) AddProposal(section string, raw json.RawMessage) error
 		fields["files"] = json.RawMessage("[]")
 	}
 	var proposal LibraryScanProposal
-	if err := decodeScanFields(fields, reflect.ValueOf(&proposal).Elem()); err != nil {
+	if err := decodeResponseFields(fields, reflect.ValueOf(&proposal).Elem()); err != nil {
 		return err
 	}
 	*proposals = append(*proposals, proposal)
@@ -130,7 +126,7 @@ func (p *LibraryScanPlan) AddFiles(section string, index int, files, fingerprint
 		return fmt.Errorf("scan plan files name unknown proposal %d", index)
 	}
 	var chunk []LibraryScanFile
-	if err := decodeScanValue(files, reflect.ValueOf(&chunk).Elem()); err != nil {
+	if err := decodeResponseValue(files, reflect.ValueOf(&chunk).Elem()); err != nil {
 		return err
 	}
 	proposal := &(*proposals)[index]
@@ -153,92 +149,4 @@ func (p *LibraryScanPlan) addFingerprints(raw json.RawMessage) error {
 		p.Fingerprints[id] = *fingerprint
 	}
 	return nil
-}
-
-func scanObject(raw json.RawMessage) (map[string]json.RawMessage, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, err
-	}
-	if fields == nil {
-		return nil, errors.New("expected an object")
-	}
-	return fields, nil
-}
-
-// decodeScanFields decodes a closed response object. The generated struct tags
-// carry the schema's properties and requiredness: a field without omitempty is
-// required, and other fields are refused.
-func decodeScanFields(fields map[string]json.RawMessage, target reflect.Value) error {
-	typ := target.Type()
-	known := 0
-	for i := range typ.NumField() {
-		name, options, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
-		raw, ok := fields[name]
-		if !ok {
-			if options == "omitempty" {
-				continue
-			}
-			return fmt.Errorf("%s missing %s", typ.Name(), name)
-		}
-		known++
-		field := target.Field(i)
-		if err := decodeScanValue(raw, field); err != nil {
-			return fmt.Errorf("%s.%s: %w", typ.Name(), name, err)
-		}
-		key := scanField{typ.Name(), name}
-		field = reflect.Indirect(field)
-		if allowed, ok := scanEnums[key]; ok && !slices.Contains(allowed, field.String()) {
-			return fmt.Errorf("%s.%s: unknown value %q", typ.Name(), name, field.String())
-		}
-		if minimum, ok := scanMinimums[key]; ok && field.Float() < minimum {
-			return fmt.Errorf("%s.%s: below %v", typ.Name(), name, minimum)
-		}
-	}
-	if known != len(fields) {
-		return fmt.Errorf("%s has unknown fields", typ.Name())
-	}
-	return nil
-}
-
-func decodeScanValue(raw json.RawMessage, target reflect.Value) error {
-	switch target.Kind() {
-	case reflect.Pointer:
-		target.Set(reflect.New(target.Type().Elem()))
-		return decodeScanValue(raw, target.Elem())
-	case reflect.Struct:
-		fields, err := scanObject(raw)
-		if err != nil {
-			return err
-		}
-		return decodeScanFields(fields, target)
-	case reflect.Slice:
-		var items []json.RawMessage
-		if err := json.Unmarshal(raw, &items); err != nil {
-			return err
-		}
-		if items == nil {
-			return errors.New("expected an array")
-		}
-		target.Set(reflect.MakeSlice(target.Type(), len(items), len(items)))
-		for i, item := range items {
-			if err := decodeScanValue(item, target.Index(i)); err != nil {
-				return err
-			}
-		}
-		return nil
-	case reflect.Float64:
-		// Every number in these definitions is an integer kept as float64.
-		number, ok := diskEstimateInteger(raw)
-		if !ok {
-			return errors.New("expected an integer")
-		}
-		target.SetFloat(number)
-		return nil
-	default:
-		if string(raw) == "null" {
-			return errors.New("unexpected null")
-		}
-		return json.Unmarshal(raw, target.Addr().Interface())
-	}
 }

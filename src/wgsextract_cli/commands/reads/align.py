@@ -283,6 +283,7 @@ from wgsextract_cli.core.native_support import (
 )
 from wgsextract_cli.core.paths import absolute_path as absolute_path
 from wgsextract_cli.core.paths import java_local_path as java_local_path
+from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
 from wgsextract_cli.core.ref_library.assets import is_fasta_path as is_fasta_path
 from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir as reference_genomes_dir,
@@ -383,6 +384,7 @@ def _resolve_align_target_ref(job: AlignJob) -> str | None:
 
 def run_align(params: ReadsAlignParams) -> None:
     """The ``reads align`` operation (``api.reads.align``)."""
+    validate_read_pair_inputs(params.COMMAND, params.r1, params.r2)
     if params.species != "human":
         from wgsextract_cli.commands.reads.pet import run_pet
 
@@ -660,7 +662,7 @@ def align_bwa(
         warn_bwa_mem3_fast(aligner.binary)
     align_cmd = [
         *aligner.mem_argv(), "-K", BWA_BATCH_BASES, "-t", setup.alignment_threads or setup.threads,
-        "-R", read_group(setup.stem, job.sample, job.platform),
+        "-R", read_group(setup.read_group_stem, job.sample, job.platform),
     ]  # fmt: skip
     ref = Path(setup.ref)
     try:

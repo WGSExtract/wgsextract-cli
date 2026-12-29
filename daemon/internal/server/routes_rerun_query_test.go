@@ -92,10 +92,14 @@ func TestRerunCLIQueryDispatchAndConsent(t *testing.T) {
 				defer mu.Unlock()
 				if r.Method == http.MethodGet {
 					gotPlan = r.URL.Query()
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"kind": tc.kind, "plan": digest, "origins": []string{"https://example.org"},
-						"files": []string{"ref.fa.gz"}, "folders": []string{"reference"},
-					})
+					var plan jobs.RerunDescription = &jobs.OfflineRerun{Kind: tc.kind}
+					if tc.kind == "public-download" {
+						plan = &jobs.DownloadRerun{
+							Kind: tc.kind, Plan: digest, Origins: []string{"https://example.org"},
+							Files: []string{"ref.fa.gz"}, Folders: []string{"reference"}, DownloadBytes: nil,
+						}
+					}
+					_ = json.NewEncoder(w).Encode(plan)
 				} else {
 					gotPost = r.URL.Query()
 					w.WriteHeader(http.StatusAccepted)

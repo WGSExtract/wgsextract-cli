@@ -32,6 +32,7 @@ from wgsextract_cli.core.paths import absolute_path, java_local_path
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.pixi_tools import pixi_run_install_stamp
 from wgsextract_cli.core.process_registry import launch_program
+from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
 from wgsextract_cli.core.results import Scalar, current_result, warn
 from wgsextract_cli.core.temp_directory import (
     link_new_file,
@@ -113,6 +114,7 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
 
 
 def run_fastp(params: FastpParams) -> None:
+    validate_read_pair_inputs(params.COMMAND, params.r1, params.r2)
     assert params.r1  # FastpParams requires it
     r1 = fspath(params.r1)
     r2 = fspath(params.r2) if params.r2 else None
@@ -208,7 +210,7 @@ def run_fastp(params: FastpParams) -> None:
 def fastp_stem(r1: str, r2: str | None) -> str:
     """The name qc fastp gives its outputs: the reads' stem, without the mate
     marker when both mates' outputs share it."""
-    return pair_stem(reads_stem(r1)) if r2 else reads_stem(r1)
+    return pair_stem(reads_stem(r1), r1, r2) if r2 else reads_stem(r1)
 
 
 def _fastp_summary(report: str) -> dict[str, int | float]:
