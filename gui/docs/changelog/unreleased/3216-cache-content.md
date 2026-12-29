@@ -1,4 +1,4 @@
 ## Fixed
 
-- Settings and tool lists now update after edits that leave file timestamps unchanged.
+- Settings changes, including those affecting tool lists, are detected even when file timestamps stay unchanged.
 - The viewer detects more same-size file changes on Windows, including on ReFS drives.

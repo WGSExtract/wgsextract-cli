@@ -351,10 +351,10 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 		if err != nil {
 			return nil, mapViewerOpenError(err, item.path)
 		}
-		revision, revisionErr := readFileRevision(vf.file, vf.meta)
+		revision, revisionErr := readGrantedFileRevision(vf.file, vf.meta, approved)
 		_ = vf.Close()
 		if revisionErr != nil {
-			return nil, mapViewerOpenError(revisionErr, vf.canonical)
+			return nil, mapViewerRevisionError(revisionErr)
 		}
 
 		fileID, rerr := randomBase64URL(24)
@@ -499,7 +499,7 @@ func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trac
 		revision, revisionErr := readFileRevision(vf.file, vf.meta)
 		_ = vf.Close()
 		if revisionErr != nil {
-			return nil, mapViewerOpenError(revisionErr, vf.canonical)
+			return nil, mapViewerRevisionError(revisionErr)
 		}
 
 		fileID, rerr := randomBase64URL(24)

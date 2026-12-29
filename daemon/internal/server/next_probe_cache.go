@@ -39,13 +39,9 @@ func statPathStamp(path string) pathStatStamp {
 	if err != nil {
 		return pathStatStamp{Path: cleaned, Exists: false}
 	}
-	meta, metaErr := confined.StatPath(cleaned, true)
-	var readFailure uint64
-	if metaErr != nil {
-		readFailure = cacheFileFailure.Add(1)
-	}
+	meta, _ := confined.StatPath(cleaned, true)
 	return pathStatStamp{
-		ID: meta.ObjectID(), CtimeNS: meta.CtimeNs, ReadFailure: readFailure,
+		ID: meta.ObjectID(), CtimeNS: meta.CtimeNs,
 		Path:      cleaned,
 		Exists:    true,
 		IsDir:     info.IsDir(),

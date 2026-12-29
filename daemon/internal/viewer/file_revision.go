@@ -2,10 +2,13 @@ package viewer
 
 import (
 	"crypto/sha256"
+	"errors"
 	"io"
+	"net/http"
 	"os"
 	"runtime"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
@@ -53,7 +56,26 @@ func readFileRevision(f *os.File, meta confined.FileMeta) (fileRevision, error) 
 	return revision, nil
 }
 
+// Approved cloud reads may hydrate or evict without changing the granted
+// content. Their original identity/size/time checks still apply at the caller.
+func readGrantedFileRevision(f *os.File, meta confined.FileMeta, approvedOnlineOnly bool) (fileRevision, error) {
+	if approvedOnlineOnly {
+		return fileRevision{}, nil
+	}
+	return readFileRevision(f, meta)
+}
+
+func mapViewerRevisionError(err error) *auth.HTTPError {
+	if errors.Is(err, confined.ErrFileBusy) || errors.Is(err, confined.ErrOnlineOnly) {
+		return toHTTPError(mapViewerOpenError(err, ""))
+	}
+	return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not verify viewer file contents."}
+}
+
 func (f grantedFile) matchesRevision(vf *verifiedFile) bool {
+	if f.approvedOnlineOnly {
+		return true
+	}
 	revision, err := readFileRevision(vf.file, vf.meta)
 	return err == nil && revision == f.revision
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"os"
 	"syscall"
+	"unsafe"
 )
 
 // FSCTL_READ_FILE_USN_DATA reads the change-journal sequence from the confined
@@ -13,7 +14,8 @@ import (
 func fileUSN(f *os.File) (uint64, bool) {
 	const readFileUSNData = 0x000900eb
 	versions := [4]byte{2, 0, 3, 0}
-	var record [512]byte
+	var backing [128]uint64
+	record := unsafe.Slice((*byte)(unsafe.Pointer(&backing[0])), int(unsafe.Sizeof(backing)))
 	var returned uint32
 	err := syscall.DeviceIoControl(syscall.Handle(f.Fd()), readFileUSNData, &versions[0], uint32(len(versions)), &record[0], uint32(len(record)), &returned, nil)
 	if err != nil || returned > uint32(len(record)) {
