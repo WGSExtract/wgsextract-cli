@@ -7233,6 +7233,7 @@
 "next.verify.errors.this-verification-receipt-is-no-longer-current-verify" = "Cette vérification n’est plus à jour. Vérifiez à nouveau la conversion. Si WGS Extract a redémarré, lancez d’abord une nouvelle conversion."  # i18n-source-hash:616175f8
 "next.verify.errors.verification-did-not-finish-keep-the-original" = "La vérification n'a pas fini. Gardez l'original."  # i18n-source-hash:94f0b503
 "next.verify.errors.wgs-extract-is-applying-your-folder-changes" = "WGS Extract applique vos modifications de dossiers et n’a pas lancé la demande. Réessayez dans un instant."  # i18n-source-hash:673049e6
+"next.verify.errors.workspaceChanged" = "Rien n’a été lancé. Réessayez."  # i18n-source-hash:c8b31e2b
 "next.verify.failedWithRecovery" = "Un problème est survenu lors du déplacement. Le fichier est conservé à l’emplacement de récupération ci-dessous. L’emplacement d’origine a peut-être aussi été restauré ; vérifiez les deux avant de le restaurer vous-même."  # i18n-source-hash:6e4d68aa
 "next.verify.heading" = "Vérifiez le nouveau fichier"  # i18n-source-hash:d0874837
 "next.verify.ineligible.bam-sort" = "Le tri réécrit le fichier BAM. Seule une conversion BAM/CRAM complète vérifiée peut remplacer l’original."  # i18n-source-hash:995b9863
