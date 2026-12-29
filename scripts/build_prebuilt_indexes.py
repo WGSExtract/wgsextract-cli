@@ -199,11 +199,8 @@ def pack_reproducible_sidecars_tar_gz(
                 with source.open("rb") as fh:
                     archive.addfile(info, fh)
         digest = _sha256(tmp_path)
-        if sys.platform == "win32":
-            # A competing rename can briefly deny access to the shared output.
-            retry_windows_file_in_use(lambda: tmp_path.replace(output_path))
-        else:
-            tmp_path.replace(output_path)
+        # A competing Windows rename can briefly deny access to the shared output.
+        retry_windows_file_in_use(lambda: tmp_path.replace(output_path))
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise

@@ -25,7 +25,7 @@ from tests.htslib_helpers import needs_htslib
 from tests.http_server import serving
 from wgsextract_cli.api._specs.data import DataGetParams
 from wgsextract_cli.api._specs.ref import RefGetParams
-from wgsextract_cli.core import data_catalog, dbsnp, prebuilt_indexes
+from wgsextract_cli.core import data_catalog, dbsnp, paths, prebuilt_indexes
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.ref_library import processing as rp
@@ -927,6 +927,7 @@ def test_pack_sidecars_retries_windows_publication_denial(
 
     with monkeypatch.context() as patch:
         patch.setattr(sys, "platform", "win32")
+        patch.setattr(paths.time, "sleep", lambda seconds: None)
         patch.setattr(Path, "replace", deny_first_publish)
         digest = builder.pack_reproducible_sidecars_tar_gz(
             [("ref.fai", source)], output
@@ -961,11 +962,12 @@ def test_pack_sidecars_preserves_previous_bundle_on_permanent_windows_denial(
 
     with monkeypatch.context() as patch:
         patch.setattr(sys, "platform", "win32")
+        patch.setattr(paths.time, "sleep", lambda seconds: None)
         patch.setattr(Path, "replace", deny_publish)
         with pytest.raises(WindowsAccessDenied, match="Access is denied"):
             builder.pack_reproducible_sidecars_tar_gz([("ref.fai", source)], output)
 
-    assert len(attempts) > 1
+    assert len(attempts) == paths.WINDOWS_FILE_IN_USE_ATTEMPTS
     assert len(set(attempts)) == 1
     assert not attempts[0].exists()
     assert output.read_bytes() == previous_bytes
