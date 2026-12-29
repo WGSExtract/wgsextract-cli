@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -324,6 +325,7 @@ func isGenomeWorkspaceFolder(folder string, hasCatalog bool, normMG string) bool
 
 // CatalogReadResult distinguishes missing vs unreadable/online-only genome-config.toml.
 type CatalogReadResult struct {
+	Err        error // Non-nil when Unreadable, for migration diagnostics.
 	Entry      *MyGenomesEntry
 	Unreadable bool
 	OnlineOnly bool
@@ -737,18 +739,19 @@ func ReadGenomeConfigConfined(
 			},
 			Unreadable: true,
 			OnlineOnly: true,
+			Err:        errors.New("genome-config.toml is online-only or its read was refused"),
 		}, &stCopy
 	}
 	if err != nil {
-		return CatalogReadResult{Unreadable: true}, &stCopy
+		return CatalogReadResult{Unreadable: true, Err: err}, &stCopy
 	}
 	// Reject invalid UTF-8 cleanly (#2665) instead of letting TOML parsing fail unpredictably.
 	if !utf8.Valid(data) {
-		return CatalogReadResult{Unreadable: true}, &stCopy
+		return CatalogReadResult{Unreadable: true, Err: errors.New("genome-config.toml is not valid UTF-8")}, &stCopy
 	}
 	var raw map[string]any
 	if err := toml.Unmarshal(data, &raw); err != nil {
-		return CatalogReadResult{Unreadable: true}, &stCopy
+		return CatalogReadResult{Unreadable: true, Err: fmt.Errorf("invalid genome-config.toml TOML: %w", err)}, &stCopy
 	}
 	entry, malformed := parseGenomeConfigMap(folderPath, raw)
 	entry.ConfigStamp = &stCopy
@@ -756,6 +759,7 @@ func ReadGenomeConfigConfined(
 		return CatalogReadResult{
 			Entry:      entry,
 			Unreadable: true,
+			Err:        errors.New("malformed genome-config.toml tables"),
 		}, &stCopy
 	}
 	return CatalogReadResult{Entry: entry}, &stCopy
@@ -2338,8 +2342,6 @@ func WriteSampleWorkspaceOverrideConfined(
 	return nil
 }
 
-// ensureLocalDirNoFollow ensures absDir exists, creating missing leaf directories only
-// under existing symlink-free ancestors. Refuses any symlink along absDir.
 // migrateLegacyRegistryToMyGenomes performs the idempotent startup migration of legacy
 // library.json assignments and person edits into My Genomes genome-config.toml entries.
 func migrateLegacyRegistryToMyGenomes(
@@ -2375,8 +2377,11 @@ func migrateLegacyRegistryToMyGenomes(
 
 	// Discover existing folders completely before deciding a legacy person needs
 	// a new folder. A refused read is not evidence that its folder is absent.
+	// An unreadable catalog may hold any legacy ID, so defer all people until
+	// discovery succeeds rather than risk creating a duplicate folder.
 	folderByPersonID := make(map[string]string)
 	folderByLegacyID := make(map[string]string)
+	discoveryFolder := normMG
 	err := dataless.WithoutMaterialization(func() error {
 		if hasPersonWork {
 			if err := ensureLocalDirNoFollow(normMG); err != nil {
@@ -2397,15 +2402,13 @@ func migrateLegacyRegistryToMyGenomes(
 			if !IsVisibleName(name) {
 				continue
 			}
+			discoveryFolder = filepath.Join(normMG, name)
 			meta, err := confined.StatChildNoFollow(rootFD, name)
 			if err != nil {
 				return err
 			}
 			if meta.IsSymlink || !meta.IsDir {
 				continue
-			}
-			if meta.IsOnlineOnly {
-				return confined.ErrOnlineOnly
 			}
 			folder := filepath.Join(normMG, name)
 			folderByPersonID[PathID(folder)] = folder
@@ -2416,7 +2419,7 @@ func migrateLegacyRegistryToMyGenomes(
 			res, _ := ReadGenomeConfigConfined(ctx, childFD, folder, isOnlineOnly)
 			_ = childFD.Close()
 			if res.Unreadable {
-				return errors.New("genome catalogue discovery unavailable")
+				return res.Err
 			}
 			if res.Entry != nil && res.Entry.Raw != nil {
 				if entTbl, ok := res.Entry.Raw["entry"].(map[string]any); ok {
@@ -2429,6 +2432,7 @@ func migrateLegacyRegistryToMyGenomes(
 		return nil
 	})
 	if err != nil {
+		log.Printf("wgsextractd: library startup migration deferred: folder %q: %v", discoveryFolder, err)
 		return
 	}
 
@@ -2455,52 +2459,57 @@ func migrateLegacyRegistryToMyGenomes(
 			deferred[assign.Person] = true
 			continue
 		}
-		parentFD, oerr := confined.OpenDirNoFollow(parentDir)
-		if oerr != nil {
-			deferred[assign.Person] = true
-			continue
-		}
-		meta, serr := confined.StatChildNoFollow(parentFD, base)
-		if serr != nil || meta.IsSymlink || !meta.IsRegular {
-			_ = parentFD.Close()
-			deferred[assign.Person] = true
-			continue
-		}
-		if meta.IsOnlineOnly {
-			_ = parentFD.Close()
-			deferred[assign.Person] = true
-			continue
-		}
-		if isOnlineOnly != nil {
-			if off, err := isOnlineOnly(ctx, cleaned); err != nil || off {
-				_ = parentFD.Close()
-				deferred[assign.Person] = true
-				continue
-			}
-		}
-		suffixKind, needsContent := ClassifyBySuffix(base)
+		var meta confined.FileMeta
 		var detectedKind FileKind
-		if suffixKind == "" && !needsContent {
-			_ = parentFD.Close()
-			deferred[assign.Person] = true
-			continue
-		}
-		if needsContent {
-			var insp inspectedFile
-			var ierr error
-			_ = dataless.WithoutMaterialization(func() error {
-				insp, ierr = inspectChildFile(parentFD, filepath.Base(parentDir), base, meta, suffixKind, needsContent)
-				return nil
-			})
-			_ = parentFD.Close()
-			if ierr != nil || insp.OnlineOnly || insp.HeaderOnlySkipped || insp.Kind == "" {
-				deferred[assign.Person] = true
-				continue
+		err := dataless.WithoutMaterialization(func() error {
+			parentFD, err := confined.OpenDirNoFollow(parentDir)
+			if err != nil {
+				return err
 			}
-			detectedKind = insp.Kind
-		} else {
-			_ = parentFD.Close()
-			detectedKind = suffixKind
+			defer parentFD.Close()
+			meta, err = confined.StatChildNoFollow(parentFD, base)
+			if err != nil {
+				return err
+			}
+			if meta.IsSymlink {
+				return confined.ErrSymlink
+			}
+			if !meta.IsRegular {
+				return confined.ErrNotRegular
+			}
+			if meta.IsOnlineOnly {
+				return confined.ErrOnlineOnly
+			}
+			if isOnlineOnly != nil {
+				off, err := isOnlineOnly(ctx, cleaned)
+				if err != nil {
+					return err
+				}
+				if off {
+					return confined.ErrOnlineOnly
+				}
+			}
+			suffixKind, needsContent := ClassifyBySuffix(base)
+			if needsContent {
+				insp, err := inspectChildFile(parentFD, filepath.Base(parentDir), base, meta, suffixKind, needsContent)
+				if err != nil {
+					return err
+				}
+				if insp.OnlineOnly {
+					return confined.ErrOnlineOnly
+				}
+				if !insp.HeaderOnlySkipped {
+					detectedKind = insp.Kind
+				}
+			} else {
+				detectedKind = suffixKind
+			}
+			return nil
+		})
+		if err != nil {
+			deferred[assign.Person] = true
+			log.Printf("wgsextractd: library startup migration deferred: source folder %q: %v", parentDir, err)
+			continue
 		}
 		role := roleForFileKind(detectedKind)
 		if role == "" {
@@ -2516,11 +2525,32 @@ func migrateLegacyRegistryToMyGenomes(
 		})
 	}
 
+	readEntry := func(folder string) (*MyGenomesEntry, error) {
+		var entry *MyGenomesEntry
+		err := dataless.WithoutMaterialization(func() error {
+			dirFD, err := confined.OpenDirNoFollow(folder)
+			if err != nil {
+				return err
+			}
+			defer dirFD.Close()
+			res, _ := ReadGenomeConfigConfined(ctx, dirFD, folder, isOnlineOnly)
+			if res.Unreadable {
+				return res.Err
+			}
+			entry = res.Entry
+			return nil
+		})
+		if err != nil {
+			log.Printf("wgsextractd: library startup migration deferred: folder %q: %v", folder, err)
+		}
+		return entry, err
+	}
+
 	// Helper: migrate RegistryPerson.Primary file-ID selections into entry.PrimaryBySlot.
 	// Returns any unresolved primary slot mappings that must be preserved in library.json.
-	migratePrimaries := func(entry *MyGenomesEntry, edit RegistryPerson, items []migratedItem) map[string]string {
+	migratePrimaries := func(entry *MyGenomesEntry, edit RegistryPerson, items []migratedItem) (map[string]string, error) {
 		if len(edit.Primary) == 0 {
-			return nil
+			return nil, nil
 		}
 		pathByFileID := make(map[string]string)
 		for _, it := range items {
@@ -2537,19 +2567,34 @@ func migrateLegacyRegistryToMyGenomes(
 				pathByFileID[PathID(p)] = p
 			}
 		}
-		if dirFD, err := confined.OpenDirNoFollow(entry.Folder); err == nil {
-			if names, rerr := dirFD.Readdirnames(-1); rerr == nil || len(names) > 0 {
-				for _, n := range names {
-					if !IsVisibleName(n) {
-						continue
-					}
-					if m, serr := confined.StatChildNoFollow(dirFD, n); serr == nil && !m.IsSymlink && m.IsRegular {
-						fp := filepath.Join(entry.Folder, n)
-						pathByFileID[PathID(fp)] = fp
-					}
+		err := dataless.WithoutMaterialization(func() error {
+			dirFD, err := confined.OpenDirNoFollow(entry.Folder)
+			if err != nil {
+				return err
+			}
+			defer dirFD.Close()
+			names, err := dirFD.Readdirnames(-1)
+			if err != nil {
+				return err
+			}
+			for _, n := range names {
+				if !IsVisibleName(n) {
+					continue
+				}
+				m, err := confined.StatChildNoFollow(dirFD, n)
+				if err != nil {
+					return err
+				}
+				if !m.IsSymlink && m.IsRegular {
+					fp := filepath.Join(entry.Folder, n)
+					pathByFileID[PathID(fp)] = fp
 				}
 			}
-			_ = dirFD.Close()
+			return nil
+		})
+		if err != nil {
+			log.Printf("wgsextractd: library startup migration deferred: folder %q: %v", entry.Folder, err)
+			return nil, err
 		}
 		unresolved := make(map[string]string)
 		readPaths, hasReads, readConflict := registryReadOverride(entryReadPaths(entry), edit.Primary, pathByFileID)
@@ -2581,7 +2626,7 @@ func migrateLegacyRegistryToMyGenomes(
 			}
 		}
 
-		return unresolved
+		return unresolved, nil
 	}
 
 	storeUnresolved := func(oldID, canonicalID string, unresolved map[string]string) {
@@ -2654,14 +2699,9 @@ func migrateLegacyRegistryToMyGenomes(
 		if edit.Removed {
 			deferred[personID] = true
 		}
-		var entry *MyGenomesEntry
-		if dirFD, err := confined.OpenDirNoFollow(folder); err == nil {
-			res, _ := ReadGenomeConfigConfined(ctx, dirFD, folder, isOnlineOnly)
-			_ = dirFD.Close()
-			if res.Unreadable {
-				continue
-			}
-			entry = res.Entry
+		entry, err := readEntry(folder)
+		if err != nil {
+			continue
 		}
 		if entry == nil {
 			entry = &MyGenomesEntry{
@@ -2690,9 +2730,14 @@ func migrateLegacyRegistryToMyGenomes(
 			if edit.FirstTested != "" {
 				entry.FirstTested = edit.FirstTested
 			}
-			unresolvedPrimary = migratePrimaries(entry, edit, nil)
+			unresolvedPrimary, err = migratePrimaries(entry, edit, nil)
+			if err != nil {
+				continue
+			}
 		}
-		if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
+		if err := dataless.WithoutMaterialization(func() error {
+			return WriteGenomeConfigConfined(ctx, entry, isOnlineOnly)
+		}); err != nil {
 			continue
 		}
 		if edit.Removed {
@@ -2726,13 +2771,10 @@ func migrateLegacyRegistryToMyGenomes(
 				folder, hasFolder = folderByLegacyID[personID]
 			}
 			if hasFolder {
-				if dirFD, err := confined.OpenDirNoFollow(folder); err == nil {
-					res, _ := ReadGenomeConfigConfined(ctx, dirFD, folder, isOnlineOnly)
-					_ = dirFD.Close()
-					if res.Unreadable {
-						continue
-					}
-					entry = res.Entry
+				var err error
+				entry, err = readEntry(folder)
+				if err != nil {
+					continue
 				}
 				if entry == nil {
 					entry = &MyGenomesEntry{
@@ -2746,7 +2788,12 @@ func migrateLegacyRegistryToMyGenomes(
 					}
 				}
 			} else {
-				created, cerr := createMyGenomesEntryWithLegacyIDConfined(ctx, normMG, name, "genome", edit.Note, edit.Relationship, edit.FirstTested, personID, isOnlineOnly)
+				var created *MyGenomesEntry
+				cerr := dataless.WithoutMaterialization(func() error {
+					var err error
+					created, err = createMyGenomesEntryWithLegacyIDConfined(ctx, normMG, name, "genome", edit.Note, edit.Relationship, edit.FirstTested, personID, isOnlineOnly)
+					return err
+				})
 				if cerr != nil {
 					continue
 				}
@@ -2804,8 +2851,14 @@ func migrateLegacyRegistryToMyGenomes(
 				})
 			}
 			canonicalID = PathID(entry.Folder)
-			unresolvedPrimary = migratePrimaries(entry, edit, items)
-			if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
+			var err error
+			unresolvedPrimary, err = migratePrimaries(entry, edit, items)
+			if err != nil {
+				continue
+			}
+			if err := dataless.WithoutMaterialization(func() error {
+				return WriteGenomeConfigConfined(ctx, entry, isOnlineOnly)
+			}); err != nil {
 				continue
 			}
 		}
