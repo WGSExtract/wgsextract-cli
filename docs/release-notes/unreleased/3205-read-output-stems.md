@@ -19,9 +19,12 @@
   The bare-number pair `1_001`/`2_001` still produces `_001`. BAM read-group
   ID, PU, SM and LB derivation is unchanged, including for single-end input;
   only output filenames change. Existing files are not renamed.
-  Alternative mate spellings can now share an output stem: paired
-  `run.R1.sample_1` and `run.R1.sample_R1` both produce `run.R1.sample`, just as
-  plain `sample_1` and `sample_R1` already both produce `sample`.
+  Alternative mate spellings can now share an output stem within each suffix:
+  matching `run.R1.sample_1` and `run.R1.sample_R1` pairs both produce
+  `run.R1.sample` with `.fastq`, `.fq` or their `.gz` forms, and
+  `run.R1.sample.fastq` with `.fastq.bgz`, for example. Plain `sample_1` and
+  `sample_R1` already both produce `sample` with `.fastq`, `.fq` or their `.gz`
+  forms.
   The changed stems in the regression tests are listed below for matching mate
   filenames with `.fastq`, `.fq`, `.fastq.gz` or `.fq.gz` extensions; the same
   mate corrections apply to other sample/run names
@@ -41,19 +44,20 @@
   | `s_R2_001_val_2` | `s_001_val_2` | `s_001_val_1` |
   | `s_S1_L001_R2_001_val_2` | `s_S1_L001_001_val_2` | `s_S1_L001_001_val_1` |
 
-  For the additional compressed suffixes, the corrected names also drop the
-  leftover `.fastq` or `.fq`. These examples have matching `_2` mates; exchanging
-  the mates gives the same corrected stem, and `run.R2` stays separate from
-  `run.R1`. Trim Galore names with these additional suffixes keep their old
+  For the additional compressed suffixes, the corrected names retain the
+  leftover `.fastq` or `.fq`, keeping `.fastq` and `.fq` names separate from
+  each other and from `.gz` outputs. These examples have matching `_2` mates;
+  exchanging the mates gives the same corrected stem, and `run.R2` stays
+  separate from `run.R1`. Trim Galore names with these additional suffixes keep their old
   stems, including any leftover suffix: `sample_R1_val_1.fastq.bgz` still gives
   `sample_val_1.fastq`, and `sample_R2_val_2.fastq.bgz` gives `sample_val_2.fastq`.
 
   | Input filename | Previous output stem | Corrected output stem |
   | --- | --- | --- |
-  | `run.R1.sample_1.fastq.bgz` | `run.sample_1.fastq` | `run.R1.sample` |
-  | `run.R1.sample_1.fq.bgz` | `run.sample_1.fq` | `run.R1.sample` |
-  | `run.R1.sample_1.fastq.bgzf` | `run.sample_1.fastq` | `run.R1.sample` |
-  | `run.R1.sample_1.fq.bgzf` | `run.sample_1.fq` | `run.R1.sample` |
-  | `run.R1.sample_1.fastq.bz2` | `run.sample_1.fastq` | `run.R1.sample` |
-  | `run.R1.sample_1.fq.bz2` | `run.sample_1.fq` | `run.R1.sample` |
-  | `run.R1.sample_1.fastq.ora` | `run.sample_1.fastq` | `run.R1.sample` |
+  | `run.R1.sample_1.fastq.bgz` | `run.sample_1.fastq` | `run.R1.sample.fastq` |
+  | `run.R1.sample_1.fq.bgz` | `run.sample_1.fq` | `run.R1.sample.fq` |
+  | `run.R1.sample_1.fastq.bgzf` | `run.sample_1.fastq` | `run.R1.sample.fastq` |
+  | `run.R1.sample_1.fq.bgzf` | `run.sample_1.fq` | `run.R1.sample.fq` |
+  | `run.R1.sample_1.fastq.bz2` | `run.sample_1.fastq` | `run.R1.sample.fastq` |
+  | `run.R1.sample_1.fq.bz2` | `run.sample_1.fq` | `run.R1.sample.fq` |
+  | `run.R1.sample_1.fastq.ora` | `run.sample_1.fastq` | `run.R1.sample.fastq` |

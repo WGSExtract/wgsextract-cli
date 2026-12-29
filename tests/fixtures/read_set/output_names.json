@@ -72,12 +72,12 @@
   {
     "r1": "run.R1.sample_1.fastq.bgz",
     "r2": "run.R1.sample_2.fastq.bgz",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fastq"
   },
   {
     "r1": "run.R2.sample_1.fastq.bgz",
     "r2": "run.R2.sample_2.fastq.bgz",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fastq"
   },
   {
     "r1": "run.R1.sample_1.fastq.gz",
@@ -102,12 +102,12 @@
   {
     "r1": "run.R1.sample_2.fastq.bgz",
     "r2": "run.R1.sample_1.fastq.bgz",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fastq"
   },
   {
     "r1": "run.R2.sample_2.fastq.bgz",
     "r2": "run.R2.sample_1.fastq.bgz",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fastq"
   },
   {
     "r1": "sample_R1.fastq.bgz",
@@ -140,6 +140,11 @@
     "pair_stem": "s_rep_1.fastq"
   },
   {
+    "r1": "s_R1_rep_2.fastq.bgz",
+    "r2": "s_R2_rep_2.fastq.bgz",
+    "pair_stem": "s_rep_2.fastq"
+  },
+  {
     "r1": "run.R1.sample_1.fastq.bgz",
     "r2": null,
     "pair_stem": "run.R1.sample_1.fastq"
@@ -152,22 +157,22 @@
   {
     "r1": "run.R1.sample_1.fq.bgz",
     "r2": "run.R1.sample_2.fq.bgz",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fq"
   },
   {
     "r1": "run.R1.sample_2.fq.bgz",
     "r2": "run.R1.sample_1.fq.bgz",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fq"
   },
   {
     "r1": "run.R2.sample_1.fq.bgz",
     "r2": "run.R2.sample_2.fq.bgz",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fq"
   },
   {
     "r1": "run.R2.sample_2.fq.bgz",
     "r2": "run.R2.sample_1.fq.bgz",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fq"
   },
   {
     "r1": "sample_R1.fq.bgz",
@@ -200,6 +205,11 @@
     "pair_stem": "s_rep_1.fq"
   },
   {
+    "r1": "s_R1_rep_2.fq.bgz",
+    "r2": "s_R2_rep_2.fq.bgz",
+    "pair_stem": "s_rep_2.fq"
+  },
+  {
     "r1": "run.R1.sample_1.fq.bgz",
     "r2": null,
     "pair_stem": "run.R1.sample_1.fq"
@@ -212,22 +222,22 @@
   {
     "r1": "run.R1.sample_1.fastq.bgzf",
     "r2": "run.R1.sample_2.fastq.bgzf",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fastq"
   },
   {
     "r1": "run.R1.sample_2.fastq.bgzf",
     "r2": "run.R1.sample_1.fastq.bgzf",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fastq"
   },
   {
     "r1": "run.R2.sample_1.fastq.bgzf",
     "r2": "run.R2.sample_2.fastq.bgzf",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fastq"
   },
   {
     "r1": "run.R2.sample_2.fastq.bgzf",
     "r2": "run.R2.sample_1.fastq.bgzf",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fastq"
   },
   {
     "r1": "sample_R1.fastq.bgzf",
@@ -260,6 +270,11 @@
     "pair_stem": "s_rep_1.fastq"
   },
   {
+    "r1": "s_R1_rep_2.fastq.bgzf",
+    "r2": "s_R2_rep_2.fastq.bgzf",
+    "pair_stem": "s_rep_2.fastq"
+  },
+  {
     "r1": "run.R1.sample_1.fastq.bgzf",
     "r2": null,
     "pair_stem": "run.R1.sample_1.fastq"
@@ -272,22 +287,22 @@
   {
     "r1": "run.R1.sample_1.fq.bgzf",
     "r2": "run.R1.sample_2.fq.bgzf",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fq"
   },
   {
     "r1": "run.R1.sample_2.fq.bgzf",
     "r2": "run.R1.sample_1.fq.bgzf",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fq"
   },
   {
     "r1": "run.R2.sample_1.fq.bgzf",
     "r2": "run.R2.sample_2.fq.bgzf",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fq"
   },
   {
     "r1": "run.R2.sample_2.fq.bgzf",
     "r2": "run.R2.sample_1.fq.bgzf",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fq"
   },
   {
     "r1": "sample_R1.fq.bgzf",
@@ -320,6 +335,11 @@
     "pair_stem": "s_rep_1.fq"
   },
   {
+    "r1": "s_R1_rep_2.fq.bgzf",
+    "r2": "s_R2_rep_2.fq.bgzf",
+    "pair_stem": "s_rep_2.fq"
+  },
+  {
     "r1": "run.R1.sample_1.fq.bgzf",
     "r2": null,
     "pair_stem": "run.R1.sample_1.fq"
@@ -332,22 +352,22 @@
   {
     "r1": "run.R1.sample_1.fastq.bz2",
     "r2": "run.R1.sample_2.fastq.bz2",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fastq"
   },
   {
     "r1": "run.R1.sample_2.fastq.bz2",
     "r2": "run.R1.sample_1.fastq.bz2",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fastq"
   },
   {
     "r1": "run.R2.sample_1.fastq.bz2",
     "r2": "run.R2.sample_2.fastq.bz2",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fastq"
   },
   {
     "r1": "run.R2.sample_2.fastq.bz2",
     "r2": "run.R2.sample_1.fastq.bz2",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fastq"
   },
   {
     "r1": "sample_R1.fastq.bz2",
@@ -380,6 +400,11 @@
     "pair_stem": "s_rep_1.fastq"
   },
   {
+    "r1": "s_R1_rep_2.fastq.bz2",
+    "r2": "s_R2_rep_2.fastq.bz2",
+    "pair_stem": "s_rep_2.fastq"
+  },
+  {
     "r1": "run.R1.sample_1.fastq.bz2",
     "r2": null,
     "pair_stem": "run.R1.sample_1.fastq"
@@ -392,22 +417,22 @@
   {
     "r1": "run.R1.sample_1.fq.bz2",
     "r2": "run.R1.sample_2.fq.bz2",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fq"
   },
   {
     "r1": "run.R1.sample_2.fq.bz2",
     "r2": "run.R1.sample_1.fq.bz2",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fq"
   },
   {
     "r1": "run.R2.sample_1.fq.bz2",
     "r2": "run.R2.sample_2.fq.bz2",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fq"
   },
   {
     "r1": "run.R2.sample_2.fq.bz2",
     "r2": "run.R2.sample_1.fq.bz2",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fq"
   },
   {
     "r1": "sample_R1.fq.bz2",
@@ -440,6 +465,11 @@
     "pair_stem": "s_rep_1.fq"
   },
   {
+    "r1": "s_R1_rep_2.fq.bz2",
+    "r2": "s_R2_rep_2.fq.bz2",
+    "pair_stem": "s_rep_2.fq"
+  },
+  {
     "r1": "run.R1.sample_1.fq.bz2",
     "r2": null,
     "pair_stem": "run.R1.sample_1.fq"
@@ -452,22 +482,22 @@
   {
     "r1": "run.R1.sample_1.fastq.ora",
     "r2": "run.R1.sample_2.fastq.ora",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fastq"
   },
   {
     "r1": "run.R1.sample_2.fastq.ora",
     "r2": "run.R1.sample_1.fastq.ora",
-    "pair_stem": "run.R1.sample"
+    "pair_stem": "run.R1.sample.fastq"
   },
   {
     "r1": "run.R2.sample_1.fastq.ora",
     "r2": "run.R2.sample_2.fastq.ora",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fastq"
   },
   {
     "r1": "run.R2.sample_2.fastq.ora",
     "r2": "run.R2.sample_1.fastq.ora",
-    "pair_stem": "run.R2.sample"
+    "pair_stem": "run.R2.sample.fastq"
   },
   {
     "r1": "sample_R1.fastq.ora",
@@ -498,6 +528,11 @@
     "r1": "s_R1_rep_1.fastq.ora",
     "r2": "s_R2_rep_1.fastq.ora",
     "pair_stem": "s_rep_1.fastq"
+  },
+  {
+    "r1": "s_R1_rep_2.fastq.ora",
+    "r2": "s_R2_rep_2.fastq.ora",
+    "pair_stem": "s_rep_2.fastq"
   },
   {
     "r1": "run.R1.sample_1.fastq.ora",

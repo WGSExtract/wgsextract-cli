@@ -948,7 +948,19 @@ def test_pair_stem_corrects_run_collisions_for_every_fastq_suffix(extension):
 
     for run in ("R1", "R2"):
         for suffix in (extension, extension.upper()):
+            tail = (
+                suffix.rsplit(".", 1)[0]
+                if extension not in {".fastq", ".fq", ".fastq.gz", ".fq.gz"}
+                else ""
+            )
+            expected = f"run.{run}.sample{tail}"
             assert (
                 fastp_stem(f"run.{run}.sample_1{suffix}", f"run.{run}.sample_2{suffix}")
-                == f"run.{run}.sample"
+                == expected
+            )
+            assert (
+                fastp_stem(
+                    f"run.{run}.sample_R1{suffix}", f"run.{run}.sample_R2{suffix}"
+                )
+                == expected
             )

@@ -920,7 +920,7 @@ def pair_stem(stem: str, r1: str | None = None, r2: str | None = None) -> str:
     if len(read_mate_positions(full_stem)) == 1 and corrected != _legacy_pair_stem(
         full_stem
     ):
-        return corrected
+        return corrected + stem[len(full_stem) :]
     return _matched_pair_stem(stem)
 
 

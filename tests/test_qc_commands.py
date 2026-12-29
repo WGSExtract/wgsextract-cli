@@ -878,8 +878,11 @@ def test_fastp_command_repair_does_not_accept_truncated_reports(tmp_path, report
 
 
 @needs_tools("fastp")
-@pytest.mark.parametrize("extension", [".fastq", ".fastq.bgz", ".fq.bgzf"])
-def test_fastp_run_local_pairs_publish_distinct_outputs(tmp_path, extension):
+@pytest.mark.parametrize(
+    ("extension", "tail"),
+    [(".fastq", ""), (".fastq.bgz", ".fastq"), (".fq.bgzf", ".fq")],
+)
+def test_fastp_run_local_pairs_publish_distinct_outputs(tmp_path, extension, tail):
     outdir = tmp_path / "out"
     for run in ("R1", "R2"):
         r1 = _fastq(tmp_path / f"run.{run}.sample_1{extension}", NAMES, 1)
@@ -897,7 +900,7 @@ def test_fastp_run_local_pairs_publish_distinct_outputs(tmp_path, extension):
             str(outdir),
         )
     for run in ("R1", "R2"):
-        stem = f"run.{run}.sample"
+        stem = f"run.{run}.sample{tail}"
         assert _names(outdir / f"{stem}_fp_1.fastq.gz") == NAMES
         assert _names(outdir / f"{stem}_fp_2.fastq.gz") == NAMES
         report = json.loads((outdir / f"{stem}_fastp.json").read_text())
