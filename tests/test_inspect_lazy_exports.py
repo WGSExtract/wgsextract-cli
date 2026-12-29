@@ -13,10 +13,20 @@ def test_inspect_leaf_does_not_load_dispatcher(leaf: str) -> None:
         [
             sys.executable,
             "-c",
-            f"import wgsextract_cli.commands.inspect.{leaf}\n"
             "import sys\n"
+            "if sys.argv[1] == 'metrics':\n"
+            "    import wgsextract_cli.commands.inspect.metrics\n"
+            "elif sys.argv[1] == 'cache':\n"
+            "    import wgsextract_cli.commands.inspect.cache\n"
+            "elif sys.argv[1] == 'vcf':\n"
+            "    import wgsextract_cli.commands.inspect.vcf\n"
+            "elif sys.argv[1] == 'fastq':\n"
+            "    import wgsextract_cli.commands.inspect.fastq\n"
+            "else:\n"
+            "    raise AssertionError(sys.argv[1])\n"
             "assert 'wgsextract_cli.commands.inspect.dispatch' not in sys.modules\n"
             "assert 'wgsextract_cli.commands.inspect.runner' not in sys.modules\n",
+            leaf,
         ],
         capture_output=True,
         text=True,
