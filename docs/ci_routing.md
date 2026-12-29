@@ -995,7 +995,23 @@ all use the same configured checkout, including its retained inputs and logs.
 The probe rejects symlinked checkout directories (including parent directories
 below the resolved home).
 
-##### macOS PR builds when hosted runners are unavailable
+##### Precertify macOS before batch ready admission
+
+Local macOS certification is the standard step before marking a batch PR
+ready. Certify every routed Mac job: the CLI native platform lane, GUI tests
+(`gui-ci`), Tauri checks (`gui-rust`), GUI and CLI setup, and the four native
+build workflows below. GUI test (`macos-26`) is the `gui-ci` test job, not an
+additional certification layer. Keep hosted fallback for any head whose
+setup, workflow or evidence cannot be certified; do not bypass trust checks
+to make its forecast zero.
+
+Use the exact pushed head and current PR base, with the controller loaded
+from a clean checkout of that base. A private fleet wrapper may select
+registered Macs and run these commands, but it must recheck both SHAs and
+verify that no routed macOS demand remains before reporting success. An
+unreachable or battery-powered laptop need not block work on an available
+AC-powered Mac. Keep resource leases and the remote supervisor's termination
+acknowledgement; do not replay a disconnected job whose stop is unconfirmed.
 
 From the reviewed, pushed PR branch, name the workflows whose Apple silicon
 jobs need replacement. Use their filenames without `.yml`:
@@ -2180,6 +2196,10 @@ reconstruct historical waits or automatic retries that bypass the precheck.
 ARM64 macOS CI jobs use a single pinned image (`macos-26`) so there is one
 runner pool and one image to maintain; pinned deployment targets keep
 older-macOS support.
+
+Before this admission check, complete the batch's local macOS certifications
+as described above. Valid certificates remove those rows from the estimate;
+they do not remove other operating systems or the ordinary `required` check.
 
 With `--pr N`, the check estimates the PR's macOS fan-out from its exact
 base/head diff: a regular CLI lane can use two slots, a CLI smoke lane one,
