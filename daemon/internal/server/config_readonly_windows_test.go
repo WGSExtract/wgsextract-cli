@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +60,7 @@ func TestReadOnlyConfigWritersWindows(t *testing.T) {
 			if err == nil {
 				t.Fatal("writer replaced a read-only config")
 			}
-			if writer != "CLI" && !os.IsPermission(err) {
+			if writer != "CLI" && !errors.Is(err, os.ErrPermission) {
 				t.Fatalf("writer failed for a reason other than permissions: %v", err)
 			}
 			t.Logf("read-only config refused: %v", err)

@@ -766,6 +766,7 @@ func New(cfg Config) (*Server, error) {
 			DiscoverAddresses: cfg.DiscoverAddresses,
 		})
 	}
+	s.repairStartupConfigReadOnly()
 	return s, nil
 }
 
