@@ -298,12 +298,16 @@ class LibraryAvatarRemoval(TypedDict):
     avatar: LibraryAvatar | None
 
 
-class LibraryReadDiagnostics(TypedDict):
+class LibraryReadDiagnosticsRequired(TypedDict):
     status: str
     selected: list[str]
     alternative_sets: int
     choice: str
     warnings: list[str]
+
+
+class LibraryReadDiagnostics(LibraryReadDiagnosticsRequired, total=False):
+    pacbio_ambiguity: bool
 
 
 class LibraryPersonRequired(TypedDict):

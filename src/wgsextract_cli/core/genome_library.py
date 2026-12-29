@@ -109,7 +109,7 @@ def apply_genome_selection(
         and getattr(args, "vcf_cmd", None) != "trio"
         and bool({"input", "vcf_input"} & explicit_dests)
     )
-    config = _load_or_create_genome_config(
+    config, read_choice = _load_or_create_genome_config(
         genome_dir,
         discover_vcf=not single_vcf_override,
         persist=persist,
@@ -148,7 +148,7 @@ def apply_genome_selection(
     elif (
         command == "reads" and getattr(args, "reads_cmd", None) == "align"
     ) or getattr(args, "qc_cmd", None) == "fastp":
-        _set_fastq_inputs(args, genome_dir, config, explicit_dests)
+        _set_fastq_inputs(args, genome_dir, config, explicit_dests, read_choice)
     else:
         _set_alignment_input(args, genome_dir, config, explicit_dests)
 
@@ -213,13 +213,13 @@ def _load_or_create_genome_config(
     discover_vcf: bool = True,
     persist: bool = True,
     discover_reads: bool = False,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str]:
     config_path = genome_dir / GENOME_CONFIG_NAME
     # Taken before reading: a catalog another run saves meanwhile is kept.
     stamp = genome_config_stamp(config_path)
     raw = read_genome_config(config_path)
     existing = {key: value for key, value in raw.items() if isinstance(value, str)}
-    discovered = _discover_genome_files(
+    discovered, read_choice = _discover_genome_files(
         genome_dir, raw, discover_vcf=discover_vcf, discover_reads=discover_reads
     )
     additions = {
@@ -269,7 +269,7 @@ def _load_or_create_genome_config(
         **existing,
         **additions,
         **{key: raw[key] for key in ("entry", "files") if key in raw},
-    }
+    }, read_choice
 
 
 def read_genome_config(config_path: Path) -> dict[str, Any]:
@@ -357,11 +357,12 @@ def _discover_genome_files(
     *,
     discover_vcf: bool,
     discover_reads: bool = False,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], str]:
     alignments = _alignment_candidates(genome_dir, config)
     vcfs = _find_files(genome_dir, VCF_SUFFIXES) if discover_vcf else []
 
     discovered: dict[str, str] = {}
+    read_choice = "default"
     if len(alignments) == 1:
         discovered["alignment"] = _relative(alignments[0], genome_dir)
     if len(vcfs) == 1:
@@ -370,6 +371,9 @@ def _discover_genome_files(
         resolution = _library_read_resolution(genome_dir, config)
         if resolution.status in {"complete_pair", "single_end"}:
             assert resolution.selected is not None
+            # Capture provenance before discovery can save the inferred paths.
+            if resolution.selected.origin == "inferred":
+                read_choice = "automatic"
             for slot, file in (
                 ("fastq_r1", resolution.selected.r1),
                 ("fastq_r2", resolution.selected.r2),
@@ -384,7 +388,7 @@ def _discover_genome_files(
                         else _relative(Path(file.path), genome_dir)
                     )
 
-    return discovered
+    return discovered, read_choice
 
 
 def format_genome_config(config: dict[str, Any]) -> str:
@@ -742,6 +746,7 @@ def _set_fastq_inputs(
     genome_dir: Path,
     config: dict[str, Any],
     explicit_dests: set[str],
+    read_choice: str,
 ) -> None:
     candidates, existing = _read_inventory(genome_dir, config)
     r1 = getattr(args, "r1", None) if "r1" in explicit_dests else None
@@ -786,7 +791,7 @@ def _set_fastq_inputs(
     from wgsextract_cli.core.results import warn
 
     if explicit is None:
-        diagnostic = read_diagnostics(candidates, resolution)
+        diagnostic = read_diagnostics(candidates, resolution, read_choice)
         for warning in read_warnings(diagnostic):
             warn(
                 warning.code, warning.message, entry=str(genome_dir), **warning.details

@@ -124,7 +124,7 @@ def test_genome_config_rewrite_keeps_unknown_keys(tmp_path):
     config_path = tmp_path / genome_library.GENOME_CONFIG_NAME
     config_path.write_text('notes = "keep me"\nthreads = 4\n', encoding="utf-8")
 
-    config = genome_library._load_or_create_genome_config(tmp_path)
+    config, _ = genome_library._load_or_create_genome_config(tmp_path)
 
     assert config["alignment"] == "sample.cram"
     text = config_path.read_text(encoding="utf-8")

@@ -45,6 +45,14 @@ func describeReadSelection(files []*readCandidate, result readResolution, choice
 				}
 			}
 		}
+	} else if len(result.Candidates) > 0 {
+		d.PacbioAmbiguity = true
+		for _, candidate := range result.Candidates {
+			if candidate.R1 == nil || candidate.R1.Role != "pacbio_reads" {
+				d.PacbioAmbiguity = false
+				break
+			}
+		}
 	}
 	return d
 }

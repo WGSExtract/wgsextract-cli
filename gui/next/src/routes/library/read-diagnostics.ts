@@ -5,7 +5,8 @@ import { message } from "../../locale.ts";
 /** Entry-local explanations supplied by the resolver; never guess mates here. */
 function readChangeInstruction(diagnostic: Person["read_diagnostics"]): string {
   // The alignment-default control does not choose a PacBio read BAM.
-  if (diagnostic?.selected.some((path) => /\.(?:ccs|subreads)\.bam$/i.test(path))) return "";
+  if (diagnostic?.pacbio_ambiguity || diagnostic?.selected.some((path) => /\.(?:ccs|subreads)\.bam$/i.test(path)))
+    return "";
   return message("next.reads.change", { control: message("next.libraryMeta.setPrimary") });
 }
 

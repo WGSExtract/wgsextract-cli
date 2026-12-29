@@ -127,3 +127,25 @@ func TestReadDiagnosticsLabelsUnsavedChoiceAutomatic(t *testing.T) {
 		t.Fatalf("inferred choice not labelled automatic: %#v", d)
 	}
 }
+
+func TestReadDiagnosticsSignalsAmbiguousPacBioCandidates(t *testing.T) {
+	person := &LibraryPerson{ID: "person", Files: []LibraryFile{
+		{ID: "ccs", Kind: KindBAM, Origin: OriginLab},
+		{ID: "subreads", Kind: KindBAM, Origin: OriginLab},
+		{ID: "generated", Kind: KindFASTQ, Origin: OriginGenerated},
+	}}
+	locations := map[string]string{"ccs": "one.ccs.bam", "subreads": "two.subreads.bam", "generated": "generated.fq"}
+	stamps := map[string]FileStamp{"ccs": {}, "subreads": {}, "generated": {}}
+	applyReadDiagnostics(person, nil, nil, locations, stamps)
+	d := person.ReadDiagnostics
+	if d == nil || d.Status != "ambiguous" || len(d.Selected) != 0 {
+		t.Fatalf("expected ambiguous read sets with no selection: %#v", d)
+	}
+	data, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"pacbio_ambiguity":true`) {
+		t.Fatalf("missing PacBio ambiguity signal: %s", data)
+	}
+}
