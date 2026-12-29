@@ -42,12 +42,12 @@ record the source commit and workflow run. Wait for the entire run to succeed;
 check the downloaded asset against `SHA256SUMS` before pinning its release URL
 and SHA-256 in `pixi.toml`.
 
-Run `pixi lock` on a Linux ARM64 host and check that only the Linux ARM64
-LongPhase entries change. Test `pixi install --locked -e phasing` in an empty
-prefix, then run `test_options.sh` against that installed executable and repeat
-the unpatched negative control. A CI rebuild may have a different archive
-checksum from a locally qualified candidate; qualify the published package,
-not just the local archive.
+Run `pixi lock` on a Linux ARM64 host and check that only the entries for Linux
+ARM64 LongPhase and any dependency the package requires change. Test
+`pixi install --locked -e phasing` in an empty prefix, then run `test_options.sh`
+against that installed executable and repeat the unpatched negative control.
+A CI rebuild may have a different archive checksum from a locally qualified
+candidate; qualify the published package, not just the local archive.
 
 Until a repaired package is published and the phasing lock is updated, the CLI
 still refuses the known broken Linux ARM64 build.
