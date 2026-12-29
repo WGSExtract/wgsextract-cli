@@ -101,14 +101,17 @@ func TestReadMigrationDiscoveryWithoutMaterialization(t *testing.T) {
 					if strings.Contains(logs.String(), "migration deferred") {
 						t.Errorf("missing root logged a deferral: %q", logs.String())
 					}
-				} else if !strings.Contains(logs.String(), genomes) || !strings.Contains(logs.String(), "migration deferred") {
-					t.Errorf("missing blocked migration diagnostic: %q", logs.String())
-				}
-				if mode == "malformed-catalogue" && (!strings.Contains(logs.String(), folder) || !strings.Contains(logs.String(), "TOML")) {
-					t.Errorf("missing malformed folder reason: %q", logs.String())
-				}
-				if mode == "refused-directory-listing" && !strings.Contains(logs.String(), "permission denied") {
-					t.Errorf("missing directory listing reason: %q", logs.String())
+				} else {
+					diagnosticFolder, reason := genomes, "policy refused"
+					switch mode {
+					case "refused-catalogue":
+						diagnosticFolder, reason = folder, "genome-config.toml is online-only or its read was refused"
+					case "malformed-catalogue":
+						diagnosticFolder, reason = folder, "TOML"
+					case "refused-directory-listing":
+						reason = "permission denied"
+					}
+					assertMigrationLog(t, logs.String(), diagnosticFolder, reason, 1)
 				}
 				if !bytes.Equal(before, after) {
 					t.Error("refused or missing discovery changed registry")
