@@ -1128,6 +1128,28 @@ def test_2425_gui_test_only_change_runs_retired_command_scan_in_docs_lane() -> N
     assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/_lineage/cfasta_mt.py",
+        "src/wgsextract_cli/commands/ancestry/_cfasta.py",
+        "tests/test_raw_cfasta_lineage_ancestry.py",
+    ],
+)
+def test_2606_inspection_sentinel_selects_for_lineage_ancestry_dependencies(
+    path: str,
+) -> None:
+    selected = select_tests([path], repository=ROOT)
+    assert selected != "all"
+    assert "tests/test_inspect_lazy_exports.py" in selected
+
+
+def test_2606_inspect_import_tests_do_not_select_for_unrelated_doc_generators() -> None:
+    selected = select_tests(["scripts/gen_api_docs.py"], repository=ROOT)
+    assert selected != "all"
+    assert "tests/test_inspect_lazy_exports.py" not in selected
+
+
 def test_2425_guard_read_does_not_start_cli_lane_for_mixed_docs_diff() -> None:
     # The allowlist literal links this file to the guard; that read alone
     # must not start the CLI matrix when paired with a docs-lane input.

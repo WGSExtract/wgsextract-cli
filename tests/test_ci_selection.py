@@ -2080,6 +2080,57 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
     return repository(tmp_path, files), app
 
 
+def test_2606_inspect_lazy_exports_retain_direct_transitive_and_registry_readers(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli"
+    package = f"{app}/commands/inspect"
+    root, _ = _lazy_cli_repo(
+        tmp_path,
+        {
+            f"{package}/__init__.py": (ROOT / package / "__init__.py").read_text(),
+            f"{package}/dispatch.py": (ROOT / package / "dispatch.py").read_text(),
+            f"{package}/vcf.py": "def run_vcf_info(params): pass\n",
+            f"{package}/metrics.py": "def sample_sex(): pass\n",
+            f"{app}/cli/registration/vcf.py": (
+                "from wgsextract_cli.cli._lazy import command_handler\n"
+                'cmd = command_handler("wgsextract_cli.commands.inspect", "cmd_inspect")\n'
+            ),
+            "tests/test_direct.py": (
+                "from wgsextract_cli.commands.inspect.vcf import run_vcf_info\n"
+            ),
+            "tests/inspect_helper.py": (
+                "from wgsextract_cli.commands.inspect import run_inspect\n"
+            ),
+            "tests/test_transitive.py": "from tests.inspect_helper import run_inspect\n",
+            "tests/test_alias.py": (
+                "from wgsextract_cli.commands import inspect as task\n"
+                "run = task.run_inspect\n"
+            ),
+            "tests/test_star.py": "from wgsextract_cli.commands.inspect import *\n",
+            "tests/test_registry.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test_inspect(): run_wgsextract("vcf")\n'
+            ),
+            "tests/test_metrics.py": (
+                "from wgsextract_cli.commands.inspect.metrics import sample_sex\n"
+            ),
+        },
+    )
+    selected = select_tests([f"{package}/vcf.py"], repository=root)
+    assert isinstance(selected, list)
+    assert set(selected) == {
+        "tests/test_direct.py",
+        "tests/test_transitive.py",
+        "tests/test_alias.py",
+        "tests/test_star.py",
+        "tests/test_registry.py",
+    }
+    assert "tests/test_metrics.py" in select_tests(
+        [f"{package}/metrics.py"], repository=root
+    )
+
+
 def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(
     tmp_path: Path,
 ) -> None:
@@ -4376,7 +4427,7 @@ def test_2836_extraction_task_modules_select_real_consumers(
         ("src/wgsextract_cli/commands/inspect/fastq.py", "tests/test_fastq_info.py"),
         (
             "src/wgsextract_cli/commands/inspect/cfasta.py",
-            "tests/test_raw_cfasta_lineage_ancestry.py",
+            "tests/test_raw_cfasta_info.py",
         ),
         ("src/wgsextract_cli/commands/qc/coverage.py", "tests/test_info.py"),
         ("src/wgsextract_cli/commands/qc/bins.py", "tests/test_info_bins.py"),
