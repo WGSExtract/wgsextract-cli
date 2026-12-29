@@ -1,8 +1,10 @@
 """Focused server lookups regressions."""
 
 import contextlib
+import errno
 import gzip
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -185,8 +187,73 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
     assert secret not in json.dumps(reply)
 
     diagnostics = capsys.readouterr().err
-    assert "Traceback (most recent call last)" in diagnostics
-    assert secret in diagnostics
+    expected = secret if failure_stage == "query" else "lookup configuration failed"
+    assert diagnostics.splitlines() == [f"preflight lookup: BadZipFile: {expected}"]
+
+
+@pytest.mark.parametrize("folder_name", ["O'Brien WGS", "WGS (Jane Doe)"])
+@pytest.mark.parametrize("mode", ["one-shot", "warm"])
+def test_lookup_config_error_omits_workspace_folder(work, capsys, folder_name, mode):
+    workspace = work / folder_name
+    workspace.mkdir()
+    config = workspace / "config.toml"
+    config.write_text("[unclosed\n", encoding="utf-8")
+    path = work / "elsewhere" / "sample.manifest.json"
+    path.parent.mkdir()
+    path.write_text("{}", encoding="utf-8")
+    request = {
+        "action": "lookup" if mode == "one-shot" else "run_lookup",
+        "name": "read_manifest",
+        "args": {"path": str(path)},
+        "context": {
+            "allowed": [str(work)],
+            **(
+                {"config_path": str(config)}
+                if mode == "one-shot"
+                else {"workspace_dir": str(workspace)}
+            ),
+        },
+    }
+    stdin = io.StringIO(json.dumps(request) + "\n")
+    stdout = io.StringIO()
+    if mode == "warm":
+        plan_helper.run_serve_loop(stdin, stdout)
+    else:
+        plan_helper.run_stream(stdin, stdout)
+    reply = json.loads(stdout.getvalue().splitlines()[-1])
+    assert reply == {
+        "ok": False,
+        "error": {"status": 500, "code": "internal", "message": "Lookup failed."},
+    }
+    assert capsys.readouterr().err.splitlines() == [
+        "preflight lookup: WGSExtractError: lookup configuration failed"
+    ]
+
+
+def test_lookup_oserror_diagnostic_omits_filename(work, monkeypatch, capsys):
+    path = work / "sample.manifest.json"
+
+    def failing_lookup(*args):
+        raise PermissionError(errno.EACCES, "Permission denied", "Bo")
+
+    monkeypatch.setitem(
+        plan_helper._ACTION_HANDLERS, plan_helper.ACTION_LOOKUP, failing_lookup
+    )
+    reply = plan_helper.handle_request(
+        {
+            "action": "lookup",
+            "name": "read_manifest",
+            "args": {"path": str(path)},
+            "context": {"allowed": [str(work)]},
+        }
+    )
+    assert reply == {
+        "ok": False,
+        "error": {"status": 500, "code": "internal", "message": "Lookup failed."},
+    }
+    assert capsys.readouterr().err.splitlines() == [
+        "preflight lookup: PermissionError: Permission denied"
+    ]
 
 
 def _pharmcat_run(sample: Path, folder: Path) -> None:
