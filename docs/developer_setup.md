@@ -1566,26 +1566,40 @@ live checks: a list result can be out of date.
 
 Retire a worktree after its topic merges into the batch, its batch PR merges,
 or work stops (the stop point is reached, research is done, or work is
-abandoned). First copy its `out/` logs and small text evidence into
-`out/archive/<worktree>/` in the primary checkout. Then run `git worktree remove`.
-Keep the branch even if work never merged. Do this before
+abandoned). Leave worktrees with uncommitted changes or unpushed unique
+commits in place. Before running `git worktree remove`, archive the worktree's
+untracked `out/` contents under `out/archive/<worktree>/` in the primary
+checkout. Keep the branch even if work never merged. Do this before
 `gh pr merge --delete-branch`, which can remove the worktree and its untracked
 `out/` without saving the evidence.
 
-The Linux `cleanup-worktrees` command, optional activity inspector and
-schedule live in [skill-dump's workstation tooling](https://github.com/theontho/skill-dump/tree/main/tools/worktree-cleanup).
+The `cleanup-worktrees` command for Linux and macOS lives in
+[skill-dump's workstation tooling](https://github.com/theontho/skill-dump/tree/main/tools/worktree-cleanup).
 Run `skill-dump update` and follow that guide to configure the primary
 checkout, GitHub repository (`WGSExtract/wgsextract-cli`) and maintainer
 account locally. Keep `scratch` as the worktree directory to audit the same
-scope as before. Sibling worktrees remain out of scope. If `origin` still uses
+scope as before. Set `sibling_worktrees = true` in the local config to also
+check registered `../wt-*` and `../wt-batch/*` worktrees. If `origin` still uses
 the former GitHub URL, add `origin_aliases = ["theontho/wgsextract-cli"]` to
 the local config or update `origin` to the canonical URL.
 
 Run `cleanup-worktrees` from the primary checkout on `main` for an offline
-dry run. `--github` checks PR eligibility using `gh`; only `--apply` with
-`--github` permits removal. See `out/worktree-cleanup/` for the private
-report. Disable any former schedule before migrating and verify the installed
-inspector with a dry run before approving a replacement schedule.
+dry run using local `origin/main`. Add `--github` to check PR eligibility
+using `gh`. Review the private report in `out/worktree-cleanup/` before using
+`--apply`. The tool archives recognized evidence under
+`out/archive/<worktree>/<run>/` before removal; leave worktrees in place if
+any untracked `out/` contents cannot be archived.
+
+On macOS, a normal dry run checks only the current user's processes. Applying
+requires `--inspector` to check all users with read-only `lsof` via
+non-interactive `sudo`. First verify `--inspector` in a dry run; keep the
+cleanup command itself unprivileged. There is no macOS cleanup schedule.
+
+On Linux, `--apply` requires `--github`. The optional socket inspector does
+not support `sibling_worktrees = true`; keep sibling worktrees out of the
+inspector-backed schedule. Without the inspector, cleanup stops if it cannot
+verify process activity. Disable any former Linux schedule before migrating and
+verify the installed inspector with a dry run before approving a replacement.
 
 Worktrees can still use `just certify-setup --link-reference` with
 [shared certification references](ci_routing.md#writer-self-certification).
