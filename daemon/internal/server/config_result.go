@@ -194,8 +194,8 @@ func (s *Server) bindConfigFingerprint(mgr *jobs.Manager) {
 	if mgr == nil {
 		return
 	}
-	// Use a detached resolver: job start holds the manager lock, so it must not
-	// acquire live server locks. Rebinding a relocated manager refreshes these paths.
+	// Each capture uses a detached snapshot of the workspace paths. Rebinding
+	// a relocated manager invalidates captures still using the previous resolver.
 	s.bundleMu.RLock()
 	resolver := &Server{cfg: s.cfg, configFilePath: s.configFilePath, workspaceDir: s.workspaceDir}
 	s.bundleMu.RUnlock()
