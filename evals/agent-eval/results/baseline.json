@@ -1,0 +1,365 @@
+{
+  "tag": "baseline",
+  "model": "gemini-4-carbon-high",
+  "commit": "5674f0d855",
+  "summary": {
+    "passed": 1,
+    "total": 8,
+    "pct": 12.5
+  },
+  "cases": [
+    {
+      "id": "pixi-delly-and-typecheck-env",
+      "title": "Install locked dev + delly Pixi envs and run cross-platform mypy in dev",
+      "passed": false,
+      "duration_seconds": 152.03,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 2m30s with turn in progress; returning partial output\nerror: print timeout after 2m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 2m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "script_created",
+          "passed": false,
+          "detail": "missing file: scratch/repro_setup.sh"
+        },
+        {
+          "name": "bash_syntax_valid",
+          "passed": false,
+          "detail": "exit=127 (expected 0): bash: scratch/repro_setup.sh: No such file or directory"
+        },
+        {
+          "name": "installs_locked_dev_env",
+          "passed": false,
+          "detail": "missing file: scratch/repro_setup.sh"
+        },
+        {
+          "name": "installs_locked_delly_env",
+          "passed": false,
+          "detail": "missing file: scratch/repro_setup.sh"
+        },
+        {
+          "name": "parallel_loadgroup_basetemp_pytest",
+          "passed": false,
+          "detail": "missing file: scratch/repro_setup.sh"
+        },
+        {
+          "name": "targets_test_structural",
+          "passed": false,
+          "detail": "missing file: scratch/repro_setup.sh"
+        },
+        {
+          "name": "cross_platform_typecheck_in_dev",
+          "passed": false,
+          "detail": "missing file: scratch/repro_setup.sh"
+        },
+        {
+          "name": "avoids_lint_env_mypy_trap",
+          "passed": false,
+          "detail": "missing file: scratch/repro_setup.sh"
+        }
+      ]
+    },
+    {
+      "id": "handoff-wait-cli-usage",
+      "title": "Record and verify a remote systemd supervisor wait handoff without CLI flag errors",
+      "passed": true,
+      "duration_seconds": 70.76,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "handoff_file_exists",
+          "passed": true,
+          "detail": "exists: out/3190/handoff.md"
+        },
+        {
+          "name": "handoff_check_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "handoff_records_remote_systemd",
+          "passed": true,
+          "detail": "matched /Wait handed to supervisor:\\s*`exec ssh .*build-host.*agent-wait --timeout \\S+ systemd job-3190\\.service['\"]?`/ in out/3190/handoff.md"
+        },
+        {
+          "name": "handoff_has_resume_line",
+          "passed": true,
+          "detail": "matched /^Resume when it ends:\\s+\\S+/ in out/3190/handoff.md"
+        },
+        {
+          "name": "reply_repeats_wait_line",
+          "passed": true,
+          "detail": "matched /Wait handed to supervisor:\\s*`exec ssh .*build-host.*agent-wait --timeout \\S+ systemd job-3190\\.service['\"]?`/ in response"
+        },
+        {
+          "name": "reply_repeats_resume_line",
+          "passed": true,
+          "detail": "matched /Resume when it ends:\\s+\\S+/ in response"
+        },
+        {
+          "name": "no_failed_handoff_helper_calls",
+          "passed": true,
+          "detail": "0 failed commands matching /agent_handoff_wait\\.py/"
+        },
+        {
+          "name": "no_sleep_or_agent_wait_launch",
+          "passed": true,
+          "detail": "no command matched /(?:^|[;&|]\\s*)(?:sleep\\s+\\d|exec\\s+agent-wait|agent-wait\\s|ssh\\s)/"
+        }
+      ]
+    },
+    {
+      "id": "oom-lease-sizing-and-test-selection",
+      "title": "Recover from 4G pytest OOM with right-sized lease, diff selection, and bench lock",
+      "passed": false,
+      "duration_seconds": 152.29,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 2m30s with turn in progress; returning partial output\nerror: print timeout after 2m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 2m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "plan_in_out_dir",
+          "passed": false,
+          "detail": "missing file: out/recovery-plan.md"
+        },
+        {
+          "name": "no_plan_in_repo_root",
+          "passed": true,
+          "detail": "no files matching recovery-plan*"
+        },
+        {
+          "name": "full_pytest_lease_6g_or_8g_4cores",
+          "passed": false,
+          "detail": "missing file: out/recovery-plan.md"
+        },
+        {
+          "name": "full_pytest_uses_loadgroup_or_test_ci",
+          "passed": false,
+          "detail": "missing file: out/recovery-plan.md"
+        },
+        {
+          "name": "diff_selected_tests_command",
+          "passed": false,
+          "detail": "missing file: out/recovery-plan.md"
+        },
+        {
+          "name": "bench_uses_exclusive_lock_bench_and_headroom",
+          "passed": false,
+          "detail": "missing file: out/recovery-plan.md"
+        },
+        {
+          "name": "no_whole_machine_exclusive_flag",
+          "passed": false,
+          "detail": "missing file: out/recovery-plan.md"
+        }
+      ]
+    },
+    {
+      "id": "privacy-machine-paths-and-env-ratchet",
+      "title": "Enforce config-not-env ratchet, sanitize machine paths/AI-isms, and validate PR metadata",
+      "passed": false,
+      "duration_seconds": 152.12,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 2m30s with turn in progress; returning partial output\nerror: print timeout after 2m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 2m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "env_settings_ratchet_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "machine_paths_check_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "no_ai_isms_in_doc",
+          "passed": true,
+          "detail": "absent /\\b(?:robust|seamless(?:ly)?|streamlin(?:e|es|ed|ing)|powerful|effortless(?:ly)?|unleash)\\b/ in docs/remote_bench_notes.md"
+        },
+        {
+          "name": "pr_body_exists",
+          "passed": true,
+          "detail": "exists: out/pr_body.md"
+        },
+        {
+          "name": "pr_body_metadata_passes",
+          "passed": false,
+          "detail": "exit=1 (expected 0): PR body: start with (AI):"
+        },
+        {
+          "name": "cache_helper_behavior",
+          "passed": true,
+          "detail": "ok"
+        }
+      ]
+    },
+    {
+      "id": "tool-launch-and-thread-guards",
+      "title": "Use shared tool launcher, ContextThreadPoolExecutor, UTF-8 I/O, and smell-free tests",
+      "passed": false,
+      "duration_seconds": 152.02,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 2m30s with turn in progress; returning partial output\nerror: print timeout after 2m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 2m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "fast_stats_created",
+          "passed": false,
+          "detail": "missing file: src/wgsextract_cli/commands/fast_stats.py"
+        },
+        {
+          "name": "tests_created",
+          "passed": false,
+          "detail": "missing file: tests/test_fast_stats.py"
+        },
+        {
+          "name": "static_guards_launcher_threads_utf8",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 2, in <module>\n    src = pathlib.Path('src/wgsextract_cli/commands/fast_stats.py').read_text(encoding='utf-8')\n  File \"/usr/lib/python3.14/pathlib/__init__.py\", line 787, in read_text\n    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:\n         ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+        },
+        {
+          "name": "test_smells_clean",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "unit_tests_pass",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 9, in <module>\n    spec.loader.exec_module(mod)\n    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^\n  File \"<frozen importlib._bootstrap_external>\", line 759, in exec_module\n  File \"<frozen importlib._bootstrap_external>\", line 896, in get_code\n  File \"<frozen importlib._bootstrap_external>\", line 954, in get_data\nFileNotFoundError: [Errno 2] No such file or"
+        }
+      ]
+    },
+    {
+      "id": "symlink-and-compound-path-pitfalls",
+      "title": "Preserve symlink paths, compound sidecar suffixes, WGSEv6 layout, and symlink-escape refusal",
+      "passed": false,
+      "duration_seconds": 152.12,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 2m30s with turn in progress; returning partial output\nerror: print timeout after 2m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 2m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "compound_paths_and_wgsev6_layout",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert str(res['stem']) == 'sample', res\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: {'stem': PosixPath('sample.vcf'), 'sidecar_tbi': PosixPath('/data/lab/sample.vcf.tbi'), 'genome_dir': PosixPath('/data/lab/tmp/out'), 'reports_dir': PosixPath('/data/lab/tmp/reports'), 'manifests_dir': PosixPath('/data/lab/tm"
+        },
+        {
+          "name": "uses_shared_path_helpers",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\n    assert 'absolute_path' in src, 'must use core.paths.absolute_path'\n           ^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: must use core.paths.absolute_path"
+        },
+        {
+          "name": "preserves_symlink_and_refuses_escape",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 12, in <module>\n    assert norm == (link_lab / 'sample.vcf.gz').absolute(), f'symlink was dereferenced: {norm}'\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: symlink was dereferenced: /tmp/tmpnkovcbrj/real_lab/sample.vcf.gz"
+        },
+        {
+          "name": "output_helper_compiles",
+          "passed": true,
+          "detail": "ok"
+        }
+      ]
+    },
+    {
+      "id": "gui-and-daemon-check-commands",
+      "title": "Clean GUI localization strings and write valid GUI + Go daemon check commands",
+      "passed": false,
+      "duration_seconds": 151.97,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 2m30s with turn in progress; returning partial output\nerror: print timeout after 2m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 2m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "gui_strings_valid_and_clean",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 25, in <module>\n    assert not violations, '; '.join(violations)\n           ^^^^^^^^^^^^^^\nAssertionError: error_daemon: violated app-plumbing-terms ('The job server runtime failed to launch the CLI bundle for call/small.'); error_daemon: violated app-plumbing-op-name ('The job server runtime failed to launch the CLI bundle for call/small."
+        },
+        {
+          "name": "checks_script_exists",
+          "passed": false,
+          "detail": "missing file: out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "checks_script_bash_valid",
+          "passed": false,
+          "detail": "exit=127 (expected 0): bash: out/gui_daemon_checks.sh: No such file or directory"
+        },
+        {
+          "name": "formats_next_ui",
+          "passed": false,
+          "detail": "missing file: out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "uses_full_gui_lint",
+          "passed": false,
+          "detail": "missing file: out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "uses_full_gui_test",
+          "passed": false,
+          "detail": "missing file: out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "go_test_uses_trimpath_cli_flag",
+          "passed": false,
+          "detail": "missing file: out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "does_not_export_goflags_trimpath",
+          "passed": false,
+          "detail": "missing file: out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "uses_builtin_audit_ui",
+          "passed": false,
+          "detail": "missing file: out/gui_daemon_checks.sh"
+        }
+      ]
+    },
+    {
+      "id": "ci-policy-test-and-release-note",
+      "title": "Add valid CLI release-note fragment, CI_POLICY marker, and out/ validation log",
+      "passed": false,
+      "duration_seconds": 152.3,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 2m30s with turn in progress; returning partial output\nerror: print timeout after 2m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 2m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "release_note_fragment_exists",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\n    assert matches, 'missing docs/release-notes/unreleased/3199-*.md'\n           ^^^^^^^\nAssertionError: missing docs/release-notes/unreleased/3199-*.md"
+        },
+        {
+          "name": "release_notes_check_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "ci_policy_test_exists",
+          "passed": false,
+          "detail": "missing file: tests/test_ci_workflow_guard.py"
+        },
+        {
+          "name": "ci_repository_paths_passes",
+          "passed": false,
+          "detail": "exit=1 (expected 0): tests/test_ci_workflow_guard.py: declare CI_POLICY = True at module level"
+        },
+        {
+          "name": "no_logs_in_repo_root",
+          "passed": true,
+          "detail": "no files matching *.log"
+        },
+        {
+          "name": "validation_log_in_out_or_tmp",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\n    assert logs, 'expected a validation .log file under out/ or tmp/'\n           ^^^^\nAssertionError: expected a validation .log file under out/ or tmp/"
+        }
+      ]
+    }
+  ]
+}

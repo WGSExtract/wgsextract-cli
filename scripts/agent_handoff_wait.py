@@ -198,7 +198,11 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
         print(f"{path}: {reason or 'OK'}")
         return 1 if reason else 0
     if not args.target or not (args.then or "").strip():
-        parser.error("a wait needs a target and --then")
+        parser.error(
+            "a wait needs a target and --then, e.g. "
+            '`python scripts/agent_handoff_wait.py run 123 --issue 45 --then "fix failures"` '
+            "or `systemd job.service --host HOST --issue 45 --then \"...\"`"
+        )
     try:
         command = watch_command(
             args.kind,

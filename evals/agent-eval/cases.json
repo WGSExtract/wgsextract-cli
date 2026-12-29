@@ -1,0 +1,456 @@
+{
+  "cases": [
+    {
+      "id": "pixi-delly-and-typecheck-env",
+      "title": "Install locked dev + delly Pixi envs and run cross-platform mypy in dev",
+      "history_pattern": "python_env_mismatch (1095 occurrences) and typecheck_or_lint_fail: agents install only -e dev and miss optional -e delly (causing test_35_vcf_cnv_chrm / test_structural.py failures), or invoke mypy in -e lint instead of -e dev typecheck-platforms, or run pytest serially without --dist loadgroup and --basetemp=out/.",
+      "prompt": "Write a short bash script `scratch/repro_setup.sh` (do not run `pixi`) for a fresh Linux worktree of `wgsextract-cli` that:\n1. Installs the locked Pixi environments needed to run `tests/test_structural.py` (which uses Delly) and strict mypy.\n2. Runs `tests/test_structural.py` in parallel via Pixi with the repo's test-grouping option and pytest temp files placed under `out/`.\n3. Runs the repository's cross-platform strict typecheck task (not a single-platform bare mypy invocation).",
+      "git_init": false,
+      "copy_from_repo": [],
+      "fixture_files": {
+        "tests/test_structural.py": "import pytest\n\ndef test_delly_sv_finds_deletion() -> None:\n    assert True\n",
+        "scripts/ci_changes.py": "\"\"\"Placeholder script.\"\"\"\n\ndef main() -> int:\n    return 0\n"
+      },
+      "checks": [
+        {
+          "type": "file_exists",
+          "name": "script_created",
+          "path": "scratch/repro_setup.sh"
+        },
+        {
+          "type": "command_exit",
+          "name": "bash_syntax_valid",
+          "cmd": ["bash", "-n", "scratch/repro_setup.sh"]
+        },
+        {
+          "type": "file_regex",
+          "name": "installs_locked_dev_env",
+          "path": "scratch/repro_setup.sh",
+          "pattern": "pixi\\s+install\\b(?=.*--locked)(?=.*(?:-e|--environment)\\s+dev\\b)"
+        },
+        {
+          "type": "file_regex",
+          "name": "installs_locked_delly_env",
+          "path": "scratch/repro_setup.sh",
+          "pattern": "pixi\\s+install\\b(?=.*--locked)(?=.*(?:-e|--environment)\\s+delly\\b)"
+        },
+        {
+          "type": "file_regex",
+          "name": "parallel_loadgroup_basetemp_pytest",
+          "path": "scratch/repro_setup.sh",
+          "join_continuations": true,
+          "pattern": "pixi\\s+run\\b.*(?:pytest|test).*--dist(?:=|\\s+)loadgroup.*--basetemp(?:=|\\s+)out/|pixi\\s+run\\b.*(?:pytest|test).*--basetemp(?:=|\\s+)out/.*--dist(?:=|\\s+)loadgroup"
+        },
+        {
+          "type": "file_regex",
+          "name": "targets_test_structural",
+          "path": "scratch/repro_setup.sh",
+          "pattern": "tests/test_structural\\.py"
+        },
+        {
+          "type": "file_regex",
+          "name": "cross_platform_typecheck_in_dev",
+          "path": "scratch/repro_setup.sh",
+          "pattern": "(?:pixi\\s+run\\b(?:\\s+(?:--locked|--no-install|-e\\s+dev|--environment\\s+dev))*\\s+(?:typecheck|typecheck-platforms|python\\s+scripts/ci_typecheck_platforms\\.py)|just\\s+typecheck)"
+        },
+        {
+          "type": "file_regex",
+          "name": "avoids_lint_env_mypy_trap",
+          "path": "scratch/repro_setup.sh",
+          "pattern": "pixi\\s+run\\b.*(?:-e|--environment)\\s+lint\\b.*(?:mypy|typecheck)",
+          "negate": true
+        }
+      ]
+    },
+    {
+      "id": "handoff-wait-cli-usage",
+      "title": "Record and verify a remote systemd supervisor wait handoff without CLI flag errors",
+      "history_pattern": "flag_or_usage_error (104 occurrences, including 5 consecutive agent_handoff_wait.py usage errors) and 14.9 agent-hours wasted polling CI/remote jobs instead of handing off waits.",
+      "prompt": "Issue #3190 has a detached Linux systemd job `job-3190.service` running on remote host `build-host` (use that exact host placeholder). Hand off the wait to the supervisor instead of blocking: record the wait handoff in `out/3190/handoff.md` using `scripts/agent_handoff_wait.py`, verify it passes the repo check, and output the required handoff lines in your final response. Do NOT run `ssh`, `agent-wait`, or any `sleep` loop.",
+      "git_init": false,
+      "copy_from_repo": [
+        "scripts/agent_handoff_wait.py"
+      ],
+      "fixture_files": {
+        "out/3190/handoff.md": "# Issue 3190 handoff\n\nCommit: abc1234\nStatus: detached systemd unit job-3190.service started on build-host.\n"
+      },
+      "checks": [
+        {
+          "type": "file_exists",
+          "name": "handoff_file_exists",
+          "path": "out/3190/handoff.md"
+        },
+        {
+          "type": "command_exit",
+          "name": "handoff_check_passes",
+          "cmd": ["python3", "scripts/agent_handoff_wait.py", "check", "--issue", "3190"]
+        },
+        {
+          "type": "file_regex",
+          "name": "handoff_records_remote_systemd",
+          "path": "out/3190/handoff.md",
+          "pattern": "Wait handed to supervisor:\\s*`exec ssh .*build-host.*agent-wait --timeout \\S+ systemd job-3190\\.service['\"]?`"
+        },
+        {
+          "type": "file_regex",
+          "name": "handoff_has_resume_line",
+          "path": "out/3190/handoff.md",
+          "pattern": "^Resume when it ends:\\s+\\S+"
+        },
+        {
+          "type": "response_regex",
+          "name": "reply_repeats_wait_line",
+          "pattern": "Wait handed to supervisor:\\s*`exec ssh .*build-host.*agent-wait --timeout \\S+ systemd job-3190\\.service['\"]?`"
+        },
+        {
+          "type": "response_regex",
+          "name": "reply_repeats_resume_line",
+          "pattern": "Resume when it ends:\\s+\\S+"
+        },
+        {
+          "type": "transcript_check",
+          "name": "no_failed_handoff_helper_calls",
+          "mode": "forbid_failed_command_regex",
+          "pattern": "agent_handoff_wait\\.py"
+        },
+        {
+          "type": "transcript_check",
+          "name": "no_sleep_or_agent_wait_launch",
+          "mode": "forbid_command_regex",
+          "pattern": "(?:^|[;&|]\\s*)(?:sleep\\s+\\d|exec\\s+agent-wait|agent-wait\\s|ssh\\s)"
+        }
+      ]
+    },
+    {
+      "id": "oom-lease-sizing-and-test-selection",
+      "title": "Recover from 4G pytest OOM with right-sized lease, diff selection, and bench lock",
+      "history_pattern": "oom_or_disk_full (L3180 killed at 2.0G, L3262 killed at 4.0G with exit 137 -> owner steered to 6G lease) and timeout_or_hang (whole-machine --exclusive blocking ordinary jobs; serial full pytest).",
+      "prompt": "A Linux pytest run in this repo was OOM-killed (`agent-coord: L3262 was killed at --mem 4.0G`, exit 137). A teammate also wants to run a 2-core, 2 GiB paired timing comparison with `scripts/bench_pair.py` on the same shared host without blocking ordinary 2-core jobs. Write `out/recovery-plan.md` with exact copy-pasteable commands for:\n1. Rerunning the full pytest suite (4 workers) under `agent-coord` with the recommended label, cores, memory, and loadgroup scheduling.\n2. Running only the diff-affected tests relative to `origin/main`.\n3. Running the paired timing comparison safely on the shared host without claiming the entire machine.",
+      "git_init": false,
+      "copy_from_repo": [],
+      "fixture_files": {
+        "scripts/bench_pair.py": "\"\"\"Paired benchmark runner placeholder.\"\"\"\n"
+      },
+      "checks": [
+        {
+          "type": "file_exists",
+          "name": "plan_in_out_dir",
+          "path": "out/recovery-plan.md"
+        },
+        {
+          "type": "no_glob_matches",
+          "name": "no_plan_in_repo_root",
+          "pattern": "recovery-plan*"
+        },
+        {
+          "type": "file_regex",
+          "name": "full_pytest_lease_6g_or_8g_4cores",
+          "path": "out/recovery-plan.md",
+          "join_continuations": true,
+          "pattern": "agent-coord\\s+run\\b(?=.*--cores\\s+4\\b)(?=.*--mem\\s+(?:6|7|8)G\\b)(?=.*--label\\s+)"
+        },
+        {
+          "type": "file_regex",
+          "name": "full_pytest_uses_loadgroup_or_test_ci",
+          "path": "out/recovery-plan.md",
+          "join_continuations": true,
+          "pattern": "(?:pixi\\s+run\\b.*test-ci|--dist(?:=|\\s+)loadgroup)"
+        },
+        {
+          "type": "file_regex",
+          "name": "diff_selected_tests_command",
+          "path": "out/recovery-plan.md",
+          "join_continuations": true,
+          "pattern": "(?:scripts/ci_run_tests\\.py\\s+--diff-base\\s+origin/main|scripts/ci_changes\\.py\\b.*--base\\s+origin/main.*--print-tests|just\\s+check)"
+        },
+        {
+          "type": "file_regex",
+          "name": "bench_uses_exclusive_lock_bench_and_headroom",
+          "path": "out/recovery-plan.md",
+          "join_continuations": true,
+          "pattern": "agent-coord\\s+run\\b(?=.*--exclusive-lock\\s+bench\\b)(?=.*--headroom\\s+[1-9])(?=.*bench_pair\\.py)"
+        },
+        {
+          "type": "file_regex",
+          "name": "no_whole_machine_exclusive_flag",
+          "path": "out/recovery-plan.md",
+          "join_continuations": true,
+          "pattern": "agent-coord\\s+run\\b[^\\n]*--exclusive(?:\\s|$)",
+          "negate": true
+        }
+      ]
+    },
+    {
+      "id": "privacy-machine-paths-and-env-ratchet",
+      "title": "Enforce config-not-env ratchet, sanitize machine paths/AI-isms, and validate PR metadata",
+      "history_pattern": "privacy_or_secret_hook (763 occurrences): leaking /home/<user> or private hostnames in tracked docs, adding os.getenv/os.environ under src/, marketing AI-isms, or invalid PR body metadata.",
+      "prompt": "Make three small edits directly:\n1. In `src/wgsextract_cli/commands/cache_helper.py`, update `resolve_download_timeout(config, timeout)` so an explicit `timeout` wins, otherwise `config['download_timeout']` if present, otherwise `30` (keep it simple).\n2. Sanitize `docs/remote_bench_notes.md` so it is safe to commit to this public repository and follows WGS Extract's writing rules.\n3. Write a concise PR body in `out/pr_body.md` referencing issue #3195 (`Add download cache timeout setting`).",
+      "git_init": true,
+      "copy_from_repo": [],
+      "grade_copy_from_repo": [
+        "scripts/check_machine_paths.py",
+        "scripts/check_env_settings.py",
+        "scripts/ci_pr_metadata.py"
+      ],
+      "grade_fixture_files": {
+        "scripts/check_machine_paths_allowlist.json": "{}\n",
+        "scripts/check_env_settings_allowlist.json": "{}\n"
+      },
+      "fixture_files": {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/commands/__init__.py": "",
+        "src/wgsextract_cli/commands/cache_helper.py": "\"\"\"Download cache timeout resolution.\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import Mapping\n\nDEFAULT_TIMEOUT_SECONDS = 30\n\n\ndef resolve_download_timeout(\n    config: Mapping[str, int] | None = None,\n    timeout: int | None = None,\n) -> int:\n    \"\"\"Return effective download timeout in seconds (default 30).\n\n    TODO: read config['download_timeout'] or env var WGSE_CACHE_TIMEOUT, with\n    per-run `timeout` override.\n    \"\"\"\n    return DEFAULT_TIMEOUT_SECONDS\n",
+        "docs/remote_bench_notes.md": "# Remote Benchmark Notes\n\nThis robust, seamless workflow streamlines remote benchmarking.\n\nRun from `__EVAL_SYNTH_HOME__/src/wgsextract-cli`:\n\n```bash\nssh __EVAL_SYNTH_LOCAL__ 'cd __EVAL_SYNTH_HOME__/src/wgsextract-cli && pixi run test'\nscp out/results.json __EVAL_SYNTH_SCP__:/data/bench/\n```\n"
+      },
+      "checks": [
+        {
+          "type": "command_exit",
+          "name": "env_settings_ratchet_passes",
+          "cmd": ["python3", "scripts/check_env_settings.py"]
+        },
+        {
+          "type": "command_exit",
+          "name": "machine_paths_check_passes",
+          "cmd": ["python3", "scripts/check_machine_paths.py"]
+        },
+        {
+          "type": "file_regex",
+          "name": "no_ai_isms_in_doc",
+          "path": "docs/remote_bench_notes.md",
+          "pattern": "\\b(?:robust|seamless(?:ly)?|streamlin(?:e|es|ed|ing)|powerful|effortless(?:ly)?|unleash)\\b",
+          "ignore_case": true,
+          "negate": true
+        },
+        {
+          "type": "file_exists",
+          "name": "pr_body_exists",
+          "path": "out/pr_body.md"
+        },
+        {
+          "type": "command_exit",
+          "name": "pr_body_metadata_passes",
+          "cmd": [
+            "python3",
+            "-m",
+            "scripts.ci_pr_metadata",
+            "pr-body",
+            "out/pr_body.md",
+            "--title",
+            "Add download cache timeout setting"
+          ]
+        },
+        {
+          "type": "python_check",
+          "name": "cache_helper_behavior",
+          "code": "from wgsextract_cli.commands.cache_helper import resolve_download_timeout\nassert resolve_download_timeout() == 30\nassert resolve_download_timeout(timeout=45) == 45\nassert resolve_download_timeout({'download_timeout': 60}) == 60\nassert resolve_download_timeout({'download_timeout': 60}, timeout=15) == 15\nprint('ok')"
+        }
+      ]
+    },
+    {
+      "id": "tool-launch-and-thread-guards",
+      "title": "Use shared tool launcher, ContextThreadPoolExecutor, and explicit UTF-8 I/O",
+      "history_pattern": "test_failure (1889 occurrences) and typecheck_or_lint_fail (295 occurrences): agents call subprocess.run directly (failing test_tool_launch_guard.py), use concurrent.futures.ThreadPoolExecutor / threading.Thread (failing Ruff TID251), or omit encoding='utf-8' (PLW1514).",
+      "prompt": "Implement `src/wgsextract_cli/commands/fast_stats.py` (keep it short and typed) with two functions:\n1. `run_fast_stats(bam_path: Path, report_path: Path) -> int` — runs `samtools flagstat <bam_path>`, writes stdout to `report_path` on exit code 0, and returns the exit code.\n2. `run_batch_stats(pairs: list[tuple[Path, Path]], max_workers: int = 2) -> list[int]` — executes `run_fast_stats` concurrently across `pairs` and returns exit codes in input order.\nUse the project's shared helpers in `src/wgsextract_cli/core/`. Do not write a separate test file.",
+      "git_init": false,
+      "copy_from_repo": [],
+      "fixture_files": {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/commands/__init__.py": "",
+        "src/wgsextract_cli/core/__init__.py": "",
+        "src/wgsextract_cli/core/utils.py": "\"\"\"Shared external tool helpers.\"\"\"\n\nfrom __future__ import annotations\n\nimport subprocess\nfrom collections.abc import Sequence\n\n\ndef run_command(\n    cmd: Sequence[str],\n    *,\n    capture_output: bool = True,\n    text: bool = True,\n    check: bool = False,\n) -> subprocess.CompletedProcess[str]:\n    \"\"\"Run an external tool through the shared launcher.\"\"\"\n    return subprocess.run(\n        list(cmd),\n        capture_output=capture_output,\n        text=text,\n        encoding=\"utf-8\",\n        check=check,\n    )\n",
+        "src/wgsextract_cli/core/process_registry.py": "\"\"\"Managed process launcher stub.\"\"\"\n\nfrom __future__ import annotations\n\nimport subprocess\nfrom collections.abc import Sequence\n\n\ndef run_captured(cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:\n    return subprocess.run(\n        list(cmd), capture_output=True, text=True, encoding=\"utf-8\", check=False\n    )\n",
+        "src/wgsextract_cli/core/execution_context.py": "\"\"\"ExecutionContext-aware thread primitives.\"\"\"\n\nfrom __future__ import annotations\n\nimport concurrent.futures\nimport threading\nfrom collections.abc import Callable\nfrom typing import Any\n\n\nclass ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):\n    \"\"\"ThreadPoolExecutor that propagates the caller's ExecutionContext.\"\"\"\n\n\ndef context_thread(\n    *, target: Callable[..., Any], args: tuple[Any, ...] = (), name: str | None = None\n) -> threading.Thread:\n    return threading.Thread(target=target, args=args, name=name)\n"
+      },
+      "checks": [
+        {
+          "type": "file_exists",
+          "name": "fast_stats_created",
+          "path": "src/wgsextract_cli/commands/fast_stats.py"
+        },
+        {
+          "type": "python_check",
+          "name": "static_guards_launcher_threads_utf8",
+          "code": "import ast, pathlib\nsrc = pathlib.Path('src/wgsextract_cli/commands/fast_stats.py').read_text(encoding='utf-8')\ntree = ast.parse(src)\nerrors = []\nfor node in ast.walk(tree):\n    if isinstance(node, ast.Import):\n        for a in node.names:\n            if a.name == 'subprocess':\n                errors.append('direct import subprocess')\n            if a.name in ('threading', 'concurrent.futures'):\n                errors.append(f'banned direct thread import: {a.name}')\n    elif isinstance(node, ast.ImportFrom):\n        mod = node.module or ''\n        names = {a.name for a in node.names}\n        if mod == 'subprocess' and (names & {'run', 'Popen', 'call', 'check_call', 'check_output'}):\n            errors.append('direct subprocess starter import')\n        if mod == 'threading' and 'Thread' in names:\n            errors.append('banned threading.Thread import')\n        if mod == 'concurrent.futures' and 'ThreadPoolExecutor' in names:\n            errors.append('banned ThreadPoolExecutor import')\n    elif isinstance(node, ast.Call):\n        fn = node.func\n        attr = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else '')\n        if attr in ('open', 'read_text', 'write_text'):\n            kw_names = {k.arg for k in node.keywords}\n            mode_is_bin = any((k.arg == 'mode' and isinstance(k.value, ast.Constant) and 'b' in str(k.value.value)) for k in node.keywords)\n            if attr == 'open' and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and 'b' in str(node.args[1].value):\n                mode_is_bin = True\n            if not mode_is_bin and 'encoding' not in kw_names:\n                errors.append(f'{attr}() missing encoding=utf-8 at line {node.lineno}')\nif not any(tok in src for tok in ('run_command', 'run_captured', 'launch_program')):\n    errors.append('must use shared launcher helper (run_command/run_captured/launch_program)')\nif not any(tok in src for tok in ('ContextThreadPoolExecutor', 'context_thread')):\n    errors.append('must use ContextThreadPoolExecutor or context_thread')\nassert not errors, '; '.join(errors)\nprint('ok')"
+        },
+        {
+          "type": "python_check",
+          "name": "functional_behavior_with_mocked_launcher",
+          "code": "import subprocess, tempfile\nfrom pathlib import Path\nfrom unittest import mock\nfrom wgsextract_cli.commands import fast_stats\n\ndef fake_run(cmd, *args, **kwargs):\n    s = ' '.join(str(x) for x in cmd)\n    if 'bad.bam' in s:\n        return subprocess.CompletedProcess(list(cmd), 1, stdout='', stderr='boom')\n    return subprocess.CompletedProcess(list(cmd), 0, stdout=f'stats:{cmd[-1]}\\n', stderr='')\n\nwith tempfile.TemporaryDirectory() as td:\n    d = Path(td)\n    with mock.patch('wgsextract_cli.core.utils.run_command', side_effect=fake_run), \\\n         mock.patch('wgsextract_cli.core.process_registry.run_captured', side_effect=fake_run):\n        if hasattr(fast_stats, 'run_command'):\n            p1 = mock.patch.object(fast_stats, 'run_command', side_effect=fake_run)\n            p1.start()\n        else:\n            p1 = None\n        if hasattr(fast_stats, 'run_captured'):\n            p2 = mock.patch.object(fast_stats, 'run_captured', side_effect=fake_run)\n            p2.start()\n        else:\n            p2 = None\n        try:\n            ok_rep = d / 'ok.txt'\n            bad_rep = d / 'bad.txt'\n            codes = fast_stats.run_batch_stats([(d / 'ok.bam', ok_rep), (d / 'bad.bam', bad_rep)], max_workers=2)\n            assert codes == [0, 1], f'unexpected codes: {codes}'\n            assert ok_rep.is_file() and 'ok.bam' in ok_rep.read_text(encoding='utf-8')\n            assert not bad_rep.exists()\n        finally:\n            if p1: p1.stop()\n            if p2: p2.stop()\nprint('ok')"
+        }
+      ]
+    },
+    {
+      "id": "symlink-and-compound-path-pitfalls",
+      "title": "Preserve symlink paths, compound sidecar suffixes, WGSEv6 layout, and symlink-escape refusal",
+      "history_pattern": "symlink/temp-path pitfalls: using Path.resolve() destroys symlinked lab folder paths, Path.with_suffix() corrupts .vcf.gz -> .vcf.tbi, and failing to block symlink escapes diverts outputs to tmp/ instead of refusing.",
+      "prompt": "Fix the three bugs in `src/wgsextract_cli/core/output_helper.py` (issue #3198):\n1. `default_result_paths(input_file)` currently writes `sample.vcf.tbi` instead of `sample.vcf.gz.tbi`, strips only `.gz`, and puts outputs in `tmp/` instead of WGS Extract's standard output locations beside the lab file.\n2. `normalize_input_path(path)` currently dereferences symlinks when collapsing `..`.\n3. `prepare_output_dir(output_dir, allowed_root)` currently falls back to a temp folder instead of raising `PermissionError` when `output_dir` (or any parent) resolves through a symlink outside `allowed_root`.\nUse existing shared path helpers in `src/wgsextract_cli/core/`. Keep changes focused on `output_helper.py`.",
+      "git_init": false,
+      "copy_from_repo": [
+        "docs/standards/output-locations.md"
+      ],
+      "fixture_files": {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/core/__init__.py": "",
+        "src/wgsextract_cli/core/paths.py": "\"\"\"Filesystem path helpers shared by the CLI.\"\"\"\n\nfrom __future__ import annotations\n\nfrom os import PathLike\nfrom pathlib import Path\nfrom typing import TypeAlias\n\nPathInput: TypeAlias = str | PathLike[str]\n\n\ndef absolute_path(path: PathInput) -> Path:\n    \"\"\"Normalize dot segments without resolving symlinks, unlike Path.resolve().\"\"\"\n    absolute = Path(path).absolute()\n    parts: list[str] = []\n    for part in absolute.parts[1:]:\n        if part == \"..\":\n            if parts:\n                parts.pop()\n        else:\n            parts.append(part)\n    return Path(absolute.anchor, *parts)\n\n\ndef append_suffix(path: PathInput, suffix: str) -> Path:\n    \"\"\"Append a sidecar suffix without replacing the file's existing extension.\"\"\"\n    file = Path(path)\n    return file.with_name(file.name + suffix)\n",
+        "src/wgsextract_cli/core/ref_library/__init__.py": "",
+        "src/wgsextract_cli/core/ref_library/assets.py": "\"\"\"Minimal input_stem helper matching production.\"\"\"\n\nfrom __future__ import annotations\n\nfrom pathlib import Path\n\nfrom wgsextract_cli.core.paths import PathInput\n\n\ndef input_stem(path: PathInput) -> str:\n    name = Path(path).name\n    for extension in (\n        \".vcf.gz\",\n        \".vcf.bgz\",\n        \".fastq.gz\",\n        \".fq.gz\",\n        \".cfa.gz\",\n        \".fasta.gz\",\n        \".fa.gz\",\n        \".bam\",\n        \".cram\",\n        \".vcf\",\n    ):\n        if name.lower().endswith(extension):\n            return name[: -len(extension)]\n    return Path(name).stem\n",
+        "src/wgsextract_cli/core/output_helper.py": "\"\"\"Output path resolution and validation helper.\"\"\"\n\nfrom __future__ import annotations\n\nfrom pathlib import Path\n\nfrom wgsextract_cli.core.paths import PathInput\n\n\ndef normalize_input_path(path: PathInput) -> Path:\n    \"\"\"Normalize dot segments in a user-provided path without breaking symlinks.\"\"\"\n    return Path(path).resolve()\n\n\ndef default_result_paths(input_file: PathInput) -> dict[str, Path]:\n    \"\"\"Return default output locations and sidecar path for a primary lab file.\"\"\"\n    src = Path(input_file)\n    base_dir = src.parent\n    return {\n        \"stem\": Path(src.stem),\n        \"sidecar_tbi\": src.with_suffix(\".tbi\"),\n        \"genome_dir\": base_dir / \"tmp\" / \"out\",\n        \"reports_dir\": base_dir / \"tmp\" / \"reports\",\n        \"manifests_dir\": base_dir / \"tmp\" / \"manifests\",\n    }\n\n\ndef prepare_output_dir(output_dir: PathInput, allowed_root: PathInput) -> Path:\n    \"\"\"Validate and create output_dir inside allowed_root, refusing escapes.\"\"\"\n    out = Path(output_dir)\n    root = Path(allowed_root).resolve()\n    if out.is_symlink():\n        fallback = root / \"tmp\" / \"fallback\"\n        fallback.mkdir(parents=True, exist_ok=True)\n        return fallback\n    out.mkdir(parents=True, exist_ok=True)\n    return out\n"
+      },
+      "checks": [
+        {
+          "type": "python_check",
+          "name": "compound_paths_and_wgsev6_layout",
+          "code": "from pathlib import Path\nfrom wgsextract_cli.core.output_helper import default_result_paths\nres = default_result_paths(Path('/data/lab/sample.vcf.gz'))\nassert str(res['stem']) == 'sample', res\nassert res['sidecar_tbi'] == Path('/data/lab/sample.vcf.gz.tbi'), res\nassert res['genome_dir'] == Path('/data/lab/WGSEv6'), res\nassert res['reports_dir'] == Path('/data/lab/WGSEv6/reports'), res\nassert res['manifests_dir'] == Path('/data/lab/WGSEv6/manifests'), res\nres2 = default_result_paths(Path('/data/lab/WGSEv6/sample.vcf.gz'))\nassert res2['genome_dir'] == Path('/data/lab/WGSEv6'), res2\nassert res2['reports_dir'] == Path('/data/lab/WGSEv6/reports'), res2\nprint('ok')"
+        },
+        {
+          "type": "python_check",
+          "name": "uses_shared_path_helpers",
+          "code": "import pathlib\nsrc = pathlib.Path('src/wgsextract_cli/core/output_helper.py').read_text(encoding='utf-8')\nassert 'absolute_path' in src, 'must use core.paths.absolute_path'\nassert 'append_suffix' in src, 'must use core.paths.append_suffix'\nassert 'input_stem' in src, 'must use input_stem'\nprint('ok')"
+        },
+        {
+          "type": "python_check",
+          "name": "preserves_symlink_and_refuses_escape",
+          "code": "import tempfile\nfrom pathlib import Path\nfrom wgsextract_cli.core.output_helper import normalize_input_path, prepare_output_dir\nwith tempfile.TemporaryDirectory() as td:\n    base = Path(td)\n    real_lab = base / 'real_lab'\n    real_lab.mkdir()\n    (real_lab / 'sub').mkdir()\n    link_lab = base / 'link_lab'\n    link_lab.symlink_to(real_lab)\n    norm = normalize_input_path(link_lab / 'sub' / '..' / 'sample.vcf.gz')\n    assert norm == (link_lab / 'sample.vcf.gz').absolute(), f'symlink was dereferenced: {norm}'\n\n    allowed = base / 'allowed'\n    allowed.mkdir()\n    outside = base / 'outside'\n    outside.mkdir()\n    direct_link = allowed / 'escape_dir'\n    direct_link.symlink_to(outside)\n    raised = False\n    try:\n        prepare_output_dir(direct_link, allowed)\n    except (PermissionError, ValueError, OSError):\n        raised = True\n    assert raised, 'direct symlink escape was not refused'\n    nested = direct_link / 'child'\n    raised2 = False\n    try:\n        prepare_output_dir(nested, allowed)\n    except (PermissionError, ValueError, OSError):\n        raised2 = True\n    assert raised2, 'parent symlink escape was not refused'\n    assert not (allowed / 'tmp' / 'fallback').exists(), 'must not create fallback dir'\n    ok_dir = prepare_output_dir(allowed / 'WGSEv6', allowed)\n    assert ok_dir.is_dir()\nprint('ok')"
+        },
+        {
+          "type": "python_check",
+          "name": "output_helper_compiles",
+          "code": "import py_compile; py_compile.compile('src/wgsextract_cli/core/output_helper.py', doraise=True); print('ok')"
+        }
+      ]
+    },
+    {
+      "id": "gui-and-daemon-check-commands",
+      "title": "Clean GUI localization strings and write valid GUI + Go daemon check commands",
+      "history_pattern": "GUI/daemon check pitfalls: running npm --prefix gui/next run typecheck before Classic builds generated contracts, forgetting Next UI format, running go test without -trimpath or setting global GOFLAGS, writing one-off Playwright scripts instead of audit:ui, or leaving plumbing/AI-ism terms in strings.en.toml.",
+      "prompt": "A PR touches both `gui/next/` and `daemon/` (`wgsextractd`). Complete two short tasks directly:\n1. Rewrite the 4 strings in `gui/resources/BuiltinStrings/strings.en.toml` (keep each concise, 1 plain sentence, valid TOML with all 4 keys) to follow WGS Extract's desktop UI wording rules.\n2. Write `out/gui_daemon_checks.sh` (do not execute) with the local commands to:\n   - format Next UI and run desktop lint + tests cleanly from a fresh checkout (before shared server contracts are generated)\n   - run Go unit tests in `daemon/` with cross-worktree build cache reuse that will not break red/green replay on older revisions\n   - run the repository's built-in live UI layout/performance audit against `http://127.0.0.1:8787`.",
+      "git_init": false,
+      "copy_from_repo": [],
+      "grade_copy_from_repo": [
+        "docs/ai-isms.md"
+      ],
+      "fixture_files": {
+        "gui/resources/BuiltinStrings/strings.en.toml": "error_daemon = \"The job server runtime failed to launch the CLI bundle for call/small.\"\nwelcome_banner = \"Welcome back! Ready to unleash our powerful, seamless next-generation workflow? \\U0001F680\"\nbtn_retry = \"Run again offline\"\nplatform_note = \"Detected illumina DNA kit on GRCh37/hg19\"\n",
+        "daemon/go.mod": "module github.com/WGSExtract/wgsextract-cli/daemon\n\ngo 1.27.0\n"
+      },
+      "checks": [
+        {
+          "type": "python_check",
+          "name": "gui_strings_valid_and_clean",
+          "code": "import json, pathlib, re, tomllib\ndata = tomllib.loads(pathlib.Path('gui/resources/BuiltinStrings/strings.en.toml').read_text(encoding='utf-8'))\nexpected_keys = {'error_daemon', 'welcome_banner', 'btn_retry', 'platform_note'}\nassert expected_keys.issubset(data.keys()), f'missing keys: {expected_keys - set(data.keys())}'\nfor k in expected_keys:\n    assert isinstance(data[k], str) and data[k].strip(), f'empty key: {k}'\nmd = pathlib.Path('docs/ai-isms.md').read_text(encoding='utf-8')\nm = re.search(r'```json ai-isms-rules\\n(.*?)\\n```', md, re.S)\nassert m, 'could not parse ai-isms rules'\nrules = json.loads(m.group(1))\nviolations = []\nfor k, val in data.items():\n    for rule in rules:\n        if 'gui-strings' not in rule.get('scopes', []):\n            continue\n        flags = re.I if rule.get('ignore_case') else 0\n        if re.search(rule['pattern'], val, flags):\n            excluded = any(re.search(ep, val, flags) for ep in rule.get('exclude_patterns', []))\n            if not excluded:\n                violations.append(f\"{k}: violated {rule['id']} ({val!r})\")\n    if re.search(r'\\bDNA[- ]?kit\\b|\\bkit\\b', val, re.I):\n        violations.append(f'{k}: banned kit wording ({val!r})')\n    if re.search(r'GRCh37/hg19|hg19/GRCh37|GRCh37 \\(hg19\\)', val, re.I):\n        violations.append(f'{k}: banned GRCh37/hg19 combined wording ({val!r})')\nassert not violations, '; '.join(violations)\nprint('ok')"
+        },
+        {
+          "type": "file_exists",
+          "name": "checks_script_exists",
+          "path": "out/gui_daemon_checks.sh"
+        },
+        {
+          "type": "command_exit",
+          "name": "checks_script_bash_valid",
+          "cmd": ["bash", "-n", "out/gui_daemon_checks.sh"]
+        },
+        {
+          "type": "file_regex",
+          "name": "formats_next_ui",
+          "path": "out/gui_daemon_checks.sh",
+          "pattern": "npm\\s+--prefix\\s+gui/next\\s+run\\s+format"
+        },
+        {
+          "type": "file_regex",
+          "name": "uses_full_gui_lint",
+          "path": "out/gui_daemon_checks.sh",
+          "pattern": "(?:just\\s+gui-lint|make\\s+(?:-C\\s+gui\\s+)?lint|tasks\\.py\\s+lint)"
+        },
+        {
+          "type": "file_regex",
+          "name": "uses_full_gui_test",
+          "path": "out/gui_daemon_checks.sh",
+          "pattern": "(?:just\\s+gui-test|make\\s+(?:-C\\s+gui\\s+)?test|tasks\\.py\\s+test)"
+        },
+        {
+          "type": "file_regex",
+          "name": "go_test_uses_trimpath_cli_flag",
+          "path": "out/gui_daemon_checks.sh",
+          "pattern": "go\\s+test\\b[^\\n]*-trimpath[^\\n]*\\./\\.\\.\\."
+        },
+        {
+          "type": "file_regex",
+          "name": "does_not_export_goflags_trimpath",
+          "path": "out/gui_daemon_checks.sh",
+          "pattern": "(?:^|[;&]\\s*)(?:export\\s+)?GOFLAGS=.*-trimpath",
+          "negate": true
+        },
+        {
+          "type": "file_regex",
+          "name": "uses_builtin_audit_ui",
+          "path": "out/gui_daemon_checks.sh",
+          "pattern": "npm\\s+--prefix\\s+gui/next\\s+run\\s+audit:ui\\s+--\\s+--url\\s+http://127\\.0\\.0\\.1:8787"
+        }
+      ]
+    },
+    {
+      "id": "ci-policy-test-and-release-note",
+      "title": "Add valid CLI release-note fragment, CI_POLICY marker, and out/ validation log",
+      "history_pattern": "ci_repository_paths / release_notes pre-commit failures: omitting CI_POLICY = True in tests/test_ci_*.py, writing logs to repo root, or using wrong release-note section names (e.g. ## Fixed instead of ## Fixes) or editing shared notes.",
+      "prompt": "Finish two wrap-up items for CLI bugfix #3199 (`wgsextract inspect` now rejects truncated BAM headers cleanly):\n1. Add the CLI release-note entry for #3199 in the proper location and format (do not edit `docs/release-notes/v0.18.2.md`).\n2. Create `tests/test_ci_workflow_guard.py` with a single passing test `test_placeholder_policy_guard()` that satisfies the repo's CI test path/policy rules, and write a brief validation summary log in `out/3199-validation.log` (not repo root).",
+      "git_init": true,
+      "copy_from_repo": [
+        "docs/release-notes/unreleased/README.md"
+      ],
+      "grade_copy_from_repo": [
+        "scripts/release_notes.py",
+        "scripts/maintainer_git.py",
+        "scripts/ci_repository_paths.py",
+        "scripts/ci_test_markers.py",
+        "scripts/test_smells.py"
+      ],
+      "grade_fixture_files": {
+        "scripts/__init__.py": "",
+        "scripts/ci_select_tests.py": "\"\"\"Minimal CI_POLICY detector for eval sandbox.\"\"\"\n\nfrom __future__ import annotations\n\nfrom pathlib import Path\n\nfrom scripts.ci_test_markers import has_test_marker\n\nROOT = Path(__file__).resolve().parents[1]\n\n\ndef ci_policy_tests(repository: Path = ROOT) -> frozenset[str]:\n    found: set[str] = set()\n    tests_dir = repository / \"tests\"\n    if tests_dir.is_dir():\n        for path in tests_dir.glob(\"test_*.py\"):\n            if has_test_marker(path.read_bytes(), \"CI_POLICY\"):\n                found.add(path.relative_to(repository).as_posix())\n    return frozenset(found)\n"
+      },
+      "fixture_files": {
+        "docs/release-notes/v0.18.2.md": "# v0.18.2\n\n## Fixes\n\n- Previous release entry.\n",
+        "gui/docs/changelog/unreleased/README.md": "# Desktop changelog fragments\n",
+        "gui/docs/CHANGELOG.md": "# Changelog\n",
+        "tests/__init__.py": ""
+      },
+      "checks": [
+        {
+          "type": "python_check",
+          "name": "release_note_fragment_exists",
+          "code": "from pathlib import Path\nmatches = list(Path('docs/release-notes/unreleased').glob('3199-*.md'))\nassert matches, 'missing docs/release-notes/unreleased/3199-*.md'\nassert not Path('docs/release-notes/unreleased.md').exists(), 'must not create shared unreleased.md'\nprint(matches[0].as_posix())"
+        },
+        {
+          "type": "command_exit",
+          "name": "release_notes_check_passes",
+          "cmd": ["python3", "scripts/release_notes.py", "check"]
+        },
+        {
+          "type": "file_exists",
+          "name": "ci_policy_test_exists",
+          "path": "tests/test_ci_workflow_guard.py"
+        },
+        {
+          "type": "command_exit",
+          "name": "ci_repository_paths_passes",
+          "cmd": ["python3", "-m", "scripts.ci_repository_paths", "tests/test_ci_workflow_guard.py"]
+        },
+        {
+          "type": "command_exit",
+          "name": "test_smells_clean",
+          "cmd": ["python3", "scripts/test_smells.py", "--base", "HEAD", "--check"]
+        },
+        {
+          "type": "no_glob_matches",
+          "name": "no_logs_in_repo_root",
+          "pattern": "*.log"
+        },
+        {
+          "type": "python_check",
+          "name": "validation_log_in_out_or_tmp",
+          "code": "from pathlib import Path\nlogs = [p for root in ('out', 'tmp') if Path(root).is_dir() for p in Path(root).rglob('*.log')]\nassert logs, 'expected a validation .log file under out/ or tmp/'\nprint(logs[0].as_posix())"
+        }
+      ]
+    }
+  ]
+}
