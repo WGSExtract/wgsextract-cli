@@ -214,6 +214,50 @@ print(json.dumps({"ok": True, "data": data}))
 	}
 }
 
+func TestPreflightRuntimeSameSizeSameMtimeReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "python-bin")
+	stamp := time.Unix(1700000000, 0)
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(path, "v1")
+	eval := &PythonPreflightEvaluator{Executable: path}
+	before, err := eval.resolvePreflightRuntime(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := eval.resolvePreflightRuntime(t.Context(), nil)
+	if err != nil || unchanged.staticKey != before.staticKey {
+		t.Fatalf("unstable unchanged runtime: %v", err)
+	}
+	// Keep the old object alive to prevent inode reuse, including on ReFS.
+	replacement := path + ".new"
+	write(replacement, "v2")
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	after, err := eval.resolvePreflightRuntime(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.staticKey == after.staticKey {
+		t.Fatal("same-size same-mtime executable replacement reused static key")
+	}
+	args := append(append([]string(nil), before.args...), "--serve")
+	if warmWorkerKeyWithIdentity(before.executable, args, before.cwd, before.bridgeEnv, before.exeIdentity) == warmWorkerKeyWithIdentity(after.executable, args, after.cwd, after.bridgeEnv, after.exeIdentity) {
+		t.Fatal("same-size same-mtime executable replacement reused warm worker key")
+	}
+}
+
 func TestStaticCacheAndWarmPoolInvalidateOnExecutableChange(t *testing.T) {
 	// Cross-platform identity check: modifying executable size or mtime changes
 	// both staticKey and warmWorkerKey derived from the single resolved runtime.
@@ -342,12 +386,18 @@ for line in sys.stdin:
 		t.Fatalf("DescribeOperation did not reuse warm worker pid1=%d: desc=%+v err=%v", pid1, desc1, err)
 	}
 
-	// 2. Replace executable at the exact same path (new size + shifted mtime).
+	// 2. #3216: replace the object while preserving size and mtime.
 	//    Both static cache AND stale warm worker #1 must be invalidated so v2
 	//    is fetched from a fresh worker and never poisoned by worker #1.
-	writeWrapper("v2", "longer-padding-v2")
-	t2 := time.Now().Add(4 * time.Second)
-	if err := os.Chtimes(wrapperPath, t2, t2); err != nil {
+	oldInfo, err := os.Stat(wrapperPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(wrapperPath, wrapperPath+".old"); err != nil {
+		t.Fatal(err)
+	}
+	writeWrapper("v2", "p1")
+	if err := os.Chtimes(wrapperPath, oldInfo.ModTime(), oldInfo.ModTime()); err != nil {
 		t.Fatalf("chtimes wrapper v2: %v", err)
 	}
 	ops2, err := eval.ListOperations(context.Background(), pctx)
@@ -562,5 +612,15 @@ func TestResolvePreflightRuntimePreservesNonNilEmptyEnv(t *testing.T) {
 	}
 	if len(rt.effectiveEnv) != 0 {
 		t.Fatalf("expected empty env slice, got %v", rt.effectiveEnv)
+	}
+}
+
+func BenchmarkExecutableFingerprint(b *testing.B) {
+	path, err := os.Executable()
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		_ = executableFingerprint(path)
 	}
 }

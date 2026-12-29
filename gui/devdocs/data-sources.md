@@ -17,26 +17,21 @@ It must exit 0 within 15 seconds (60 on Windows, where starting a bundle script 
 
 ## Transforms
 
-When the command prints JSON of its own, such as a CLI's `--json` output, `transform` maps it to the payload instead of a wrapper script:
+When the command prints JSON of its own, such as a CLI's `--json` output, `transform` selects a built-in Go transform that maps it to the payload instead of a wrapper script:
 
 ```jsonc
 "dataSource": {
   "path": "scripts/run-tool.sh",
   "arguments": ["--json", "list"],
-  "transform": { "module": "transforms/genomes.mjs", "export": "options" }
+  "transform": { "module": "transforms/reference-genomes.mjs", "export": "options" }
 }
 ```
 
-```js
-// transforms/genomes.mjs
-export function options(output) {
-  return { options: output.details.genomes.map((genome) => ({ id: genome.path, title: genome.label })) };
-}
-```
+- **`module`** and **`export`** identify a registered Go implementation in `daemon/internal/classic/registry.go`. The module name retains the `.mjs` spelling, but the app does not load that file or start a Node process. Only the pairs listed by `BuiltinTransforms()` are supported; arbitrary JavaScript transforms are not executed.
+- The command must print valid JSON. An unsupported module/export pair or a transform error fails the data source with that message, as a failing script does.
+- Editing an example `.mjs` file does not change the app's behavior. A runtime transform change belongs in Go and requires rebuilding the daemon.
+- Bundle test plans' `dataSource` steps run the same Go transforms, and their output checks (`requiredOutput`, `forbiddenOutput`) see the payload returned as indented JSON rather than the command's output.
 
-- **`module`** is an ES module in the bundle; **`export`** names one of its functions. The app calls it in its own Node process with the parsed output and shows the object it returns (it may return a promise). It runs with the same trust as the bundle's scripts.
-- The command must print valid JSON. A missing export, a throw or anything but an object fails the data source with that message, as a failing script does.
-- An edited module is loaded again on the next run.
-- Bundle test plans' `dataSource` steps run the transform too, and their output checks (`requiredOutput`, `forbiddenOutput`) see the payload it returned as indented JSON rather than the command's output.
+WGSExtract's reference genome dropdowns and Reference Genomes table run `wgsextract --json ref list` through the Go implementation registered as `transforms/reference-genomes.mjs`.
 
-WGSExtract's reference genome dropdowns and Reference Genomes table run `wgsextract --json ref list` through `transforms/reference-genomes.mjs`.
+The Node modules under `gui/examples/WGSExtract/transforms/` are example and test code, not the app's transform runtime. Their disk-usage helper uses bigint 64-bit inodes; the shipped Go walker uses full native identities, including 128-bit ReFS IDs. See [disk-usage identities](disk-usage.md).
