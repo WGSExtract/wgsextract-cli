@@ -203,6 +203,7 @@ def test_pet_align_calls_a_planted_snp(tmp_path, tmp_path_factory, paired, fmt):
     outdir = tmp_path / "out"
 
     result = _align(r1, ref, r2=r2 if paired else None, format=fmt, outdir=outdir)
+    assert result.certification == "Tested"
 
     # Both mates go into one output, named without the mate marker.
     stem = "reads" if paired else "reads_R1"
@@ -500,13 +501,6 @@ def test_reads_align_species_ignores_configured_input_path_and_keeps_tested_cert
     cert = command_certification("reads align")
     assert cert.level.value == "Validated"
     assert "Tested" in cert.summary and "--species dog|cat" in cert.summary
-
-
-@needs_pet_tools
-def test_pet_align_records_tested_certification_on_result(tmp_path, tmp_path_factory):
-    ref, reads = _dog_cached(tmp_path, tmp_path_factory, reads=50, aligner="bwa")
-    result = _align(reads, ref, outdir=tmp_path / "out")
-    assert result.certification == "Tested"
 
 
 def test_pet_align_failed_preflight_still_records_tested_certification(

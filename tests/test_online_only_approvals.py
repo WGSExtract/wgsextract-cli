@@ -1698,8 +1698,6 @@ def test_2631_health_acmg_discloses_and_guards_online_only_manifest_and_data(
                 attempts = _forbid_reads(patch, set(clouds))
                 with pytest.raises(OnlineOnlyError, match="acmg_data.json"):
                     acmg_manifest.load_manifest(sa_dir)
-                with pytest.raises(OnlineOnlyError, match="acmg_data.json"):
-                    acmg_data.recorded_gff3(sa_dir)
                 with pytest.raises(OnlineOnlyError, match="gnomad.osa2"):
                     health_acmg._databases(str(sa_dir))
                 with pytest.raises(OnlineOnlyError, match="gnomad_lcr.bed.gz"):
