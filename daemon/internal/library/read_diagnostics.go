@@ -38,8 +38,11 @@ func describeReadSelection(files []*readCandidate, result readResolution, choice
 			}
 		}
 		for _, other := range usableReadSets(files) {
-			if !sameReadFile(other.R1, result.Selected.R1) || !sameReadFile(other.R2, result.Selected.R2) {
-				d.AlternativeSets++
+			for _, file := range []*readCandidate{other.R1, other.R2} {
+				if file != nil && !sameReadFile(file, result.Selected.R1) && !sameReadFile(file, result.Selected.R2) {
+					d.AlternativeSets++
+					break
+				}
 			}
 		}
 	}
@@ -83,6 +86,11 @@ func applyReadDiagnostics(person *LibraryPerson, entry *MyGenomesEntry, reg *Reg
 			}
 		}
 	}
-	result := resolveReadSet(readRequest{Candidates: files, Saved: readChoiceFromPaths(saved, observations)})
-	person.ReadDiagnostics = describeReadSelection(files, result, "default")
+	savedChoice := readChoiceFromPaths(saved, observations)
+	choice := "default"
+	if savedChoice == nil {
+		choice = "automatic"
+	}
+	result := resolveReadSet(readRequest{Candidates: files, Saved: savedChoice})
+	person.ReadDiagnostics = describeReadSelection(files, result, choice)
 }

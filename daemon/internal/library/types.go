@@ -297,6 +297,7 @@ func (l *Library) RedactForSummary() *Library {
 	cp.Unlisted = []LibraryFile{}
 	for i := range cp.People {
 		cp.People[i].Location = ""
+		cp.People[i].ReadDiagnostics = nil
 		for j := range cp.People[i].Files {
 			stripFileDesktopDetails(&cp.People[i].Files[j], false)
 		}

@@ -85,5 +85,72 @@
       "one.fq"
     ],
     "other": 0
+  },
+  {
+    "name": "selected-unlabelled-pair",
+    "files": [
+      {
+        "path": "one.fq"
+      },
+      {
+        "path": "two.fq"
+      }
+    ],
+    "selected": [
+      "one.fq",
+      "two.fq"
+    ],
+    "other": 0
+  },
+  {
+    "name": "selected-cross-folder-pair",
+    "files": [
+      {
+        "path": "A/s_R1.fq"
+      },
+      {
+        "path": "B/s_R2.fq"
+      }
+    ],
+    "selected": [
+      "A/s_R1.fq",
+      "B/s_R2.fq"
+    ],
+    "other": 0
+  },
+  {
+    "name": "selected-swapped-pair",
+    "files": [
+      {
+        "path": "s_R1.fq"
+      },
+      {
+        "path": "s_R2.fq"
+      }
+    ],
+    "selected": [
+      "s_R2.fq",
+      "s_R1.fq"
+    ],
+    "other": 0
+  },
+  {
+    "name": "selected-unlabelled-pair-with-alternative",
+    "files": [
+      {
+        "path": "one.fq"
+      },
+      {
+        "path": "two.fq"
+      },
+      {
+        "path": "third.fq"
+      }
+    ],
+    "selected": [
+      "one.fq",
+      "two.fq"
+    ],
+    "other": 1
   }
 ]

@@ -576,3 +576,48 @@ def test_summary_labels_in_memory_auto_pick_without_persisting(sample):
     assert row["read_diagnostics"]["choice"] == "automatic"
     assert "Automatically picked" in row["read_messages"][0]
     assert not sample.primary
+
+
+@pytest.mark.parametrize("flags", [{"r1"}, {"r2"}, {"r1", "r2"}])
+@pytest.mark.parametrize("command", ["align", "fastp"])
+def test_explicit_run_reads_do_not_report_saved_selection(sample, flags, command):
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    a1, a2, b1, b2 = [
+        reads(sample, name) for name in ("a_R1.fq", "a_R2.fq", "b_R1.fq", "b_R2.fq")
+    ]
+    sample.files = [a1, a2, b1, b2]
+    sample.set_primary("fastq_r1", b1.path)
+    sample.set_primary("fastq_r2", b2.path)
+    sample = reload(sample)
+    before = sample.config_path.read_bytes()
+    args = Namespace(
+        genome="sample",
+        command="reads" if command == "align" else "qc",
+        reads_cmd="align",
+        qc_cmd="fastp" if command == "fastp" else None,
+        r1=str(a1.path) if "r1" in flags else None,
+        r2=str(a2.path) if "r2" in flags else None,
+        outdir=None,
+    )
+    result = CommandResult("reads align" if command == "align" else "qc fastp")
+    with collecting(result):
+        apply_genome_selection(args, flags)
+    assert (args.r1, args.r2) == (str(a1.path), str(a2.path))
+    assert not result.warnings
+    assert sample.config_path.read_bytes() == before
+
+
+def test_pacbio_ambiguity_names_only_read_1_config_key(sample):
+    for name in ("one.ccs.bam", "two.subreads.bam"):
+        path = sample.folder / name
+        path.write_bytes(b"read BAM")
+        sample.files.append(CatalogFile(path, "alignment", "lab"))
+    sample = reload(sample)
+    with pytest.raises(WGSExtractError, match="Ambiguous PacBio read BAM") as error:
+        select_reads()
+    message = str(error.value)
+    assert "fastq_r1" in message
+    assert "genome-config.toml" in message
+    assert "fastq_r2" not in message
+    assert "library set" not in message

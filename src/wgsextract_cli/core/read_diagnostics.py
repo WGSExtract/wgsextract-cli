@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TypedDict
 
+from wgsextract_cli.core.read_names import read_name
 from wgsextract_cli.core.read_set import (
     ReadCandidate,
     ReadSetResolution,
@@ -43,6 +45,12 @@ def read_warnings(diagnostic: ReadDiagnostics | None) -> list[ResultWarning]:
     if not diagnostic:
         return []
     change = "Choose another with 'wgsextract library set ENTRY --r1 PATH --r2 PATH' for a pair, or 'wgsextract library set ENTRY --primary PATH' to choose by one file."
+    if any(
+        read_name(Path(path))[0] == "pacbio_reads" for path in diagnostic["selected"]
+    ):
+        change = (
+            "To choose another PacBio read BAM, edit fastq_r1 in genome-config.toml."
+        )
     selected = " + ".join(diagnostic["selected"])
     messages: list[ResultWarning] = []
     paths = diagnostic["selected"]

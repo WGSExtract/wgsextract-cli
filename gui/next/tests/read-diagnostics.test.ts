@@ -81,3 +81,66 @@ test("read-selection result warnings are localized and older warnings are preser
     setLocale("en");
   }
 });
+
+test("unresolved and selected read notes show the change instruction only once", () => {
+  const person: Person = {
+    id: "sample",
+    name: "Sample",
+    files: [],
+    read_defaults_unresolved: true,
+    read_diagnostics: {
+      status: "complete_pair",
+      selected: ["a_R1.fq", "a_R2.fq"],
+      alternative_sets: 2,
+      choice: "default",
+      warnings: [],
+    },
+  };
+  const notes = readDiagnostics(person);
+  assert.equal(notes.length, 2);
+  assert.equal(notes.filter((note) => note.includes(message("next.libraryMeta.setPrimary"))).length, 1);
+});
+
+test("PacBio choices never suggest the app alignment-default control", () => {
+  try {
+    for (const locale of Object.keys(languages) as (keyof typeof languages)[]) {
+      setLocale(locale);
+      for (const file of ["reads.ccs.bam", "reads.SUBREADS.BAM"]) {
+        const diagnostic = {
+          status: "single_end",
+          selected: [file],
+          alternative_sets: 1,
+          choice: "default",
+          warnings: [],
+        };
+        for (const unresolved of [false, true]) {
+          const notes = readDiagnostics({
+            id: "sample",
+            name: "Sample",
+            files: [],
+            read_defaults_unresolved: unresolved,
+            read_diagnostics: diagnostic,
+          });
+          assert.ok(notes.some((note) => note.includes(file)));
+          assert.ok(notes.some((note) => note.includes("1")));
+          assert.ok(notes.every((note) => !note.includes(message("next.libraryMeta.setPrimary"))));
+        }
+        const warning = readSelectionWarning({
+          code: "read_selection",
+          details: {
+            read_status: "single_end",
+            read_choice: "default",
+            read_r1: file,
+            read_r2: "",
+            alternative_sets: 1,
+          },
+        });
+        assert.ok(warning);
+        assert.ok(warning.includes(file));
+        assert.ok(!warning.includes(message("next.libraryMeta.setPrimary")));
+      }
+    }
+  } finally {
+    setLocale("en");
+  }
+});

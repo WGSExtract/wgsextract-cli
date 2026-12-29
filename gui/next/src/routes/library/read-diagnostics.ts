@@ -3,9 +3,15 @@ import type { Person } from "../../library.ts";
 import { message } from "../../locale.ts";
 
 /** Entry-local explanations supplied by the resolver; never guess mates here. */
-function readSelectionMessages(diagnostic: Person["read_diagnostics"]): string[] {
+function readChangeInstruction(diagnostic: Person["read_diagnostics"]): string {
+  // The alignment-default control does not choose a PacBio read BAM.
+  if (diagnostic?.selected.some((path) => /\.(?:ccs|subreads)\.bam$/i.test(path))) return "";
+  return message("next.reads.change", { control: message("next.libraryMeta.setPrimary") });
+}
+
+function readSelectionMessages(diagnostic: Person["read_diagnostics"], includeChange = true): string[] {
   const notes: string[] = [];
-  const change = message("next.reads.change", { control: message("next.libraryMeta.setPrimary") });
+  const change = includeChange ? readChangeInstruction(diagnostic) : "";
   if (!diagnostic) return notes;
   const files = diagnostic.selected.join(" + ");
   const alternatives =
@@ -22,7 +28,7 @@ function readSelectionMessages(diagnostic: Person["read_diagnostics"]): string[]
           : diagnostic.choice === "saved"
             ? "next.reads.saved"
             : "next.reads.default";
-      notes.push(`${message(key, { files })} ${alternatives} ${change}`);
+      notes.push([message(key, { files }), alternatives, change].filter(Boolean).join(" "));
     }
   } else {
     const statuses: Record<string, string> = {
@@ -41,10 +47,10 @@ function readSelectionMessages(diagnostic: Person["read_diagnostics"]): string[]
 }
 
 export function readDiagnostics(person: Person): string[] {
-  const notes = readSelectionMessages(person.read_diagnostics);
+  const notes = readSelectionMessages(person.read_diagnostics, !person.read_defaults_unresolved);
   if (person.read_defaults_unresolved) {
     notes.unshift(
-      `${message("next.reads.unresolved")} ${message("next.reads.change", { control: message("next.libraryMeta.setPrimary") })}`
+      [message("next.reads.unresolved"), readChangeInstruction(person.read_diagnostics)].filter(Boolean).join(" ")
     );
   }
   return notes;

@@ -1035,8 +1035,9 @@ test("#3170: entry-local read diagnostics explain defaults and unresolved choice
     .waitFor();
   await page.locator(".read-diagnostic").filter({ hasText: "2 other read sets are available." }).waitFor();
   await page.locator(".read-diagnostic").filter({ hasText: "Some saved read choices could not be applied." }).waitFor();
-  assert.ok(
-    (await page.locator(".read-diagnostic").allTextContents()).every((note) => note.includes("Set as default"))
+  assert.equal(
+    (await page.locator(".read-diagnostic").allTextContents()).filter((note) => note.includes("Set as default")).length,
+    1
   );
   await assertMainFits(page);
   await mkdir(new URL("../../../out/3170/", import.meta.url), { recursive: true });

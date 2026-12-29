@@ -3,6 +3,7 @@ package library
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -31,10 +32,18 @@ func TestReadDiagnosticsKeepsSavedChoiceAndCountsOtherTiers(t *testing.T) {
 
 func TestReadDiagnosticsPreservesExplicitUnusualMateSlots(t *testing.T) {
 	f := newReadReviewFixture(t, true)
+	for _, path := range []string{f.a1, f.b2} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.catalog(t, map[string]any{"fastq_r1": f.a2, "fastq_r2": f.b1})
 	p := findPerson(f.snapshot(t), f.person)
 	if p == nil || p.ReadDiagnostics == nil || len(p.ReadDiagnostics.Selected) != 2 || PathKey(p.ReadDiagnostics.Selected[0]) != PathKey(f.a2) {
 		t.Fatalf("display reinterpreted saved slots: %#v", p)
+	}
+	if p.ReadDiagnostics.AlternativeSets != 0 {
+		t.Fatalf("own files counted as alternatives: %#v", p.ReadDiagnostics)
 	}
 }
 
@@ -47,6 +56,14 @@ func TestReadDiagnosticsRemoteOmitsPathsAndCounts(t *testing.T) {
 	}
 	if strings.Contains(string(data), "read_diagnostics") || strings.Contains(string(data), "/private/lab") || !remote.People[0].ReadDefaultsUnresolved {
 		t.Fatalf("remote diagnostic leaked or lost unresolved flag: %s", data)
+	}
+	summary := lib.RedactForSummary()
+	data, err = json.Marshal(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "read_diagnostics") || strings.Contains(string(data), "/private/lab") || !summary.People[0].ReadDefaultsUnresolved {
+		t.Fatalf("summary exposes diagnostic paths or loses unresolved flag: %s", data)
 	}
 	clone := lib.Clone()
 	clone.People[0].ReadDiagnostics.Selected[0] = "changed"
@@ -77,7 +94,7 @@ func TestReadDiagnosticsSharedCounts(t *testing.T) {
 			for i := range tc.Files {
 				f := &tc.Files[i]
 				f.Role, f.Family, f.Extension = readNameParts(f.Path)
-				f.Folder = "."
+				f.Folder = filepath.Dir(f.Path)
 				if f.Origin == "" {
 					f.Origin = "lab"
 				}
@@ -97,5 +114,16 @@ func TestReadDiagnosticsSharedCounts(t *testing.T) {
 				t.Fatalf("other sets: got %d want %d", d.AlternativeSets, tc.Other)
 			}
 		})
+	}
+}
+
+func TestReadDiagnosticsLabelsUnsavedChoiceAutomatic(t *testing.T) {
+	person := &LibraryPerson{ID: "person", Files: []LibraryFile{{ID: "lab", Kind: KindFASTQ, Origin: OriginLab}, {ID: "generated", Kind: KindFASTQ, Origin: OriginGenerated}}}
+	locations := map[string]string{"lab": "lab.fq", "generated": "generated.fq"}
+	stamps := map[string]FileStamp{"lab": {}, "generated": {}}
+	applyReadDiagnostics(person, nil, nil, locations, stamps)
+	d := person.ReadDiagnostics
+	if d == nil || d.Choice != "automatic" || d.AlternativeSets != 1 || len(d.Selected) != 1 || d.Selected[0] != "lab.fq" {
+		t.Fatalf("inferred choice not labelled automatic: %#v", d)
 	}
 }

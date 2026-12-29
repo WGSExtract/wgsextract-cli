@@ -273,7 +273,14 @@ def usable_read_sets(candidates: tuple[ReadCandidate, ...]) -> tuple[ReadChoice,
 
 
 def other_read_sets(candidates: tuple[ReadCandidate, ...], selected: ReadChoice) -> int:
+    """Count choices containing a file outside the selected set, regardless of slots."""
     return sum(
-        not (_same_file(choice.r1, selected.r1) and _same_file(choice.r2, selected.r2))
+        any(
+            file is not None
+            and not any(
+                _same_file(file, chosen) for chosen in (selected.r1, selected.r2)
+            )
+            for file in (choice.r1, choice.r2)
+        )
         for choice in usable_read_sets(candidates)
     )

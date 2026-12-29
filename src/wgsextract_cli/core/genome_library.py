@@ -762,14 +762,13 @@ def _set_fastq_inputs(
         if resolution.reason == "same_file":
             raise UsageError(SAME_READ_FILE_MESSAGE)
         if resolution.status == "ambiguous":
+            pacbio = all(
+                c.r1 and c.r1.role == "pacbio_reads" for c in resolution.candidates
+            )
             raise _ambiguous_error(
                 genome_dir,
-                "PacBio read BAM"
-                if all(
-                    c.r1 and c.r1.role == "pacbio_reads" for c in resolution.candidates
-                )
-                else "FASTQ set",
-                "fastq_r1 and fastq_r2",
+                "PacBio read BAM" if pacbio else "FASTQ set",
+                "fastq_r1" if pacbio else "fastq_r1 and fastq_r2",
                 [
                     (Path(choice.r1.path), Path(choice.r2.path) if choice.r2 else None)
                     if choice.r1
@@ -786,11 +785,12 @@ def _set_fastq_inputs(
     from wgsextract_cli.core.read_diagnostics import read_diagnostics, read_warnings
     from wgsextract_cli.core.results import warn
 
-    diagnostic = read_diagnostics(
-        candidates, resolution, "saved" if explicit else "default"
-    )
-    for warning in read_warnings(diagnostic):
-        warn(warning.code, warning.message, entry=str(genome_dir), **warning.details)
+    if explicit is None:
+        diagnostic = read_diagnostics(candidates, resolution)
+        for warning in read_warnings(diagnostic):
+            warn(
+                warning.code, warning.message, entry=str(genome_dir), **warning.details
+            )
     for field, file in (("r1", resolution.selected.r1), ("r2", resolution.selected.r2)):
         if file is not None and field not in explicit_dests and hasattr(args, field):
             setattr(args, field, file.path)
