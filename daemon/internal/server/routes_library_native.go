@@ -37,7 +37,12 @@ var (
 // deletion, browse, and disks routes directly from the workspace's library.Service when configured,
 // leaving Phase 1 proxy mode intact when unset (or for routes not yet ported).
 func (s *Server) handleNativeV1Library(w http.ResponseWriter, r *http.Request, info requestAuthInfo) bool {
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, true)
+	if owner == nil {
+		return true
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	lib := ws.nativeLibrary
 	if lib == nil {
 		return false
@@ -79,7 +84,7 @@ func (s *Server) handleNativeV1Library(w http.ResponseWriter, r *http.Request, i
 		return true
 
 	case pathname == "/v1/library/scan" && method == http.MethodPost && ws.upstream == nil:
-		s.handleNativeLibraryScan(w, r, ws, lib)
+		s.handleNativeLibraryScan(w, r, owner, lib)
 		return true
 
 	case pathname == "/v1/library/import" && method == http.MethodPost && ws.upstream == nil:
@@ -177,7 +182,12 @@ func (s *Server) handleNativeNextLibraryOutputsDelete(w http.ResponseWriter, r *
 		}, false)
 		return
 	}
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, false)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if ws.nativeLibrary == nil {
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  http.StatusServiceUnavailable,
@@ -944,7 +954,12 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 	if r.URL.Path != "/api/next/library" {
 		return false
 	}
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, false)
+	if owner == nil {
+		return true
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	lib := ws.nativeLibrary
 	if lib == nil {
 		return false

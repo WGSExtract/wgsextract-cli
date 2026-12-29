@@ -225,6 +225,7 @@ func startParityTestServer(
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
+	checkWorkspaceDrainedAtCleanup(t, srv)
 	t.Cleanup(func() { _ = srv.Close() })
 
 	ts := httptest.NewServer(srv.Handler())
@@ -477,7 +478,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 		return netMode
 	}
 
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	ws.admissionGate <- struct{}{}
 	type launchOutcome struct {
 		status int
@@ -606,7 +607,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 		t.Fatalf("CLI launch: got %d %v", st, launched)
 	}
 
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	ws.admissionGate <- struct{}{}
 	resCh := make(chan int, 1)
 	go func() {
@@ -1006,8 +1007,10 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 		t.Fatalf("expected mgr.Submit(RemoveSourceOp) without CheckRemoveSource to fail closed")
 	}
 
-	// 2. Detaching workspace clears nativeLibrary while retaining nativeJobs: HTTP route MUST refuse (503).
-	srv.detachWorkspaceForMove()
+	// 2. With jobs still attached but no library, the HTTP route MUST refuse (503).
+	lib := srv.currentNativeLibrary()
+	t.Cleanup(func() { _ = lib.Close() })
+	srv.UpdateNativeLibrary(nil)
 	st, errBody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/remove-source",
 		map[string]any{"verification_job_id": verificationID, "confirmed": true}, desktopHdr)
 	if st != http.StatusServiceUnavailable || errBody["error"].(map[string]any)["code"] != "library_unavailable" {

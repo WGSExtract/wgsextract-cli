@@ -1135,7 +1135,7 @@ func TestNativeNextLogAbortsTruncatedSnapshot(t *testing.T) {
 			case "download":
 				(&Server{}).streamNativeFullLogDownload(w, mgr, snap.ID())
 			default:
-				(&Server{}).serveNativeNextLogPreview(w, r, workspaceSnapshot{}, mgr, snap.ID())
+				(&Server{}).serveNativeNextLogPreview(w, r, buildTestWorkspaceLease(t).mustSnapshot(), mgr, snap.ID())
 			}
 		})
 	}

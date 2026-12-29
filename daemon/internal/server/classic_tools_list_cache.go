@@ -100,11 +100,17 @@ type classicToolsListRun func(context.Context) (sourcePath, stdout string, cache
 // refreshes) join a run already in progress. Only a slot's owner cancels it.
 func (c *classicToolsListCache) get(
 	ctx context.Context,
+	owner *workspaceLease,
 	keyFn func(epoch uint64) classicToolsListKey,
 	refresh bool,
 	needStorage bool,
 	run classicToolsListRun,
 ) (*classicToolsListEntry, error) {
+	producer, herr := owner.retainForWork()
+	if herr != nil {
+		return nil, herr
+	}
+	var retryStorage bool
 	c.mu.Lock()
 	key := keyFn(c.epoch)
 	entry := c.entries[key]
@@ -115,12 +121,13 @@ func (c *classicToolsListCache) get(
 				c.removeLocked(key)
 				entry = nil
 			} else if needStorage {
-				entry = c.retryStorageLocked(key, entry)
+				entry, retryStorage = c.retryStorageLocked(key, entry)
 			}
 		default: // Join the running command below.
 		}
 	}
-	if entry == nil {
+	populate := entry == nil
+	if populate {
 		if len(c.order) == classicToolsListMaxEntries {
 			c.removeLocked(c.order[0])
 		}
@@ -128,9 +135,22 @@ func (c *classicToolsListCache) get(
 		entry = &classicToolsListEntry{ctx: workCtx, cancel: cancel, ready: make(chan struct{})}
 		c.entries[key] = entry
 		c.order = append(c.order, key)
-		go c.populate(key, entry, run)
 	}
 	c.mu.Unlock()
+	// Only producers keep the extra lease beyond the cache lookup. Storage
+	// retries can outlive the waiter just like the initial command and walk.
+	if populate || retryStorage {
+		go func() {
+			defer producer.Release()
+			if populate {
+				c.populate(key, entry, run)
+			} else {
+				c.measureStorage(entry)
+			}
+		}()
+	} else {
+		producer.Release()
+	}
 	select {
 	case <-entry.ready:
 		if entry.err != nil {
@@ -180,19 +200,18 @@ func (c *classicToolsListCache) populate(key classicToolsListKey, entry *classic
 
 // Keep a failed walk's best-effort value only for callers already using it.
 // Give the next storage consumer a fresh walk without re-running the command.
-func (c *classicToolsListCache) retryStorageLocked(key classicToolsListKey, entry *classicToolsListEntry) *classicToolsListEntry {
+func (c *classicToolsListCache) retryStorageLocked(key classicToolsListKey, entry *classicToolsListEntry) (*classicToolsListEntry, bool) {
 	select {
 	case <-entry.storage.done:
 		if !entry.storage.ok {
 			retry := *entry
 			retry.storage = &toolsStorageWalk{done: make(chan struct{})}
 			c.entries[key] = &retry
-			go c.measureStorage(&retry)
-			return &retry
+			return &retry, true
 		}
 	default:
 	}
-	return entry
+	return entry, false
 }
 
 func (c *classicToolsListCache) measureStorage(entry *classicToolsListEntry) {
@@ -322,18 +341,23 @@ func (s *Server) classicToolsListPayload(
 	refresh bool,
 ) (map[string]any, error) {
 	extraEnv := s.classicCLIExtraEnv(ctx, nil)
-	ws := s.snapshotWorkspace()
+	owner, err := s.acquireWorkspace()
+	if err != nil {
+		return nil, workspaceUnavailable()
+	}
+	defer owner.Release()
+	generation := owner.mustSnapshot().generation
 	commandHash := s.classicToolsListCommandHash(snap.bundleRoot, spec, cmdCtx, extraEnv)
 	keyFn := func(epoch uint64) classicToolsListKey {
 		return classicToolsListKey{
-			Tools:       computeToolsCacheKey(ws.generation, epoch, false, s.currentToolsWatchedPaths()),
+			Tools:       computeToolsCacheKey(generation, epoch, false, s.currentToolsWatchedPaths()),
 			BundleGen:   snap.generation,
 			Command:     commandHash,
 			ConfigFiles: s.classicToolsListConfigStamp(snap.bundleRoot, extraEnv),
 		}
 	}
 	needStorage := spec.Transform.Export == "items"
-	entry, err := s.classicToolsList.get(ctx, keyFn, refresh, needStorage, func(workCtx context.Context) (string, string, bool, error) {
+	entry, err := s.classicToolsList.get(ctx, owner, keyFn, refresh, needStorage, func(workCtx context.Context) (string, string, bool, error) {
 		// The run outlives a request that stops waiting for it, but not the bundle.
 		runCtx, cancel := context.WithCancel(workCtx)
 		defer cancel()

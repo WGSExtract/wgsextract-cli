@@ -623,10 +623,11 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 		if jResp.StatusCode != http.StatusOK || !strings.Contains(jBody, `"jobs"`) {
 			t.Fatalf("expected rebound /v1/jobs 200 after move, got %d: %s", jResp.StatusCode, jBody)
 		}
-		if gotDir := srv.snapshotWorkspace().nativeJobs.JobsDir(); gotDir != filepath.Join(moveDest, "server", "jobs") {
+		moved := acquireTestWorkspace(t, srv).mustSnapshot().nativeJobs
+		if gotDir := moved.JobsDir(); gotDir != filepath.Join(moveDest, "server", "jobs") {
 			t.Fatalf("expected rebound JobsDir=%s, got %s", filepath.Join(moveDest, "server", "jobs"), gotDir)
 		}
-		reopenOpts := srv.snapshotWorkspace().nativeJobs.RelocateOptions("", "")
+		reopenOpts := moved.RelocateOptions("", "")
 		if err := srv.Close(); err != nil {
 			t.Fatal(err)
 		}

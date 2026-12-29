@@ -252,8 +252,7 @@ func (s *Server) effectiveMCPAllowedRoots(ws workspaceSnapshot) []string {
 }
 
 func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.PreflightContext {
-	ws := s.snapshotWorkspace()
-	ws.nativeJobs = mgr
+	ws := workspaceSnapshot{nativeJobs: mgr, nativeLibrary: s.currentNativeLibrary()}
 	return s.buildPreflightContextForWorkspace(ws, local)
 }
 
@@ -307,7 +306,12 @@ func (s *Server) handleNativeNextWorkingCopies(w http.ResponseWriter, r *http.Re
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Working copies do not accept query parameters."}, false)
 		return
 	}
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, false)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	qe, ok := s.preflight.(jobs.ServerQueryEvaluator)
 	if !ok || ws.nativeJobs == nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "upstream_unavailable", Message: "Working copy service is unavailable."}, false)
@@ -345,7 +349,12 @@ func (s *Server) handleNativeNextWorkingCopies(w http.ResponseWriter, r *http.Re
 //
 // Returns false when native preflight / jobs are not configured so Phase 1 upstream proxying stays intact.
 func (s *Server) handleNativeV1Ops(w http.ResponseWriter, r *http.Request, info requestAuthInfo) bool {
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, true)
+	if owner == nil {
+		return true
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	mgr := ws.nativeJobs
 	preflight := s.preflight
 	if mgr == nil || preflight == nil {
@@ -895,7 +904,12 @@ func (s *Server) handleAnalysisBatchRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, jobServerErrorShape)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if ws.upstream != nil && ws.upstreamToken != "" {
 		raw, herr := s.readBoundedJSONBody(r)
 		if herr != nil {
@@ -922,7 +936,7 @@ func (s *Server) handleAnalysisBatchRoute(w http.ResponseWriter, r *http.Request
 			body:                encoded,
 			jobServerErrorShape: jobServerErrorShape,
 			useAdmissionGate:    true,
-			workspace:           &ws,
+			workspace:           owner,
 		})
 		return
 	}
@@ -1109,7 +1123,12 @@ func (s *Server) handleAlternateOutputRoute(w http.ResponseWriter, r *http.Reque
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Code: code, Message: msg}, jobServerErrorShape)
 		return
 	}
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, jobServerErrorShape)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if ws.upstream != nil && ws.upstreamToken != "" {
 		raw, herr := s.readBoundedJSONBody(r)
 		if herr != nil {
@@ -1139,7 +1158,7 @@ func (s *Server) handleAlternateOutputRoute(w http.ResponseWriter, r *http.Reque
 			body:                encoded,
 			jobServerErrorShape: jobServerErrorShape,
 			useAdmissionGate:    true,
-			workspace:           &ws,
+			workspace:           owner,
 		})
 		return
 	}
