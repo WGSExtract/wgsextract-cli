@@ -3016,3 +3016,83 @@ func TestWorkspaceMoveRouteReportsLocationAndSuccessfulPersistenceRetry(t *testi
 		})
 	}
 }
+
+func TestSourceRemovalDuringLibraryImportAllowsWorkspacePublication(t *testing.T) {
+	srv, _, mgr, verificationID := startVerifiedSourceRemoval(t)
+	ws := srv.snapshotWorkspace()
+	body, err := json.Marshal(map[string]any{"verification_job_id": verificationID, "confirmed": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := desktopJSONRequest(t.Context(), http.MethodPost, "/v1/ops/bam/remove-source", body, nil)
+	rec := httptest.NewRecorder()
+	removed := make(chan struct{})
+	published := make(chan struct{})
+	if mgr.HasActiveJobs() {
+		t.Fatal("verification still active")
+	}
+	// Reproduce the import callback's generation check with scanMu held.
+	// Returning on failure releases scanMu so even a deadlock can be reported.
+	_, err = ws.nativeLibrary.RunExternalMutation(t.Context(), library.SnapshotOptions{}, func(library.ExternalMutationContext) error {
+		go func() {
+			defer close(removed)
+			srv.handleNativeV1RunOp(rec, req, ws, mgr, srv.preflight)
+		}()
+		// Submit reserves the removal before checking the source paths. It
+		// cannot pass that check until this callback releases scanMu.
+		deadline := time.Now().Add(5 * time.Second)
+		for !mgr.HasActiveJobs() {
+			select {
+			case <-removed:
+				return fmt.Errorf("removal returned before library check: %d %s", rec.Code, rec.Body.String())
+			default:
+			}
+			if time.Now().After(deadline) {
+				return errors.New("source removal did not reach Submit")
+			}
+			runtime.Gosched()
+		}
+		// Keep the writer queued until TryRLock observes writer preference.
+		srv.workspaceMu.RLock()
+		go func() {
+			defer close(published)
+			_, _ = srv.UpdateWorkspace(nil, "", false)
+		}()
+		for srv.workspaceMu.TryRLock() {
+			srv.workspaceMu.RUnlock()
+			if time.Now().After(deadline) {
+				srv.workspaceMu.RUnlock()
+				return errors.New("workspace writer did not queue")
+			}
+			runtime.Gosched()
+		}
+		srv.workspaceMu.RUnlock()
+		checked := make(chan bool, 1)
+		go func() { checked <- srv.isCurrentWorkspace(ws.generation) }()
+		select {
+		case current := <-checked:
+			if current {
+				return errors.New("import did not observe the workspace change")
+			}
+			return nil
+		case <-time.After(3 * time.Second):
+			return errors.New("library import deadlocked with source removal and workspace publication")
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, done := range []chan struct{}{published, removed} {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("publication or source removal did not finish")
+		}
+	}
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "workspace_changed") {
+		t.Fatalf("stale removal: want 409 workspace_changed, got %d %s", rec.Code, rec.Body.String())
+	}
+	if got := len(mgr.Summaries("")); got != 2 {
+		t.Fatalf("want only conversion and verification jobs, got %d", got)
+	}
+}
