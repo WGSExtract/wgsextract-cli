@@ -179,7 +179,7 @@ async function triggerDebouncedResponse(
 async function submitAndAwaitGuidedJob(page, url, trigger, expectedIntervalMs = 2_000) {
   const origin = new URL(url).origin;
   const isTerminal = (status) => ["succeeded", "failed", "cancelled", "interrupted"].includes(status);
-  const exactJobDetailPath = /^\/v1\/jobs\/[^/]+$/;
+  const exactJobDetailPath = /^\/v1\/jobs\/(?!events(?:\?|$))[^/]+$/;
   const jobReads = new Map();
   const entryFor = (pathname) => {
     let entry = jobReads.get(pathname);

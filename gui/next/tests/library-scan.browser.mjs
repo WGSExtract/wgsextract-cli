@@ -169,6 +169,7 @@ async function handleFixtureRequest(fixture, request, response) {
       });
     if (request.method === "GET" && state.race && !state.raceHeld) {
       state.raceHeld = true;
+      state.raceStarted?.resolve();
       await new Promise((resolve) => (state.releaseHeld = resolve));
       done();
       state.raceAnswered = true;
@@ -336,38 +337,29 @@ async function startFixtureServer(t, options = {}) {
   return { discovery, previewUrl, state: fixture.state, changeLibrary: fixture.changeLibrary };
 }
 
-async function advanceUntilCount(page, getCount, target, tickMs, maxBudgetMs) {
-  let advanced = 0;
-  while (getCount() < target && advanced < maxBudgetMs) {
-    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-    if (getCount() >= target) break;
-    const step = Math.min(tickMs, maxBudgetMs - advanced);
-    await page.clock.fastForward(step);
-    advanced += step;
-  }
-  assert.ok(
-    getCount() >= target,
-    `Expected count >= ${target} within ${maxBudgetMs}ms of fake time (got ${getCount()})`
-  );
-}
-
 async function advanceDeepPoll(page, state, count = 1, { awaitResponse = !state.race } = {}) {
-  if (!awaitResponse) {
-    await advanceUntilCount(page, () => state.progressChecks, state.progressChecks + count, 250, count * 500 + 1_000);
-    return;
-  }
   for (let poll = 0; poll < count; poll++) {
-    const progress = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === `/v1/library/scan/${scanId}` && response.request().method() === "GET"
-    );
-    try {
-      await advanceUntilCount(page, () => state.progressChecks, state.progressChecks + 1, 250, 1_500);
-      await (await progress).finished();
-    } catch (error) {
-      void progress.catch(() => undefined);
-      throw error;
+    const matches = (request) =>
+      new URL(request.url()).pathname === `/v1/library/scan/${scanId}` && request.method() === "GET";
+    if (awaitResponse) {
+      await advancePoll(page, () => state.progressChecks, matches, 500);
+      continue;
     }
+    // Crossing-cancel tests deliberately hold the response. Wait for the request,
+    // not a fixture counter which changes only after real HTTP delivery.
+    let sent = false;
+    const requested = page.waitForRequest(matches).then(() => {
+      sent = true;
+    });
+    void requested.catch(() => undefined);
+    await withPausedPollClock(page, 1_500, async (advanced) => {
+      while (!sent && advanced < 1_500) {
+        const step = Math.min(250, 1_500 - advanced);
+        await page.clock.fastForward(step);
+        advanced += step;
+      }
+      await requested;
+    });
   }
 }
 
@@ -785,7 +777,15 @@ test("#2309: a progress check that crosses a cancel never shows the discarded de
 
   for (const race of ["get-first", "delete-first"]) {
     const secondReplyGate = Promise.withResolvers();
-    Object.assign(state, { deepState: undefined, race, raceHeld: false, raceAnswered: false, secondReplyGate });
+    const raceStarted = Promise.withResolvers();
+    Object.assign(state, {
+      deepState: undefined,
+      race,
+      raceHeld: false,
+      raceAnswered: false,
+      secondReplyGate,
+      raceStarted,
+    });
     const crossingGet = page.waitForResponse(
       (response) => response.url().endsWith(`/v1/library/scan/${scanId}`) && response.request().method() === "GET"
     );
@@ -794,8 +794,12 @@ test("#2309: a progress check that crosses a cancel never shows the discarded de
     );
     try {
       await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
-      const deadline = Date.now() + 10_000;
-      while (!state.raceHeld && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+      const raceTimeout = setTimeout(() => raceStarted.reject(new Error("Expected held scan within 10000ms")), 10_000);
+      try {
+        await raceStarted.promise;
+      } finally {
+        clearTimeout(raceTimeout);
+      }
       assert.ok(state.raceHeld, race);
       await page.getByRole("button", { name: "Cancel scan" }).click();
       if (race === "get-first") {
@@ -867,10 +871,14 @@ test("#2309: a failed progress check keeps the deep scan, with Check again and C
   state.statusFailures = 1;
   await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
   await stalled.waitFor();
+  const cancelled = page.waitForResponse(
+    (response) => response.url().endsWith(`/v1/library/scan/${scanId}`) && response.request().method() === "DELETE",
+    { timeout: 10_000 }
+  );
+  void cancelled.catch(() => undefined);
   await page.getByRole("button", { name: "Choose files" }).click();
   await page.getByRole("heading", { name: "Scan a folder of genome files" }).waitFor({ state: "detached" });
-  const deadline = Date.now() + 10_000;
-  while (state.cancelled < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  await cancelled;
   assert.equal(state.cancelled, 2);
 });
 
@@ -1202,3 +1210,45 @@ for (const supersededStatus of [200, 500]) {
     assert.equal(fixture.state.imports.length, 1);
   });
 }
+
+test("#2294: deep scan polling waits for a delayed status request to reach the fixture", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture, { installClock: true });
+  const gate = Promise.withResolvers();
+  t.after(gate.resolve);
+  const isStatus = (request) =>
+    new URL(request.url()).pathname === `/v1/library/scan/${scanId}` && request.method() === "GET";
+  let sent = false;
+  page.on("request", (request) => {
+    if (isStatus(request)) sent = true;
+  });
+  await page.route(`**/v1/library/scan/${scanId}`, async (route) => {
+    if (isStatus(route.request())) await gate.promise;
+    await route.continue();
+  });
+  let clockMoved = false;
+  const pauseAt = page.clock.pauseAt.bind(page.clock);
+  page.clock.pauseAt = async (target) => {
+    clockMoved = true;
+    await pauseAt(target);
+  };
+  const fastForward = page.clock.fastForward.bind(page.clock);
+  page.clock.fastForward = async (step) => {
+    assert.ok(!sent || state.progressChecks > 0, "Advanced fake time before the scan fixture received its poll");
+    clockMoved = true;
+    await fastForward(step);
+  };
+  const waitForResponse = page.waitForResponse.bind(page);
+  page.waitForResponse = (...args) => {
+    const response = waitForResponse(...args);
+    if (clockMoved) gate.resolve();
+    return response;
+  };
+  try {
+    await startDeepAndPoll(page, state, () => page.getByRole("button", { name: "Scan deeper" }).click());
+    await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+  } finally {
+    gate.resolve();
+  }
+});

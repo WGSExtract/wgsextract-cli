@@ -2315,7 +2315,7 @@ test(
     await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
     await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
     await page.route("**/api/next/jobs/active-run/events", (route) => route.fulfill({ status: 503 }));
-    await page.route(/\/api\/next\/jobs\/[^/]+$/, (route) => {
+    await page.route(/\/api\/next\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) => {
       if (route.request().method() === "DELETE") cancelRequests.push(route.request().url());
       return route.fulfill({ status: 409, json: { error: { code: "finished" } } });
     });
@@ -2522,7 +2522,7 @@ test(
       route.fulfill({ json: { people: [], unassigned: [] } })
     );
     await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: allJobs } }));
-    await page.route(/\/api\/next\/jobs\/[^/?]+(?:\?.*)?$/, (route) => {
+    await page.route(/\/api\/next\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       const job = byId.get(id);
       return job ? route.fulfill({ json: job }) : route.fulfill({ status: 404, json: { error: "missing" } });
