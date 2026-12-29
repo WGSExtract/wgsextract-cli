@@ -50,7 +50,7 @@ func Replace(source, target string) error {
 
 func replaceWithFallback(source, target string, posix, legacy func(string, string) error, pause func(time.Duration)) error {
 	err := posix(source, target)
-	if !errors.Is(err, errorInvalidParameter) && !errors.Is(err, errorNotSupported) {
+	if !errors.Is(err, errorInvalidParameter) && !errors.Is(err, errorNotSupported) && !errors.Is(err, syscall.Errno(1)) {
 		return err
 	}
 	fallbackWarning.Do(func() {

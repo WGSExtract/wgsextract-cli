@@ -25,6 +25,7 @@ func TestReplaceWithFallback(t *testing.T) {
 		{name: "posix access denied", posixErr: syscall.ERROR_ACCESS_DENIED, wantErr: syscall.ERROR_ACCESS_DENIED},
 		{name: "posix sharing violation", posixErr: errorSharingViolation, wantErr: errorSharingViolation},
 		{name: "unsupported", posixErr: errorNotSupported, legacyErrs: []error{nil}, wantCalls: 1},
+		{name: "invalid function", posixErr: syscall.Errno(1), legacyErrs: []error{nil}, wantCalls: 1},
 		{name: "invalid parameter retries", posixErr: errorInvalidParameter,
 			legacyErrs: []error{&os.LinkError{Err: errorSharingViolation}, syscall.ERROR_ACCESS_DENIED, nil}, wantCalls: 3, wantPauses: 2},
 		{name: "other fallback error", posixErr: errorNotSupported,
