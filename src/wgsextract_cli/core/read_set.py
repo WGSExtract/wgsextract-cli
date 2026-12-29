@@ -93,8 +93,8 @@ def _check_choice(choice: ReadChoice, excluded: frozenset[str]) -> ReadSetResolu
             "missing_mate", replace(choice, r1=None), reason="r1_excluded"
         )
     if choice.r2 is not None and choice.r2.path in excluded:
-        # Whether removing R2 means single-end or requires a stored marker is
-        # still an owner decision. Do not silently choose either behavior.
+        # Removing R2 leaves R1-only: the catalogue mutation clears the saved R2
+        # slot. A stale choice still naming excluded R2 remains unresolved here.
         return ReadSetResolution("missing_mate", choice, reason="r2_excluded")
     if any(f.availability != "available" for f in files):
         return ReadSetResolution("unavailable", choice, reason="input_unavailable")

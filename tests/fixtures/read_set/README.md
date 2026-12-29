@@ -45,8 +45,11 @@ as an anchor. A replacement pair, ambiguity, unavailable input or cross-folder
 suggestion is reported on the first call, not only after saving. When no mate
 or suggestion exists, `r1_excluded` explains the removal; a subsequent saved
 R2-only choice instead reports `r1_missing`. A successful replacement is stable
-across save/reload. `r2_excluded` still records the unresolved removed-R2 decision
-when R1 remains, without declaring intentional single-end input.
+across save/reload. The owner decided that removing R2 leaves R1-only: the
+catalogue mutation clears the saved R2 slot, and the choice remains R1-only
+after save/reload. `r2_excluded` covers a stale choice that still names an
+excluded R2; the pure resolver does not rewrite that stale choice as intentional
+single-end input.
 
 Pairs are formed before alias handling. Equivalent complete pairs (both file
 identities agree) merge, retaining the first original spelling. A partial R1

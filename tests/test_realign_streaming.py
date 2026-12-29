@@ -682,7 +682,10 @@ def test_1125_failed_late_memory_fallback_keeps_previous_alignment(
             pytest.raises(WGSExtractError, match="could not publish x_aligned"),
         ):
             realign.run(_args(source, **options, sample="new-sample"))
-    assert "Available RAM changed before streaming started" in caplog.text
+    assert (
+        "Available RAM changed before streaming started; extracting FASTQs."
+        in caplog.text
+    )
     assert output.read_bytes() == original
     _view("quickcheck", output)
 
