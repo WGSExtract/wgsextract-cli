@@ -28,6 +28,7 @@ func TestClassicToolsListCacheSharesOneRunBetweenConcurrentConsumers(t *testing.
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := newClassicToolsListCache(t.Context())
+		owner := buildTestWorkspaceLease(t)
 		c.walkStorage = func(context.Context, []byte) (string, error) { return "1 GB", nil }
 		var runs atomic.Int32
 		release := make(chan struct{})
@@ -42,7 +43,7 @@ func TestClassicToolsListCacheSharesOneRunBetweenConcurrentConsumers(t *testing.
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				entry, err := c.get(context.Background(), classicToolsListTestKey(1), false, true, run)
+				entry, err := c.get(context.Background(), owner, classicToolsListTestKey(1), false, true, run)
 				if err != nil {
 					t.Errorf("get: %v", err)
 				}
@@ -59,7 +60,7 @@ func TestClassicToolsListCacheSharesOneRunBetweenConcurrentConsumers(t *testing.
 		if runs.Load() != 1 || entries[0] == nil || entries[0] != entries[1] {
 			t.Fatalf("runs=%d entries=%p,%p, want one run shared by both", runs.Load(), entries[0], entries[1])
 		}
-		again, err := c.get(context.Background(), classicToolsListTestKey(1), false, true, run)
+		again, err := c.get(context.Background(), owner, classicToolsListTestKey(1), false, true, run)
 		if err != nil || again != entries[0] || runs.Load() != 1 {
 			t.Fatalf("repeat get ran again or returned another entry: runs=%d err=%v", runs.Load(), err)
 		}
@@ -75,6 +76,7 @@ func TestClassicToolsListCacheSharesOneRunBetweenConcurrentConsumers(t *testing.
 func TestClassicToolsListCacheDropsRunsAcrossInvalidation(t *testing.T) {
 	t.Parallel()
 	c := newClassicToolsListCache(t.Context())
+	owner := buildTestWorkspaceLease(t)
 	c.walkStorage = func(context.Context, []byte) (string, error) { return "", nil }
 	var runs atomic.Int32
 	started := make(chan struct{})
@@ -91,7 +93,7 @@ func TestClassicToolsListCacheDropsRunsAcrossInvalidation(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if _, err := c.get(context.Background(), classicToolsListTestKey(1), false, true, slow); err == nil {
+		if _, err := c.get(context.Background(), owner, classicToolsListTestKey(1), false, true, slow); err == nil {
 			t.Error("invalidated run returned stale output")
 		}
 	}()
@@ -100,10 +102,10 @@ func TestClassicToolsListCacheDropsRunsAcrossInvalidation(t *testing.T) {
 	close(release)
 	<-done
 	fast := func(context.Context) (string, string, bool, error) { runs.Add(1); return "p", "{}", true, nil }
-	if _, err := c.get(context.Background(), classicToolsListTestKey(1), false, true, fast); err != nil || runs.Load() != 2 {
+	if _, err := c.get(context.Background(), owner, classicToolsListTestKey(1), false, true, fast); err != nil || runs.Load() != 2 {
 		t.Fatalf("output of a run invalidated midway was kept: runs=%d err=%v", runs.Load(), err)
 	}
-	if _, err := c.get(context.Background(), classicToolsListTestKey(2), false, true, fast); err != nil || runs.Load() != 3 {
+	if _, err := c.get(context.Background(), owner, classicToolsListTestKey(2), false, true, fast); err != nil || runs.Load() != 3 {
 		t.Fatalf("a changed key reused another output: runs=%d err=%v", runs.Load(), err)
 	}
 
@@ -111,14 +113,14 @@ func TestClassicToolsListCacheDropsRunsAcrossInvalidation(t *testing.T) {
 		runs.Add(1)
 		return "", "", false, errors.New("boom")
 	}
-	if _, err := c.get(context.Background(), classicToolsListTestKey(3), false, true, failing); err == nil {
+	if _, err := c.get(context.Background(), owner, classicToolsListTestKey(3), false, true, failing); err == nil {
 		t.Fatal("want the run's error")
 	}
 	unreadable := func(context.Context) (string, string, bool, error) { runs.Add(1); return "p", "not json", false, nil }
-	if entry, err := c.get(context.Background(), classicToolsListTestKey(3), false, true, unreadable); err != nil || entry.stdout != "not json" {
+	if entry, err := c.get(context.Background(), owner, classicToolsListTestKey(3), false, true, unreadable); err != nil || entry.stdout != "not json" {
 		t.Fatalf("unreadable output not handed to the transform: %v", err)
 	}
-	if _, err := c.get(context.Background(), classicToolsListTestKey(3), false, true, fast); err != nil || runs.Load() != 6 {
+	if _, err := c.get(context.Background(), owner, classicToolsListTestKey(3), false, true, fast); err != nil || runs.Load() != 6 {
 		t.Fatalf("a failed or unreadable run was kept: runs=%d err=%v", runs.Load(), err)
 	}
 }
@@ -127,34 +129,41 @@ func TestClassicToolsListCacheDropsRunsAcrossInvalidation(t *testing.T) {
 // panics doesn't leave its result behind, so the next caller walks again.
 func TestClassicToolsListStorageWalkFailureIsNotKept(t *testing.T) {
 	t.Parallel()
-	c := newClassicToolsListCache(t.Context())
-	var walks atomic.Int32
-	c.walkStorage = func(context.Context, []byte) (string, error) {
-		switch walks.Add(1) {
-		case 1:
-			return "", errors.New("walk failed")
-		case 2:
-			panic("walk panicked")
-		default:
-			return "2 GB", nil
+	synctest.Test(t, func(t *testing.T) {
+		c := newClassicToolsListCache(t.Context())
+		owner := buildTestWorkspaceLease(t)
+		var walks atomic.Int32
+		c.walkStorage = func(context.Context, []byte) (string, error) {
+			assertWorkspaceRefs(t, owner.generation, 2)
+			switch walks.Add(1) {
+			case 1:
+				return "", errors.New("walk failed")
+			case 2:
+				panic("walk panicked")
+			default:
+				return "2 GB", nil
+			}
 		}
-	}
-	run := func(context.Context) (string, string, bool, error) { return "p", "{}", true, nil }
-	for i, want := range []string{"", "", "2 GB", "2 GB"} {
-		entry, err := c.get(t.Context(), classicToolsListTestKey(1), false, true, run)
-		if err != nil {
-			t.Fatal(err)
+		run := func(context.Context) (string, string, bool, error) { return "p", "{}", true, nil }
+		for i, want := range []string{"", "", "2 GB", "2 GB"} {
+			entry, err := c.get(t.Context(), owner, classicToolsListTestKey(1), false, true, run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := entry.toolsStorage(t.Context())(nil); got != want || walks.Load() != min(int32(i+1), 3) {
+				t.Fatalf("request %d: storage = %q after %d walks, want %q", i, got, walks.Load(), want)
+			}
+			synctest.Wait()
+			assertWorkspaceRefs(t, owner.generation, 1)
 		}
-		if got := entry.toolsStorage(t.Context())(nil); got != want || walks.Load() != min(int32(i+1), 3) {
-			t.Fatalf("request %d: storage = %q after %d walks, want %q", i, got, walks.Load(), want)
-		}
-	}
+	})
 }
 
 func TestClassicToolsListToolStatusHitDoesNotRetryFailedStorageWalk(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := newClassicToolsListCache(t.Context())
+		owner := buildTestWorkspaceLease(t)
 		var runs, walks atomic.Int32
 		c.walkStorage = func(context.Context, []byte) (string, error) {
 			walks.Add(1)
@@ -166,7 +175,7 @@ func TestClassicToolsListToolStatusHitDoesNotRetryFailedStorageWalk(t *testing.T
 		}
 		load := func(export string) *classicToolsListEntry {
 			t.Helper()
-			entry, err := c.get(t.Context(), classicToolsListTestKey(1), false, export == "items", run)
+			entry, err := c.get(t.Context(), owner, classicToolsListTestKey(1), false, export == "items", run)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,6 +219,7 @@ func TestClassicToolsListStorageRecoversAfterIncompleteWalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newClassicToolsListCache(t.Context())
+	owner := buildTestWorkspaceLease(t)
 	var runs atomic.Int32
 	run := func(context.Context) (string, string, bool, error) {
 		runs.Add(1)
@@ -217,7 +227,7 @@ func TestClassicToolsListStorageRecoversAfterIncompleteWalk(t *testing.T) {
 	}
 	check := func(want string, complete bool) {
 		t.Helper()
-		entry, err := c.get(t.Context(), classicToolsListTestKey(1), false, true, run)
+		entry, err := c.get(t.Context(), owner, classicToolsListTestKey(1), false, true, run)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,6 +260,7 @@ func TestClassicToolsListStorageRecoversAfterIncompleteWalk(t *testing.T) {
 func TestClassicToolsListCancelledWaiterDoesNotCancelSharedWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newClassicToolsListCache(t.Context())
+		owner := buildTestWorkspaceLease(t)
 		var runs, walks atomic.Int32
 		releaseRun, releaseWalk := make(chan struct{}), make(chan struct{})
 		run := func(ctx context.Context) (string, string, bool, error) {
@@ -266,7 +277,7 @@ func TestClassicToolsListCancelledWaiterDoesNotCancelSharedWork(t *testing.T) {
 		defer cancel()
 		key := classicToolsListTestKey(1)
 		go func() {
-			if _, err := c.get(ctx, key, true, true, run); err == nil {
+			if _, err := c.get(ctx, owner, key, true, true, run); err == nil {
 				t.Error("cancelled caller did not stop waiting")
 			}
 		}()
@@ -274,7 +285,7 @@ func TestClassicToolsListCancelledWaiterDoesNotCancelSharedWork(t *testing.T) {
 		cancel()
 		synctest.Wait()
 		go func() {
-			entry, err := c.get(t.Context(), key, true, true, run)
+			entry, err := c.get(t.Context(), owner, key, true, true, run)
 			if err != nil {
 				t.Error(err)
 				return
@@ -284,11 +295,14 @@ func TestClassicToolsListCancelledWaiterDoesNotCancelSharedWork(t *testing.T) {
 			}
 		}()
 		synctest.Wait()
+		assertWorkspaceRefs(t, owner.generation, 2)
 		close(releaseRun)
 		synctest.Wait()
+		assertWorkspaceRefs(t, owner.generation, 2)
 		close(releaseWalk)
 		synctest.Wait()
-		entry, err := c.get(t.Context(), key, false, true, run)
+		entry, err := c.get(t.Context(), owner, key, false, true, run)
+		assertWorkspaceRefs(t, owner.generation, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -305,6 +319,7 @@ func TestClassicToolsListBoundsAndCancelsBackgroundWork(t *testing.T) {
 				serverCtx, shutdown := context.WithCancel(t.Context())
 				defer shutdown()
 				c := newClassicToolsListCache(serverCtx)
+				owner := buildTestWorkspaceLease(t)
 				var started, cancelled, finished atomic.Int32
 				unwind := make(chan struct{})
 				block := func(ctx context.Context) {
@@ -326,7 +341,7 @@ func TestClassicToolsListBoundsAndCancelsBackgroundWork(t *testing.T) {
 				}
 				load := func(key byte) {
 					go func() {
-						entry, err := c.get(t.Context(), classicToolsListTestKey(key), false, true, run)
+						entry, err := c.get(t.Context(), owner, classicToolsListTestKey(key), false, true, run)
 						if err == nil {
 							<-entry.storage.done
 							if entry.storage.ok {
@@ -353,6 +368,7 @@ func TestClassicToolsListBoundsAndCancelsBackgroundWork(t *testing.T) {
 				synctest.Wait()
 				shutdown()
 				synctest.Wait()
+				assertWorkspaceRefs(t, owner.generation, 1)
 				if started.Load() != limit+1 || finished.Load() != limit+1 || len(c.workers) != 0 {
 					t.Errorf("shutdown: started=%d finished=%d workers=%d", started.Load(), finished.Load(), len(c.workers))
 				}

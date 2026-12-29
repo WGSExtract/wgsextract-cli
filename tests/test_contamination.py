@@ -699,33 +699,15 @@ def test_freemix_measures_a_mixture_and_is_recorded(
 
 
 @needs_htslib
-def test_a_missing_svd_panel_is_a_usage_error(tmp_path, monkeypatch, caplog):
-    from tests.htslib_helpers import write_fasta
-    from wgsextract_cli.commands.qc import contamination as command
-
-    reference = write_fasta(tmp_path / "reference.fa", {"chr1": "ACGT" * 250})
-    bam = Path(
-        sam_to_bam(
-            [
-                "@HD\tVN:1.6\tSO:coordinate",
-                "@SQ\tSN:chr1\tLN:1000",
-                "@RG\tID:rg1\tSM:sample",
-                "read1\t0\tchr1\t1\t60\t100M\t*\t0\t0\t"
-                + "ACGT" * 25
-                + "\t"
-                + "I" * 100
-                + "\tRG:Z:rg1",
-            ],
-            tmp_path / "s.bam",
-        )
-    )
-    monkeypatch.setattr(
-        command, "env_tool", lambda *_args: [str(tmp_path / "not-executed")]
-    )
+def test_a_missing_svd_panel_is_a_usage_error(
+    tmp_path, tmp_path_factory, panel, caplog
+):
+    pop, _prefix = panel
+    bam = _cached_reads_bam(tmp_path_factory, pop, tmp_path / "s.bam", 0)
     with caplog.at_level(logging.ERROR):
         result = api.qc.contamination(
             api.QcContaminationParams(
-                input=bam, ref=reference, svd_prefix=str(tmp_path / "none")
+                input=bam, ref=pop["fasta"], svd_prefix=str(tmp_path / "none")
             ),
             check=False,
         )

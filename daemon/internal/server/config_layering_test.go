@@ -515,10 +515,10 @@ func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
 	}
 
 	cache := newReferenceProbeCache()
-	ws := workspaceSnapshot{generation: 1}
+	owner := buildTestWorkspaceLease(t)
 	layers := []string{legacyCfg, wsCfg}
 	probes := 0
-	probeFn := func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	probeFn := func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		probes++
 		return referenceProbeSnapshot{
 			StatusJSON: json.RawMessage(`{"ok":true}`),
@@ -526,10 +526,10 @@ func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
 		}, nil
 	}
 
-	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+	if _, herr := cache.getOrProbeLayers(context.Background(), owner, layers, false, probeFn); herr != nil {
 		t.Fatalf("first probe failed: %v", herr)
 	}
-	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+	if _, herr := cache.getOrProbeLayers(context.Background(), owner, layers, false, probeFn); herr != nil {
 		t.Fatalf("cached probe failed: %v", herr)
 	}
 	waitReferenceConfirmation(t, cache)
@@ -544,7 +544,7 @@ func Test2753ReferenceProbeCacheInvalidatesOnLegacyConfigEdit(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(legacyCfg, future, future)
 
-	if _, herr := cache.getOrProbeLayers(context.Background(), ws, layers, false, probeFn); herr != nil {
+	if _, herr := cache.getOrProbeLayers(context.Background(), owner, layers, false, probeFn); herr != nil {
 		t.Fatalf("post-edit probe failed: %v", herr)
 	}
 	if probes != 3 {
@@ -925,7 +925,9 @@ func Test2753LiveServerReplacesShadowedLegacyRootWhenSettingsOverrides(t *testin
 	defer srv.Close()
 
 	// Before override: live server allows baseDir + inherited legacyRef.
-	before := srv.effectiveNativeAllowedRoots(srv.snapshotWorkspace())
+	beforeOwner := acquireTestWorkspace(t, srv)
+	before := srv.effectiveNativeAllowedRoots(beforeOwner.mustSnapshot())
+	beforeOwner.Release()
 	if !slices.Contains(before, filepath.Clean(legacyRef)) {
 		t.Fatalf("before save, expected legacyRef %q in %v", legacyRef, before)
 	}
@@ -949,7 +951,7 @@ func Test2753LiveServerReplacesShadowedLegacyRootWhenSettingsOverrides(t *testin
 
 	// After override: BOTH effective preflight roots and live NativeJobManager roots
 	// must include wsRef and must NOT retain the shadowed legacyRef.
-	after := srv.effectiveNativeAllowedRoots(srv.snapshotWorkspace())
+	after := srv.effectiveNativeAllowedRoots(acquireTestWorkspace(t, srv).mustSnapshot())
 	if !slices.Contains(after, filepath.Clean(wsRef)) {
 		t.Fatalf("after save, expected wsRef %q in %v", wsRef, after)
 	}
@@ -1118,7 +1120,7 @@ func Test2753ApplyAllowedRootsFailsClosedOnEffectiveConfigReadError(t *testing.T
 	}
 	// #2294 / #2232.4: a retry queued on the admission gate while another owner replaces the
 	// workspace must re-check its generation after admission and defer, not apply stale roots.
-	staleWS := srv.snapshotWorkspace()
+	staleWS := acquireTestWorkspace(t, srv).mustSnapshot()
 	staleWS.admissionGate <- struct{}{}
 	gateHeld := true
 	defer func() {

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"testing"
@@ -225,6 +226,7 @@ func startParityTestServer(
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
+	checkWorkspaceDrainedAtCleanup(t, srv)
 	t.Cleanup(func() { _ = srv.Close() })
 
 	ts := httptest.NewServer(srv.Handler())
@@ -266,9 +268,13 @@ func startParityTestServer(
 
 func doParityRequest(t *testing.T, method, targetURL string, body any, headers map[string]string) (int, map[string]any) {
 	t.Helper()
+	started := time.Now()
 	status, result, err := parityRequest(method, targetURL, body, headers)
 	if err != nil {
-		t.Fatal(err)
+		if os.IsTimeout(err) {
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
+		}
+		t.Fatalf("request failed after %s: %v", time.Since(started), err)
 	}
 	return status, result
 }
@@ -477,7 +483,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 		return netMode
 	}
 
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	ws.admissionGate <- struct{}{}
 	type launchOutcome struct {
 		status int
@@ -606,7 +612,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 		t.Fatalf("CLI launch: got %d %v", st, launched)
 	}
 
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	ws.admissionGate <- struct{}{}
 	resCh := make(chan int, 1)
 	go func() {
@@ -707,7 +713,9 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 	}
 
 	// 2. Quick scan returns 200 with scan_id and strips internal fingerprints.
+	quickStarted := time.Now()
 	st, quick := doParityRequest(t, http.MethodPost, ts.URL+"/v1/library/scan", map[string]any{"path": intake}, desktopHdr)
+	t.Logf("quick-scan request latency: %s", time.Since(quickStarted))
 	if st != http.StatusOK {
 		t.Fatalf("quick scan: got %d %v", st, quick)
 	}
@@ -1003,8 +1011,10 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 		t.Fatalf("expected mgr.Submit(RemoveSourceOp) without CheckRemoveSource to fail closed")
 	}
 
-	// 2. Detaching workspace clears nativeLibrary while retaining nativeJobs: HTTP route MUST refuse (503).
-	srv.detachWorkspaceForMove()
+	// 2. With jobs still attached but no library, the HTTP route MUST refuse (503).
+	lib := srv.currentNativeLibrary()
+	t.Cleanup(func() { _ = lib.Close() })
+	srv.UpdateNativeLibrary(nil)
 	st, errBody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/remove-source",
 		map[string]any{"verification_job_id": verificationID, "confirmed": true}, desktopHdr)
 	if st != http.StatusServiceUnavailable || errBody["error"].(map[string]any)["code"] != "library_unavailable" {

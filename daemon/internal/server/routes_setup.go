@@ -1186,7 +1186,12 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		}, false)
 		return
 	}
-	prevWS := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, false)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	prevWS := owner.mustSnapshot()
 	if prevWS.nativeJobs != nil && prevWS.nativeJobs.HasActiveJobs() {
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  http.StatusConflict,
@@ -1295,7 +1300,6 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 	}
 	if hadNativeJobs {
 		s.detachWorkspaceForMove()
-		s.detachNativeJobsForMove()
 		stopCtx, stopCancel := context.WithTimeout(r.Context(), 5*time.Second)
 		s.releaseOwnedNativeJobManager(prevWS.nativeJobs)
 		_ = prevWS.nativeJobs.Close(stopCtx)

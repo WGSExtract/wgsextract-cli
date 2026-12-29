@@ -92,16 +92,17 @@ func assertProbeConfigCacheReuse(t *testing.T, path string) {
 		t.Fatalf("config key unstable or missing digest: %+v %+v", first, second)
 	}
 	cache := newToolsProbeCache()
+	owner := buildTestWorkspaceLease(t)
 	calls := 0
 	key := func(epoch uint64) toolsCacheKey {
 		return computeToolsCacheKey(1, epoch, false, toolsWatchedPaths{ActivationFile: path})
 	}
-	probe := func(context.Context) (json.RawMessage, bool, error) {
+	probe := func(workspaceSnapshot) (json.RawMessage, bool, error) {
 		calls++
 		return json.RawMessage(`{"ok":true}`), true, nil
 	}
 	for range 3 {
-		if _, err := cache.getOrProbe(context.Background(), workspaceSnapshot{generation: 1}, false, false, key, probe); err != nil {
+		if _, err := cache.getOrProbe(context.Background(), owner, false, false, key, probe); err != nil {
 			t.Fatal(err)
 		}
 	}

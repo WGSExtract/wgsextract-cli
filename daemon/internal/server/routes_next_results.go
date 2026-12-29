@@ -318,7 +318,12 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Job requests do not accept a body.", Code: "bad_length"}, false)
 			return
 		}
-		ws := s.snapshotWorkspace()
+		owner := s.acquireRequestWorkspace(w, false)
+		if owner == nil {
+			return
+		}
+		defer owner.Release()
+		ws := owner.mustSnapshot()
 		jobID, providedTicket := fullLogMatch[1], fullLogMatch[2]
 		if ws.nativeJobs != nil {
 			expectedTicket := s.logTicket(jobID, s.logTicketScope(ws))
@@ -346,7 +351,7 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			jobServerErrorShape: false,
 			allowLogTruncated:   true,
 			attachmentFilename:  jobID + ".log",
-			workspace:           &ws, // pin to the exact snapshot whose upstreamToken authenticated the ticket
+			workspace:           owner, // pin to the exact snapshot whose upstreamToken authenticated the ticket
 		})
 		return
 	}
@@ -491,7 +496,12 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Job logs are only available on this computer.", Code: "desktop_only"}, false)
 			return
 		}
-		ws := s.snapshotWorkspace()
+		owner := s.acquireRequestWorkspace(w, false)
+		if owner == nil {
+			return
+		}
+		defer owner.Release()
+		ws := owner.mustSnapshot()
 		if ws.upstream == nil || ws.upstreamToken == "" {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, false)
 			return
@@ -505,7 +515,7 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 			headers:             make(http.Header),
 			jobServerErrorShape: false,
 			allowLogTruncated:   true,
-			workspace:           &ws,
+			workspace:           owner,
 		})
 	case "coverage":
 		if !local {
@@ -540,7 +550,12 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 		return
 	}
 
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, jobServerErrorShape)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	// Preserve hybrid-mode upstream proxy fallback whenever an upstream server is attached.
 	if ws.upstream != nil && ws.upstreamToken != "" {
 		s.forwardToUpstream(w, r, upstreamForwardSpec{
@@ -548,7 +563,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 			upstreamPath:        "/v1/jobs/" + jobID + "/coverage",
 			headers:             make(http.Header),
 			jobServerErrorShape: jobServerErrorShape,
-			workspace:           &ws,
+			workspace:           owner,
 		})
 		return
 	}
@@ -743,7 +758,12 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, jobServerErrorShape)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if ws.nativeJobs == nil && (ws.upstream == nil || ws.upstreamToken == "") {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}, jobServerErrorShape)
 		return
@@ -930,12 +950,17 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		upstreamQuery:       upstreamQ.Encode(),
 		headers:             make(http.Header),
 		jobServerErrorShape: jobServerErrorShape,
-		workspace:           &ws,
+		workspace:           owner,
 	})
 }
 
 func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, jobID, action, receipt string, local bool) {
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, false)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if ws.nativeJobs == nil && (ws.upstream == nil || ws.upstreamToken == "") {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, false)
 		return

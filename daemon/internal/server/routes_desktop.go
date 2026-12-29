@@ -614,7 +614,12 @@ func (s *Server) applyAllowedRootsLocked(ctx context.Context, capturedGen uint64
 		return markDeferred()
 	}
 
-	ws := s.snapshotWorkspace()
+	owner, leaseErr := s.acquireWorkspace()
+	if leaseErr != nil {
+		return markDeferred()
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	if ws.admissionGate != nil {
 		if s.onRestartAdmissionWait != nil {
 			s.onRestartAdmissionWait()
@@ -1136,9 +1141,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 			writeHTTPError(w, err, false)
 			return
 		}
-		s.workspaceMu.RLock()
-		lib := s.workspace.nativeLibrary
-		s.workspaceMu.RUnlock()
+		lib := s.currentNativeLibrary()
 		if lib != nil {
 			lib.SetAllowedRootsAccessOnly(val)
 		}
@@ -1234,9 +1237,7 @@ func (s *Server) handleNextAllowedRoots(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if body.AccessOnly != nil {
-		s.workspaceMu.RLock()
-		lib := s.workspace.nativeLibrary
-		s.workspaceMu.RUnlock()
+		lib := s.currentNativeLibrary()
 		if lib != nil {
 			lib.SetAllowedRootsAccessOnly(committedAccessOnly)
 		}
@@ -1745,7 +1746,7 @@ func writeConfigTOMLDocAtomically(target string, doc map[string]any) error {
 			mode = configCredentialMode
 		}
 	}
-	return writeFileAtomic(target, encoded, mode)
+	return configSaveError(writeFileAtomic(target, encoded, mode))
 }
 
 func extractEditableSettings(doc map[string]any) map[string]any {

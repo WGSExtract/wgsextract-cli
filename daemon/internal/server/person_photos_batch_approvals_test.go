@@ -421,7 +421,7 @@ func TestNativePersonPhotoStreamInterruptsBlockedWriteOnCancellation(t *testing.
 	srv, _, _, _, _ := setupP4S4ServerWithRemote(t, Config{
 		NativeLibrary: libSvc,
 	})
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	req := httptest.NewRequest(http.MethodGet, "/api/next/people/"+library.PathID(aliceDir)+"/photo", nil).WithContext(ctx)

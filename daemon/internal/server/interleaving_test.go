@@ -1454,7 +1454,7 @@ func TestInterleavingReferenceProbeCacheSupersededFlightNeverOverwritesFreshSnap
 
 	cache := newReferenceProbeCache()
 	cache.observedPaths = &referenceWatchedPaths{ConfigPath: cfgPath}
-	ws := workspaceSnapshot{generation: 1, ctx: context.Background()}
+	owner := buildTestWorkspaceLease(t)
 
 	fl1Entered := make(chan struct{})
 	releaseFl1 := make(chan struct{})
@@ -1469,7 +1469,7 @@ func TestInterleavingReferenceProbeCacheSupersededFlightNeverOverwritesFreshSnap
 	fl1Done := make(chan fl1Result, 1)
 
 	go func() {
-		snap, herr := cache.getOrProbe(context.Background(), ws, cfgPath, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+		snap, herr := cache.getOrProbe(context.Background(), owner, cfgPath, false, func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 			close(fl1Entered)
 			<-releaseFl1
 			return referenceProbeSnapshot{
@@ -1487,7 +1487,7 @@ func TestInterleavingReferenceProbeCacheSupersededFlightNeverOverwritesFreshSnap
 	}
 
 	// While fl1 is still blocked, a force=true probe runs and completes FIRST with fresh-v2.
-	freshSnap, herr := cache.getOrProbe(context.Background(), ws, cfgPath, true, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	freshSnap, herr := cache.getOrProbe(context.Background(), owner, cfgPath, true, func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		return referenceProbeSnapshot{
 			StatusJSON: json.RawMessage(`{"version":"fresh-v2"}`),
 			Paths:      referenceWatchedPaths{ConfigPath: cfgPath},
@@ -1508,7 +1508,7 @@ func TestInterleavingReferenceProbeCacheSupersededFlightNeverOverwritesFreshSnap
 
 	// Subsequent warm read must serve fresh-v2 from cache without re-probing.
 	var reProbed atomic.Int32
-	warmSnap, herr := cache.getOrProbe(context.Background(), ws, cfgPath, false, func(context.Context) (referenceProbeSnapshot, *auth.HTTPError) {
+	warmSnap, herr := cache.getOrProbe(context.Background(), owner, cfgPath, false, func(workspaceSnapshot) (referenceProbeSnapshot, *auth.HTTPError) {
 		reProbed.Add(1)
 		return referenceProbeSnapshot{}, nil
 	})
@@ -1529,9 +1529,9 @@ func TestInterleavingReferenceProbeCacheSupersededFlightNeverOverwritesFreshSnap
 // Regression for #2294: the stale flight must NOT overwrite the newer cached payload.
 func TestInterleavingToolsProbeCacheSupersededFlightNeverOverwritesFreshSnapshot(t *testing.T) {
 	cache := newToolsProbeCache()
-	ws := workspaceSnapshot{generation: 1, ctx: context.Background()}
+	owner := buildTestWorkspaceLease(t)
 	keyFn := func(epoch uint64) toolsCacheKey {
-		return toolsCacheKey{WorkspaceGen: ws.generation, Epoch: epoch, Diagnostics: false}
+		return toolsCacheKey{WorkspaceGen: owner.mustSnapshot().generation, Epoch: epoch, Diagnostics: false}
 	}
 
 	fl1Entered := make(chan struct{})
@@ -1543,7 +1543,7 @@ func TestInterleavingToolsProbeCacheSupersededFlightNeverOverwritesFreshSnapshot
 	fl1Done := make(chan error, 1)
 
 	go func() {
-		_, err := cache.getOrProbe(context.Background(), ws, false, false, keyFn, func(context.Context) (json.RawMessage, bool, error) {
+		_, err := cache.getOrProbe(context.Background(), owner, false, false, keyFn, func(workspaceSnapshot) (json.RawMessage, bool, error) {
 			close(fl1Entered)
 			<-releaseFl1
 			return json.RawMessage(`{"tools":"stale-v1"}`), true, nil
@@ -1557,7 +1557,7 @@ func TestInterleavingToolsProbeCacheSupersededFlightNeverOverwritesFreshSnapshot
 		t.Fatalf("fl1 exited before probe barrier: %v", err)
 	}
 
-	raw2, err := cache.getOrProbe(context.Background(), ws, false, true, keyFn, func(context.Context) (json.RawMessage, bool, error) {
+	raw2, err := cache.getOrProbe(context.Background(), owner, false, true, keyFn, func(workspaceSnapshot) (json.RawMessage, bool, error) {
 		return json.RawMessage(`{"tools":"fresh-v2"}`), true, nil
 	})
 	if err != nil {
@@ -1573,7 +1573,7 @@ func TestInterleavingToolsProbeCacheSupersededFlightNeverOverwritesFreshSnapshot
 	}
 
 	var reProbed atomic.Int32
-	warmRaw, err := cache.getOrProbe(context.Background(), ws, false, false, keyFn, func(context.Context) (json.RawMessage, bool, error) {
+	warmRaw, err := cache.getOrProbe(context.Background(), owner, false, false, keyFn, func(workspaceSnapshot) (json.RawMessage, bool, error) {
 		reProbed.Add(1)
 		return nil, false, nil
 	})
@@ -1795,6 +1795,7 @@ func TestInterleavingEventStreamWriterContendedCloseHealthyWriteResetsDeadline(t
 // while rejecting subsequent StartDeep calls with 503 stopping.
 func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *testing.T) {
 	st := newLibraryScanStore()
+	owner := buildTestWorkspaceLease(t)
 
 	var activeRunners atomic.Int32
 	var maxActive atomic.Int32
@@ -1823,7 +1824,7 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 		}
 	}
 
-	view1, herr := st.StartDeep(1, "v1", func(cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
+	view1, herr := st.StartDeep(owner, "v1", func(_ context.Context, cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 		enter()
 		defer activeRunners.Add(-1)
 		close(scan1Entered)
@@ -1839,7 +1840,7 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 	<-scan1Entered
 
 	// StartDeep #2 cancels #1 and must NOT invoke runner #2 until runner #1 exits.
-	view2, herr := st.StartDeep(1, "v2", func(cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
+	view2, herr := st.StartDeep(owner, "v2", func(_ context.Context, cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 		enter()
 		defer activeRunners.Add(-1)
 		close(scan2Entered)
@@ -1882,11 +1883,12 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 	}()
 	<-closeDone
 
-	if _, err := st.StartDeep(1, "v3", func(<-chan struct{}, func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
+	if _, err := st.StartDeep(owner, "v3", func(context.Context, <-chan struct{}, func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 		return nil, nil, false, nil
 	}); err == nil || err.Status != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 stopping after Close, got %v", err)
 	}
+	assertWorkspaceRefs(t, owner.generation, 1)
 	if status, err := st.Status(1, scan2ID); err != nil || status.State != "cancelled" {
 		t.Fatalf("expected scan2 cancelled after Close, got status=%v err=%v", status, err)
 	}
@@ -2138,7 +2140,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 					}
 				}, nativeWorker...)
 
-				ws := srv.snapshotWorkspace()
+				generation := srv.currentWorkspaceGen()
 				resultRec := httptest.NewRecorder()
 				resultDone := make(chan struct{})
 				var reqBody []byte
@@ -2209,7 +2211,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				restartJoined := make(chan struct{})
 				go func() {
 					defer close(restartJoined)
-					outcomeCh <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
+					outcomeCh <- srv.applyAllowedRoots(context.Background(), generation, cfgPath)
 				}()
 				defer func() {
 					releaseReader()
@@ -2219,8 +2221,8 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				// Synchronize directly on waitForResultReaders observing active reader count > 0.
 				select {
 				case waitGen := <-waitingOnReader:
-					if waitGen != ws.generation {
-						t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+					if waitGen != generation {
+						t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, generation)
 					}
 				case outcome := <-outcomeCh:
 					t.Fatalf("restart returned %q before the pending terminal-result read completed", outcome)
@@ -2240,7 +2242,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				if !stopCalled.Load() {
 					t.Fatal("expected lifecycle.Stop to run after result reader drained")
 				}
-				if srv.snapshotWorkspace().generation <= ws.generation {
+				if srv.currentWorkspaceGen() <= generation {
 					t.Fatalf("expected workspace generation to advance after restart")
 				}
 			})
@@ -2267,7 +2269,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			}
 		})
 
-		ws := srv.snapshotWorkspace()
+		generation := srv.currentWorkspaceGen()
 		resultRec := httptest.NewRecorder()
 		resultDone := make(chan struct{})
 		go func() {
@@ -2288,13 +2290,13 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		ctx, cancel := context.WithCancel(context.Background())
 		outcomeCh := make(chan string, 1)
 		go func() {
-			outcomeCh <- srv.applyAllowedRoots(ctx, ws.generation, cfgPath)
+			outcomeCh <- srv.applyAllowedRoots(ctx, generation, cfgPath)
 		}()
 
 		select {
 		case waitGen := <-waitingOnReader:
-			if waitGen != ws.generation {
-				t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, ws.generation)
+			if waitGen != generation {
+				t.Fatalf("waitForResultReaders waited on gen %d, want %d", waitGen, generation)
 			}
 		case outcome := <-outcomeCh:
 			t.Fatalf("restart returned %q before the pending job-result read completed", outcome)
@@ -2356,7 +2358,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"jobs":[]}`)), Request: r}, nil
 			})}
 
-			ws := srv.snapshotWorkspace()
+			generation := srv.currentWorkspaceGen()
 			rendererCtx, disconnect := context.WithCancel(context.Background())
 			proxyDone := make(chan struct{})
 			restartDone := make(chan string, 1)
@@ -2369,7 +2371,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				srv.Handler().ServeHTTP(httptest.NewRecorder(), desktopJSONRequest(rendererCtx, http.MethodPost, "/v1/ops/info/ping", []byte(`{}`), nil))
 			}()
 			<-admissionEntered
-			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath) }()
+			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), generation, cfgPath) }()
 
 			disconnect()
 			synctest.Wait() // Disconnect handling settles; the upstream call is still in flight.
@@ -2396,7 +2398,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 				<-resume
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"jobs":[]}`)), Request: r}, nil
 			})}
-			ws := srv.snapshotWorkspace()
+			ws := acquireTestWorkspace(t, srv).mustSnapshot()
 			restartDone := make(chan string, 1)
 			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath) }()
 			select {
@@ -2854,7 +2856,7 @@ func TestBundleSwitchCannotOvertakeManagedWorkspacePublication(t *testing.T) {
 	}
 	srv.workspaceMu.RUnlock()
 	err = <-done
-	if srv.setupContextChanging && srv.snapshotWorkspace().upstream != nil {
+	if srv.setupContextChanging && acquireTestWorkspace(t, srv).mustSnapshot().upstream != nil {
 		t.Fatal("published an old managed address after the bundle switch began")
 	}
 	if !srv.setupContextChanging && err != nil {
@@ -2868,7 +2870,7 @@ func TestSubmissionDeadlineDoesNotRetryLocally(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	ws.upstream, _ = url.Parse("http://127.0.0.1:8080")
 	var submitted string
 	srv.upstreamClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -3024,7 +3026,8 @@ func TestWorkspaceMoveRouteReportsLocationAndSuccessfulPersistenceRetry(t *testi
 
 func TestSourceRemovalDuringLibraryImportAllowsWorkspacePublication(t *testing.T) {
 	srv, ts, mgr, verificationID := startVerifiedSourceRemoval(t)
-	ws := srv.snapshotWorkspace()
+	owner := testWorkspaceLease(t, srv.workspace)
+	ws := owner.mustSnapshot()
 	body, err := json.Marshal(map[string]any{"verification_job_id": verificationID, "confirmed": true})
 	if err != nil {
 		t.Fatal(err)
@@ -3060,6 +3063,27 @@ func TestSourceRemovalDuringLibraryImportAllowsWorkspacePublication(t *testing.T
 				return errors.New("source removal did not reach Submit")
 			}
 			runtime.Gosched()
+		}
+		// Submit is parked inside CheckRemoveSource. Neither acquisition nor
+		// release should need a workspace writer, even with another reader.
+		srv.workspaceMu.RLock()
+		acquired := make(chan error, 1)
+		go func() {
+			lease, err := srv.acquireWorkspace()
+			if err == nil {
+				lease.Release()
+			}
+			acquired <- err
+		}()
+		select {
+		case err := <-acquired:
+			srv.workspaceMu.RUnlock()
+			if err != nil {
+				return err
+			}
+		case <-time.After(3 * time.Second):
+			srv.workspaceMu.RUnlock()
+			return errors.New("workspace lease blocked behind a reader during source removal")
 		}
 		// Keep the writer queued until TryRLock observes writer preference.
 		srv.workspaceMu.RLock()

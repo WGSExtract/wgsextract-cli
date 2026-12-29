@@ -91,6 +91,7 @@ func setupUIFixtures(t *testing.T) (nextDir, classicWebDir, classicDistDir strin
 func startDesktopTestServer(t *testing.T, srv *Server) (*httptest.Server, int) {
 	t.Helper()
 	ts := httptest.NewServer(srv.Handler())
+	checkWorkspaceDrainedAtCleanup(t, srv)
 	t.Cleanup(ts.Close)
 	port := ts.Listener.Addr().(*net.TCPAddr).Port
 	srv.SetListenPort(port)
@@ -1341,7 +1342,7 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for held comparison")
 	}
-	ws := srv.snapshotWorkspace()
+	ws := acquireTestWorkspace(t, srv).mustSnapshot()
 	select {
 	case ws.admissionGate <- struct{}{}:
 		<-ws.admissionGate
