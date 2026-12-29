@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 func TestFileStoreSameStampContentRevision(t *testing.T) {
@@ -70,6 +71,15 @@ func TestParseFileUSNRecord(t *testing.T) {
 }
 
 func TestFileStoreUSNDetectsInteriorSameStampEdit(t *testing.T) {
+	assertFileStoreRevisionEdit(t, true)
+}
+
+func TestFileStoreBoundedRevisionWithoutUSN(t *testing.T) {
+	assertFileStoreRevisionEdit(t, false)
+}
+
+func assertFileStoreRevisionEdit(t *testing.T, requireUSN bool) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "large.bam")
 	raw := bytes.Repeat([]byte{'a'}, 256<<10)
 	if err := os.WriteFile(path, raw, 0600); err != nil {
@@ -80,13 +90,28 @@ func TestFileStoreUSNDetectsInteriorSameStampEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req := httptest.NewRequest(http.MethodGet, grant.URLs[path], nil)
+	req.Header.Set(TokenHeader, grant.Headers[strings.ToLower(TokenHeader)])
+	rec := httptest.NewRecorder()
+	if got := store.Serve(rec, req, grant.URLs[path], nil, "key"); got != nil || rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), raw) {
+		t.Fatalf("unchanged file must serve successfully: err=%+v status=%d", got, rec.Code)
+	}
 	var original fileRevision
 	for _, file := range store.sessions[grant.ID].files {
 		original = file.revision
 	}
-	t.Logf("volume=%s path=%s USN_available=%v USN=%d", filepath.VolumeName(path), path, original.usn != 0, original.usn)
-	if original.usn == 0 {
-		t.Skip("volume does not expose a file USN; bounded fallback cannot prove interior edits")
+	t.Logf("volume=%s path=%s USN_available=%v USN=%d requireUSN=%v", filepath.VolumeName(path), path, original.usn != 0, original.usn, requireUSN)
+	if requireUSN && original.usn == 0 {
+		t.Skip("volume has no file USN; interior edits are outside bounded-fingerprint coverage")
+	}
+	if !requireUSN && original.usn != 0 {
+		t.Skip("volume supplies a USN; fallback is exercised on journal-off volumes")
+	}
+	if !requireUSN {
+		want, err := boundedFileDigest(bytes.NewReader(raw), int64(len(raw)))
+		if err != nil || original.digest != want {
+			t.Fatalf("grant did not record bounded fingerprint: err=%v", err)
+		}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -96,25 +121,45 @@ func TestFileStoreUSNDetectsInteriorSameStampEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, writeErr := f.WriteAt([]byte{'b'}, 128<<10)
+	offset := int64(0)
+	if requireUSN {
+		offset = 128 << 10
+	}
+	_, writeErr := f.WriteAt([]byte{'b'}, offset)
 	closeErr := f.Close()
 	if writeErr != nil || closeErr != nil {
-		t.Fatalf("interior write: %v close: %v", writeErr, closeErr)
+		t.Fatalf("write: %v close: %v", writeErr, closeErr)
 	}
 	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	meta, err := confined.StatPath(path, true)
+	// Hold a strict-share read handle across the final assertions and Serve so
+	// a late writer cannot supply a false-positive conflict.
+	vf, err := openLocalViewerFile(context.Background(), path, LocalViewerPath, true, false, dataless.IsOnlineOnlyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer vf.Close()
 	for id, file := range store.sessions[grant.ID].files {
-		file.mtimeNs, file.ctimeNs = meta.MtimeNs, meta.CtimeNs
+		file.mtimeNs, file.ctimeNs = vf.meta.MtimeNs, vf.meta.CtimeNs
 		store.sessions[grant.ID].files[id] = file
+		if !vf.meta.IsRegular || !file.id.Valid() || vf.meta.ObjectID() != file.id || vf.meta.Size != file.size || vf.meta.MtimeNs != file.mtimeNs || vf.meta.CtimeNs != file.ctimeNs {
+			t.Fatal("edited file metadata does not match grant")
+		}
 	}
-	req := httptest.NewRequest(http.MethodGet, grant.URLs[path], nil)
-	req.Header.Set(TokenHeader, grant.Headers[strings.ToLower(TokenHeader)])
-	if got := store.Serve(httptest.NewRecorder(), req, grant.URLs[path], nil, "key"); got == nil || got.Status != http.StatusConflict {
-		t.Fatalf("USN missed interior same-stamp edit: %+v", got)
+	revision, err := readFileRevision(vf.file, vf.meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requireUSN {
+		if revision.usn == 0 || revision.usn == original.usn {
+			t.Fatalf("interior edit did not change available USN: before=%d after=%d", original.usn, revision.usn)
+		}
+	} else if revision.usn != 0 || revision.digest == original.digest {
+		t.Fatal("bounded fingerprint did not detect edge edit")
+	}
+	got := store.Serve(httptest.NewRecorder(), req, grant.URLs[path], nil, "key")
+	if got == nil || got.Status != http.StatusConflict || got.Message != "Viewer file changed. Open it again." {
+		t.Fatalf("revision edit not rejected with file-changed conflict: %+v", got)
 	}
 }

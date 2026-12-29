@@ -53,7 +53,14 @@ func TestFileRevisionApprovedOnlineOnlyTransitions(t *testing.T) {
 }
 
 func TestViewerRevisionIOErrorIsNotForbidden(t *testing.T) {
-	if got := mapViewerRevisionError(io.ErrUnexpectedEOF); got.Status != http.StatusInternalServerError {
+	if got := mapViewerRevisionError(io.ErrUnexpectedEOF, "track.bam"); got.Status != http.StatusInternalServerError {
 		t.Fatalf("I/O error status=%d, want 500", got.Status)
+	}
+}
+
+func TestViewerRevisionOnlineOnlyErrorKeepsFilename(t *testing.T) {
+	got := mapViewerRevisionError(confined.ErrOnlineOnly, "track.bam")
+	if got.Status != http.StatusConflict || got.Message != "Make track.bam available on this device first." {
+		t.Fatalf("online-only error: %+v", got)
 	}
 }

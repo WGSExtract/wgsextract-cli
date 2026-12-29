@@ -65,9 +65,9 @@ func readGrantedFileRevision(f *os.File, meta confined.FileMeta, approvedOnlineO
 	return readFileRevision(f, meta)
 }
 
-func mapViewerRevisionError(err error) *auth.HTTPError {
+func mapViewerRevisionError(err error, canonical string) *auth.HTTPError {
 	if errors.Is(err, confined.ErrFileBusy) || errors.Is(err, confined.ErrOnlineOnly) {
-		return toHTTPError(mapViewerOpenError(err, ""))
+		return toHTTPError(mapViewerOpenError(err, canonical))
 	}
 	return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not verify viewer file contents."}
 }

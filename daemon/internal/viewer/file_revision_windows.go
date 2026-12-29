@@ -13,11 +13,16 @@ import (
 // handle without reading file data. ReFS uses the v3 record's 128-bit file IDs.
 func fileUSN(f *os.File) (uint64, bool) {
 	const readFileUSNData = 0x000900eb
-	versions := [4]byte{2, 0, 3, 0}
+	// METHOD_NEITHER requires aligned input as well as aligned output.
+	// A byte-array request can fail with ERROR_INVALID_USER_BUFFER (1784).
+	var versions [1]uint64
+	request := unsafe.Slice((*byte)(unsafe.Pointer(&versions[0])), 4)
+	binary.LittleEndian.PutUint16(request[:2], 2)
+	binary.LittleEndian.PutUint16(request[2:], 3)
 	var backing [128]uint64
 	record := unsafe.Slice((*byte)(unsafe.Pointer(&backing[0])), int(unsafe.Sizeof(backing)))
 	var returned uint32
-	err := syscall.DeviceIoControl(syscall.Handle(f.Fd()), readFileUSNData, &versions[0], uint32(len(versions)), &record[0], uint32(len(record)), &returned, nil)
+	err := syscall.DeviceIoControl(syscall.Handle(f.Fd()), readFileUSNData, &request[0], uint32(len(request)), &record[0], uint32(len(record)), &returned, nil)
 	if err != nil || returned > uint32(len(record)) {
 		return 0, false
 	}

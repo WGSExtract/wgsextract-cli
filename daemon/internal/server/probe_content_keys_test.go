@@ -83,13 +83,18 @@ func TestProbeSymlinkedConfigCacheReuse(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if first, second := contentPathStamp(link), contentPathStamp(link); first != second || first.Digest != sha256.Sum256([]byte("setting = 'value'\n")) {
-		t.Fatalf("symlink key unstable or missing digest: %+v %+v", first, second)
+	assertProbeConfigCacheReuse(t, link)
+}
+
+func assertProbeConfigCacheReuse(t *testing.T, path string) {
+	t.Helper()
+	if first, second := contentPathStamp(path), contentPathStamp(path); first != second || first.Digest != sha256.Sum256([]byte("setting = 'value'\n")) {
+		t.Fatalf("config key unstable or missing digest: %+v %+v", first, second)
 	}
 	cache := newToolsProbeCache()
 	calls := 0
 	key := func(epoch uint64) toolsCacheKey {
-		return computeToolsCacheKey(1, epoch, false, toolsWatchedPaths{ActivationFile: link})
+		return computeToolsCacheKey(1, epoch, false, toolsWatchedPaths{ActivationFile: path})
 	}
 	probe := func(context.Context) (json.RawMessage, bool, error) {
 		calls++
@@ -101,6 +106,6 @@ func TestProbeSymlinkedConfigCacheReuse(t *testing.T) {
 		}
 	}
 	if calls != 1 {
-		t.Fatalf("symlinked config ran probe %d times, want one", calls)
+		t.Fatalf("config ran probe %d times, want one", calls)
 	}
 }
