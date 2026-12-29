@@ -644,12 +644,27 @@ def bundle_commands() -> Iterator[tuple[str, str, list[str]]]:
 
 
 class BundleCommandTests(unittest.TestCase):
+    _rendered_invocations: tuple[tuple[str, list[str]], ...] | None = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._rendered_invocations = None
+
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory(prefix="wgsextract-bundle-")
-        self.addCleanup(temp.cleanup)
+        if self._testMethodName in {
+            "test_bundle_commands_render_and_reach_wgsextract",
+            "test_bundle_commands_parse_with_current_cli",
+        }:
+            self.addClassCleanup(temp.cleanup)
+        else:
+            self.addCleanup(temp.cleanup)
         self.sandbox = BundleSandbox(Path(temp.name))
 
     def cli_invocations(self) -> list[tuple[str, list[str]]]:
+        cached = type(self)._rendered_invocations
+        if cached is not None:
+            return list(cached)
         invocations = []
         for label, script, arguments in bundle_commands():
             with self.subTest(command=label):
@@ -669,10 +684,13 @@ class BundleCommandTests(unittest.TestCase):
                     invocations.append(
                         (label, self.sandbox.run_cli_script(script, rendered))
                     )
+        type(self)._rendered_invocations = tuple(invocations)
         return invocations
 
     def test_bundle_commands_render_and_reach_wgsextract(self) -> None:
-        self.assertGreater(len(self.cli_invocations()), 40)
+        invocations = self.cli_invocations()
+        if find_cli_python() is None:
+            self.assertGreater(len(invocations), 40)
 
     @unittest.skipUnless(os.name != "nt" and Path("/bin/sh").is_file(), "POSIX wrapper")
     def test_1506_installed_cli_runs_without_pixi(self) -> None:
@@ -762,6 +780,7 @@ class BundleCommandTests(unittest.TestCase):
                 self.fail(message)
             self.skipTest(message)
         invocations = self.cli_invocations()
+        self.assertGreater(len(invocations), 40)
         invocations.append(
             (
                 "confirmed low-data setup",

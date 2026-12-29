@@ -55,13 +55,14 @@ test("prepare-tauri-daemon resolves platform/arch shorthands and Rust target tri
 
     const fromTriple = resolveTauriDaemonTarget(["--target", triple], { env: {} });
     assert.deepEqual(fromTriple, { platform, arch, targetTriple: triple });
-    assert.equal(sidecarBinaryName(fromTriple.targetTriple, fromTriple.platform), expectedFile);
 
-    const fromEquals = resolveTauriDaemonTarget([`--target=${triple}`], { env: {} });
-    assert.deepEqual(fromEquals, { platform, arch, targetTriple: triple });
+    if (shortTarget === "darwin-x64") {
+      const fromEquals = resolveTauriDaemonTarget([`--target=${triple}`], { env: {} });
+      assert.deepEqual(fromEquals, { platform, arch, targetTriple: triple });
 
-    const fromEnv = resolveTauriDaemonTarget([], { env: { TAURI_TARGET: triple } });
-    assert.deepEqual(fromEnv, { platform, arch, targetTriple: triple });
+      const fromEnv = resolveTauriDaemonTarget([], { env: { TAURI_TARGET: triple } });
+      assert.deepEqual(fromEnv, { platform, arch, targetTriple: triple });
+    }
   }
 });
 

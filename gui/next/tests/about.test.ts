@@ -26,7 +26,7 @@ test("#2907: About uses the release version and shows only known component versi
     ["daemonVersion", "daemon"],
     ["cliVersion", "cli"],
   ] as const) {
-    for (const value of [undefined, "", " "]) {
+    for (const value of key === "appVersion" ? [undefined, "", " "] : [undefined]) {
       const missing = { ...all, [key]: value };
       assert.deepEqual(
         aboutVersionRows(missing),

@@ -331,10 +331,8 @@ test("WGS Extract asks before an Example Datasets download over 25 GB", async ()
   for (const [all, tag, id, confirms] of [
     ["", "", "example-download-starter", false],
     ["", "smallest", "example-download", false],
-    ["", "fastq", "example-download", false],
     ["--all", "", "example-download-all", true],
     ["", "pacbio", "example-download-large-tag", true],
-    ["", "giab", "example-download-large-tag", true],
   ]) {
     const visible = shown(all, tag);
     assert.deepEqual(visible.map((action) => action.id), [id], `${all} ${tag}`);

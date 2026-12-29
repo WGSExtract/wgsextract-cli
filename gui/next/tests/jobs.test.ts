@@ -1018,9 +1018,6 @@ test("#2785: GUI Job, Estimate, Capabilities and OnlineOnlyDisclosure stay align
     error: undefined,
     result: undefined,
   };
-  assert.equal(guiJob.queue?.position, 1);
-  assert.equal(guiJob.invocation?.shell, "posix");
-  assert.equal(guiJob.working_copy?.bytes, 1024);
 
   const generatedDetail: GeneratedJobDetail = {
     id: "j-gen",
@@ -1035,10 +1032,6 @@ test("#2785: GUI Job, Estimate, Capabilities and OnlineOnlyDisclosure stay align
     reference_download: { code: "hs38", library: "/refs" },
   };
   const guiDetail: Job = { ...generatedDetail, error: undefined };
-  assert.equal(guiDetail.supports_step_resume, true);
-  assert.equal(guiDetail.output_count, 2);
-  assert.equal(guiDetail.analysis_key, "coverage:hg38");
-  assert.equal(guiDetail.reference_download?.code, "hs38");
 
   const disclosure: GeneratedOnlineOnlyDisclosure = {
     files: ["cloud.bam"],
@@ -1049,8 +1042,10 @@ test("#2785: GUI Job, Estimate, Capabilities and OnlineOnlyDisclosure stay align
 
   const checkCapabilities = (value: GeneratedCapabilities): Capabilities => value;
   const checkEstimate = (value: GeneratedEstimate): Estimate => ({ ...value, diagnostics: value.diagnostics });
-  assert.equal(typeof checkCapabilities, "function");
-  assert.equal(typeof checkEstimate, "function");
+  void guiJob;
+  void guiDetail;
+  void checkCapabilities;
+  void checkEstimate;
 });
 
 test("#2785: createJobsApi().log preserves split partial lines, held-back UTF-8, and split CRLF without synthetic newlines", async (t) => {

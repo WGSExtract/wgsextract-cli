@@ -60,6 +60,10 @@ export async function prepareViewerFixtures(root, output, tools, geneMaps = fals
     const cram = path.join(library, "reads.cram");
     run("samtools", ["view", "-C", "-T", fasta, "-o", cram, bam]);
     run("samtools", ["index", cram]);
+    if (memory) {
+        return { library, reference, resources, geneMap, bam, cram,
+            vcf: path.join(library, "variants.vcf.gz"), large: path.join(library, "large.bam"), tracks: [] };
+    }
     const vcf = path.join(library, "variants.vcf");
     await writeFile(vcf, `##fileformat=VCFv4.2
 ##contig=<ID=1,length=${referenceLength}>

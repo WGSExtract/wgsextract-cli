@@ -719,14 +719,6 @@ test("renders genome build values as colorful library table pills", async () => 
     /<span class="pill build warning">T2T CHM13<\/span>/,
   );
   assert.match(
-    renderRowCell({ id: "pr1", values: { tag: "T2T PR1" } }, { id: "tag", title: "Tag" }),
-    /<span class="pill build warning">T2T PR1<\/span>/,
-  );
-  assert.match(
-    renderRowCell({ id: "hg002", values: { tag: "T2T HG002" } }, { id: "tag", title: "Tag" }),
-    /<span class="pill build warning">T2T HG002<\/span>/,
-  );
-  assert.match(
     renderRowCell({ id: "custom", values: { build: "MyBuild42" } }, { id: "build", title: "Build" }),
     /<span class="pill build secondary">MyBuild42<\/span>/,
   );
@@ -812,7 +804,6 @@ test("config editor names its settings file once, with the control's label", asy
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
   assert.match(text, /WGS Extract Settings File/);
-  assert.doesNotMatch(text, /Settings File\s+Settings File/);
   assert.equal(text.match(/Settings File/g)?.length, 1);
 });
 

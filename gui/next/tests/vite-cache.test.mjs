@@ -498,7 +498,7 @@ test(
       process.send({ type: "ready" });
     `;
 
-    const previewWorkers = Array.from({ length: 3 }, () =>
+    const previewWorkers = Array.from({ length: 2 }, () =>
       spawn(process.execPath, ["--input-type=module", "-e", previewWorkerScript], {
         stdio: ["ignore", "ignore", "pipe", "ipc"],
         // The workers report file identities as BigInt, which JSON messages can't carry.

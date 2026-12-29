@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadDevBuildCatalogues, writeClassicBuildBanner } from "../scripts/build-web-assets.mjs";
 
@@ -238,6 +238,18 @@ function buildUntaggedClassicDevDist(
   return { distDir, fixtureSha, fixtureCommitTime };
 }
 
+let classicDevelopmentFixture;
+const classicDevelopmentCleanup = [];
+after(() => {
+  for (const cleanup of classicDevelopmentCleanup) cleanup();
+});
+function sharedClassicDevelopmentFixture() {
+  return classicDevelopmentFixture ??= buildUntaggedClassicDevDist(
+    { after: (cleanup) => classicDevelopmentCleanup.push(cleanup) },
+    "topic/classic-dev-bar",
+  );
+}
+
 function listJsFiles(dir) {
   const results = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -269,7 +281,7 @@ function buildClassicToTemp(t, env) {
 }
 
 test("Classic shared formatter and runtime mount left/right spans with commit/deploy ages, tooltips, and dir=ltr", async (t) => {
-  const { distDir } = buildUntaggedClassicDevDist(t, "topic/dev-bar-split-and-classic");
+  const { distDir } = sharedClassicDevelopmentFixture();
   const {
     DEV_BUILD_AGE_REFRESH_MS,
     formatDevBuildLabel,
@@ -417,8 +429,8 @@ test("Classic shared formatter and runtime mount left/right spans with commit/de
   }
 });
 
-test("Classic dev build emits split dev-build-bar banner and mounts left/right spans", async (t) => {
-  const { distDir, fixtureSha, fixtureCommitTime } = buildUntaggedClassicDevDist(t, "topic/classic-dev-bar");
+test("Classic dev build emits split dev-build-bar banner and mounts left/right spans", async () => {
+  const { distDir, fixtureSha, fixtureCommitTime } = sharedClassicDevelopmentFixture();
   const { formatBuildDatetime } = await import(
     `${pathToFileURL(path.join(distDir, "shared/dev-build-bar.js")).href}?fmt2=${Date.now()}`
   );
@@ -453,8 +465,8 @@ test("Classic dev build emits split dev-build-bar banner and mounts left/right s
   }
 });
 
-test("Classic dev banner localizes annotation setup text from <html lang> and relocalizes on language change", async (t) => {
-  const { distDir } = buildUntaggedClassicDevDist(t, "topic/classic-dev-bar-i18n");
+test("Classic dev banner localizes annotation setup text from <html lang> and relocalizes on language change", async () => {
+  const { distDir } = sharedClassicDevelopmentFixture();
   const bannerUrl = `${pathToFileURL(path.join(distDir, "web/src/client/build-banner.js")).href}?i18n=${Date.now()}`;
   const { mountBuildBanner } = await import(bannerUrl);
   const doc = createFakeDocument();
@@ -577,7 +589,7 @@ test("Classic compiled stylesheet reserves bottom space for the development bar 
 
 
 test("#2914 development build ages stop their clock while hidden and catch up on return", async (t) => {
-  const { distDir } = buildUntaggedClassicDevDist(t, "topic/display-clock");
+  const { distDir } = sharedClassicDevelopmentFixture();
   const { mountDevBuildBar } = await import(pathToFileURL(path.join(distDir, "web/src/client/dev-build-bar-runtime.js")).href);
   const info = {
     branch: "topic/display-clock", sha: "123456789abcdef", shortSha: "123456789",

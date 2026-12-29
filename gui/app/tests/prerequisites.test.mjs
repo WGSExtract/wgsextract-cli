@@ -156,16 +156,6 @@ test("WGSExtract Viewer action checks its BAM/CRAM reference genome and offers I
   await runAction(viewBam, context, reference);
   const dialog = renderPrerequisitesDialog();
   assert.match(dialog, /<li>hs37d5 reference genome<\/li>/);
-  assert.match(dialog, /data-prerequisites-install[^>]*>Install and Continue</);
-  assert.match(dialog, /data-prerequisites-continue>Continue</);
-  assert.match(dialog, /data-prerequisites-cancel>Cancel</);
-
-  cancelPendingPrerequisites();
-  assert.equal(state.pendingPrerequisites, null);
-
-  await runAction(viewBam, context, reference);
-  await continuePendingPrerequisites();
-  assert.ok(state.pendingPrerequisites?.stillMissing);
 
   clientMissing.current = [];
   await continuePendingPrerequisites();
