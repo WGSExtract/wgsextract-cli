@@ -3036,9 +3036,13 @@ func TestSourceRemovalDuringLibraryImportAllowsWorkspacePublication(t *testing.T
 	if mgr.HasActiveJobs() {
 		t.Fatal("verification still active")
 	}
+	snap, err := ws.nativeLibrary.Snapshot(t.Context(), library.SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Reproduce the import callback's generation check with scanMu held.
 	// Returning on failure releases scanMu so even a deadlock can be reported.
-	_, err = ws.nativeLibrary.RunExternalMutation(t.Context(), library.SnapshotOptions{}, func(library.ExternalMutationContext) error {
+	_, err = ws.nativeLibrary.RunExternalMutation(t.Context(), snap.Version, library.SnapshotOptions{}, func(library.ExternalMutationContext) error {
 		go func() {
 			defer close(removed)
 			srv.handleNativeV1RunOp(rec, req, ws, mgr, srv.preflight)
