@@ -834,3 +834,106 @@ func TestWorkerLaunchPreservesSetupRequiredCode(t *testing.T) {
 		t.Fatalf("lost Setup error code: %+v", failure)
 	}
 }
+
+func TestInterleavingQueuedConfigFingerprint(t *testing.T) {
+	for _, action := range []string{"start", "rebind", "cancel", "close"} {
+		t.Run(action, func(t *testing.T) {
+			firstRunning := make(chan struct{})
+			firstDone := make(chan struct{})
+			var runs atomic.Int32
+			mgr := newInterleavingManager(t, newClockedResultSpawner(func(WorkerLaunchSpec) map[string]any {
+				if runs.Add(1) == 1 {
+					close(firstRunning)
+					<-firstDone
+				}
+				return nil
+			}), 1)
+			finishFirst := sync.OnceFunc(func() { close(firstDone) })
+			t.Cleanup(finishFirst)
+			mgr.SetConfigFingerprint(func() ConfigFingerprints { return ConfigFingerprints{Content: "submission"} })
+			first, err := mgr.Submit(SubmitRequest{Op: "bam/stats"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-firstRunning
+			second, err := mgr.Submit(SubmitRequest{Op: "bam/stats"})
+			if err != nil || second.Status() != StatusQueued {
+				t.Fatalf("expected queued job, got %v, %v", second, err)
+			}
+
+			entered, blocked := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(blocked) })
+			t.Cleanup(release)
+			mgr.SetConfigFingerprint(func() ConfigFingerprints {
+				close(entered)
+				<-blocked
+				return ConfigFingerprints{Content: "start"}
+			})
+			finishFirst()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("queued job did not capture configuration at start")
+			}
+
+			read := make(chan error, 1)
+			go func() {
+				_, err := mgr.Get(first.ID())
+				read <- err
+			}()
+			select {
+			case err := <-read:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("blocked config fingerprint held the manager lock during Get")
+			}
+
+			wantStatus, wantContent := StatusSucceeded, "start"
+			switch action {
+			case "rebind":
+				mgr.SetConfigFingerprint(func() ConfigFingerprints { return ConfigFingerprints{Content: "rebound"} })
+				wantContent = "rebound"
+			case "cancel":
+				if _, err := mgr.Cancel(second.ID(), true); err != nil {
+					t.Fatal(err)
+				}
+				wantStatus, wantContent = StatusCancelled, ""
+			case "close":
+				done := make(chan error, 1)
+				go func() { done <- mgr.Close(context.Background()) }()
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("Close waited for blocked config capture")
+				}
+				wantStatus, wantContent = StatusInterrupted, ""
+			}
+			// Cancel and Close must finish before cleanup releases the stalled read.
+			if wantStatus == StatusSucceeded {
+				release()
+			}
+			final, err := mgr.Wait(context.Background(), second.ID(), 5*time.Second)
+			if err != nil || final.Status() != wantStatus || final.ConfigFingerprint() != wantContent {
+				t.Fatalf("final job = %v, %v; want %s with fingerprint %q", final, err, wantStatus, wantContent)
+			}
+			if wantStatus != StatusSucceeded && runs.Load() != 1 {
+				t.Fatal("worker ran after cancellation or shutdown during capture")
+			}
+			if action == "cancel" {
+				mgr.SetConfigFingerprint(nil)
+				next, err := mgr.Submit(SubmitRequest{Op: "bam/stats"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := mgr.Wait(context.Background(), next.ID(), 5*time.Second); err != nil || got.Status() != StatusSucceeded {
+					t.Fatalf("cancelled capture did not free the only job slot: %v, %v", got, err)
+				}
+			}
+		})
+	}
+}

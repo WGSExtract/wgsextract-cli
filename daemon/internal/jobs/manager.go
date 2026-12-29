@@ -135,6 +135,7 @@ type activeWorker struct {
 	stdinLock  chan struct{}
 	worker     WorkerProcess
 	stdinGone  bool
+	cancelCh   chan struct{}
 	doneCh     chan struct{}
 	doneOnce   sync.Once
 	stopOnce   sync.Once
@@ -146,6 +147,7 @@ func newActiveWorker() *activeWorker {
 	lock <- struct{}{}
 	return &activeWorker{
 		stdinLock: lock,
+		cancelCh:  make(chan struct{}),
 		doneCh:    make(chan struct{}),
 	}
 }
@@ -170,6 +172,7 @@ type Manager struct {
 	hub         *EventHub
 
 	configFingerprint    func() ConfigFingerprints
+	configFingerprintGen uint64
 	mu                   sync.Mutex
 	cond                 *sync.Cond
 	closing              bool
@@ -673,11 +676,12 @@ func (m *Manager) HasDynamicAllowed() bool {
 func (m *Manager) ConfigPath() string { return m.opts.ConfigPath }
 
 // SetConfigFingerprint supplies the configuration identity captured when a queued job starts.
-// The callback runs under the manager lock and must not call back into the manager.
+// Calls run concurrently without the manager lock and may outlive a cancelled job or Close.
 func (m *Manager) SetConfigFingerprint(capture func() ConfigFingerprints) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.configFingerprint = capture
+	m.configFingerprintGen++
 }
 
 // CheckJobIDAvailable validates that id is a valid UUIDv4 not currently in use in memory or disk history.
@@ -1484,9 +1488,12 @@ func (m *Manager) Cancel(jobID string, strict bool) (*JobSnapshot, error) {
 			Time:   ts,
 			Status: StatusCancelling,
 		}, nil)
-		if aw := m.active[validID]; aw != nil && aw.worker != nil {
-			stopTarget = aw
-			stopWorker = aw.worker
+		if aw := m.active[validID]; aw != nil {
+			close(aw.cancelCh)
+			if aw.worker != nil {
+				stopTarget = aw
+				stopWorker = aw.worker
+			}
 		}
 	}
 	snap := m.snapshotLocked(mj)
@@ -2108,16 +2115,6 @@ func (m *Manager) startLocked(mj *managedJob) {
 	mj.rec.Status = StatusRunning
 	mj.rec.Started = &ts
 	mj.rec.StartedNs = now.UnixNano()
-	if m.configFingerprint != nil {
-		fingerprints := m.configFingerprint()
-		mj.rec.ConfigFingerprint = fingerprints.Content
-		mj.rec.ConfigMetadataFingerprint = fingerprints.Metadata
-		mj.rec.ConfigAllLocal = fingerprints.AllLocal
-		if mj.rec.ConfigFingerprint == "" {
-			// Distinguish a failed capture from a legacy record without metadata.
-			mj.rec.ConfigFingerprint = "unavailable"
-		}
-	}
 	aw := newActiveWorker()
 	m.active[mj.rec.ID] = aw
 	m.publishLocked(mj.rec, JobEvent{
@@ -2127,12 +2124,11 @@ func (m *Manager) startLocked(mj *managedJob) {
 	}, nil)
 
 	req := m.buildWorkerRequest(mj)
-	recCopy := mj.rec.Clone()
 
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		m.launchWorker(mj, aw, recCopy, req)
+		m.launchWorker(mj, aw, req)
 	}()
 }
 
@@ -2203,7 +2199,53 @@ func (m *Manager) terminateWorkerBounded(w WorkerProcess, grace time.Duration) {
 	_ = w.Terminate(killCtx, grace)
 }
 
-func (m *Manager) launchWorker(mj *managedJob, aw *activeWorker, recSnapshot *JobRecord, req WorkerRequest) {
+// workerStartRecord captures configuration after queue admission and before spawn.
+// The generation detects resolver rebinds, not edits between capture and the
+// worker's own configuration read. Only the worker can report what it loaded.
+func (m *Manager) workerStartRecord(mj *managedJob, aw *activeWorker) *JobRecord {
+	jobID := mj.rec.ID
+	aborted := func() bool {
+		return m.closing || m.isCancellingLocked(jobID) || m.active[jobID] != aw
+	}
+	var fingerprints ConfigFingerprints
+	m.mu.Lock()
+	for m.configFingerprint != nil && !aborted() {
+		capture, generation := m.configFingerprint, m.configFingerprintGen
+		m.mu.Unlock()
+		// A filesystem read may not be interruptible. Let it finish independently
+		// without holding up shutdown or keeping a cancelled job's slot.
+		result := make(chan ConfigFingerprints, 1)
+		go func() { result <- capture() }()
+		select {
+		case fingerprints = <-result:
+		case <-aw.cancelCh:
+			return nil
+		case <-m.spawnCtx.Done():
+			return nil
+		}
+		m.mu.Lock()
+		if generation == m.configFingerprintGen {
+			break
+		}
+		// A workspace rebind replaced the resolver during capture. Retry with the new paths.
+	}
+	defer m.mu.Unlock()
+	if aborted() {
+		return nil
+	}
+	if m.configFingerprint != nil {
+		mj.rec.ConfigFingerprint = fingerprints.Content
+		mj.rec.ConfigMetadataFingerprint = fingerprints.Metadata
+		mj.rec.ConfigAllLocal = fingerprints.AllLocal
+		if mj.rec.ConfigFingerprint == "" {
+			// Distinguish a failed capture from a legacy record without metadata.
+			mj.rec.ConfigFingerprint = "unavailable"
+		}
+	}
+	return mj.rec.Clone()
+}
+
+func (m *Manager) launchWorker(mj *managedJob, aw *activeWorker, req WorkerRequest) {
 	jobID := mj.rec.ID
 
 	var (
@@ -2243,11 +2285,8 @@ func (m *Manager) launchWorker(mj *managedJob, aw *activeWorker, recSnapshot *Jo
 		m.completeWorker(mj, started, exitCode, signalName, finalResult, launchErr)
 	}()
 
-	// Fast-abort if cancelled or closing before opening resources.
-	m.mu.Lock()
-	abortedEarly := m.closing || m.isCancellingLocked(jobID)
-	m.mu.Unlock()
-	if abortedEarly {
+	recSnapshot := m.workerStartRecord(mj, aw)
+	if recSnapshot == nil {
 		return
 	}
 
