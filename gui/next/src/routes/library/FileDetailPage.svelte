@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReadDiagnostics from "./ReadDiagnostics.svelte";
   import { ChevronRight, Wrench } from "@lucide/svelte";
   import { inlineType } from "../../../../app/shared/artifact-type.ts";
   import ArtifactActions from "../../components/ArtifactActions.svelte";
@@ -342,6 +343,7 @@
         {/if}
       </span>
       <FileOriginBadges {file} primary={related.every((item) => item.primary)} />
+      {#if person && file.tag === "FASTQ" && file.primary}<ReadDiagnostics {person} />{/if}
       {#if referenceBuild}
         <span class="tag ref-pill">{referenceBuild}</span>
       {/if}

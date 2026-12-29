@@ -20,6 +20,7 @@ from wgsextract_cli.core.gene_map import (
     gene_map_exists,
     resolve_gene_map_reflib,
 )
+from wgsextract_cli.core.read_inventory import observe_read, resolve_library_reads
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.ref_library import ncount as reference_ncount
 from wgsextract_cli.core.ref_library import resolver as reference_resolver
@@ -72,17 +73,24 @@ def test_n_count_paths_honor_outdir():
         ("sample_R1.trimmed.fq.gz", 0),
     ],
 )
-def test_fastq_rank_reads_mate_marker_tokens(name, rank):
-    assert genome_library._fastq_rank(Path(name)) == rank
+def test_read_name_reads_mate_marker_tokens(name, rank):
+    from wgsextract_cli.core.read_names import read_name
+
+    assert {"r1": 0, "r2": 1, "unlabelled": 2}[read_name(Path(name))[0]] == rank
 
 
 def test_fastq_pair_keys_keep_run_numbers(tmp_path):
     for name in ["run_10_R1.fastq.gz", "run_10_R2.fastq.gz", "run_20_R1.fastq.gz"]:
         (tmp_path / name).write_text("@r\nA\n+\nI\n", encoding="utf-8")
 
-    sets = genome_library._find_fastq_sets(tmp_path)
+    result = resolve_library_reads(
+        tuple(observe_read(p) for p in sorted(tmp_path.iterdir())), {}
+    )
+    choices = result.candidates or (result.selected,)
 
-    assert [(r1.name, r2.name if r2 else None) for r1, r2 in sets] == [
+    assert [
+        (Path(c.r1.path).name, Path(c.r2.path).name if c.r2 else None) for c in choices
+    ] == [
         ("run_10_R1.fastq.gz", "run_10_R2.fastq.gz"),
         ("run_20_R1.fastq.gz", None),
     ]
@@ -101,9 +109,14 @@ def test_fastq_sets_pair_common_mate_naming(tmp_path, pair):
     for name in pair:
         (tmp_path / name).write_text("@r\nA\n+\nI\n", encoding="utf-8")
 
-    sets = genome_library._find_fastq_sets(tmp_path)
+    result = resolve_library_reads(
+        tuple(observe_read(p) for p in sorted(tmp_path.iterdir())), {}
+    )
+    choices = result.candidates or (result.selected,)
 
-    assert [(r1.name, r2.name if r2 else None) for r1, r2 in sets] == [pair]
+    assert [
+        (Path(c.r1.path).name, Path(c.r2.path).name if c.r2 else None) for c in choices
+    ] == [pair]
 
 
 def test_genome_config_rewrite_keeps_unknown_keys(tmp_path):

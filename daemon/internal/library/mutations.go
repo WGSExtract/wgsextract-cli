@@ -193,12 +193,12 @@ func primarySlotForFile(kind FileKind, filePath string) string {
 	case KindVCF, KindGVCF:
 		return "vcf"
 	case KindFASTQ:
-		lower := strings.ToLower(filepath.Base(filePath))
-		if strings.Contains(lower, "_r2.") || strings.Contains(lower, "_r2_") ||
-			strings.Contains(lower, "_2.f") || strings.LastIndex(lower, ".r2.") > strings.LastIndex(lower, ".r1.") {
+		role, _, _ := readNameParts(filePath)
+		if role == "r2" {
 			return "fastq_r2"
 		}
 		return "fastq_r1"
+
 	default:
 		return ""
 	}
@@ -213,17 +213,6 @@ func fastqMateSlot(slot string) string {
 	default:
 		return ""
 	}
-}
-
-func areFastqMates(r1Path, r2Path string) bool {
-	if PathKey(filepath.Dir(r1Path)) != PathKey(filepath.Dir(r2Path)) {
-		return false
-	}
-	cand, ok := fastqMateCandidate(strings.ToLower(filepath.Base(r1Path)))
-	if !ok {
-		return false
-	}
-	return cand == strings.ToLower(filepath.Base(r2Path))
 }
 
 func safeEntryFolderName(name, kind string) string {
@@ -374,7 +363,7 @@ func addFileToEntry(entry *MyGenomesEntry, rec CatalogFileRecord) {
 	}
 	// Auto-populate primary slot if unset.
 	slot := primarySlotForRoleAndPath(rec.Role, rec.Path)
-	if slot != "" && !rec.Hidden {
+	if slot != "" && !isReadSlot(slot) && !rec.Hidden {
 		if _, exists := entry.PrimaryBySlot[slot]; !exists {
 			entry.PrimaryBySlot[slot] = rec.Path
 			entry.PrimaryByPathKey[pk] = slot
@@ -422,6 +411,7 @@ func removeFilesFromEntryOpt(entry *MyGenomesEntry, paths []string, markExcluded
 	for slot, target := range entry.PrimaryBySlot {
 		if _, rm := delKeys[PathKey(target)]; rm {
 			delete(entry.PrimaryBySlot, slot)
+			delete(entry.Raw, slot)
 			delete(entry.PrimaryByPathKey, PathKey(target))
 			changed = true
 		}
@@ -467,17 +457,13 @@ func dropFileFromAllRegistryPrimaries(fileID string, reg *RegistryFile) {
 			continue
 		}
 		changed := false
-		r1Removed := edit.Primary["fastq_r1"] == fileID
 		for slot, fid := range edit.Primary {
 			if fid == fileID {
 				delete(edit.Primary, slot)
 				changed = true
 			}
 		}
-		if r1Removed {
-			delete(edit.Primary, "fastq_r2")
-			changed = true
-		}
+
 		if changed {
 			reg.People[pid] = edit
 		}
@@ -701,7 +687,12 @@ func (s *Service) EditPerson(ctx context.Context, personID string, req EditPerso
 		// Drop redundant registry overrides now held in genome-config.toml.
 		if _, hasReg := inv.reg.People[personID]; hasReg {
 			if inv.normMG != "" && isPathWithinRoot(catalogEntry.Folder, inv.normMG) {
-				delete(inv.reg.People, personID)
+				edit := inv.reg.People[personID]
+				if len(edit.Primary) > 0 {
+					inv.reg.People[personID] = RegistryPerson{Primary: edit.Primary}
+				} else {
+					delete(inv.reg.People, personID)
+				}
 			} else {
 				edit := inv.reg.People[personID]
 				edit.Name = name
@@ -883,6 +874,9 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	if personCatalog != nil {
 		personCatalog.Removed = true
 		personCatalog.PrimaryBySlot = map[string]string{}
+		for _, slot := range readSlotNames {
+			delete(personCatalog.Raw, slot)
+		}
 		personCatalog.PrimaryByPathKey = map[string]string{}
 		if werr := WriteGenomeConfigConfined(ctx, personCatalog, inv.isOnlineOnly); werr != nil {
 			if len(deleted) != 0 {
@@ -967,56 +961,65 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 
 	mateFileID := req.MateFileID
 	var matePath, mateSlot string
-	if mateFileID != "" {
-		if mateFileID == req.FileID {
-			return nil, errUsage("Paired default FASTQ files must be two distinct files.")
-		}
-		var mateFile *LibraryFile
-		for i := range person.Files {
-			if person.Files[i].ID == mateFileID {
-				mateFile = &person.Files[i]
-				break
-			}
-		}
-		if mateFile == nil {
-			return nil, errNotFound("This file is no longer available.")
-		}
-		matePath = inv.locations[mateFileID]
-		mateSlot = primarySlotForFile(mateFile.Kind, matePath)
-		if !((slot == "fastq_r1" && mateSlot == "fastq_r2") || (slot == "fastq_r2" && mateSlot == "fastq_r1")) {
-			return nil, errUsage("Paired default files must be read 1 and read 2 FASTQ mates.")
-		}
-		r1, r2 := targetPath, matePath
+	var selectedReads map[string]string
+	if isReadSlot(slot) {
+		observations := inv.readObservations()
+		target := observedRead(targetPath, OriginLab, observations)
+		choice := &readChoice{R1: target, Origin: "explicit_default"}
 		if slot == "fastq_r2" {
-			r1, r2 = matePath, targetPath
+			choice.R1 = nil
+			choice.R2 = target
 		}
-		if !areFastqMates(r1, r2) {
-			return nil, errUsage("Paired default files must be matching read 1 and read 2 FASTQ mates.")
+		if mateFileID != "" {
+			var mateFile *LibraryFile
+			for i := range person.Files {
+				if person.Files[i].ID == mateFileID {
+					mateFile = &person.Files[i]
+					break
+				}
+			}
+			if mateFile == nil {
+				return nil, errNotFound("This mate is no longer available.")
+			}
+			if mateFile.Kind != KindFASTQ {
+				return nil, errUsage("Choose two FASTQ files for a read pair.")
+			}
+			mate := observedRead(inv.locations[mateFileID], OriginLab, observations)
+			if slot == "fastq_r2" {
+				choice.R1 = mate
+			} else {
+				choice.R2 = mate
+			}
 		}
-	} else if slot == "fastq_r2" {
-		type cand struct {
-			id   string
-			path string
-		}
-		var r1Mates []cand
+		var inventory []*readCandidate
 		for _, f := range person.Files {
-			if f.ID == req.FileID {
-				continue
-			}
-			p := inv.locations[f.ID]
-			if primarySlotForFile(f.Kind, p) == "fastq_r1" && areFastqMates(p, targetPath) {
-				r1Mates = append(r1Mates, cand{id: f.ID, path: p})
+			if f.Kind == KindFASTQ {
+				inventory = append(inventory, observedRead(inv.locations[f.ID], f.Origin, observations))
 			}
 		}
-		if len(r1Mates) != 1 {
-			return nil, errUsage(fmt.Sprintf("%s cannot be set as the default FASTQ without an active read 1 mate.", targetFile.Name))
+		result := resolveReadSet(readRequest{Candidates: inventory, Explicit: choice})
+		if result.Status != "complete_pair" && result.Status != "single_end" {
+			return nil, errUsage("Read defaults are " + strings.ReplaceAll(result.Status, "_", " ") + "; choose a complete pair of distinct files.")
 		}
-		mateFileID = r1Mates[0].id
-		matePath = r1Mates[0].path
-		mateSlot = "fastq_r1"
+		selectedReads = readChoicePaths(result.Selected)
+		mateSlot = fastqMateSlot(slot)
+		matePath = selectedReads[mateSlot]
+		mateFileID = ""
+		if matePath != "" {
+			for _, f := range person.Files {
+				if inv.locations[f.ID] == matePath {
+					mateFileID = f.ID
+					break
+				}
+			}
+		}
+		if matePath == "" {
+			mateSlot = ""
+		}
+	} else if mateFileID != "" {
+		return nil, errUsage("Only FASTQ defaults take a mate file.")
 	}
-
-	clearFastqR2 := mateFileID == "" && slot == "fastq_r1"
+	clearFastqR2 := isReadSlot(slot) && mateFileID == "" && slot == "fastq_r1"
 
 	// Pre-validate catalog readability before mutating any maps.
 	var catalogEntry *MyGenomesEntry
@@ -1037,25 +1040,36 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 		if catalogEntry.PrimaryBySlot == nil {
 			catalogEntry.PrimaryBySlot = map[string]string{}
 		}
-		catalogEntry.PrimaryBySlot[slot] = targetPath
-		if mateSlot != "" && matePath != "" {
-			catalogEntry.PrimaryBySlot[mateSlot] = matePath
-		} else if clearFastqR2 {
-			delete(catalogEntry.PrimaryBySlot, "fastq_r2")
+		if selectedReads != nil {
+			applyEntryReadPaths(catalogEntry, selectedReads)
+		} else {
+			catalogEntry.PrimaryBySlot[slot] = targetPath
+			catalogEntry.PrimaryByPathKey = map[string]string{}
+			for sl, p := range catalogEntry.PrimaryBySlot {
+				catalogEntry.PrimaryByPathKey[PathKey(p)] = sl
+			}
 		}
-		catalogEntry.PrimaryByPathKey = map[string]string{}
-		for sl, p := range catalogEntry.PrimaryBySlot {
-			catalogEntry.PrimaryByPathKey[PathKey(p)] = sl
-		}
+
 		if werr := WriteGenomeConfigConfined(ctx, catalogEntry, inv.isOnlineOnly); werr != nil {
 			return nil, werr
 		}
 		syncedCatalog = true
 	}
 
+	registryChanged := !syncedCatalog
 	if syncedCatalog {
 		if edit, exists := inv.reg.People[personID]; exists {
-			edit.Primary = nil
+			if isReadSlot(slot) {
+				for _, readSlot := range readSlotNames {
+					if _, exists := edit.Primary[readSlot]; exists {
+						delete(edit.Primary, readSlot)
+						registryChanged = true
+					}
+				}
+			} else if _, exists := edit.Primary[slot]; exists {
+				delete(edit.Primary, slot)
+				registryChanged = true
+			}
 			if isEmptyPersonEdit(edit) {
 				delete(inv.reg.People, personID)
 			} else {
@@ -1079,7 +1093,10 @@ func (s *Service) SetPrimary(ctx context.Context, personID string, req SetPrimar
 		inv.reg.People[personID] = edit
 	}
 
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, !syncedCatalog)
+	if isReadSlot(slot) && clearPendingReadRestores(inv.reg, personID) {
+		registryChanged = true
+	}
+	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, registryChanged)
 	if verr != nil {
 		return nil, verr
 	}
@@ -1244,6 +1261,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 					for slot, target := range ov.PrimaryBySlot {
 						if PathKey(target) == pk {
 							delete(ov.PrimaryBySlot, slot)
+							delete(ov.Raw, slot)
 							delete(ov.PrimaryByPathKey, pk)
 							touchedEntries[ov.Folder] = ov
 						}
@@ -1258,18 +1276,18 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		}
 
 		for _, fid := range req.FileIDs {
-			if catalogAuthoritative[fid] {
-				delete(inv.reg.Visibility, fid)
+			pid := validOwners[fid]
+			previous := inv.reg.Visibility[fid]
+			if previous.Primary != nil && previous.Primary.PersonID != pid {
+				previous.Primary = nil
 			}
-		}
-		for _, fid := range req.FileIDs {
-			if catalogAuthoritative[fid] {
+			if catalogAuthoritative[fid] && previous.Primary == nil {
+				delete(inv.reg.Visibility, fid)
 				continue
 			}
-			pid := validOwners[fid]
-			visEntry := RegistryVisEntry{
-				Location: inv.locations[fid],
-				Hidden:   true,
+			visEntry := RegistryVisEntry{Location: inv.locations[fid], Hidden: true, Primary: previous.Primary}
+			if previous.Primary != nil {
+				needsRegistry = true
 			}
 			if pid != "" {
 				if edit, ok := inv.reg.People[pid]; ok && len(edit.Primary) > 0 {
@@ -1283,7 +1301,7 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 							}
 						}
 					}
-					if len(heldSlots) > 0 {
+					if len(heldSlots) > 0 && visEntry.Primary == nil {
 						visEntry.Primary = &RemovedPrimaryRecord{
 							PersonID: pid,
 							Slots:    heldSlots,
@@ -1389,38 +1407,63 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		}
 
 		for _, fid := range req.FileIDs {
-			if saved, ok := inv.reg.Visibility[fid]; ok {
-				if saved.Primary != nil && saved.Primary.PersonID != "" {
-					edit := inv.reg.People[saved.Primary.PersonID]
-					if edit.Primary == nil {
-						edit.Primary = map[string]string{}
-					}
-					for _, slot := range saved.Primary.Slots {
-						if edit.Primary[slot] != "" {
-							continue
-						}
-						if slot != "fastq_r2" {
-							edit.Primary[slot] = fid
-						}
-						if mateSlot := fastqMateSlot(slot); mateSlot != "" {
-							mate := saved.Primary.Mate[mateSlot]
-							_, pending := unlistedSet[mate]
-							inv.restoreFastqMate(edit.Primary, saved.Primary.PersonID, fid, slot, mate, pending)
-						}
-					}
-					inv.reg.People[saved.Primary.PersonID] = edit
-				}
-				if _, visOnly := inv.visOnlyIDs[fid]; visOnly {
-					saved.Hidden = false
-					saved.Primary = nil
-					saved.MyGenomes = nil
-					inv.reg.Visibility[fid] = saved
-				} else {
-					delete(inv.reg.Visibility, fid)
-				}
+			saved, exists := inv.reg.Visibility[fid]
+			if !exists {
+				continue
 			}
-			delete(unlistedSet, fid)
+			pending := false
+			if held := saved.Primary; held != nil && held.PersonID != "" {
+				edit := inv.reg.People[held.PersonID]
+				if edit.Primary == nil {
+					edit.Primary = map[string]string{}
+				}
+				catalog := map[string]string{}
+				var catalogSlots map[string]string
+				if pair, exists := inv.personFolders[held.PersonID]; exists {
+					entry := inv.catalogByFolder[PathKey(pair[0])]
+					catalog = entryReadPaths(entry)
+					if entry != nil {
+						catalogSlots = entry.PrimaryBySlot
+					}
+				}
+				paths := map[string]string{}
+				if person := findPerson(inv.lib, held.PersonID); person != nil {
+					for _, f := range person.Files {
+						paths[f.ID] = inv.locations[f.ID]
+					}
+				}
+				for _, restoredID := range req.FileIDs {
+					assignment, assigned := inv.reg.Assignments[restoredID]
+					if !assigned || assignment.Person == held.PersonID {
+						paths[restoredID] = inv.locations[restoredID]
+					}
+				}
+				for _, p := range catalog {
+					if p != "" {
+						paths[PathID(p)] = p
+					}
+				}
+				edit.Primary, pending = restoreRegistryReadDefaults(catalog, edit.Primary, held, fid, paths)
+				for _, slot := range held.Slots {
+					if !isReadSlot(slot) && edit.Primary[slot] == "" && catalogSlots[slot] == "" {
+						edit.Primary[slot] = fid
+					}
+				}
+				inv.reg.People[held.PersonID] = edit
+			}
+			if _, visOnly := inv.visOnlyIDs[fid]; visOnly || pending {
+				saved.Hidden = false
+				if !pending {
+					saved.Primary = nil
+				}
+				saved.MyGenomes = nil
+				inv.reg.Visibility[fid] = saved
+			} else {
+				delete(inv.reg.Visibility, fid)
+			}
 		}
+		inv.retryPendingReadRestores(req.FileIDs)
+
 	}
 
 	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, needsRegistry)
@@ -1428,59 +1471,6 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		return nil, verr
 	}
 	return &LibraryRevision{Version: mutationReceiptVersion(newVersion, inv.lib.Version), RefreshRequired: newVersion == ""}, nil
-}
-
-func (inv *mutationInventory) restoreFastqMate(primary map[string]string, personID, fid, slot, mate string, stillUnlisted bool) {
-	if mate == "" || primary["fastq_r2"] != "" || inv.unlistedOwners[fid] != personID {
-		return
-	}
-	r1, r2 := fid, mate
-	if slot == "fastq_r2" {
-		r1, r2 = mate, fid
-	}
-	if !areFastqMates(inv.locations[r1], inv.locations[r2]) {
-		return
-	}
-	if owner, unlisted := inv.unlistedOwners[mate]; unlisted {
-		if owner != personID {
-			return
-		}
-		if stillUnlisted {
-			pending := inv.reg.Visibility[mate]
-			if !pending.Hidden {
-				return
-			}
-			// Separate unlists may leave only the first file holding the pair.
-			// Keep that association on the still-hidden file until it is restored.
-			if pending.Primary == nil && slot == "fastq_r1" {
-				pending.Primary = &RemovedPrimaryRecord{PersonID: personID, Slots: []string{"fastq_r2"}}
-			}
-			if held := pending.Primary; held != nil && held.PersonID == personID && held.Mate[slot] == "" {
-				if held.Mate == nil {
-					held.Mate = map[string]string{}
-				}
-				held.Mate[slot] = fid
-				inv.reg.Visibility[mate] = pending
-			}
-			return
-		}
-	} else if !inv.listedFastqMate(personID, mate, fastqMateSlot(slot)) {
-		return
-	}
-	if primary["fastq_r1"] == r1 {
-		primary["fastq_r2"] = r2
-	}
-}
-
-func (inv *mutationInventory) listedFastqMate(personID, mate, slot string) bool {
-	if person := findPerson(inv.lib, personID); person != nil {
-		for _, file := range person.Files {
-			if file.ID == mate {
-				return primarySlotForFile(file.Kind, inv.locations[mate]) == slot
-			}
-		}
-	}
-	return false
 }
 
 // SetFileOrigin implements POST /v1/library/files/{id}/origin.
@@ -1994,6 +1984,11 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *Library
 			Added:  time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 			User:   true,
 		}
+		if inv.verifiedReadStamps == nil {
+			inv.verifiedReadStamps = map[string]FileStamp{}
+		}
+		inv.verifiedReadStamps[fileID] = selection.Stamp
+		inv.locations[fileID] = catalogPath
 		if err := inv.transferOwnership(ctx, targetEntry, sources, rec); err != nil {
 			return nil, err
 		}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReadDiagnostics from "./ReadDiagnostics.svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Info } from "@lucide/svelte";
   import { active, fraction, type Job, type JobsApi } from "../../jobs/api.ts";
@@ -107,6 +108,7 @@
   />
 {/if}
 {#if actionError}<p class="library-edit-error" role="alert">{actionError}</p>{/if}
+<ReadDiagnostics {person} />
 <ul class="sheet sheet-rows source-files" class:with-toolbar={Boolean(manage && selectableFiles.length)}>
   {#each groups as { group, copy } (group.files[0].id)}
     {@const file = group.files[0]}

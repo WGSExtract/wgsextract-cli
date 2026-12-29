@@ -73,6 +73,7 @@ LIBRARY = {
         "LibrarySelection",
         "LibraryFile",
         "LibraryReadiness",
+        "LibraryReadDiagnostics",
         "LibraryPerson",
         "Library",
         "LibraryRootDiagnostic",

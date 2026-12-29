@@ -19,7 +19,7 @@ export interface RemoveOutputsState {
 }
 
 const primaryKinds = new Set(["BAM", "CRAM", "VCF", "gVCF", "FASTQ"]);
-const fastqExt = /\.(?:fastq|fq)(?:\.gz)?$/i;
+const fastqExt = /\.(?:(?:fastq|fq)(?:\.(?:gz|bgz|bgzf|bz2))?|fastq\.ora)$/i;
 const explicitMate = /(?<![^._-])(?:r|read)([12])(?![^._-])/gi;
 const trailingMate = /(?<![^._-])([12])(?:[._-]\d{3})?$/;
 

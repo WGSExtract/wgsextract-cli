@@ -37,7 +37,7 @@ from wgsextract_cli.core.mygenomes.plan import (
     remove_files,
     set_entry_metadata,
     set_origin,
-    set_primary,
+    set_primary_defaults,
 )
 from wgsextract_cli.core.mygenomes.scan import scan
 from wgsextract_cli.core.paths import (
@@ -89,6 +89,8 @@ def run_list(params: LibraryListParams) -> None:
             f"  {row['name']}{f' ({facts})' if facts else ''}: {row['files']} files, "
             f"{_size(row['size'])}; {marks or 'no results yet'}"
         )
+        for message in row.get("read_messages", []):
+            human_output(f"    {message}")
     if singlets:
         human_output(
             f"  {SINGLETS_FOLDER}: {singlet_row['testers']} testers, "
@@ -118,6 +120,8 @@ def run_show(params: LibraryShowParams) -> None:
     human_output(f"{found.name} ({found.id}): {found.folder}")
     if photo := details.get("photo"):
         human_output(f"  Photo: {photo['path']} ({photo['media_type']})")
+    for message in details.get("read_messages", []):
+        human_output(f"  {message}")
     for view in details["file_list"]:
         human_output(_file_line(view))
 
@@ -366,8 +370,12 @@ def run_set(params: LibrarySetParams) -> None:
         sample_id=params.sample_id,
         first_tested=params.first_tested,
     )
-    for path in params.primary or ():
-        set_primary(target, Path(path))
+    set_primary_defaults(
+        target,
+        tuple(Path(path) for path in params.primary or ()),
+        r1=params.r1,
+        r2=params.r2,
+    )
     target.save()
     if params.sex is not None:
         sex = FACTS["sex"].normalize(params.sex)

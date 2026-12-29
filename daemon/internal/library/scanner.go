@@ -3201,6 +3201,7 @@ type assembledMeta struct {
 }
 
 type mutationInventory struct {
+	verifiedReadStamps   map[string]FileStamp
 	opts                 Options
 	normRoots            []string
 	scanRoots            []string
@@ -5345,6 +5346,7 @@ func (s *Service) assembleLibrary(
 	for pid, p := range peopleMap {
 		SortFiles(p.Files)
 		applyPrimaryMarks(p, personOverlay[pid], reg, locationsByID)
+		applyReadDiagnostics(p, personOverlay[pid], reg, locationsByID, fullStampsByID)
 		people = append(people, *p)
 	}
 	SortPeople(people)
@@ -5845,7 +5847,22 @@ func applyPrimaryMarks(person *LibraryPerson, ov *MyGenomesEntry, reg *RegistryF
 	}
 	if reg != nil {
 		if edit, ok := reg.People[person.ID]; ok {
+			readPaths, hasReads, conflict := registryReadOverride(entryReadPaths(ov), edit.Primary, locations)
+			if conflict {
+				person.ReadDefaultsUnresolved = true
+			}
+			if hasReads && !conflict {
+				for _, slot := range readSlotNames {
+					delete(chosen, slot)
+					if fid := byPathKey[PathKey(readPaths[slot])]; fid != "" {
+						chosen[slot] = fid
+					}
+				}
+			}
 			for slot, fid := range edit.Primary {
+				if isReadSlot(slot) {
+					continue
+				}
 				if fid == "" {
 					delete(chosen, slot)
 				} else if _, ok := byID[fid]; ok {
@@ -5853,7 +5870,17 @@ func applyPrimaryMarks(person *LibraryPerson, ov *MyGenomesEntry, reg *RegistryF
 				}
 			}
 		}
+		for _, visibility := range reg.Visibility {
+			if !visibility.Hidden && visibility.Primary != nil && visibility.Primary.PersonID == person.ID {
+				for _, slot := range visibility.Primary.Slots {
+					if isReadSlot(slot) {
+						person.ReadDefaultsUnresolved = true
+					}
+				}
+			}
+		}
 	}
+
 	for _, fid := range chosen {
 		if idx, ok := byID[fid]; ok {
 			person.Files[idx].Primary = true

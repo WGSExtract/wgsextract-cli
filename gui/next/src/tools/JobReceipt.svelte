@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { readSelectionWarning } from "../routes/library/read-diagnostics.ts";
   import { message } from "../locale.ts";
   import { jobHref } from "../jobs/format.ts";
   import { onMount } from "svelte";
@@ -151,7 +152,7 @@
           <summary>{message("next.recipe.resultWarnings")}</summary>
           <ul>
             {#each job.result.warnings as warning, index (index)}
-              {#if warning.message}<li>{warning.message}</li>{/if}
+              {#if warning.message}<li>{readSelectionWarning(warning)}</li>{/if}
             {/each}
           </ul>
         </details>

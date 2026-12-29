@@ -247,6 +247,12 @@ func (p LibraryPerson) Clone() LibraryPerson {
 	for i, f := range p.Files {
 		cp.Files[i] = f.Clone()
 	}
+	if p.ReadDiagnostics != nil {
+		d := *p.ReadDiagnostics
+		d.Selected = append([]string{}, p.ReadDiagnostics.Selected...)
+		d.Warnings = append([]string{}, p.ReadDiagnostics.Warnings...)
+		cp.ReadDiagnostics = &d
+	}
 	cp.Avatar = p.Avatar.Clone()
 	cp.SexEvidence = p.SexEvidence.Clone()
 	return cp
@@ -291,6 +297,7 @@ func (l *Library) RedactForSummary() *Library {
 	cp.Unlisted = []LibraryFile{}
 	for i := range cp.People {
 		cp.People[i].Location = ""
+		cp.People[i].ReadDiagnostics = nil
 		for j := range cp.People[i].Files {
 			stripFileDesktopDetails(&cp.People[i].Files[j], false)
 		}
@@ -459,6 +466,7 @@ func (l *Library) RedactForRemote() *Library {
 			continue
 		}
 		p.Location = ""
+		p.ReadDiagnostics = nil
 		p.Folder = ""
 		p.Note = ""
 		p.Name = sanitizeRemotePersonName(p.Name)

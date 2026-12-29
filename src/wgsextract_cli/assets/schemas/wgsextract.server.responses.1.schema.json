@@ -1052,6 +1052,39 @@
         "avatar"
       ]
     },
+    "LibraryReadDiagnostics": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "alternative_sets": {
+          "type": "integer"
+        },
+        "choice": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "selected",
+        "alternative_sets",
+        "choice",
+        "warnings"
+      ]
+    },
     "LibraryPerson": {
       "type": "object",
       "properties": {
@@ -1090,6 +1123,12 @@
         },
         "catalog_unreadable": {
           "type": "boolean"
+        },
+        "read_defaults_unresolved": {
+          "type": "boolean"
+        },
+        "read_diagnostics": {
+          "$ref": "#/$defs/LibraryReadDiagnostics"
         }
       },
       "required": [

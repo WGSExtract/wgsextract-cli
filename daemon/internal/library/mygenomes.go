@@ -1673,6 +1673,9 @@ func (e *MyGenomesEntry) ToDocument() map[string]any {
 			continue
 		}
 		if _, isSlot := primarySlotSet[k]; isSlot {
+			if value, ok := v.(string); ok && isReadSlot(k) && e.PrimaryBySlot[k] == "" && value != "" && resolveCatalogPath(e.Folder, value) == "" {
+				doc[k] = value
+			}
 			continue
 		}
 		doc[k] = v
@@ -2358,43 +2361,75 @@ func migrateLegacyRegistryToMyGenomes(
 	}
 	reg := regRes.File
 	loadedRev := reg.Revision
-	if len(reg.Assignments) == 0 && len(reg.People) == 0 {
+	hasPersonWork := len(reg.Assignments) != 0 || len(reg.People) != 0
+	hasHeldPerson := false
+	for _, visibility := range reg.Visibility {
+		if visibility.Primary != nil && visibility.Primary.PersonID != "" {
+			hasHeldPerson = true
+			break
+		}
+	}
+	if !hasPersonWork && !hasHeldPerson {
 		return
 	}
 
-	if err := ensureLocalDirNoFollow(normMG); err != nil {
-		return
-	}
-
-	// Discover existing direct child folders in normMG keyed by PathID(folder) and by
-	// any persisted legacy_person_id marker for crash/restart idempotency.
+	// Discover existing folders completely before deciding a legacy person needs
+	// a new folder. A refused read is not evidence that its folder is absent.
 	folderByPersonID := make(map[string]string)
 	folderByLegacyID := make(map[string]string)
-	if rootFD, err := confined.OpenDirNoFollow(normMG); err == nil {
-		names, _ := rootFD.Readdirnames(-1)
+	err := dataless.WithoutMaterialization(func() error {
+		if hasPersonWork {
+			if err := ensureLocalDirNoFollow(normMG); err != nil {
+				return err
+			}
+		}
+		// Held defaults alone may repair an existing catalogue, never create it.
+		rootFD, err := confined.OpenDirNoFollow(normMG)
+		if err != nil {
+			return err
+		}
+		defer rootFD.Close()
+		names, err := rootFD.Readdirnames(-1)
+		if err != nil {
+			return err
+		}
 		for _, name := range names {
 			if !IsVisibleName(name) {
 				continue
 			}
-			meta, serr := confined.StatChildNoFollow(rootFD, name)
-			if serr != nil || meta.IsSymlink || !meta.IsDir {
+			meta, err := confined.StatChildNoFollow(rootFD, name)
+			if err != nil {
+				return err
+			}
+			if meta.IsSymlink || !meta.IsDir {
 				continue
+			}
+			if meta.IsOnlineOnly {
+				return confined.ErrOnlineOnly
 			}
 			folder := filepath.Join(normMG, name)
 			folderByPersonID[PathID(folder)] = folder
-			if childFD, oerr := confined.OpenChildDirNoFollow(rootFD, name); oerr == nil {
-				res, _ := ReadGenomeConfigConfined(ctx, childFD, folder, isOnlineOnly)
-				_ = childFD.Close()
-				if res.Entry != nil && res.Entry.Raw != nil {
-					if entTbl, ok := res.Entry.Raw["entry"].(map[string]any); ok {
-						if lid, ok := entTbl["legacy_person_id"].(string); ok && lid != "" {
-							folderByLegacyID[lid] = folder
-						}
+			childFD, err := confined.OpenChildDirNoFollow(rootFD, name)
+			if err != nil {
+				return err
+			}
+			res, _ := ReadGenomeConfigConfined(ctx, childFD, folder, isOnlineOnly)
+			_ = childFD.Close()
+			if res.Unreadable {
+				return errors.New("genome catalogue discovery unavailable")
+			}
+			if res.Entry != nil && res.Entry.Raw != nil {
+				if entTbl, ok := res.Entry.Raw["entry"].(map[string]any); ok {
+					if lid, ok := entTbl["legacy_person_id"].(string); ok && lid != "" {
+						folderByLegacyID[lid] = folder
 					}
 				}
 			}
 		}
-		_ = rootFD.Close()
+		return nil
+	})
+	if err != nil {
+		return
 	}
 
 	type migratedItem struct {
@@ -2497,6 +2532,11 @@ func migrateLegacyRegistryToMyGenomes(
 				pathByFileID[PathID(cf.Path)] = cf.Path
 			}
 		}
+		for _, p := range entry.PrimaryBySlot {
+			if p != "" {
+				pathByFileID[PathID(p)] = p
+			}
+		}
 		if dirFD, err := confined.OpenDirNoFollow(entry.Folder); err == nil {
 			if names, rerr := dirFD.Readdirnames(-1); rerr == nil || len(names) > 0 {
 				for _, n := range names {
@@ -2512,17 +2552,27 @@ func migrateLegacyRegistryToMyGenomes(
 			_ = dirFD.Close()
 		}
 		unresolved := make(map[string]string)
+		readPaths, hasReads, readConflict := registryReadOverride(entryReadPaths(entry), edit.Primary, pathByFileID)
+		if hasReads && !readConflict {
+			applyEntryReadPaths(entry, readPaths)
+		}
 		for slot, fid := range edit.Primary {
-			if _, validSlot := primarySlotSet[slot]; !validSlot {
+			if isReadSlot(slot) {
+				if readConflict {
+					unresolved[slot] = fid
+				}
+				continue
+			}
+			if _, valid := primarySlotSet[slot]; !valid {
 				unresolved[slot] = fid
 				continue
 			}
-			if targetPath, ok := pathByFileID[fid]; ok && targetPath != "" {
+			if targetPath := pathByFileID[fid]; targetPath != "" {
 				if entry.PrimaryBySlot == nil {
-					entry.PrimaryBySlot = make(map[string]string)
+					entry.PrimaryBySlot = map[string]string{}
 				}
 				if entry.PrimaryByPathKey == nil {
-					entry.PrimaryByPathKey = make(map[string]string)
+					entry.PrimaryByPathKey = map[string]string{}
 				}
 				entry.PrimaryBySlot[slot] = targetPath
 				entry.PrimaryByPathKey[PathKey(targetPath)] = slot
@@ -2530,10 +2580,64 @@ func migrateLegacyRegistryToMyGenomes(
 				unresolved[slot] = fid
 			}
 		}
+
 		return unresolved
 	}
 
+	storeUnresolved := func(oldID, canonicalID string, unresolved map[string]string) {
+		if oldID != canonicalID {
+			for fid, visibility := range reg.Visibility {
+				if visibility.Primary != nil && visibility.Primary.PersonID == oldID {
+					held := *visibility.Primary
+					held.PersonID = canonicalID
+					visibility.Primary = &held
+					reg.Visibility[fid] = visibility
+				}
+			}
+		}
+		delete(reg.People, oldID)
+		if len(unresolved) == 0 {
+			return
+		}
+		existing := reg.People[canonicalID]
+		if existing.Primary == nil {
+			existing.Primary = map[string]string{}
+		}
+		hasCanonicalReads := false
+		for slot := range existing.Primary {
+			hasCanonicalReads = hasCanonicalReads || isReadSlot(slot)
+		}
+		for slot, fid := range unresolved {
+			if hasCanonicalReads && isReadSlot(slot) {
+				continue
+			}
+			if _, set := existing.Primary[slot]; !set {
+				existing.Primary[slot] = fid
+			}
+		}
+		reg.People[canonicalID] = existing
+	}
 	modified := false
+	// Older migrations may have consumed the person while leaving held defaults
+	// under its legacy ID. The persisted folder marker supplies the canonical ID.
+	for fid, visibility := range reg.Visibility {
+		if visibility.Primary == nil {
+			continue
+		}
+		folder, ok := folderByLegacyID[visibility.Primary.PersonID]
+		if !ok {
+			continue
+		}
+		canonicalID := PathID(folder)
+		if visibility.Primary.PersonID == canonicalID {
+			continue
+		}
+		held := *visibility.Primary
+		held.PersonID = canonicalID
+		visibility.Primary = &held
+		reg.Visibility[fid] = visibility
+		modified = true
+	}
 	// 1. Migrate person metadata edits for existing MyGenomes folders without assignments.
 	for personID, edit := range reg.People {
 		if deferred[personID] || (len(grouped[personID]) > 0 && !edit.Removed) {
@@ -2596,11 +2700,7 @@ func migrateLegacyRegistryToMyGenomes(
 				delete(reg.Assignments, it.fileID)
 			}
 		}
-		if len(unresolvedPrimary) > 0 {
-			reg.People[personID] = RegistryPerson{Primary: unresolvedPrimary}
-		} else {
-			delete(reg.People, personID)
-		}
+		storeUnresolved(personID, PathID(entry.Folder), unresolvedPrimary)
 		modified = true
 	}
 
@@ -2611,6 +2711,7 @@ func migrateLegacyRegistryToMyGenomes(
 		}
 		edit := reg.People[personID]
 		var unresolvedPrimary map[string]string
+		canonicalID := personID
 		if !edit.Removed {
 			name := strings.TrimSpace(edit.Name)
 			if name == "" {
@@ -2702,6 +2803,7 @@ func migrateLegacyRegistryToMyGenomes(
 					User:   true,
 				})
 			}
+			canonicalID = PathID(entry.Folder)
 			unresolvedPrimary = migratePrimaries(entry, edit, items)
 			if err := WriteGenomeConfigConfined(ctx, entry, isOnlineOnly); err != nil {
 				continue
@@ -2710,11 +2812,7 @@ func migrateLegacyRegistryToMyGenomes(
 		for _, it := range items {
 			delete(reg.Assignments, it.fileID)
 		}
-		if len(unresolvedPrimary) > 0 {
-			reg.People[personID] = RegistryPerson{Primary: unresolvedPrimary}
-		} else {
-			delete(reg.People, personID)
-		}
+		storeUnresolved(personID, canonicalID, unresolvedPrimary)
 		modified = true
 	}
 
