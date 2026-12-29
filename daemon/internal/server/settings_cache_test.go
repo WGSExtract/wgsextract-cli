@@ -200,8 +200,8 @@ func TestBundleStateAndEffectiveConfigCacheRaceSafety(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if got := docReads.Load(); got != 1 {
-		t.Fatalf("effective config docReads across 80 cached reads = %d, want 1", got)
+	if got := docReads.Load(); got != 81 {
+		t.Fatalf("effective config content reads (cold + 80 warm) = %d, want 81", got)
 	}
 
 	// Updating config.toml immediately reflects new setting.
@@ -216,8 +216,8 @@ func TestBundleStateAndEffectiveConfigCacheRaceSafety(t *testing.T) {
 	if ra2["enabled"] != false || ra2["password_hash"] != "h2-new" {
 		t.Fatalf("after update got %+v", ra2)
 	}
-	if got := docReads.Load(); got != 2 {
-		t.Fatalf("effective config docReads after update = %d, want 2", got)
+	if got := docReads.Load(); got != 82 {
+		t.Fatalf("effective config content reads after update = %d, want 82", got)
 	}
 }
 

@@ -1,3 +1,4 @@
+import gzip
 import json
 import math
 import os
@@ -1485,14 +1486,17 @@ def test_read_group_headers_keep_legacy_sample_names(stem, sample, kind):
 
 @needs_tools("minimap2", "bwa", "samtools")
 @pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize("suffix", [".fq", ".fq.bgz"])
 @pytest.mark.parametrize("aligner", ["minimap2", "bwa"])
 def test_alignment_preserves_legacy_read_group_ids_and_samples(
-    tmp_path, paired, aligner
+    tmp_path, paired, aligner, suffix
 ):
     reads = _cached_short_reads(tmp_path)
     for side in (1, 2):
-        target = tmp_path / f"run.R1.sample_{side}.fq"
+        target = tmp_path / f"run.R1.sample_{side}{suffix}"
         shutil.copyfile(getattr(reads, f"r{side}"), target)
+        if suffix.endswith(".bgz"):
+            target.write_bytes(gzip.compress(target.read_bytes()))
         setattr(reads, f"r{side}", str(target))
     bam = _align(
         reads,
@@ -1513,20 +1517,25 @@ def test_alignment_preserves_legacy_read_group_ids_and_samples(
         if line.startswith("@RG\t")
     )
     fields = dict(field.split(":", 1) for field in group.split("\t")[1:])
-    assert fields["ID"] == ("run.sample_1" if paired else "run.R1.sample_1")
-    assert fields["SM"] == fields["LB"] == ("run.sample" if paired else "run.sample_1")
+    tail = ".fq" if suffix.endswith(".bgz") else ""
+    assert fields["ID"] == ("run.sample_1" if paired else "run.R1.sample_1") + tail
+    sample = "run.sample_1.fq" if tail else ("run.sample" if paired else "run.sample_1")
+    assert fields["SM"] == fields["LB"] == sample
 
 
 @needs_tools("samtools")
 @pytest.mark.parametrize("paired", [False, True])
-def test_gpu_preserves_legacy_read_group_fields(tmp_path, monkeypatch, paired):
+@pytest.mark.parametrize("suffix", [".fq", ".fq.bgz"])
+def test_gpu_preserves_legacy_read_group_fields(tmp_path, monkeypatch, paired, suffix):
     from wgsextract_cli.commands.alignment import gpu
     from wgsextract_cli.core import parabricks
 
     reads = _cached_short_reads(tmp_path)
     for side in (1, 2):
-        target = tmp_path / f"run.R1.sample_{side}.fq"
+        target = tmp_path / f"run.R1.sample_{side}{suffix}"
         shutil.copyfile(getattr(reads, f"r{side}"), target)
+        if suffix.endswith(".bgz"):
+            target.write_bytes(gzip.compress(target.read_bytes()))
         setattr(reads, f"r{side}", str(target))
     job = AlignJob(
         r1=reads.r1,
@@ -1548,19 +1557,24 @@ def test_gpu_preserves_legacy_read_group_fields(tmp_path, monkeypatch, paired):
         raise RuntimeError("GPU execution boundary")
 
     monkeypatch.setattr(parabricks, "run_pbrun", capture_gpu_command)
+    tail = ".fq" if suffix.endswith(".bgz") else ""
     if paired:
         with pytest.raises(RuntimeError, match="GPU execution boundary"):
             gpu._align_gpu_bwa(job)
         options = calls[0][1]
         group = next(arg for arg in options if arg.startswith("@RG"))
-        assert (
-            group
-            == "@RG\\tID:run.sample_1\\tSM:run.sample\\tLB:run.sample\\tPL:ILLUMINA\\tPU:run.sample_1"
+        sample = "run.sample_1.fq" if tail else "run.sample"
+        assert group == (
+            f"@RG\\tID:run.sample_1{tail}\\tSM:{sample}\\tLB:{sample}"
+            f"\\tPL:ILLUMINA\\tPU:run.sample_1{tail}"
         )
     else:
         with pytest.raises(RuntimeError, match="GPU execution boundary"):
             gpu._align_gpu_minimap2(job, "map-ont")
         options = calls[0][1]
-        assert options[options.index("--read-group-sm") + 1] == "run.sample_1"
-        assert options[options.index("--read-group-lb") + 1] == "run.sample_1"
-        assert options[options.index("--read-group-id-prefix") + 1] == "run.R1.sample_1"
+        assert options[options.index("--read-group-sm") + 1] == "run.sample_1" + tail
+        assert options[options.index("--read-group-lb") + 1] == "run.sample_1" + tail
+        assert (
+            options[options.index("--read-group-id-prefix") + 1]
+            == "run.R1.sample_1" + tail
+        )
