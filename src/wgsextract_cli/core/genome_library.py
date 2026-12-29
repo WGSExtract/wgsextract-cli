@@ -1,7 +1,6 @@
 import contextlib
 import logging
 import os
-import re
 import stat
 import sys
 from argparse import Namespace
@@ -28,6 +27,7 @@ from wgsextract_cli.core.read_inventory import (
     resolve_library_reads,
     saved_read_choice,
 )
+from wgsextract_cli.core.read_names import read_mate_positions
 from wgsextract_cli.core.read_pair_inputs import SAME_READ_FILE_MESSAGE
 from wgsextract_cli.core.read_set import (
     ReadCandidate,
@@ -65,11 +65,6 @@ GENOME_CONFIG_KEYS = (
     "fastq_r1",
     "fastq_r2",
 )
-# Mate markers are whole name tokens (split on . _ -): an explicit R1/read2 token
-# anywhere (sample_R1_val_1, sample_R2.trimmed), else a trailing bare 1/2,
-# optionally followed by an Illumina segment number (sample_1, sample.2_001).
-_EXPLICIT_MATE_RE = re.compile(r"(?<![^._-])(?:r|read)([12])(?![^._-])", re.IGNORECASE)
-_TRAILING_MATE_RE = re.compile(r"(?<![^._-])([12])((?:[._-]\d{3})?)$")
 # Commands that take their default VCF from the genome instead of global config.
 ANNOTATORS_WITH_GENOME_VCF = {
     "custom",
@@ -874,18 +869,23 @@ def _is_pacbio_reads_bam(path: Path) -> bool:
 def pair_stem(stem: str) -> str:
     """A read file's stem without its mate marker (HG00096_R1 -> HG00096), for
     naming what both mates produce together."""
-    explicit = list(_EXPLICIT_MATE_RE.finditer(stem))
-    match = explicit[-1] if explicit else _TRAILING_MATE_RE.search(stem)
-    if not match:
+    positions = read_mate_positions(stem)
+    if not positions:
         return stem
-    start, end = match.span()
-    # A trailing match also covers the Illumina segment (_001), which stays.
-    kept = "" if explicit else match.group(2)
+    digit = positions[0]
+    start, end = digit, digit + 1
+    token_start = max(stem.rfind(sep, 0, digit) for sep in "._-") + 1
+    if stem[token_start:digit].lower() in {"r", "read"}:
+        start = token_start
+    # Preserve shipped R1-derived Trim Galore output names for both mates.
+    if len(positions) == 2:
+        repeat = positions[1]
+        stem = stem[:repeat] + "1" + stem[repeat + 1 :]
     if start > 0 and stem[start - 1] in "._-":
         start -= 1
     elif end < len(stem) and stem[end] in "._-":
         end += 1
-    return stem[:start] + kept + stem[end:] or stem
+    return stem[:start] + stem[end:] or stem
 
 
 def _is_data_file(path: Path) -> bool:

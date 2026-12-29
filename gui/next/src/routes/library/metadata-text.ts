@@ -4,6 +4,7 @@ import { staleLibraryMessage } from "../../library-limit.ts";
 import type { GenomeFile } from "../../library.ts";
 import { message, plural } from "../../locale.ts";
 import { text } from "../../strings.ts";
+import { fastqReadName } from "./read-names.ts";
 import { isAlignment } from "./model.ts";
 
 export interface LibraryManage {
@@ -20,19 +21,8 @@ export interface RemoveOutputsState {
 }
 
 const primaryKinds = new Set(["BAM", "CRAM", "VCF", "gVCF", "FASTQ"]);
-const fastqExt = /\.(?:(?:fastq|fq)(?:\.(?:gz|bgz|bgzf|bz2))?|fastq\.ora)$/i;
-const explicitMate = /(?<![^._-])(?:r|read)([12])(?![^._-])/gi;
-const trailingMate = /(?<![^._-])([12])(?:[._-]\d{3})?$/;
-
 export function fastqMate(name: string): 1 | 2 | undefined {
-  const stem = name.replace(fastqExt, "");
-  const explicit = [...stem.matchAll(explicitMate)].at(-1);
-  const trailing = trailingMate.exec(stem);
-  // A number directly after R1/R2 is a chunk; a later numeric mate wins
-  // over an earlier run token, matching the Go and Python name adapters.
-  const chunk = explicit && trailing && /^[._-]$/.test(stem.slice(explicit.index + explicit[0].length, trailing.index));
-  const raw = chunk ? explicit[1] : (trailing?.[1] ?? explicit?.[1]);
-  return raw === "1" ? 1 : raw === "2" ? 2 : undefined;
+  return fastqReadName(name)?.side;
 }
 
 export function canBePrimary(file: GenomeFile): boolean {

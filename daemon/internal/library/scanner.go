@@ -6110,61 +6110,52 @@ func relateFASTQCompanions(files []LibraryFile, locations map[string]string) {
 	if len(files) < 2 {
 		return
 	}
-	type dirKey struct {
-		dir  string
-		name string
-	}
-	byDirName := make(map[dirKey]int, len(files))
+	type familyKey struct{ dir, family, extension string }
+	groups := make(map[familyKey][]int)
 	for i, f := range files {
-		if f.Kind != KindFASTQ {
-			continue
-		}
 		loc := locations[f.ID]
-		if loc == "" {
+		if f.Kind != KindFASTQ || loc == "" {
 			continue
 		}
-		byDirName[dirKey{dir: filepath.Dir(loc), name: strings.ToLower(f.Name)}] = i
+		role, family, ext := readNameParts(f.Name)
+		if role != "r1" && role != "r2" {
+			continue
+		}
+		key := familyKey{filepath.Dir(loc), family, ext}
+		groups[key] = append(groups[key], i)
 	}
-	for i := range files {
-		f := &files[i]
-		if f.Kind != KindFASTQ {
+	for _, indices := range groups {
+		if len(indices) != 2 {
 			continue
 		}
-		loc := locations[f.ID]
-		if loc == "" {
+		a, b := &files[indices[0]], &files[indices[1]]
+		mate, ok := fastqMateCandidate(strings.ToLower(a.Name))
+		if !ok || mate != strings.ToLower(b.Name) {
 			continue
 		}
-		if mateName, ok := fastqMateCandidate(strings.ToLower(f.Name)); ok {
-			if idx, exists := byDirName[dirKey{dir: filepath.Dir(loc), name: mateName}]; exists && idx != i {
-				f.CompanionIDs = append(f.CompanionIDs, files[idx].ID)
-			}
-		}
+		a.CompanionIDs = append(a.CompanionIDs, b.ID)
+		b.CompanionIDs = append(b.CompanionIDs, a.ID)
 	}
 }
 
 func fastqMateCandidate(lowerName string) (string, bool) {
-	pairs := [][2]string{
-		{"_r1.", "_r2."},
-		{"_r2.", "_r1."},
-		{"_r1_", "_r2_"},
-		{"_r2_", "_r1_"},
-		{"_1.f", "_2.f"},
-		{"_2.f", "_1.f"},
+	role, family, extension := readNameParts(lowerName)
+	if role != "r1" && role != "r2" {
+		return "", false
 	}
-	for _, p := range pairs {
-		if strings.Contains(lowerName, p[0]) {
-			return strings.Replace(lowerName, p[0], p[1], 1), true
+	stem := strings.TrimSuffix(lowerName, extension)
+	mate := byte('2')
+	if role == "r2" {
+		mate = '1'
+	}
+	candidate := []byte(stem)
+	// Only the digits folded by the shared parser change (literal '#' stays).
+	for i := range stem {
+		if family[i] == '#' && stem[i] != '#' {
+			candidate[i] = mate
 		}
 	}
-	// Earlier dot-delimited tokens can be part of the run name.
-	if i := max(strings.LastIndex(lowerName, ".r1."), strings.LastIndex(lowerName, ".r2.")); i >= 0 {
-		mate := "2"
-		if lowerName[i+2] == '2' {
-			mate = "1"
-		}
-		return lowerName[:i+2] + mate + lowerName[i+3:], true
-	}
-	return "", false
+	return string(candidate) + extension, true
 }
 
 func isIndexSidecarName(name string) bool {

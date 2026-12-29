@@ -1427,3 +1427,26 @@ def test_2787_reads_align_dry_run_and_step_resume(tmp_path):
     assert forced.exit_code == 0
     assert aligned.stat().st_mtime_ns > old_mtime
     assert journal.is_file()
+
+
+@pytest.mark.parametrize(
+    ("stem", "expected"),
+    [
+        ("sample_S1_L001_R1_001", "sample_S1_L001_001"),
+        ("sample_1", "sample"),
+        ("sample_2", "sample"),
+        ("sample.R1", "sample"),
+        ("run.R1.sample_1", "run.R1.sample"),
+        ("run.R2.sample_1", "run.R2.sample"),
+        ("s_R2_001_val_2", "s_001_val_1"),
+    ],
+)
+def test_read_pair_output_paths_and_default_read_groups(tmp_path, stem, expected):
+    from wgsextract_cli.commands.alignment.common import aligned_output_path
+    from wgsextract_cli.commands.alignment.read_groups import read_group
+
+    for fmt, suffix in (("BAM", ".bam"), ("CRAM", ".cram")):
+        output = aligned_output_path(str(tmp_path), f"{stem}.fq.gz", "mate.fq.gz", fmt)
+        assert Path(output) == tmp_path / f"{expected}_aligned{suffix}"
+    assert f"\\tSM:{expected}\\tLB:{expected}\\t" in read_group(stem)
+    assert "\\tSM:chosen\\tLB:chosen\\t" in read_group(stem, sample="chosen")

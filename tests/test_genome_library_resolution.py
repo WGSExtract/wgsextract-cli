@@ -900,3 +900,14 @@ def test_tools_needs_parse_does_not_persist_discovered_genome(library):
     assert parsed is not None
     assert parsed.input == str(genome / "sample.bam")
     assert not (genome / GENOME_CONFIG_NAME).exists()
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((Path(__file__).parent / "fixtures/read_set/names.json").read_text()),
+)
+def test_pair_stem_shared_names(case):
+    if "pair_stem" not in case:
+        return
+    stem = case["path"][: -len(case["extension"])]
+    assert pair_stem(stem) == case["pair_stem"]
