@@ -745,11 +745,12 @@ func TestWorkspaceSwapSeparatesAuthFromDispatch(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"kind": "offline"})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/job-dl/rerun":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"kind":    "public-download",
-				"plan":    planHash,
-				"origins": []string{"https://example.org"},
-				"files":   []string{"ref.fa"},
-				"folders": []string{"/refs"},
+				"kind":           "public-download",
+				"download_bytes": nil,
+				"plan":           planHash,
+				"origins":        []string{"https://example.org"},
+				"files":          []string{"ref.fa"},
+				"folders":        []string{"/refs"},
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -831,11 +832,12 @@ func TestRerunNetworkModeSerializedWithSettingsWrite(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/job-net/rerun" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"kind":    "public-download",
-				"plan":    planHash,
-				"origins": []string{"https://example.org"},
-				"files":   []string{"panel.vcf.gz"},
-				"folders": []string{"/refs"},
+				"kind":           "public-download",
+				"download_bytes": nil,
+				"plan":           planHash,
+				"origins":        []string{"https://example.org"},
+				"files":          []string{"panel.vcf.gz"},
+				"folders":        []string{"/refs"},
 			})
 			return
 		}

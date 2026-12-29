@@ -618,13 +618,13 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 	}
 
 	pref := &stubParityPreflight{
-		downloadReviewPlan: map[string]any{
-			"kind":           "public-download",
-			"plan":           planDigest,
-			"origins":        []any{"https://ftp.ncbi.nlm.nih.gov"},
-			"files":          []any{"hs37d5.fa.gz"},
-			"folders":        []any{genomesDir},
-			"download_bytes": float64(1024),
+		downloadReviewPlan: &jobs.DownloadRerun{
+			Kind:          "public-download",
+			Plan:          planDigest,
+			Origins:       []string{"https://ftp.ncbi.nlm.nih.gov"},
+			Files:         []string{"hs37d5.fa.gz"},
+			Folders:       []string{genomesDir},
+			DownloadBytes: new(float64(1024)),
 		},
 		downloadSub: &jobs.PreparedSubmission{
 			Op:     "ref/get",

@@ -297,7 +297,9 @@ if action == "list_ops":
 elif action == "prepare" and req["op"] == "bad/path":
     print(json.dumps({"ok": False, "error": {"status": 403, "code": "path_not_allowed", "message": "outside allowed"}}))
 elif action == "estimate":
-    print(json.dumps({"ok": True, "data": {"ready": True, "params": req["params"], "diagnostics": []}}))
+    print(json.dumps({"ok": True, "data": {"ready": True, "params": req["params"], "diagnostics": [],
+        "working_copy_mode":"", "steps":[], "memory_bytes":None, "output_bytes":None, "temp_bytes":None,
+        "download_bytes":None, "uncertainty":[], "disk":None, "threads":None, "wall_time_class":None, "unknown":[]}}))
 elif action == "lookup" and req["name"] == "read_manifest":
     print(json.dumps({"ok": True, "data": {"schema": "wgsextract.result.v1", "status": "ok"}}))
 else:
@@ -337,7 +339,7 @@ else:
 	if err != nil {
 		t.Fatalf("Estimate: %v", err)
 	}
-	if ready, _ := est["ready"].(bool); !ready {
+	if !est.Ready {
 		t.Fatalf("expected ready=true, got %+v", est)
 	}
 
