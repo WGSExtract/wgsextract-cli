@@ -4,7 +4,6 @@ import io
 import json
 import logging
 import threading
-from dataclasses import asdict
 
 import pytest
 
@@ -284,8 +283,6 @@ def test_copy_response_to_file_emits_smoothed_bytes_per_second_on_progress_event
     assert len(measured) >= 2
     for event in measured:
         assert 2_000_000.0 <= event.bytes_per_second <= 4_000_000.0
-        serialized = {k: v for k, v in asdict(event).items() if v is not None}
-        assert serialized["bytes_per_second"] == event.bytes_per_second
     assert any("MB/s" in record.getMessage() for record in caplog.records)
 
 

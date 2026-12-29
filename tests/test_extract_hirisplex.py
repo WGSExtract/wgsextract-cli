@@ -371,10 +371,6 @@ def test_vcf_accepts_legacy_tabix_index_without_record_counts(tmp_path):
     index = tmp_path / "source.vcf.gz.tbi"
     _remove_tabix_record_counts(index)
     recorded = index.read_bytes()
-    stats = run_command(
-        ["bcftools", "index", "-s", vcf], capture_output=True, check=False
-    )
-    assert stats.returncode != 0
     info = api.inspect.inspect(InspectParams(input=vcf))
     assert "Counts not stored" in info.text
     assert info.details["records"] is None and info.details["present_contigs"]

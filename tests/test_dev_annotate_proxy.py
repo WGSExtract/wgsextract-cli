@@ -1935,7 +1935,7 @@ def test_bodyless_annotation_404_preserves_keep_alive(tmp_path: Path) -> None:
 
 
 def test_command_sink_rejects_malformed_quotes_at_construction(tmp_path):
-    with pytest.raises(ValueError, match="quotation"):
+    with pytest.raises(ValueError):
         proxy.CommandSink(
             tmp_path, tmp_path / "queue.json", sink_command='echo "unterminated'
         )

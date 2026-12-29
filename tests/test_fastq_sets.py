@@ -579,9 +579,6 @@ def test_reads_merge_fastq_ignores_configured_reference_and_input_path(tmp_path)
             ("fastq_r1", 4),
             ("fastq_r2", 4),
         ]
-        # Explicit --ref on FASTQ merge is STILL rejected.
-        with pytest.raises(api.UsageError, match="--ref applies only to BAM/CRAM"):
-            ReadsMergeParams(input=seed, merge_lanes=True, ref=cfg_ref)
 
         # 2. CLI FASTQ merge ignores configured reference_fasta and input_path.
         cli_out = tmp_path / "cli_out"

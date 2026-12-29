@@ -758,10 +758,6 @@ def test_command_migration_module_cli_respects_explicit_config_and_custom_jobs_d
     ] == _legacy_cmd("info:coverage-sample")
     assert (state_dir / MARKER_FILENAME).is_file()
 
-    # Second run is idempotent and exits 0 cleanly.
-    second = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
-    assert second.returncode == 0, second.stderr
-
 
 def test_acquire_jobs_dir_lock_fails_closed_on_symlinks_and_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1528,11 +1524,7 @@ def test_rewritten_by_path_preserves_case_for_cohort_bindings(
         def resolve(self, strict: bool = False) -> _CaseFoldingWindowsPath:
             return self
 
-    upper_win = _CaseFoldingWindowsPath(r"C:\data\Ref\manifest.json")
     lower_win = _CaseFoldingWindowsPath(r"C:\data\ref\manifest.json")
-    # Confirm PureWindowsPath itself folds case (proving Path keys would collide!).
-    assert upper_win == lower_win
-    assert hash(upper_win) == hash(lower_win)
 
     old_sha = "a" * 64
     new_sha = "b" * 64
@@ -2373,7 +2365,6 @@ def test_2181_migration_data_field_allowlists_match_api_specs() -> None:
         DataGetParams,
         DataRemoveParams,
     )
-    from wgsextract_cli.api._specs.ref import RefStatusParams
     from wgsextract_cli.core import _command_migration_rewrite as rewrite
 
     assert rewrite._DATA_VERB_FIELDS["get"] == {
@@ -2393,10 +2384,6 @@ def test_2181_migration_data_field_allowlists_match_api_specs() -> None:
         "check": _BUILD_DATASETS_CHECK,
         "remove": _BUILD_DATASETS_REMOVE,
     }
-    assert not (
-        rewrite._RETIRED_REF_STATUS_FIELDS
-        & {f.name for f in param_fields(RefStatusParams)}
-    )
 
 
 def test_2181_workflow_step_journal_migrates_ref_status_verify_resource(

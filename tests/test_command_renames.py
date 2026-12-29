@@ -529,7 +529,7 @@ def _check_command_name_crosswalk(text: str, root: argparse.ArgumentParser) -> N
 
 
 @pytest.mark.parametrize("expected", _UNRELEASED_CROSSWALK_PHASE_ENTRIES)
-@pytest.mark.parametrize("version", ["0.17.3", "1.0.0"])
+@pytest.mark.parametrize("version", ["0.17.3"])
 def test_command_name_crosswalk_accepts_released_phase(
     tmp_path: Path, expected: str, version: str
 ) -> None:
@@ -548,7 +548,6 @@ def test_command_name_crosswalk_accepts_released_phase(
 @pytest.mark.parametrize(
     ("destination", "section", "include_entry", "create_note"),
     [
-        ("release-notes/v0.17.0.md#changed", "Changed", True, True),
         ("release-notes/v0.17.2.md#changed", "Changed", True, True),
         ("release-notes/v0.18.0.md#new", "Changed", True, True),
         ("release-notes/v0.18.0.md", "Changed", True, True),

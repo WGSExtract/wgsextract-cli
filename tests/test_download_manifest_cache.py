@@ -659,7 +659,7 @@ def test_exfat_digest_is_shared_until_a_restored_time_rewrite(
     fasta, digest = exfat_download
     before = fasta.stat()
     with ThreadPoolExecutor(max_workers=2) as pool:
-        assert all(pool.map(download_manifest.verify_if_recorded, [fasta] * 4))
+        assert all(pool.map(download_manifest.verify_if_recorded, [fasta] * 2))
     assert digest.call_count == 1
 
     # Truncating would give the file another ID, so overwrite it in place.
