@@ -1105,3 +1105,86 @@ def test_windows_rebalance_never_adds_jobs(
     )
     before = plan("windows", selection, durations, pull_request=True)
     assert len(before) == len(after)
+
+
+@pytest.mark.parametrize(
+    ("workers", "warm", "directory", "expected"),
+    [
+        (0, False, True, False),
+        (0, True, True, True),
+        (0, True, False, False),
+        (4, False, True, True),
+    ],
+)
+def test_repository_scan_warmup_is_explicit_for_serial_collection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workers: int,
+    warm: bool,
+    directory: bool,
+    expected: bool,
+) -> None:
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    target = tmp_path / "tests"
+    target.mkdir()
+    if not directory:
+        target = target / "test_named.py"
+        target.touch()
+    options = {"numprocesses": workers, "warm_repo_scans": warm}
+    config = SimpleNamespace(
+        getoption=lambda name, default=None: options.get(name, default),
+        args=[str(target)],
+        invocation_params=SimpleNamespace(dir=tmp_path),
+        stash={},
+    )
+    calls = []
+    monkeypatch.setattr(
+        conftest.subprocess,
+        "Popen",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    conftest._start_repo_scan_warmup(config, tmp_path / "scans")
+    assert len(calls) == int(expected)
+    if expected:
+        assert calls[0][0][0][1:3] == ["-m", "scripts.ci_scan_cache"]
+        assert conftest._REPO_SCAN_WARMUP in config.stash
+
+
+@pytest.mark.parametrize("exit_code", [None, 1])
+def test_scan_warmup_cleanup_does_not_replace_test_outcomes(
+    exit_code: int | None,
+) -> None:
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    calls = []
+    process = SimpleNamespace(
+        poll=lambda: exit_code,
+        kill=lambda: calls.append("kill"),
+        wait=lambda: calls.append("wait"),
+    )
+    session = SimpleNamespace(
+        config=SimpleNamespace(stash={conftest._REPO_SCAN_WARMUP: process})
+    )
+    conftest.pytest_sessionfinish(session)
+    assert calls == (["kill", "wait"] if exit_code is None else [])
+
+
+def test_queue_collection_warms_scans_without_changing_worker_budget() -> None:
+    import yaml
+
+    job = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
+    )["jobs"]["queue-smoke"]
+    collect = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Import the CLI and collect the tests on the merged tree"
+    )["run"]
+    assert '"--warm-repo-scans"' in collect
+    assert '"--collect-only", "-n", "0"' in collect
+    assert job["env"]["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "4"

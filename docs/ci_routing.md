@@ -1792,7 +1792,11 @@ startup import check, and the [repository guards](#repository-guards) for any
 non-empty diff: queued CLI lanes run no selected tests, so for CLI entries only
 the queue suite scans the merged tree. It imports the CLI and collects the
 regular suite,
-then executes the selected tests without a pass cache. The smoke job has a
+then executes the selected tests without a pass cache. During serial collection,
+`--warm-repo-scans` starts the existing content-keyed scan warmer in parallel.
+It caches content-keyed parsing results, never test verdicts; every guard still executes on the
+merged tree. An unfinished warmer is stopped when collection ends, and missing
+cache entries are rebuilt normally by the smoke tests. The smoke job has a
 10-minute budget; full suites run nightly and before release.
 
 Ubuntu scheduled regular pytest also passes `--real-stand-ins`, exercising caller

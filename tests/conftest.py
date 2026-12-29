@@ -145,6 +145,11 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("wgsextract", "WGS Extract real-data test inputs")
     group.addoption(
+        "--warm-repo-scans",
+        action="store_true",
+        help="Warm content-keyed repository scans during whole-folder collection.",
+    )
+    group.addoption(
         "--job-server-model-profile",
         choices=("ci", "long"),
         default="ci",
@@ -383,10 +388,14 @@ _REPO_SCAN_WARMUP = pytest.StashKey["subprocess.Popen[bytes]"]()
 
 
 def _start_repo_scan_warmup(config: pytest.Config, scans: Path) -> None:
-    """Under xdist, scan the checkout once while the workers collect, so that
-    no worker's first CI-policy test builds it. Only for whole-folder runs:
-    a run of named modules may not scan the repository at all."""
-    if not config.getoption("numprocesses", None) or not any(
+    """Scan the checkout once during collection, so that no worker's first
+    CI-policy test builds it. Queue collection can opt in
+    before its named-module smoke run. Only for whole-folder runs: a run of
+    named modules may not scan the repository at all."""
+    if not (
+        config.getoption("numprocesses", None)
+        or config.getoption("warm_repo_scans", False)
+    ) or not any(
         Path(config.invocation_params.dir, arg.split("::")[0]).is_dir()
         for arg in config.args
     ):
