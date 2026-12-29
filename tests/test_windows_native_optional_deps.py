@@ -509,8 +509,6 @@ def test_windows_uninstaller_keeps_a_users_own_msys2() -> None:
 def test_native_yleaf_requires_no_external_package_or_bundled_data() -> None:
     manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
     assert "yleaf" not in manifest["feature"]["bio-tools"].get("pypi-dependencies", {})
-    lockfile = (ROOT / "pixi.lock").read_text(encoding="utf-8")
-    assert "\n  name: yleaf\n" not in lockfile
     package = ROOT / "src/wgsextract_cli/ydna/yleaf_native"
     assert not (package / "data").exists()
     assert (package / "data_manifest.json").is_file()

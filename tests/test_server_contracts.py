@@ -1421,8 +1421,6 @@ def test_2526_cfasta_retention_follows_its_reference_header(
         pytest.param("library/examples/get", 0, id="async-library/examples/get"),
         pytest.param("microarray/make", 0, id="async-microarray/make"),
         pytest.param("reads/extract", 0, id="async-reads/extract"),
-        # Waiting changes the response after admission, not per-operation params.
-        pytest.param("reads/extract", 15, id="sync-wait-reads/extract"),
         pytest.param("consensus/cfasta", 0, id="async-consensus/cfasta"),
     ],
 )

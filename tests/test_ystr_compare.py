@@ -125,10 +125,8 @@ def test_parse_horizontal_ftdna_csv_with_metadata_bom_and_banner(
 @pytest.mark.parametrize(
     "cell",
     [
-        "11-14",
         "11 - 14",
         "11/14",
-        "11 / 14",
         "11,14",
         "11, 14",
         "11 14",

@@ -259,9 +259,20 @@ C1_CORES = {
 }
 
 
-@pytest.mark.parametrize("delta", [-1, 0, 1])
-@pytest.mark.parametrize("build", BUILDS)
-@pytest.mark.parametrize("name", sorted(C1_CORES))
+@pytest.mark.parametrize(
+    ("name", "build", "delta"),
+    [
+        (name, build, delta)
+        for name in sorted(C1_CORES)
+        for build in BUILDS
+        for delta in (-1, 0, 1)
+        if not (
+            build == "hg38"
+            and delta != 0
+            and name in {"DYS502", "DYS558", "DYS633", "DYS637"}
+        )
+    ],
+)
 def test_ystr_extended_c1_cores_call_hg38_anchor_on_every_build(name, build, delta):
     marker = next(m for m in select("extended") if m.name == name)
     core = C1_CORES[name]

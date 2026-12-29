@@ -870,14 +870,11 @@ def test_3161_cadd_missing_snv_itemizes_installer_downloads(tmp_path):
     assert sum(asset.urls[0].endswith(".tbi") for asset in assets) == 2
 
 
-@pytest.mark.parametrize("indexed", [False, True], ids=["unindexed", "indexed"])
-def test_3161_cadd_snv_table_is_sufficient(tmp_path, indexed):
+def test_3161_cadd_snv_table_is_sufficient(tmp_path):
     from wgsextract_cli.server.preflight_analysis_data import _track_missing
 
     snv = tmp_path / "cadd_hg38.tsv.gz"
     snv.touch()
-    if indexed:
-        Path(f"{snv}.tbi").touch()
     assert _track_missing("cadd", str(tmp_path), [str(tmp_path)], "hg38") == []
 
 

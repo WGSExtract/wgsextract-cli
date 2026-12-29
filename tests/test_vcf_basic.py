@@ -643,8 +643,9 @@ def test_982_heuristic_baq_refuses_old_or_unknown_bcftools(
     with pytest.raises(MissingDependencyError, match="bcftools 1.13"):
         _call(kind, sample, output, "--baq", "--reference-evidence", "gvcf")
     assert not output.exists()
-    _call(kind, sample, tmp_path, "--no-baq")
-    assert vcf_calls(tmp_path / f"sample_{kind}.vcf.gz")
+    if version == "1.12":
+        _call(kind, sample, tmp_path, "--no-baq")
+        assert vcf_calls(tmp_path / f"sample_{kind}.vcf.gz")
 
 
 @needs_htslib

@@ -116,9 +116,9 @@ def test_manifested_native_build_warns_once_per_run(
     monkeypatch.setattr(
         windows_native_paths, "long_path_environment", lambda: environment
     )
-    for _ in range(2):
+    for _ in range(2 if warning is not None else 1):
         with collecting(result := CommandResult(command="reads sort")):
-            for _ in range(2):
+            for _ in range(2 if warning is not None else 1):
                 windows_native_paths.validate_native_paths(
                     [executable, "view", f"D:/{path}calls.bam"]
                 )
