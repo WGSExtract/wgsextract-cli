@@ -740,6 +740,8 @@ def test_3155_summary_failure_is_reported_before_success(tmp_path):
             str(root),
             "-InstallDir",
             str(tmp_path / "install"),
+            "-ChildPython",
+            sys.executable,
         ],
         capture_output=True,
         text=True,
@@ -747,6 +749,7 @@ def test_3155_summary_failure_is_reported_before_success(tmp_path):
     )
     assert result.returncode != 0
     assert (root / "evidence/failure.txt").is_file(), result.stdout + result.stderr
+    assert (root / "evidence/summary.md").is_file(), result.stdout + result.stderr
     assert "Qualification phase complete" not in result.stdout
 
 
@@ -768,6 +771,8 @@ def test_3155_successful_resume_archive_excludes_stale_failure(tmp_path):
             str(root),
             "-InstallDir",
             str(tmp_path / "install"),
+            "-ChildPython",
+            sys.executable,
             "-ResumeSuccess",
         ],
         capture_output=True,
