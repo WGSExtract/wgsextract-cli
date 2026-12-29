@@ -643,3 +643,26 @@ def test_dataset_zip_sha256_is_verified(tmp_path: Path) -> None:
     args = replace(args, dataset_sha256="0" * 64)
     with pytest.raises(benchmark.WGSExtractError, match="SHA256 mismatch"):
         benchmark._real_dataset_zip_path(args, tmp_path)
+
+
+def test_benchmark_ignores_configured_output_file_before_dispatch(
+    tmp_path, monkeypatch
+):
+    from tests.fakes.in_process_cli import run_cli_in_process
+    from wgsextract_cli.commands.dev.benchmark import runner
+
+    configured = tmp_path / "not-a-directory"
+    configured.write_text("keep")
+    config = tmp_path / "config.toml"
+    config.write_text(f'output_directory = "{configured.as_posix()}"\n')
+    monkeypatch.chdir(tmp_path)
+    observed = []
+    monkeypatch.setattr(
+        runner, "run_benchmark", lambda params, **kwargs: observed.append(params)
+    )
+    code, _, stderr = run_cli_in_process(
+        ["dev", "benchmark", "--profile", "smoke", "--config", str(config)]
+    )
+    assert code == 0, stderr
+    assert runner._benchmark_root(observed[0]) == tmp_path / "out" / "benchmark"
+    assert configured.read_text() == "keep"

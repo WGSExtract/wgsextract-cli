@@ -208,7 +208,8 @@ def test_1177_an_unread_exon_keeps_a_gene_with_reads_over_90_percent_of_its_body
 def test_1177_each_evidence_state_is_a_distinct_exon_status_with_its_denominators(
     sample: Path,
 ) -> None:
-    _callability(sample)
+    result = _callability(sample)
+    assert result.exit_code == 0, _error(result)
     exons = _exons(sample)
     expected = {
         ("GENEE", 1): ("callable", ""),
@@ -240,6 +241,7 @@ def test_1177_each_evidence_state_is_a_distinct_exon_status_with_its_denominator
 @needs_htslib
 def test_1177_records_model_reference_evidence_and_thresholds(sample: Path) -> None:
     result = _callability(sample, flank=5, confidence_depth=(15.0, 20.0))
+    assert result.exit_code == 0, _error(result)
     document = json.loads((sample / "exon_callability.json").read_text(encoding="utf-8"))  # fmt: skip
     assert document["exon_model"]["name"] == "exons.tsv"
     assert len(document["exon_model"]["sha256"]) == 64
@@ -881,3 +883,32 @@ def test_1285_pms2_names_specialist_but_remains_unreadable(tmp_path: Path) -> No
     assert gene["specialist"] == exon["specialist"]
     assert gene["state"] == "not_readable"
     assert 15 in gene["not_callable"]["specialist_required"]
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "damage",
+    ["missing_file", "gene_list", "evidence", "genes", "exon_model", "thresholds"],
+)
+def test_report_marks_incomplete_callability_unavailable(
+    _called_sample, tmp_path, damage
+):
+    folder = _copy_with_callability(_called_sample, tmp_path)
+    path = folder / "exon_callability.json"
+    if damage == "missing_file":
+        path.unlink()
+        for manifest in folder.rglob("*.manifest.json"):
+            contents = json.loads(manifest.read_text())
+            for output in contents.get("outputs", []):
+                if output.get("role") == "exon_callability":
+                    output["path"] = str(folder / "missing-callability.json")
+            manifest.write_text(json.dumps(contents))
+    else:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        del document[damage]
+        path.write_text(json.dumps(document), encoding="utf-8")
+    code, _, report = _report(folder, tmp_path / "report")
+    assert code == 0
+    section = report["sections"]["exon_callability"]
+    assert section["status"] == "not_run"
+    assert "callability_unreadable" in {w["code"] for w in section["warnings"]}

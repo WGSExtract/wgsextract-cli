@@ -347,8 +347,7 @@ def test_gatk_gvcf_disk_is_budgeted_beside_the_vcf_863(tmp_path, name, size):
     the gVCF doesn't shrink with CRAM compression, so the same reads as a
     CRAM get the same budget."""
     alignment = tmp_path / name
-    with open(alignment, "wb") as sparse:
-        sparse.truncate(size)
+    sparse_truncate(alignment, size)
 
     def disk(gvcf):
         estimate = resources.estimate_resources(

@@ -98,7 +98,8 @@ jobs:
           TAG: ${{ inputs.release_tag }}
           FINAL: ${{ matrix.genome.final }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qxF "$FINAL"; then
+          if assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name') \
+              && grep -qxF "$FINAL" <<< "$assets"; then
             echo "$FINAL is already in $TAG; keeping that copy."
           else
             gh release upload "$TAG" "out/mirror/$FINAL" --repo "$GITHUB_REPOSITORY"

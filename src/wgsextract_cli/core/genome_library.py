@@ -5,7 +5,7 @@ import re
 import stat
 import sys
 from argparse import Namespace
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import uuid4
@@ -23,6 +23,20 @@ from wgsextract_cli.core.paths import (
     same_stat_file,
 )
 from wgsextract_cli.core.pinned_folder import PinnedFolder, StagedPathError
+from wgsextract_cli.core.read_inventory import (
+    observe_read,
+    resolve_library_reads,
+    saved_read_choice,
+)
+from wgsextract_cli.core.read_names import read_mate_positions, read_name
+from wgsextract_cli.core.read_pair_inputs import SAME_READ_FILE_MESSAGE
+from wgsextract_cli.core.read_set import (
+    ReadCandidate,
+    ReadChoice,
+    ReadSetRequest,
+    ReadSetResolution,
+    resolve_read_set,
+)
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 if sys.version_info >= (3, 11):
@@ -52,12 +66,6 @@ GENOME_CONFIG_KEYS = (
     "fastq_r1",
     "fastq_r2",
 )
-_FASTQ_EXT_RE = re.compile(r"\.(?:fastq|fq)(?:\.gz)?$", re.IGNORECASE)
-# Mate markers are whole name tokens (split on . _ -): an explicit R1/read2 token
-# anywhere (sample_R1_val_1, sample_R2.trimmed), else a trailing bare 1/2,
-# optionally followed by an Illumina segment number (sample_1, sample.2_001).
-_EXPLICIT_MATE_RE = re.compile(r"(?<![^._-])(?:r|read)([12])(?![^._-])", re.IGNORECASE)
-_TRAILING_MATE_RE = re.compile(r"(?<![^._-])([12])((?:[._-]\d{3})?)$")
 # Commands that take their default VCF from the genome instead of global config.
 ANNOTATORS_WITH_GENOME_VCF = {
     "custom",
@@ -97,8 +105,20 @@ def apply_genome_selection(
         and getattr(args, "vcf_cmd", None) != "trio"
         and bool({"input", "vcf_input"} & explicit_dests)
     )
-    config = _load_or_create_genome_config(
-        genome_dir, discover_vcf=not single_vcf_override, persist=persist
+    config, read_choice = _load_or_create_genome_config(
+        genome_dir,
+        discover_vcf=not single_vcf_override,
+        persist=persist,
+        discover_reads=(
+            (
+                (
+                    getattr(args, "command", None) == "reads"
+                    and getattr(args, "reads_cmd", None) == "align"
+                )
+                or getattr(args, "qc_cmd", None) == "fastp"
+            )
+            and not ({"r1", "r2"} & explicit_dests)
+        ),
     )
     args.genome_dir = str(genome_dir)
 
@@ -124,7 +144,7 @@ def apply_genome_selection(
     elif (
         command == "reads" and getattr(args, "reads_cmd", None) == "align"
     ) or getattr(args, "qc_cmd", None) == "fastp":
-        _set_fastq_inputs(args, genome_dir, config, explicit_dests)
+        _set_fastq_inputs(args, genome_dir, config, explicit_dests, read_choice)
     else:
         _set_alignment_input(args, genome_dir, config, explicit_dests)
 
@@ -184,17 +204,45 @@ def _check_inside_library(root_dir: Path, genome_dir: Path, genome_id: str) -> N
 
 
 def _load_or_create_genome_config(
-    genome_dir: Path, *, discover_vcf: bool = True, persist: bool = True
-) -> dict[str, Any]:
+    genome_dir: Path,
+    *,
+    discover_vcf: bool = True,
+    persist: bool = True,
+    discover_reads: bool = False,
+) -> tuple[dict[str, Any], str]:
     config_path = genome_dir / GENOME_CONFIG_NAME
     # Taken before reading: a catalog another run saves meanwhile is kept.
     stamp = genome_config_stamp(config_path)
     raw = read_genome_config(config_path)
     existing = {key: value for key, value in raw.items() if isinstance(value, str)}
-    discovered = _discover_genome_files(genome_dir, existing, discover_vcf=discover_vcf)
+    discovered, read_choice = _discover_genome_files(
+        genome_dir, raw, discover_vcf=discover_vcf, discover_reads=discover_reads
+    )
     additions = {
-        key: value for key, value in discovered.items() if value and key not in raw
+        key: value
+        for key, value in discovered.items()
+        if value and key not in raw and key not in {"fastq_r1", "fastq_r2"}
     }
+    # A discovered read choice replaces both slots together, including blank
+    # or excluded saved slots. Unchanged saved spellings are left alone.
+    if "fastq_r1" in discovered:
+        proposed: dict[str, str] = {
+            key: discovered[key]
+            for key in ("fastq_r1", "fastq_r2")
+            if key in discovered
+        }
+        if any(raw.get(key) != proposed.get(key) for key in ("fastq_r1", "fastq_r2")):
+            raw = {
+                key: value
+                for key, value in raw.items()
+                if key not in {"fastq_r1", "fastq_r2"}
+            }
+            existing = {
+                key: value
+                for key, value in existing.items()
+                if key not in {"fastq_r1", "fastq_r2"}
+            }
+            additions.update(proposed)
 
     if persist and (additions or not config_path.exists()):
         try:
@@ -213,7 +261,11 @@ def _load_or_create_genome_config(
         except (OSError, WGSExtractError) as e:
             logging.warning(f"Couldn't save {config_path}: {e}")
 
-    return {**existing, **additions}
+    return {
+        **existing,
+        **additions,
+        **{key: raw[key] for key in ("entry", "files") if key in raw},
+    }, read_choice
 
 
 def read_genome_config(config_path: Path) -> dict[str, Any]:
@@ -296,30 +348,43 @@ def read_genome_config_confined(
 
 
 def _discover_genome_files(
-    genome_dir: Path, config: dict[str, Any], *, discover_vcf: bool
-) -> dict[str, str]:
+    genome_dir: Path,
+    config: dict[str, Any],
+    *,
+    discover_vcf: bool,
+    discover_reads: bool = False,
+) -> tuple[dict[str, str], str]:
     alignments = _alignment_candidates(genome_dir, config)
     vcfs = _find_files(genome_dir, VCF_SUFFIXES) if discover_vcf else []
-    fastq_sets = _find_fastq_sets(genome_dir)
-    pacbio_reads = [
-        path
-        for path in _find_files(genome_dir, (".bam",))
-        if _is_pacbio_reads_bam(path)
-    ]
 
     discovered: dict[str, str] = {}
+    read_choice = "default"
     if len(alignments) == 1:
         discovered["alignment"] = _relative(alignments[0], genome_dir)
     if len(vcfs) == 1:
         discovered["vcf"] = _relative(vcfs[0], genome_dir)
-    if len(fastq_sets) == 1:
-        r1, r2 = fastq_sets[0]
-        discovered["fastq_r1"] = _relative(r1, genome_dir)
-        if r2:
-            discovered["fastq_r2"] = _relative(r2, genome_dir)
-    elif len(pacbio_reads) == 1:
-        discovered["fastq_r1"] = _relative(pacbio_reads[0], genome_dir)
-    return discovered
+    if discover_reads:
+        resolution = _library_read_resolution(genome_dir, config)
+        if resolution.status in {"complete_pair", "single_end"}:
+            assert resolution.selected is not None
+            # Capture provenance before discovery can save the inferred paths.
+            if resolution.selected.origin == "inferred":
+                read_choice = "automatic"
+            for slot, file in (
+                ("fastq_r1", resolution.selected.r1),
+                ("fastq_r2", resolution.selected.r2),
+            ):
+                if file is not None:
+                    discovered[slot] = (
+                        config[slot]
+                        if isinstance(config.get(slot), str)
+                        and config[slot]
+                        and _configured_path(genome_dir, config[slot])
+                        == Path(file.path)
+                        else _relative(Path(file.path), genome_dir)
+                    )
+
+    return discovered, read_choice
 
 
 def format_genome_config(config: dict[str, Any]) -> str:
@@ -642,77 +707,94 @@ def _set_vcf_input(
     _set_alignment_input(args, genome_dir, config, explicit_dests)
 
 
+def _read_inventory(
+    genome_dir: Path, config: dict[str, Any]
+) -> tuple[tuple[ReadCandidate, ...], dict[str, Path]]:
+    from wgsextract_cli.core.mygenomes.catalog import entry_from_raw
+    from wgsextract_cli.core.mygenomes.library import entry_files
+
+    entry = entry_from_raw(genome_dir, genome_dir.name, config)
+    candidates = tuple(
+        observe_read(view.file.path, view.file.origin)
+        for view in entry_files(entry)
+        if not view.file.hidden
+        and not view.file.archive
+        and (view.file.role == "fastq" or _is_pacbio_reads_bam(view.file.path))
+        and not entry.is_excluded(view.file.path)
+    )
+    existing = {
+        key: path
+        for key, path in entry.primary.items()
+        if key in {"fastq_r1", "fastq_r2"} and not entry.is_excluded(path)
+    }
+    return candidates, existing
+
+
+def _library_read_resolution(
+    genome_dir: Path, config: dict[str, Any]
+) -> ReadSetResolution:
+    candidates, existing = _read_inventory(genome_dir, config)
+    return resolve_library_reads(candidates, existing)
+
+
 def _set_fastq_inputs(
     args: Namespace,
     genome_dir: Path,
     config: dict[str, Any],
     explicit_dests: set[str],
+    read_choice: str,
 ) -> None:
-    if "r1" in explicit_dests and "r2" in explicit_dests:
-        return
-
-    if "r1" in explicit_dests and getattr(args, "r1", None):
-        if _is_pacbio_reads_bam(Path(args.r1).expanduser()):
-            return
-        r2 = _matching_r2(
-            Path(args.r1).expanduser().resolve(),
-            _find_files(genome_dir, FASTQ_SUFFIXES),
+    candidates, existing = _read_inventory(genome_dir, config)
+    r1 = getattr(args, "r1", None) if "r1" in explicit_dests else None
+    r2 = getattr(args, "r2", None) if "r2" in explicit_dests else None
+    explicit = None
+    if r1 or r2:
+        explicit = ReadChoice(
+            observe_read(Path(r1).expanduser()) if r1 else None,
+            observe_read(Path(r2).expanduser()) if r2 else None,
+            "explicit_run",
         )
-        if r2 and "r2" not in explicit_dests and hasattr(args, "r2"):
-            args.r2 = str(r2)
+    resolution = resolve_read_set(
+        ReadSetRequest(candidates, saved=saved_read_choice(existing), explicit=explicit)
+    )
+    if resolution.status == "none":
         return
-
-    if "r2" in explicit_dests and getattr(args, "r2", None):
-        r1 = _matching_r1(
-            Path(args.r2).expanduser().resolve(),
-            _find_files(genome_dir, FASTQ_SUFFIXES),
-        )
-        if r1 and "r1" not in explicit_dests and hasattr(args, "r1"):
-            args.r1 = str(r1)
-        return
-
-    r1_config = config.get("fastq_r1")
-    r2_config = config.get("fastq_r2")
-    if r1_config:
-        r1 = _resolve_config_path(genome_dir, r1_config, "fastq_r1")
-        if "r1" not in explicit_dests and hasattr(args, "r1"):
-            args.r1 = str(r1)
-        # Without fastq_r2, its mate is found as for an explicit --r1.
-        r2 = (
-            _resolve_config_path(genome_dir, r2_config, "fastq_r2")
-            if r2_config
-            else _matching_r2(r1.resolve(), _find_files(genome_dir, FASTQ_SUFFIXES))
-        )
-        if r2 and "r2" not in explicit_dests and hasattr(args, "r2"):
-            args.r2 = str(r2)
-        return
-
-    fastq_sets = _find_fastq_sets(genome_dir)
-    if not fastq_sets:
-        pacbio_reads = [
-            path
-            for path in _find_files(genome_dir, (".bam",))
-            if _is_pacbio_reads_bam(path)
-        ]
-        if len(pacbio_reads) == 1:
-            if "r1" not in explicit_dests and hasattr(args, "r1"):
-                args.r1 = str(pacbio_reads[0])
-            return
-        if len(pacbio_reads) > 1:
-            raise _ambiguous_error(
-                genome_dir, "PacBio read BAM", "fastq_r1", pacbio_reads
+    if resolution.status not in {"complete_pair", "single_end"}:
+        if resolution.reason == "same_file":
+            raise UsageError(SAME_READ_FILE_MESSAGE)
+        if resolution.status == "ambiguous":
+            pacbio = all(
+                c.r1 and c.r1.role == "pacbio_reads" for c in resolution.candidates
             )
-        return
-    if len(fastq_sets) > 1:
-        raise _ambiguous_error(
-            genome_dir, "FASTQ set", "fastq_r1 and fastq_r2", fastq_sets
+            raise _ambiguous_error(
+                genome_dir,
+                "PacBio read BAM" if pacbio else "FASTQ set",
+                "fastq_r1" if pacbio else "fastq_r1 and fastq_r2",
+                [
+                    (Path(choice.r1.path), Path(choice.r2.path) if choice.r2 else None)
+                    if choice.r1
+                    else Path(choice.r2.path if choice.r2 else "")
+                    for choice in resolution.candidates
+                    if choice.r1 or choice.r2
+                ],
+            )
+        raise WGSExtractError(
+            f"Read inputs under {genome_dir} are {resolution.status.replace('_', ' ')}. "
+            "Choose --r1 and --r2 together, or update the library read defaults."
         )
+    assert resolution.selected is not None
+    from wgsextract_cli.core.read_diagnostics import read_diagnostics, read_warnings
+    from wgsextract_cli.core.results import warn
 
-    r1, r2 = fastq_sets[0]
-    if "r1" not in explicit_dests and hasattr(args, "r1"):
-        args.r1 = str(r1)
-    if r2 and "r2" not in explicit_dests and hasattr(args, "r2"):
-        args.r2 = str(r2)
+    if explicit is None:
+        diagnostic = read_diagnostics(candidates, resolution, read_choice)
+        for warning in read_warnings(diagnostic):
+            warn(
+                warning.code, warning.message, entry=str(genome_dir), **warning.details
+            )
+    for field, file in (("r1", resolution.selected.r1), ("r2", resolution.selected.r2)):
+        if file is not None and field not in explicit_dests and hasattr(args, field):
+            setattr(args, field, file.path)
 
 
 def _resolve_category(
@@ -786,55 +868,20 @@ def _find_files(folder: Path, suffixes: tuple[str, ...]) -> list[Path]:
     return candidates
 
 
-def _find_fastq_sets(folder: Path) -> list[tuple[Path, Path | None]]:
-    return fastq_pairs(_find_files(folder, FASTQ_SUFFIXES))
-
-
-def fastq_pairs(fastqs: list[Path]) -> list[tuple[Path, Path | None]]:
-    """Read sets among FASTQ files: (R1, its R2) pairs, then unpaired files."""
-    r1s = [p for p in fastqs if _fastq_rank(p) == 0]
-    r2s = [p for p in fastqs if _fastq_rank(p) == 1]
-    singles = [p for p in fastqs if _fastq_rank(p) == 2]
-
-    if r1s:
-        sets: list[tuple[Path, Path | None]] = []
-        used_r2: set[Path] = set()
-        for r1 in r1s:
-            r2 = _matching_r2(r1, r2s)
-            if r2:
-                used_r2.add(r2)
-            sets.append((r1, r2))
-        sets.extend((r2, None) for r2 in r2s if r2 not in used_r2)
-        sets.extend((single, None) for single in singles)
-        return sets
-    return [(single, None) for single in singles]
-
-
 def _is_pacbio_reads_bam(path: Path) -> bool:
     return path.name.lower().endswith((".ccs.bam", ".subreads.bam"))
 
 
-def _matching_r2(r1: Path, r2s: list[Path]) -> Path | None:
-    stem = _fastq_pair_key(r1)
-    for r2 in r2s:
-        if _fastq_rank(r2) == 1 and _fastq_pair_key(r2) == stem:
-            return r2
-    return None
+_LEGACY_EXPLICIT_MATE_RE = re.compile(
+    r"(?<![^._-])(?:r|read)([12])(?![^._-])", re.IGNORECASE
+)
+_LEGACY_TRAILING_MATE_RE = re.compile(r"(?<![^._-])([12])((?:[._-]\d{3})?)$")
 
 
-def _matching_r1(r2: Path, fastqs: list[Path]) -> Path | None:
-    stem = _fastq_pair_key(r2)
-    for r1 in fastqs:
-        if _fastq_rank(r1) == 0 and _fastq_pair_key(r1) == stem:
-            return r1
-    return None
-
-
-def pair_stem(stem: str) -> str:
-    """A read file's stem without its mate marker (HG00096_R1 -> HG00096), for
-    naming what both mates produce together."""
-    explicit = list(_EXPLICIT_MATE_RE.finditer(stem))
-    match = explicit[-1] if explicit else _TRAILING_MATE_RE.search(stem)
+def _legacy_pair_stem(stem: str) -> str:
+    """Shipped naming for unverified pairs and BAM headers pending #3208."""
+    explicit = list(_LEGACY_EXPLICIT_MATE_RE.finditer(stem))
+    match = explicit[-1] if explicit else _LEGACY_TRAILING_MATE_RE.search(stem)
     if not match:
         return stem
     start, end = match.span()
@@ -847,12 +894,55 @@ def pair_stem(stem: str) -> str:
     return stem[:start] + kept + stem[end:] or stem
 
 
-def _fastq_pair_key(path: Path) -> str:
-    """Name with every mate marker masked, so R1 and R2 of one sample share a key."""
-    stem = _FASTQ_EXT_RE.sub("", path.name.lower())
-    stem = _EXPLICIT_MATE_RE.sub(lambda m: m.group(0)[:-1] + "#", stem)
-    stem = _TRAILING_MATE_RE.sub(lambda m: "#" + m.group(2), stem)
-    return str(path.parent.resolve() / stem)
+def pair_stem(stem: str, r1: str | None = None, r2: str | None = None) -> str:
+    """Output stem, correcting mate precedence only for matching full filenames.
+
+    Keep the caller's suffix-stripped stem and shipped naming for explicit pairs
+    whose filename observations disagree; names are not read-content validation.
+    """
+    if not r1 or not r2:
+        return _legacy_pair_stem(stem)
+    role1, family1, extension1 = read_name(Path(r1))
+    role2, family2, extension2 = read_name(Path(r2))
+    if (
+        not extension1
+        or {role1, role2} != {"r1", "r2"}
+        or family1 != family2
+        or extension1 != extension2
+    ):
+        return _legacy_pair_stem(stem)
+    # reads_stem deliberately retains shipped suffix handling for output names
+    # and BAM headers. Inspect the full FASTQ stem here, but rename only where
+    # run-token precedence actually needs correcting. Compressed Trim Galore
+    # names retain their shipped stems, as do all read-group fields.
+    full_stem = Path(r1).name[: -len(extension1)]
+    corrected = _matched_pair_stem(full_stem)
+    if len(read_mate_positions(full_stem)) == 1 and corrected != _legacy_pair_stem(
+        full_stem
+    ):
+        return corrected + stem[len(full_stem) :]
+    return _matched_pair_stem(stem)
+
+
+def _matched_pair_stem(stem: str) -> str:
+    """Remove the observed mate token, keeping the R1 Trim Galore spelling."""
+    positions = read_mate_positions(stem)
+    if not positions:
+        return stem
+    digit = positions[0]
+    start, end = digit, digit + 1
+    token_start = max(stem.rfind(sep, 0, digit) for sep in "._-") + 1
+    if stem[token_start:digit].lower() in {"r", "read"}:
+        start = token_start
+    # Preserve shipped R1-derived Trim Galore output names for both mates.
+    if len(positions) == 2:
+        repeat = positions[1]
+        stem = stem[:repeat] + "1" + stem[repeat + 1 :]
+    if start > 0 and stem[start - 1] in "._-":
+        start -= 1
+    elif start < digit and end < len(stem) and stem[end] in "._-":
+        end += 1
+    return stem[:start] + stem[end:] or stem
 
 
 def _is_data_file(path: Path) -> bool:
@@ -876,29 +966,23 @@ def _suffix_rank(path: Path, suffixes: tuple[str, ...]) -> int:
     return len(suffixes)
 
 
-def fastq_mate(path: Path) -> int | None:
-    """1 or 2 for a FASTQ named as read 1 or read 2, None when unpaired."""
-    rank = _fastq_rank(path)
-    return None if rank == 2 else rank + 1
-
-
-def _fastq_rank(path: Path) -> int:
-    """0 for read 1, 1 for read 2, 2 for unpaired/unknown."""
-    stem = _FASTQ_EXT_RE.sub("", path.name)
-    explicit = list(_EXPLICIT_MATE_RE.finditer(stem))
-    match = explicit[-1] if explicit else _TRAILING_MATE_RE.search(stem)
-    return int(match.group(1)) - 1 if match else 2
-
-
 def _relative(path: Path, root: Path) -> str:
-    return path.relative_to(root).as_posix()
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.absolute().as_posix()
+
+
+def _configured_path(root: Path, value: str) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else root / path
 
 
 def _ambiguous_error(
     genome_dir: Path,
     label: str,
     config_key: str,
-    candidates: list[Path] | list[tuple[Path, Path | None]],
+    candidates: Sequence[Path | tuple[Path, Path | None]],
 ) -> WGSExtractError:
     config_path = genome_dir / GENOME_CONFIG_NAME
     rendered = []
@@ -911,4 +995,9 @@ def _ambiguous_error(
     return WGSExtractError(
         f"Ambiguous {label} files under {genome_dir}: {', '.join(rendered)}. "
         f"Edit {config_path} and set {config_key} to the intended relative path."
+        + (
+            " Or choose a pair with 'wgsextract library set ENTRY --r1 PATH --r2 PATH'."
+            if config_key == "fastq_r1 and fastq_r2"
+            else ""
+        )
     )

@@ -92,26 +92,22 @@ func (s *stubIsolationPreflight) root() string {
 	return "/out"
 }
 
-func (s *stubIsolationPreflight) Estimate(_ context.Context, req jobs.EstimateRequest) (map[string]any, error) {
+func (s *stubIsolationPreflight) Estimate(_ context.Context, req jobs.EstimateRequest) (*jobs.Estimate, error) {
 	s.mu.Lock()
 	s.estimateJobIDs = append(s.estimateJobIDs, req.JobID)
 	s.mu.Unlock()
-	return map[string]any{
-		"ready":  true,
-		"params": map[string]any{"input": req.Params["input"], "outdir": filepath.Join(s.root(), "ancestry-"+req.JobID)},
-	}, nil
+	return readyEstimate(map[string]any{"input": req.Params["input"], "outdir": filepath.Join(s.root(), "ancestry-"+req.JobID)}), nil
 }
 
 func (s *stubIsolationPreflight) PreparePublicDownload(_ context.Context, body map[string]any, jobID string, _ jobs.PreflightContext) (*jobs.PublicDownloadResult, error) {
 	s.mu.Lock()
 	s.publicDownloadIDs = append(s.publicDownloadIDs, jobID)
 	s.mu.Unlock()
-	plan := map[string]any{
-		"plan":           strings.Repeat("a", 64),
-		"origins":        []string{"https://example.org"},
-		"files":          []string{"tree.zip"},
-		"folders":        []string{"/ref"},
-		"download_bytes": 123,
+	plan := &jobs.DownloadRerun{Kind: "public-download", Plan: strings.Repeat("a", 64),
+		Origins:       []string{"https://example.org"},
+		Files:         []string{"tree.zip"},
+		Folders:       []string{"/ref"},
+		DownloadBytes: new(float64(123)),
 	}
 	if _, hasPlan := body["plan"]; !hasPlan {
 		return &jobs.PublicDownloadResult{Review: true, Plan: plan}, nil
@@ -131,8 +127,8 @@ func (s *stubIsolationPreflight) PreparePublicDownload(_ context.Context, body m
 	}, nil
 }
 
-func (s *stubIsolationPreflight) DescribeRerun(_ context.Context, _ jobs.RerunPlanRequest) (map[string]any, error) {
-	return map[string]any{"kind": "offline"}, nil
+func (s *stubIsolationPreflight) DescribeRerun(_ context.Context, _ jobs.RerunPlanRequest) (jobs.RerunDescription, error) {
+	return &jobs.OfflineRerun{Kind: "offline"}, nil
 }
 
 func (s *stubIsolationPreflight) PrepareRerun(_ context.Context, req jobs.PrepareRerunRequest) (*jobs.PreparedSubmission, error) {

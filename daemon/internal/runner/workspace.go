@@ -314,6 +314,9 @@ func copyPathRecursive(src, dst string) error {
 		}
 		return nil
 	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("cannot copy nonregular file %s", src)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err

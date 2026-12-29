@@ -39,7 +39,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
-from wgsextract_cli.core.genome_library import pair_stem
+from wgsextract_cli.core.genome_library import _legacy_pair_stem, pair_stem
 from wgsextract_cli.core.native_aligners import (
     AlignerCommand,
 )
@@ -57,6 +57,7 @@ from wgsextract_cli.core.resource_estimates import (
     preflight_resources,
 )
 from wgsextract_cli.core.resource_policy import stage_thread_plan
+from wgsextract_cli.core.result_warnings import ResultWarning
 from wgsextract_cli.core.staged_alignment import (
     compact_checkpoint_memory,
     workspace_path,
@@ -111,6 +112,7 @@ from .short_reads import (
     bwa_mem3_command,
     disk_fallback,
     fit_mem3,
+    report_mem3_memory_note,
     require_bwa_mem3_index,
     short_read_command,
     stand_in_label,
@@ -224,9 +226,10 @@ def _prepare_alignment(
     logging.info(f"Aligning to {resolved_ref}")
 
     stem = reads_stem(job.r1)
+    header_stem = _legacy_pair_stem(stem) if job.r2 else stem
     if job.r2:
         # Both mates go into one output, so it shouldn't be named after R1.
-        stem = pair_stem(stem)
+        stem = pair_stem(stem, job.r1, job.r2)
     setup = _AlignSetup(
         threads,
         memory,
@@ -236,6 +239,7 @@ def _prepare_alignment(
         job.r1,
         str(job.alignment_threads or stage_thread_plan(job.threads).alignment),
         str(stage_thread_plan(job.threads).compression),
+        header_stem=header_stem,
     )
     return _validated_read_setup(job, setup) if validate_reads else setup
 
@@ -304,6 +308,7 @@ def _plan_bwa(
     assert job.input_reads is not None
     reads, read_length = job.input_reads
     original = setup
+    mem3_notes: list[ResultWarning] = []
     job.compact_checkpoint = compact_checkpoint_memory(
         workspace_path(setup.output_path(job.format))
     )
@@ -338,6 +343,7 @@ def _plan_bwa(
             reads=reads,
             read_length=read_length,
             additional_ram_bytes=additional_ram_bytes,
+            deferred_mem3_notes=mem3_notes if additional_ram_bytes else None,
         )
         setup = setup._replace(memory=memory)
 
@@ -462,6 +468,10 @@ def _plan_bwa(
         if additional_ram_bytes:
             raise StreamingMemoryUnavailable(str(error)) from error
         raise
+    # A rejected streaming plan is retried with extracted FASTQs, possibly
+    # with a different aligner. Only report the memory note for the plan used.
+    for note in mem3_notes:
+        report_mem3_memory_note(note)
     warn_alignment_sort_space(configured_temp_directory() or setup.outdir, reads)
     if engine == "bwa-mem2" and not bwa_mem2_index_ready(
         aligner.memory_model, setup.ref

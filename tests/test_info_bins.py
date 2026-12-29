@@ -525,3 +525,32 @@ def test_reads_over_an_n_base_keep_shares_within_100_percent():
     # Seq Name, Model Len, Model N Len, depth 0, 1-3, 4-7, 8+ bases
     lines = render_bins([("chrM", 16569, 1, 0, 0, 0, 16569)]).splitlines()
     assert next(ln for ln in lines if ln.startswith("chrM")).split()[-2] == "100.00"
+
+
+def test_reused_bins_survives_report_removed_after_parse(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.qc import bins
+
+    alignment = tmp_path / "sample.bam"
+    alignment.touch()
+    report = tmp_path / "sample.bam_coverage_bins.tsv"
+    report.write_text(
+        "chrom\tlength\tzero\tlow\tmedium\thigh\ta\tb\tc\td\nchr1\t100\t0\t0\t0\t100\t0\t0\t0\t0\n"
+    )
+    original = Path.read_text
+    reads = []
+
+    def read_once(path, *args, **kwargs):
+        text = original(path, *args, **kwargs)
+        if path == report:
+            reads.append(path)
+            path.unlink()
+        return text
+
+    monkeypatch.setattr(Path, "read_text", read_once)
+    assert (
+        bins.run_depth_bins(
+            str(alignment), None, {"chr1": 100}, str(tmp_path), reuse=True
+        )
+        == report
+    )
+    assert reads == [report]

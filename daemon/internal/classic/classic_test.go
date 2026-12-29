@@ -464,8 +464,8 @@ func TestReferenceDataTransformParityAndConfinement(t *testing.T) {
 		t.Fatalf("ReferenceDataItems: %v", err)
 	}
 	items := res["items"].([]map[string]any)
-	if len(items) != 17 {
-		t.Fatalf("expected 17 ref data rows, got %d", len(items))
+	if len(items) != 19 {
+		t.Fatalf("expected 19 ref data rows, got %d", len(items))
 	}
 	byID := make(map[string]map[string]any, len(items))
 	seenMissing := false
@@ -691,9 +691,10 @@ func TestRegistryMalformedAndBoundedInputs(t *testing.T) {
 
 func Test2969ToolsItemsHidesUnknownVersion(t *testing.T) {
 	for _, version := range []string{"Unknown", "Available"} {
-		doc := map[string]any{"details": map[string]any{"tools": []any{
-			map[string]any{"name": "cnvpytor", "group": "optional", "status": "installed", "version": version},
-		}}}
+		doc := map[string]any{"details": map[string]any{
+			"tools": []any{
+				map[string]any{"name": "cnvpytor", "group": "optional", "status": "installed", "version": version},
+			}}}
 		result, err := ToolsItems(doc)
 		if err != nil {
 			t.Fatal(err)
@@ -704,6 +705,61 @@ func Test2969ToolsItemsHidesUnknownVersion(t *testing.T) {
 		}
 		if row["status"] != "installed" {
 			t.Fatalf("status = %v", row["status"])
+		}
+	}
+}
+
+func TestM28ExactDiskEntryBudget(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("123"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	walk := diskUsageWalk{ctx: context.Background()}
+	if got := walk.directoryBytes(dir, &DiskUsageOptions{MaxEntries: 1}, false); got != 3 || walk.err != nil {
+		t.Fatalf("got %d, %v", got, walk.err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "second"), []byte("456"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	walk = diskUsageWalk{ctx: context.Background()}
+	walk.directoryBytes(dir, &DiskUsageOptions{MaxEntries: 1}, false)
+	if walk.err == nil {
+		t.Fatal("truncated walk reported complete")
+	}
+}
+
+func TestM28ReferencePackRows(t *testing.T) {
+	doc := map[string]any{"details": map[string]any{
+		"referenceLibrary": map[string]any{"path": t.TempDir(), "exists": true},
+		"yleaf":            map[string]any{"installed": true}, "haplogrep": map[string]any{"installed": true},
+		"ancestry": map[string]any{"installed": true, "updateAvailable": true, "installedVersion": "v1", "availableVersion": "v2"},
+	}}
+	result, err := ReferenceDataItems(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]map[string]any{}
+	for _, row := range result["items"].([]map[string]any) {
+		rows[row["id"].(string)] = row
+	}
+	for _, id := range []string{"yleaf-tables", "haplogrep-trees"} {
+		if rows[id] == nil {
+			t.Errorf("missing %s", id)
+		}
+	}
+	if rows["ancestry-reference"]["status"] != "update-available" || rows["ancestry-reference"]["values"].(map[string]any)["version"] != "v1 / v2" {
+		t.Errorf("ancestry metadata: %v", rows["ancestry-reference"])
+	}
+}
+
+func TestM28PackVersionKeepsDescriptiveFallback(t *testing.T) {
+	for _, versions := range []map[string]any{
+		{"installedVersion": "1", "availableVersion": "1", "updateAvailable": false},
+		{"availableVersion": "1"},
+		{"installedVersion": "1"},
+	} {
+		if got := packVersion(versions, "v1 (K=7, K=12)"); got != "v1 (K=7, K=12)" {
+			t.Errorf("version = %q", got)
 		}
 	}
 }

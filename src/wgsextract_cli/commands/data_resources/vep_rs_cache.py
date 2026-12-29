@@ -525,6 +525,8 @@ def verify_vep_rs_cache(params: DataCheckParams) -> None:
         info_path = version_dir / "info.json"
         with reference_read(info_path):
             info = json.loads(info_path.read_text(encoding="utf-8"))
+            if not isinstance(info, dict):
+                raise ValueError("expected a JSON object")
     except (OSError, ValueError) as e:
         raise WGSExtractError(f"{version_dir}/info.json is unreadable: {e}") from e
     if info.get("assembly") != params.assembly or info.get("species") != params.species:

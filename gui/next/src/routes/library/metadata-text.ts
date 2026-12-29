@@ -1,8 +1,10 @@
 import { destructiveDisabledCode, isDeletableOrigin, labFileProtectedCode } from "../../../../app/shared/policy.ts";
 import { LibraryError, type FileOrigin } from "../../library-edit.ts";
+import { staleLibraryMessage } from "../../library-limit.ts";
 import type { GenomeFile } from "../../library.ts";
 import { message, plural } from "../../locale.ts";
 import { text } from "../../strings.ts";
+import { fastqReadName } from "./read-names.ts";
 import { isAlignment } from "./model.ts";
 
 export interface LibraryManage {
@@ -19,15 +21,8 @@ export interface RemoveOutputsState {
 }
 
 const primaryKinds = new Set(["BAM", "CRAM", "VCF", "gVCF", "FASTQ"]);
-const fastqExt = /\.(?:fastq|fq)(?:\.gz)?$/i;
-const explicitMate = /(?<![^._-])(?:r|read)([12])(?![^._-])/gi;
-const trailingMate = /(?<![^._-])([12])(?:[._-]\d{3})?$/;
-
 export function fastqMate(name: string): 1 | 2 | undefined {
-  const stem = name.replace(fastqExt, "");
-  const explicit = [...stem.matchAll(explicitMate)];
-  const raw = explicit.at(-1)?.[1] ?? trailingMate.exec(stem)?.[1];
-  return raw === "1" ? 1 : raw === "2" ? 2 : undefined;
+  return fastqReadName(name)?.side;
 }
 
 export function canBePrimary(file: GenomeFile): boolean {
@@ -64,8 +59,9 @@ export function nextFileOrigin(origin?: FileOrigin): FileOrigin {
 }
 
 export function removeOutputsErrorMessage(reason: unknown): { stale: boolean; message: string } {
+  const stale = staleLibraryMessage(reason);
+  if (stale) return { stale: true, message: stale };
   if (reason instanceof LibraryError) {
-    if (reason.code === "library_changed") return { stale: true, message: text.libraryChanged };
     if (reason.code === labFileProtectedCode()) return { stale: false, message: metaText.deleteOutputsLabBlocked };
     if (reason.code === "path_not_allowed") return { stale: false, message: metaText.deleteOutputsPathBlocked };
     if (reason.code === destructiveDisabledCode()) return { stale: false, message: metaText.deleteOutputsNotAllowed };

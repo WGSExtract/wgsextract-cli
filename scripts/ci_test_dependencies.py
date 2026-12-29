@@ -632,9 +632,12 @@ def _input_key(root: Path, test: Path, source: bytes) -> str:
 def _input_references(root: Path, sources: dict[Path, bytes]) -> dict[str, set[str]]:
     # Match path prefixes by name: statting root / prefix would follow
     # drive-like text such as "E: failed" off the repository on Windows.
+    # Generated folders may be absent in a fresh checkout. Recognize their
+    # names either way: record() ignores paths inside them after normalization,
+    # but must retain genuine reads such as out/../src through those names.
     top_directories = frozenset(
         child.name for child in root.iterdir() if child.is_dir()
-    )
+    ).union(IGNORED)
 
     # Many files ask about the same imports. Share answers, not probe sets:
     # each file must validate every filesystem question on which it depends.

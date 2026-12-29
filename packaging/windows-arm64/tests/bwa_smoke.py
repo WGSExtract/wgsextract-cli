@@ -8,6 +8,7 @@ import re
 import struct
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from wgsextract_cli.core.windows_arm64 import (
@@ -177,6 +178,14 @@ def run(bwa: Path, output: Path, expected_sha256: str | None = None) -> None:
         records = body.decode("ascii").splitlines()
         if len(records) != len(truth) * 2:
             raise RuntimeError(f"Expected {len(truth) * 2} records, got {len(records)}")
+        observed = Counter(
+            (fields[0], int(fields[1]) & (64 | 128))
+            for record in records
+            if (fields := record.split("\t"))
+        )
+        expected = Counter((name, mate) for name in truth for mate in (64, 128))
+        if observed != expected:
+            raise RuntimeError("Read/mate identities differ from generated truth")
         for record in records:
             fields = record.split("\t")
             flag = int(fields[1])

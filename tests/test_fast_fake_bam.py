@@ -404,3 +404,28 @@ def test_create_fast_fake_bam_kills_samtools_on_unexpected_stream_error(
 
     assert process.killed
     assert process.waited
+
+
+def test_interrupted_writer_closes_stdin(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.PIPE)
+    proc.wait(timeout=10)
+    monkeypatch.setattr(_dev_bam_writer, "popen", lambda *a, **kw: proc)
+    try:
+        with pytest.raises(WGSExtractError):
+            _dev_bam_writer._create_fast_fake_bam(
+                str(tmp_path / "out.bam"),
+                {"chr1": 10000},
+                10,
+                1,
+                None,
+                lambda chrom, start, size: "A" * size,
+                "1",
+            )
+        assert proc.stdin.closed
+    finally:
+        proc.stdin.close()

@@ -32,3 +32,9 @@ class NextLocaleLintTests(unittest.TestCase):
     def test_2871_key_prefixes_are_not_key_references(self) -> None:
         source = 'keyPrefixes: ["next.learn.", "next.ui.learn.coverage."], key: "next.learn.title"'
         self.assertEqual(REFERENCE.findall(source), ["next.learn.title"])
+
+    def test_static_template_literal_keys(self) -> None:
+        source = (
+            "message(`next.test`); message(`next.${dynamic}`); prefix=`next.prefix.`"
+        )
+        self.assertEqual(REFERENCE.findall(source), ["next.test"])

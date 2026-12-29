@@ -19,6 +19,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.process_registry import terminate_trees
 from wgsextract_cli.core.raw.reader import FaiEntry, parse_fai
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import (
@@ -431,19 +432,26 @@ def write_uncalled_mask(
 
         proc = popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True)
         assert proc.stdout is not None
-        chrom, covered = "", 0
-        for line in proc.stdout:
-            name, beg, end = line.split("\t")
-            if name != chrom:
+        try:
+            chrom, covered = "", 0
+            for line in proc.stdout:
+                name, beg, end = line.split("\t")
+                if name != chrom:
+                    if chrom in bounds:
+                        gap(chrom, covered, bounds[chrom][1])
+                    chrom, covered = name, bounds.get(name, (0, 0))[0]
+                    seen.add(name)
                 if chrom in bounds:
-                    gap(chrom, covered, bounds[chrom][1])
-                chrom, covered = name, bounds.get(name, (0, 0))[0]
-                seen.add(name)
+                    gap(chrom, covered, int(beg))
+                    covered = max(covered, int(end))
             if chrom in bounds:
-                gap(chrom, covered, int(beg))
-                covered = max(covered, int(end))
-        if chrom in bounds:
-            gap(chrom, covered, bounds[chrom][1])
+                gap(chrom, covered, bounds[chrom][1])
+        except BaseException:
+            terminate_trees([proc])
+            proc.wait()
+            raise
+        finally:
+            proc.stdout.close()
         if proc.wait() != 0:
             err.seek(0)
             raise WGSExtractError(

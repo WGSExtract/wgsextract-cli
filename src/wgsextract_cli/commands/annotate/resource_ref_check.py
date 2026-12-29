@@ -115,11 +115,19 @@ def reference_lengths(reference: str) -> dict[str, int]:
         raise WGSExtractError(
             f"Reference FASTA index missing: {fai}; run samtools faidx."
         )
-    return {
-        f[0]: int(f[1])
-        for line in fai.read_text(encoding="utf-8").splitlines()
-        if (f := line.split("\t"))
-    }
+    lengths = {}
+    for line in fai.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        fields = line.split("\t")
+        try:
+            length = int(fields[1])
+            if not fields[0] or length < 0:
+                raise ValueError("invalid contig length")
+        except (IndexError, ValueError) as exc:
+            raise WGSExtractError(f"Malformed reference FASTA index: {fai}") from exc
+        lengths[fields[0]] = length
+    return lengths
 
 
 def check_contig_lengths(

@@ -732,10 +732,14 @@ def test_realign_keeps_streaming_when_only_metal_would_not_fit(tmp_path, bwa_bin
 
 
 @pytest.mark.usefixtures("apple_silicon")
-@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac package executables")
-def test_completed_upstream_realign_survives_mac_install_with_gpu_config(
-    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="POSIX package executables")
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_3058_completed_upstream_realign_survives_package_install_with_gpu_config(
+    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines, system
 ):
+    monkeypatch.setattr(native_aligners.platform, "system", lambda: system)
+    if system == "Linux":
+        monkeypatch.setattr(native_aligners.platform, "machine", lambda: "x86_64")
     reads = _genome_sized_reads(tmp_path, monkeypatch)
     source = _copy_bam(_bwa_baselines(without_samblaster=True).bam, tmp_path / "old")
     ram(2 * GIB + _needed(reads, "256M") - GIB // 4)
@@ -758,12 +762,28 @@ def test_completed_upstream_realign_survives_mac_install_with_gpu_config(
     first = run()
     (bam,) = out.glob("*_aligned.bam")
     written = bam.stat().st_mtime_ns
-    _install_build(
-        tmp_path / "libexec" / "wgse-aligners", "bwa", real=str(bwa_bin / "bwa")
+    package = (
+        tmp_path / "bin"
+        if system == "Linux"
+        else tmp_path / "libexec" / "wgse-aligners"
+    )
+    installed = _install_build(
+        package,
+        "bwa",
+        _cuda_capabilities("bwa") if system == "Linux" else None,
+        real=str(bwa_bin / "bwa"),
+    )
+    if system == "Linux":
+        monkeypatch.setenv("PATH", str(package) + os.pathsep + os.environ["PATH"])
+    # Linux keeps name-based execution; Mac's private libexec uses its path.
+    assert native_aligners.installed_build("bwa").command == (
+        "wgse-bwa" if system == "Linux" else str(installed)
     )
     resumed = run()
     assert not _native(first) and not _native(resumed)
     assert bam.stat().st_mtime_ns == written
+    journal = json.loads(bam.with_suffix(".bam.steps.json").read_text(encoding="utf-8"))
+    assert "prefer_native_gpu" not in journal["steps"]["align"]["params"]
 
 
 @pytest.mark.usefixtures("apple_silicon")
@@ -885,3 +905,32 @@ def test_staged_metal_disk_choice(
             assert "LOW" not in caplog.text
         else:
             assert "The direct CPU plan fits" not in caplog.text
+
+
+def test_stock_mem3_cpu_fit_does_not_require_compact(tmp_path, monkeypatch):
+    from wgsextract_cli.core.native_aligners import AlignerCommand, NativeAligner
+
+    ref = str(tmp_path / "ref.fa")
+    write_fasta(Path(ref), {"chr1": "ACGT" * 100})
+    native = NativeAligner(
+        "bwa-mem3", "wgse-bwa-mem3", "wgse-bwa-mem3", "wgse-bwa-mem3", "1", "1", True
+    )
+    aligner = AlignerCommand(
+        "bwa-mem3", native, gpu=True, options=("--compat=bwa-mem",)
+    )
+    job = common.AlignJob(aligner="bwa-mem3")
+    options = {
+        "threads": "1",
+        "memory": "64M",
+        "samblaster": False,
+        "reads": 100,
+        "read_length": 100,
+    }
+    cpu = estimate_mapping_memory(ref, "bwa-mem3", **options).total
+    monkeypatch.setattr(short_reads, "available_memory", lambda: cpu + GIB // 2)
+    monkeypatch.setattr(short_reads, "aligner_gpu_bytes", lambda *args: GIB)
+    monkeypatch.setattr(short_reads, "find_compact_mem3", lambda mode: None)
+    fitted = short_reads.fit_mem3(job, aligner, ref, **options, additional_ram_bytes=0)
+    assert fitted is not None
+    assert fitted.native == native
+    assert not fitted.gpu

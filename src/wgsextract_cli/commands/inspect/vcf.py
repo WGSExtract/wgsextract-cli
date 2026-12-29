@@ -147,13 +147,13 @@ def _unindexed_counts(vcf_path: Path) -> tuple[int | None, dict[str, int], list[
         opener = gzip.open if vcf_path.suffix.lower() in (".gz", ".bgz") else open
         with opener(vcf_path, "rt", encoding="utf-8", errors="replace") as fh:
             for line in fh:
-                if not line or line.startswith("#"):
+                if not line.strip() or line.startswith("#"):
                     continue
                 chrom = line.split("\t", 1)[0]
                 per_chrom[chrom] = per_chrom.get(chrom, 0) + 1
                 total += 1
         return total, per_chrom, list(per_chrom.keys())
-    except OSError:
+    except (OSError, EOFError):
         return None, {}, []
 
 

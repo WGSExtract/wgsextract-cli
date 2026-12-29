@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { LibraryError } from "../src/library-edit.ts";
 import type { GenomeFile } from "../src/library.ts";
 import { activeLocale, setLocale } from "../src/locale.ts";
@@ -109,4 +110,15 @@ test("#2199: removeOutputsErrorMessage maps server safety errors clearly", (t) =
     message: metaText.deleteOutputsNotAllowed,
   });
   assert.equal(removeOutputsErrorMessage(new Error("boom")).stale, false);
+});
+
+test("#3170: filename mate labels match the shared read-set fixtures", () => {
+  const cases = JSON.parse(
+    readFileSync(new URL("../../../tests/fixtures/read_set/names.json", import.meta.url), "utf8")
+  ) as { path: string; role: string }[];
+  for (const item of cases) {
+    if (item.role === "alignment" || item.role === "pacbio_reads") continue;
+    assert.equal(fastqMate(item.path), item.role === "r1" ? 1 : item.role === "r2" ? 2 : undefined, item.path);
+    assert.equal(canSetPrimary([sampleFile({ tag: "FASTQ", name: item.path })]), item.role !== "r2", item.path);
+  }
 });

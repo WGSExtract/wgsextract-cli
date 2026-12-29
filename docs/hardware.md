@@ -205,7 +205,9 @@ Keep the standard stride-8 bwa-mem3 or bwa-mem2 index.
 
 `reads align` and `reads realign` keep stock bwa-mem3 when it fits.
 When it doesn't, they can use compact for `--aligner bwa-mem3` or in
-place of `bwa` (including when `auto` chooses `bwa`). The estimate must
+place of explicit `bwa` (also when `auto` chooses `bwa` on macOS and Windows). New Linux
+auto runs fall back to wgse-bwa or stock bwa rather than compact bwa-mem3; saved
+compact checkpoints still resume with bwa-mem3. The estimate must
 fit available RAM, including sorting and duplicate marking.
 
 When that total doesn't fit, paired reads can still use compact on Linux and
@@ -232,9 +234,10 @@ records with `--compat=bwa-mem` and bwa-mem2's with `--compat=bwa-mem2`, from
 bwa-mem2's index without its `.0123` file, several times faster. Bioconda's
 build needs a newer htslib than the default environment's samtools, so it has
 its own environment; install it with `pixi install --locked -e bwa-mem3` (Linux
-and macOS). On Linux, when it is installed and the reference has bwa-mem2's
-index, `reads align` and `reads realign` run it in place of bwa, under the same
-memory rules as `wgse-bwa-mem3` on
+and macOS). The default Linux environment includes wgse-bwa. Automatic and
+explicit BWA alignment prefer usable bwa-mem3 when installed and the reference has
+bwa-mem2's index. It runs in bwa's place under
+the same memory rules as `wgse-bwa-mem3` on
 a Mac ([Apple Silicon](#apple-silicon-metal)): its pipeline must
 fit the RAM available, so on 16 GB computers bwa usually runs. It doesn't run in
 bwa-mem2's place because it can misplace reads near the start of the first
@@ -782,12 +785,18 @@ It writes bwa's exact alignments and is **experimental**.
   It uses the GPU when its capabilities report `cuda_available`, and otherwise
   aligns on the CPU. If the GPU fails during a run, it finishes on the CPU with
   the same alignments.
-- **Order on Linux (bwa's records):** [bwa-mem3](#bwa-mem3-on-linux)
-  `--compat=bwa-mem` (`wgse-bwa-mem3`, on its own GPU, else Bioconda's) when
-  it's installed, runs and fits; otherwise `wgse-bwa`
-  on the GPU when it fits in RAM; otherwise `wgse-bwa` on the CPU (0.14.0
-  took a quarter less time than bwa on the machine below, in bwa's RAM);
-  otherwise bwa. All write the same records. bwa-mem3 goes first even with a GPU: on an
+- **Order on Linux (bwa's records):** auto prefers usable [bwa-mem3](#bwa-mem3-on-linux)
+  (`wgse-bwa-mem3`, else Bioconda's) when its index and working pipeline fit
+  available memory. The estimate includes the existing `--memory` or configured
+  `memory_limit` sort budget, duplicate marking and realignment collation.
+  Otherwise it uses usable `wgse-bwa`, then stock bwa. A result note names the
+  fallback when bwa-mem3 is skipped for memory. **A complete, fitting bwa-mem2
+  index keeps the existing bwa-mem2 record selection.** Bioconda's bwa-mem3
+  cannot safely produce those records (it lacks the reference-start fix), so
+  bwa-mem2 runs even if that bwa-mem3 is installed and fits. A compatible
+  wgse-bwa-mem3 can stand in without changing the records. Explicit choices
+  are unchanged.
+  Each stand-in keeps the selected aligner's records. bwa-mem3 can be faster: on an
   RTX 3090 with a Ryzen 5 5600X (5M HG002 pairs on hs38, 8 threads), bwa-mem3
   0.16.0 `--compat=bwa-mem` on the CPU took 97.7 s (761 s of CPU time) and
   `wgse-bwa --cuda` 131.4 s (1006 s), against upstream bwa's 472.5 s, all with

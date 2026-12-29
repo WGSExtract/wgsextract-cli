@@ -290,47 +290,50 @@ def read_alignments(
     """Reads overlapping the panel's tracts: (contig, start, sequence, MAPQ)."""
     bed = work / "ystr.bed"
     rows = sorted({(t.start - 1, t.end) for parts in panel.values() for t in parts})
-    bed.write_text(
-        "".join(f"{contig}\t{s}\t{e}\n" for s, e in rows),
-        encoding="utf-8",
-        newline="\n",
-    )
-    slice_regions = (
-        min_max_regions(
-            [
-                *((contig, s + 1) for s, _ in rows),
-                *((contig, e) for _, e in rows),
-            ],
-            padding=1000,
+    try:
+        bed.write_text(
+            "".join(f"{contig}\t{s}\t{e}\n" for s, e in rows),
+            encoding="utf-8",
+            newline="\n",
         )
-        if rows
-        else [contig]
-    )
-    with ExitStack() as copies:
-        reads_path = Path(
-            working_alignment_slice(
-                copies,
-                str(path),
-                slice_regions,
-                reference=str(reference) if reference else None,
-                access="sampled",
-                scope_fraction=0.02,
-                disk=[(str(work), 16 * 1024 * 1024)],
-                indexed=True,
+        slice_regions = (
+            min_max_regions(
+                [
+                    *((contig, s + 1) for s, _ in rows),
+                    *((contig, e) for _, e in rows),
+                ],
+                padding=1000,
             )
+            if rows
+            else [contig]
         )
-        command = ["samtools", "view", "-F", EXCLUDE_FLAGS, "-M", "-L", str(bed)]
-        if reference and reads_path.suffix.lower() == ".cram":
-            command += ["-T", str(reference)]
-        command.append(str(reads_path))
-        out = run_command(command, capture_output=True).stdout
-    reads = []
-    for line in out.splitlines():
-        fields = line.split("\t", 10)
-        if len(fields) < 10 or fields[9] == "*":
-            continue
-        reads.append((fields[2], int(fields[3]), fields[9], int(fields[4])))
-    return reads
+        with ExitStack() as copies:
+            reads_path = Path(
+                working_alignment_slice(
+                    copies,
+                    str(path),
+                    slice_regions,
+                    reference=str(reference) if reference else None,
+                    access="sampled",
+                    scope_fraction=0.02,
+                    disk=[(str(work), 16 * 1024 * 1024)],
+                    indexed=True,
+                )
+            )
+            command = ["samtools", "view", "-F", EXCLUDE_FLAGS, "-M", "-L", str(bed)]
+            if reference and reads_path.suffix.lower() == ".cram":
+                command += ["-T", str(reference)]
+            command.append(str(reads_path))
+            out = run_command(command, capture_output=True).stdout
+        reads = []
+        for line in out.splitlines():
+            fields = line.split("\t", 10)
+            if len(fields) < 10 or fields[9] == "*":
+                continue
+            reads.append((fields[2], int(fields[3]), fields[9], int(fields[4])))
+        return reads
+    finally:
+        bed.unlink(missing_ok=True)
 
 
 def header_lengths(path: Path) -> dict[str, int]:
@@ -508,7 +511,6 @@ def analyze(
     reads = read_alignments(
         input_path, contig, tracts(build, include_extended), output, reference
     )
-    (output / "ystr.bed").unlink(missing_ok=True)
     calls = call_markers(
         reads,
         contig,

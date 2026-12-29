@@ -626,6 +626,8 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
             403,
             "path_not_allowed",
         )
+        # Import admission reserves a durable version even when validation fails.
+        inv = _inventory(client, including_unlisted=True)
         status_imp, _ = client.request(
             "POST",
             "/library/import",

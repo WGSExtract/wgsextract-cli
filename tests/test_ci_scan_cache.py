@@ -27,6 +27,68 @@ def scan_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ci_scan_cache, "DIRECTORY", tmp_path / "scan-cache")
 
 
+@pytest.mark.parametrize("directory", sorted(ci_test_dependencies.IGNORED))
+@pytest.mark.parametrize("cached", [False, True])
+def test_3168_generated_directories_do_not_change_input_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str, cached: bool
+) -> None:
+    root = tmp_path / "checkout"
+    (root / "tests").mkdir(parents=True)
+    (root / "pkg").mkdir()
+    reader = "tests/test_reader.py"
+    fixture = "tests/test_fixture.py"
+    (root / reader).write_text(
+        f'INPUT = "{directory}/../pkg/data.txt"\n', encoding="utf-8"
+    )
+    (root / fixture).write_text(
+        'import os\nINPUT = os.path.join("out", "..", "pkg")\n',
+        encoding="utf-8",
+    )
+    if not cached:
+        monkeypatch.setattr(ci_scan_cache, "DIRECTORY", None)
+
+    def snapshot() -> tuple[dict[str, frozenset[str]], list[str] | str]:
+        with pytest.MonkeyPatch.context() as mp:
+            _isolate_ci_caches(mp)
+            return referenced_inputs.__wrapped__(root), select_tests(
+                ["pkg/data.txt"], repository=root
+            )
+
+    absent = snapshot()
+    (root / directory).mkdir()
+    present = snapshot()
+    (root / directory).rmdir()
+    removed = snapshot()
+    assert absent == present == removed
+    assert absent[0]["pkg/data.txt"] == {reader}
+    assert reader in absent[1]
+    assert fixture not in absent[1]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '"out/../pkg/data.txt"',
+        'Path("out/../pkg/data.txt")',
+        'Path("out") / ".." / "pkg" / "data.txt"',
+        'Path("out").joinpath("..", "pkg", "data.txt")',
+        'Path("out").glob("../pkg/*.txt")',
+        'Path(__file__).resolve().parents[1] / "out" / ".." / "pkg" / "data.txt"',
+    ],
+)
+def test_3168_normalized_repository_reads_selected_without_output_directory(
+    tmp_path: Path, expression: str
+) -> None:
+    root = tmp_path / "checkout"
+    (root / "tests").mkdir(parents=True)
+    (root / "pkg").mkdir()
+    reader = "tests/test_reader.py"
+    (root / reader).write_text(
+        f"from pathlib import Path\nread({expression})\n", encoding="utf-8"
+    )
+    assert reader in select_tests(["pkg/data.txt"], repository=root)
+
+
 def test_3112_only_rescan_changed_sources_and_invalidated_probes(
     tmp_path: Path,
 ) -> None:

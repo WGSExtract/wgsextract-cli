@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
@@ -197,7 +198,7 @@ func walkHopsInRootFD(
 		if serr != nil {
 			closeOwned()
 			if step.viaLink {
-				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+				return nil, nil, confined.FileMeta{}, browseLinkError(serr)
 			}
 			return nil, nil, confined.FileMeta{}, serr
 		}
@@ -214,7 +215,7 @@ func walkHopsInRootFD(
 			rawTarget, rerr := confined.ReadlinkChild(parentFD, part)
 			if rerr != nil {
 				closeOwned()
-				return nil, nil, confined.FileMeta{}, confined.ErrSymlink
+				return nil, nil, confined.FileMeta{}, browseLinkError(rerr)
 			}
 			nextParts, ok := authorizeLinkHop(rawTarget, root, curParts)
 			if !ok {
@@ -277,12 +278,12 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil, nil, nil, errNotFound("This location is no longer available.")
 		}
-		return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+		return nil, nil, nil, nil, errBrowseIO(err)
 	}
 	rootMeta, err := confined.FileHandleMeta(rootFD)
 	if err != nil {
 		_ = rootFD.Close()
-		return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+		return nil, nil, nil, nil, errBrowseIO(err)
 	}
 	visited := map[confined.ObjectID]struct{}{rootMeta.ObjectID(): {}}
 	curFD := rootFD
@@ -302,7 +303,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			if errors.Is(serr, os.ErrNotExist) {
 				return nil, nil, nil, nil, errNotFound("This location is no longer available.")
 			}
-			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			return nil, nil, nil, nil, errBrowseIO(serr)
 		}
 		if meta.IsSymlink {
 			if !confined.SupportsDirFDLinks() {
@@ -312,7 +313,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			rawTarget, rerr := confined.ReadlinkChild(curFD, seg)
 			if rerr != nil {
 				closeAll()
-				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+				return nil, nil, nil, nil, errBrowseIO(rerr)
 			}
 			nextParts, ok := authorizeLinkHop(rawTarget, root, curParts)
 			if !ok {
@@ -325,7 +326,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 					_ = owned[i].Close()
 				}
 				closeAll()
-				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+				return nil, nil, nil, nil, errBrowseIO(werr)
 			}
 			var nextFD *os.File
 			if len(resolved) == 0 {
@@ -346,13 +347,13 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			}
 			if oerr != nil {
 				closeAll()
-				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+				return nil, nil, nil, nil, errBrowseIO(oerr)
 			}
 			nmeta, nerr := confined.FileHandleMeta(nextFD)
 			if nerr != nil {
 				_ = nextFD.Close()
 				closeAll()
-				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+				return nil, nil, nil, nil, errBrowseIO(nerr)
 			}
 			id := nmeta.ObjectID()
 			if _, cyc := visited[id]; cyc {
@@ -378,13 +379,13 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			if errors.Is(oerr, os.ErrNotExist) {
 				return nil, nil, nil, nil, errNotFound("This location is no longer available.")
 			}
-			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			return nil, nil, nil, nil, errBrowseIO(oerr)
 		}
 		nmeta, nerr := confined.FileHandleMeta(nextFD)
 		if nerr != nil {
 			_ = nextFD.Close()
 			closeAll()
-			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
+			return nil, nil, nil, nil, errBrowseIO(nerr)
 		}
 		visited[nmeta.ObjectID()] = struct{}{}
 		if curFD != rootFD {
@@ -418,7 +419,7 @@ func resolveBrowseChild(
 	}
 	rawTarget, rerr := confined.ReadlinkChild(dirFD, name)
 	if rerr != nil {
-		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+		return nil, nil, "", "", confined.FileMeta{}, browseLinkError(rerr)
 	}
 	nextParts, ok := authorizeLinkHop(rawTarget, root, dirParts)
 	if !ok {
@@ -429,7 +430,7 @@ func resolveBrowseChild(
 		for i := len(owned) - 1; i >= 0; i-- {
 			_ = owned[i].Close()
 		}
-		return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
+		return nil, nil, "", "", confined.FileMeta{}, browseLinkError(werr)
 	}
 	if tmeta.IsDir {
 		if len(resolved) == 0 {
@@ -805,6 +806,8 @@ func (s *Service) resolveGenomeSelectionWith(
 				selErr = errFileOnlineOnly(base)
 			} else if errors.Is(ierr, confined.ErrSymlink) || errors.Is(ierr, confined.ErrNotRegular) {
 				selErr = errPathNotAllowed("This location is not available.")
+			} else if errors.Is(ierr, errInvalidGzipContent) {
+				selErr = errUsage("Choose a supported genome file.")
 			} else {
 				selErr = errFileChanged()
 			}
@@ -853,4 +856,13 @@ func (s *Service) resolveGenomeSelectionWith(
 		return nil, selErr
 	}
 	return sel, nil
+}
+
+// Refused or stale link targets retain their existing classification; real I/O
+// failures must survive resolution so saved-file diagnostics can report them.
+func browseLinkError(err error) error {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, confined.ErrOutsideRoot) {
+		return confined.ErrSymlink
+	}
+	return err
 }

@@ -532,6 +532,9 @@ func (s *Server) runDataSourceScriptWithConfiguredPython(
 	if res.ExitCode == nil || *res.ExitCode != 0 {
 		return "", true, runner.NewDataSourceProcessError(spec.Path, res.ExitCode, res.Stderr)
 	}
+	if res.StdoutTruncated {
+		return "", true, fmt.Errorf("Data source %s stdout was truncated.", spec.Path)
+	}
 	return res.Stdout, true, nil
 }
 

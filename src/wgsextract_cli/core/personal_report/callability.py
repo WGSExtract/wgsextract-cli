@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import gene_lists
@@ -156,6 +156,49 @@ def _blocked(
     return None
 
 
+def _readable_document(document: object) -> TypeGuard[dict[str, Any]]:
+    """Check the fields consumed below, including nested evidence and gene rows."""
+    if not isinstance(document, dict) or document.get("schema") != ec.SCHEMA:
+        return False
+    required = {
+        "gene_list": ("name",),
+        "evidence": ("file",),
+        "exon_model": ("name", "transcripts"),
+        "thresholds": (),
+        "unassessed_variant_classes": (),
+    }
+    for key, fields in required.items():
+        value = document.get(key)
+        if not isinstance(value, dict) or not all(field in value for field in fields):
+            return False
+    genes = document.get("genes")
+    if not isinstance(genes, list):
+        return False
+    for gene in genes:
+        if not isinstance(gene, dict) or not all(
+            key in gene
+            for key in (
+                "gene",
+                "transcript",
+                "state",
+                "coding_exons",
+                "not_callable",
+                "exons",
+                "bases",
+                "readable_bases",
+                "reasons",
+            )
+        ):
+            return False
+        if not isinstance(gene["exons"], dict) or ec.CALLABLE not in gene["exons"]:
+            return False
+        if not isinstance(gene["not_callable"], dict):
+            return False
+        if not isinstance(gene["reasons"], list):
+            return False
+    return True
+
+
 def _exon_callability(
     ctx: _Context, clinvar: ReportClinvarDocument
 ) -> ReportCallabilityDocument:
@@ -188,7 +231,8 @@ def _exon_callability(
         document = json.loads(path.read_text(encoding="utf-8")) if path else None
     except (OSError, ValueError):
         document = None
-    if not isinstance(document, dict) or document.get("schema") != ec.SCHEMA:
+    if not _readable_document(document):
+        section["status"] = "not_run"
         section["warnings"].append(
             ReportWarningDocument(
                 code="callability_unreadable",

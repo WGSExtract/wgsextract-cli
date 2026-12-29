@@ -786,7 +786,19 @@ func (s *Server) handleNativeV1RunOp(
 		lib := ws.nativeLibrary
 		reqCtx := r.Context()
 		checkRemoveSource = func(paths []string) error {
+			// Submit has reserved the removal but hasn't admitted it. Import
+			// checks the workspace under scanMu, so don't hold a workspace
+			// reader while waiting for that lock: a queued writer blocks import.
+			s.workspaceMu.RUnlock()
 			err := lib.CheckPathsNotLabProtected(reqCtx, paths)
+			s.workspaceMu.RLock()
+			if s.workspace.generation != ws.generation {
+				return &jobs.RequestError{
+					Status:  http.StatusConflict,
+					Code:    "workspace_changed",
+					Message: "The job server changed. Refresh and try again.",
+				}
+			}
 			if err == nil {
 				return nil
 			}
@@ -808,9 +820,8 @@ func (s *Server) handleNativeV1RunOp(
 	if s.onBeforeNativeSubmit != nil {
 		s.onBeforeNativeSubmit()
 	}
-	// Hold workspaceMu.RLock across the final generation check and mgr.Submit so no
-	// concurrent UpdateWorkspace / swapWorkspaceIfGeneration can advance the workspace
-	// generation between validation and job admission (lock order: workspaceMu -> mgr.mu).
+	// Pin the generation through admission (workspaceMu -> mgr.mu). Only
+	// checkRemoveSource drops the pin and revalidates before Submit can proceed.
 	s.workspaceMu.RLock()
 	if s.workspace.generation != ws.generation {
 		s.workspaceMu.RUnlock()

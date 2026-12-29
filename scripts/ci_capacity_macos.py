@@ -12,7 +12,13 @@ from typing import Any
 
 from scripts.ci_certifications import MACOS_PR_LAYERS, certifications
 from scripts.ci_changes import glimpse2_routes, routes
-from scripts.ci_select_tests import os_selection, ready_test_selection, select_tests
+from scripts.ci_macos_routes import platform_code_relevant
+from scripts.ci_select_tests import (
+    macos_test_required,
+    os_selection,
+    ready_test_selection,
+    select_tests,
+)
 from scripts.ci_test_shards import LANES
 
 AREA = "pr_ci.yml"
@@ -254,8 +260,25 @@ def forecast(
         if "glimpse2.yml" in result and not glimpse2_routes(paths)["arm64"]:
             del result["glimpse2.yml"]
         cli = routes(paths)["cli"]
-        tests = ready_test_selection(paths, select_tests(paths))
-        lanes = os_selection(paths, tests, cli=cli)
+        affected = select_tests(paths)
+        macos_required = macos_test_required(
+            paths,
+            affected,
+            diff_relevant=any(
+                file["status"] == "removed"
+                or "patch" not in file
+                or platform_code_relevant(file["filename"], file["patch"])
+                for file in files
+                if not file["filename"].endswith(".md")
+            ),
+        )
+        tests = ready_test_selection(paths, affected)
+        lanes = os_selection(
+            paths,
+            tests,
+            cli=cli,
+            macos_required=macos_required,
+        )
         valid = (
             certifications(repository, {"pull_request": pull}, api)
             if check_certificate and (result or lanes["macos"])
@@ -264,7 +287,7 @@ def forecast(
         for workflow, layer in MACOS_PR_LAYERS.items():
             if layer in valid:
                 result.pop(f"{workflow}.yml", None)
-        if could_move(files):
+        if could_move(files) and lanes["macos"]:
             # Only the hosted merge tree can prove a pure move. Never assume
             # its separate hosted import/collection guard is certified.
             result[AREA] = AREA_SHARDS
@@ -374,6 +397,7 @@ PENDING_MAC = {
     "macos_clair3.yml": unexpanded(1),
     "macos_deepvariant.yml": unexpanded(1),
     "vep_rs.yml": pending_release_package,
+    "warm_daemon_cache.yml": unexpanded(1),
 }
 
 
@@ -393,6 +417,8 @@ def pending_jobs(state: PendingRun, inventory: WorkflowInventory) -> int:
     if event == "pull_request":
         if name != AREA and name not in READY_MAC:
             return 0
+    elif event == "push" and name == "warm_daemon_cache.yml":
+        return rule(state)
     elif event not in {"workflow_dispatch", "schedule"}:
         return 0
     return rule(state)

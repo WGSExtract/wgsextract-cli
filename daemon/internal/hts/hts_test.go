@@ -344,3 +344,33 @@ func TestSniffFileRefusesOnlineOnlyWithoutOpeningBody(t *testing.T) {
 		}
 	})
 }
+
+func TestSniffRejectsWhitespaceFASTQIdentifier(t *testing.T) {
+	_, err := SniffReader(strings.NewReader("@   \nAC\n+\nII\n"), DefaultHeaderLimit)
+	if !errors.Is(err, ErrUnrecognizedFormat) {
+		t.Fatalf("expected unrecognized FASTQ, got %v", err)
+	}
+}
+
+func TestSniffVCFContigExactKeys(t *testing.T) {
+	header := "##fileformat=VCFv4.2\n##contig=<OtherID=wrong,Otherlength=77,ID=chr1,length=100>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+	info, err := SniffReader(strings.NewReader(header), DefaultHeaderLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Contigs) != 1 || info.Contigs["chr1"] != 100 {
+		t.Fatalf("wrong contig metadata: %v", info.Contigs)
+	}
+}
+
+func TestVCFContigQuotedFieldsDoNotSupplyKeys(t *testing.T) {
+	for _, fields := range []string{
+		`ID=chr1,length=100,description="x,ID=old,length=77,y"`,
+		`description="x,ID=old,length=77,y",ID=chr1,length=100`,
+	} {
+		got := ParseVCFContigs("##contig=<" + fields + ">\n")
+		if len(got) != 1 || got["chr1"] != 100 {
+			t.Errorf("fields %s gave %v", fields, got)
+		}
+	}
+}

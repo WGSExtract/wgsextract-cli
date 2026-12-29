@@ -894,6 +894,9 @@ function Invoke-UninstallValidation {
         $reader = [System.IO.StreamReader]::new($stream, [System.Text.UTF8Encoding]::new($false))
 
         while ($true) {
+            if ($cts.IsCancellationRequested) {
+                throw "uninstall timeout after $SetupTimeoutSeconds seconds"
+            }
             $lineTask = $reader.ReadLineAsync()
             while (-not $lineTask.Wait(250)) {
                 if ($cts.IsCancellationRequested) {

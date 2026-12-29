@@ -315,6 +315,9 @@ func readBAMIndexActiveRefIDs(baiPath string, maxRefs int) (map[int]struct{}, bo
 				continue
 			}
 			skipBytes := int64(nChunk) * 16
+			if skipBytes > int64(r.Len()) {
+				return nil, false
+			}
 			if skipBytes > 0 {
 				if _, err := r.Seek(skipBytes, io.SeekCurrent); err != nil {
 					return nil, false
@@ -326,6 +329,9 @@ func readBAMIndexActiveRefIDs(baiPath string, maxRefs int) (map[int]struct{}, bo
 		}
 		var nIntv int32
 		if err := binary.Read(r, binary.LittleEndian, &nIntv); err != nil || nIntv < 0 {
+			return nil, false
+		}
+		if int64(nIntv)*8 > int64(r.Len()) {
 			return nil, false
 		}
 		if nIntv > 0 {

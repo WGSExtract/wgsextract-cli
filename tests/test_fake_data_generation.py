@@ -732,3 +732,59 @@ def test_legacy_variants_keep_every_deletion_and_shift_later_snps():
     seq, cigar = fake_data._apply_legacy_variants(list(ref), 100, variants)
     assert cigar == "30M5D15M5D45M"
     assert seq == ref[:30] + ref[35:50] + ref[55:62] + "T" + ref[63:]
+
+
+@needs_htslib
+def test_t2t_full_size_canonical_lengths(tmp_path, monkeypatch):
+    from wgsextract_cli.core.chromosomes import autosome_lengths
+
+    _generate(
+        tmp_path, monkeypatch, full_size=True, coverage=0, build="t2t", types=["bam"]
+    )
+    header = run_command(
+        ["samtools", "view", "-H", str(tmp_path / "fake.bam")], capture_output=True
+    ).stdout
+    lengths = {}
+    for line in header.splitlines():
+        if line.startswith("@SQ"):
+            tags = dict(field.split(":", 1) for field in line.split("\t")[1:])
+            lengths[tags["SN"]] = int(tags["LN"])
+    assert {str(c): lengths[f"chr{c}"] for c in range(1, 23)} == autosome_lengths("t2t")
+
+
+@needs_htslib
+def test_vcf_only_does_not_budget_bam(tmp_path, monkeypatch):
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: (0, 0, 2 * 1024**3))
+    _generate(tmp_path, monkeypatch, full_size=True, coverage=1, types=["vcf"])
+    assert (tmp_path / "fake.vcf.gz").exists()
+
+
+@needs_htslib
+def test_fastq_conversion_failure_cleans_intermediates(tmp_path, monkeypatch):
+    original_command = fake_data.run_command
+
+    def command(args, **kwargs):
+        if args[1] == "fastq":
+            subprocess.run([sys.executable, "-c", "raise SystemExit(1)"], check=True)
+        return original_command(args, **kwargs)
+
+    monkeypatch.setattr(fake_data, "run_command", command)
+    with pytest.raises(subprocess.CalledProcessError):
+        _generate(tmp_path, monkeypatch, full_size=True, coverage=0, types=["fastq"])
+    assert not list(tmp_path.glob("*.bam*"))
+
+
+def test_bam_only_dependencies(tmp_path, monkeypatch):
+    from wgsextract_cli.api._specs.dev import DevFakeDataParams
+    from wgsextract_cli.core import ref_library
+
+    checked, logged = [], []
+    monkeypatch.setattr(fake_data_cmd, "verify_dependencies", checked.extend)
+    monkeypatch.setattr(fake_data_cmd, "log_dependency_info", logged.extend)
+    monkeypatch.setattr(ref_library, "get_available_genomes", lambda: [])
+    monkeypatch.setattr(
+        fake_data_cmd, "generate_fake_genomics_data", lambda *a, **k: None
+    )
+    fake_data_cmd.run_fake_data(DevFakeDataParams(outdir=tmp_path, types="bam"))
+    assert checked == ["samtools"]
+    assert logged == checked

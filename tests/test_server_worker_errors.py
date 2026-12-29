@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import textwrap
 import threading
 from pathlib import Path
 from typing import Any
@@ -46,10 +47,14 @@ def _run_worker_subprocess(
     request: dict[str, Any],
     *,
     env: dict[str, str] | None = None,
+    command: list[str] | None = None,
     cancel_after_request: bool = False,
+    timeout: float = 30,
 ) -> tuple[int, list[dict[str, Any]], str]:
     proc = subprocess.Popen(
-        [sys.executable, "-m", "wgsextract_cli.server.worker"],
+        command
+        if command is not None
+        else [sys.executable, "-m", "wgsextract_cli.server.worker"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -61,9 +66,8 @@ def _run_worker_subprocess(
     assert proc.stdout is not None
     assert proc.stderr is not None
 
-    # Keep stdin open until the result line arrives (matching wgsextractd so a
-    # cancel test proves the `cancel` command—not stdin EOF—triggered cancel),
-    # while bounding pipe reads and exit with a hard 30s deadline.
+    # Keep stdin open until the result line arrives, matching wgsextractd,
+    # while bounding pipe reads and exit with a watchdog.
     timed_out = threading.Event()
 
     def _kill_stalled() -> None:
@@ -71,7 +75,7 @@ def _run_worker_subprocess(
         if proc.poll() is None:
             proc.kill()
 
-    watchdog = threading.Timer(30.0, _kill_stalled)
+    watchdog = threading.Timer(timeout, _kill_stalled)
     watchdog.start()
     try:
         payload = json.dumps(request) + "\n"
@@ -86,7 +90,7 @@ def _run_worker_subprocess(
             if '"event": "result"' in line or '"event":"result"' in line:
                 break
         proc.stdin.close()
-        rest_out, stderr = proc.communicate(timeout=30)
+        rest_out, stderr = proc.communicate(timeout=timeout)
         for line in rest_out.splitlines():
             if line.strip():
                 stdout_lines.append(line)
@@ -297,25 +301,68 @@ def test_worker_subprocess_emits_structured_error_on_lost_workspace_lease(
     assert "Traceback (most recent call last):" in stderr
 
 
-def test_worker_subprocess_observes_queued_cancel_before_workspace_use(
-    tmp_path: Path,
-) -> None:
-    env = dict(os.environ)
-    env["XDG_DATA_HOME"] = str(tmp_path / "xdg-data")
-    env["LOCALAPPDATA"] = str(tmp_path / "local-app-data")
+@pytest.mark.parametrize(
+    "cancel_first", [False, True], ids=["lease-first", "cancel-first"]
+)
+def test_worker_lost_lease_respects_observed_cancellation(cancel_first):
+    script = textwrap.dedent(
+        f"""
+        import threading
+        from wgsextract_cli.core import workspace_activity
+        from wgsextract_cli.server import worker
+
+        cancel_first = {cancel_first!r}
+        release_cancel = threading.Event()
+        observed_cancel = threading.Event()
+        real_workspace_use = workspace_activity.workspace_use
+
+        class ObservedThread(threading.Thread):
+            def run(self):
+                if not cancel_first:
+                    assert release_cancel.wait(5), "cancel watcher was not released"
+                try:
+                    super().run()
+                finally:
+                    observed_cancel.set()
+
+        def workspace_use(lease):
+            if cancel_first:
+                assert observed_cancel.wait(5), "cancel was not observed before lease validation"
+            return real_workspace_use(lease)
+
+        # Main starts its control watcher through this public thread boundary.
+        # The real watcher and private pipes run unchanged in this process.
+        threading.Thread = ObservedThread
+        workspace_activity.workspace_use = workspace_use
+        try:
+            rc = worker.main()
+        finally:
+            release_cancel.set()
+            assert observed_cancel.wait(5), "cancel watcher did not finish"
+        raise SystemExit(rc)
+        """
+    )
+    request = {
+        "op": "inspect",
+        "params": {},
+        "workspace_lease": "use-999999-00000000-0000-4000-8000-000000000000",
+    }
     returncode, events, stderr = _run_worker_subprocess(
-        {
-            "op": "inspect",
-            "params": {},
-            "workspace_lease": "use-999999-00000000-0000-4000-8000-000000000000",
-        },
-        env=env,
+        request,
+        command=[sys.executable, "-c", script],
         cancel_after_request=True,
+        timeout=15,
     )
     assert returncode == 0, stderr
-    assert len(events) == 1
-    assert events[0]["event"] == "result"
-    result = events[0]["result"]
-    assert result["status"] == "cancelled"
-    assert result["exit_code"] == 130
-    assert result["error"]["kind"] == "cancelled"
+    [event] = events
+    assert event["event"] == "result"
+    result = event["result"]
+    if cancel_first:
+        assert result["status"] == "cancelled"
+        assert result["exit_code"] == 130
+        assert result["error"]["kind"] == "cancelled"
+    else:
+        assert result["status"] == "failed"
+        assert result["exit_code"] == 1
+        assert result["error"]["code"] == "failure"
+        assert "workspace lease" in result["error"]["message"].lower()

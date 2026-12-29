@@ -1,3 +1,4 @@
+import type { ResultWarningRecord } from "../../../app/shared/generated/result-records.ts";
 import type {
   Job as ServerJob,
   JobDetail as ServerJobDetail,
@@ -115,7 +116,7 @@ export interface Job
     inputs?: JobOutput[];
     details?: Record<string, unknown>;
     outputs?: JobOutput[];
-    warnings?: Diagnostic[];
+    warnings?: (Diagnostic & Partial<Pick<ResultWarningRecord, "details">>)[];
     error?: Diagnostic;
     metrics?: Record<string, unknown>;
     provenance?: JobProvenance;

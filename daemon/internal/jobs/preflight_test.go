@@ -297,7 +297,9 @@ if action == "list_ops":
 elif action == "prepare" and req["op"] == "bad/path":
     print(json.dumps({"ok": False, "error": {"status": 403, "code": "path_not_allowed", "message": "outside allowed"}}))
 elif action == "estimate":
-    print(json.dumps({"ok": True, "data": {"ready": True, "params": req["params"], "diagnostics": []}}))
+    print(json.dumps({"ok": True, "data": {"ready": True, "params": req["params"], "diagnostics": [],
+        "working_copy_mode":"", "steps":[], "memory_bytes":None, "output_bytes":None, "temp_bytes":None,
+        "download_bytes":None, "uncertainty":[], "disk":None, "threads":None, "wall_time_class":None, "unknown":[]}}))
 elif action == "lookup" and req["name"] == "read_manifest":
     print(json.dumps({"ok": True, "data": {"schema": "wgsextract.result.v1", "status": "ok"}}))
 else:
@@ -337,7 +339,7 @@ else:
 	if err != nil {
 		t.Fatalf("Estimate: %v", err)
 	}
-	if ready, _ := est["ready"].(bool); !ready {
+	if !est.Ready {
 		t.Fatalf("expected ready=true, got %+v", est)
 	}
 
@@ -360,6 +362,7 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 		Executable: pyExec,
 		Timeout:    15 * time.Second,
 	}
+	t.Cleanup(eval.Close)
 	pctx := PreflightContext{Allowed: []string{}}
 
 	ops, err := eval.ListOperations(context.Background(), pctx)
@@ -621,5 +624,15 @@ func assertRequestError(t *testing.T, err error, wantStatus int, wantCode string
 	}
 	if reqErr.Status != wantStatus || reqErr.Code != wantCode {
 		t.Fatalf("got RequestError(%d, %q, %q), want (%d, %q)", reqErr.Status, reqErr.Code, reqErr.Message, wantStatus, wantCode)
+	}
+}
+
+func TestOneShotPreflightRejectsSuccessfulJSONWithFailedExit(t *testing.T) {
+	py, script := writeFakeStaticPreflightScript(t, "import sys\nprint('{\"ok\":true,\"data\":{}}', flush=True)\nsys.exit(3)\n")
+	eval := &PythonPreflightEvaluator{Executable: py, Args: []string{script}, Timeout: 10 * time.Second}
+	defer eval.Close()
+	_, err := eval.invoke(context.Background(), preflightBridgeRequest{})
+	if err == nil {
+		t.Fatal("successful JSON hid failed helper exit")
 	}
 }

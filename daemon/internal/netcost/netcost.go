@@ -26,6 +26,10 @@ type inflightCall struct {
 // Detect probes the local OS network cost, coalescing simultaneous callers
 // without caching completed snapshots so network changes take effect immediately.
 func Detect() string {
+	return detect(detectOS)
+}
+
+func detect(probe func() string) string {
 	inflightMu.Lock()
 	if call := inflight; call != nil {
 		inflightMu.Unlock()
@@ -36,19 +40,18 @@ func Detect() string {
 	inflight = call
 	inflightMu.Unlock()
 
-	val := detectOS()
+	val := probe()
 	switch val {
 	case Unconstrained, Constrained:
 	default:
 		val = Unknown
 	}
-	call.val = val
-	close(call.done)
-
 	inflightMu.Lock()
+	call.val = val
 	if inflight == call {
 		inflight = nil
 	}
+	close(call.done)
 	inflightMu.Unlock()
 	return val
 }

@@ -46,14 +46,38 @@ func currentErrno() error {
 	return syscall.Errno(*p)
 }
 
-func withThreadPolicy(policy int32, fn func() error) (retErr error) {
+func withThreadPolicy(policy int32, fn func() error) error {
+	type outcome struct {
+		err        error
+		panicValue any
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		var result outcome
+		defer func() { result.panicValue = recover(); done <- result }()
+		result.err = applyDarwinThreadPolicy(policy, fn)
+	}()
+	result := <-done
+	if result.panicValue != nil {
+		panic(result.panicValue)
+	}
+	return result.err
+}
+
+func applyDarwinThreadPolicy(policy int32, fn func() error) (retErr error) {
 	if err := initLibSystem(); err != nil {
 		return err
 	}
 	// Pin this goroutine to its OS thread so IOPOL_SCOPE_THREAD cannot leak
 	// to other goroutines or lose its policy on goroutine migration.
 	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	restored := true
+	defer func() {
+		// A locked goroutine exiting retires its thread if restoration failed.
+		if restored {
+			runtime.UnlockOSThread()
+		}
+	}()
 
 	prev := getiopolicyNP(IOPolTypeVFSMaterializeDatalessFiles, IOPolScopeThread)
 	if prev == -1 {
@@ -67,10 +91,9 @@ func withThreadPolicy(policy int32, fn func() error) (retErr error) {
 	}
 	defer func() {
 		if rc := setiopolicyNP(IOPolTypeVFSMaterializeDatalessFiles, IOPolScopeThread, prev); rc == -1 {
+			restored = false
 			restoreErr := fmt.Errorf("restore setiopolicy_np(%d) failed: %w", prev, currentErrno())
-			if retErr == nil {
-				retErr = restoreErr
-			}
+			retErr = errors.Join(retErr, restoreErr)
 		}
 	}()
 	return fn()
@@ -89,6 +112,23 @@ func isOnlineOnlyPath(_ context.Context, filePath string) (bool, error) {
 }
 
 func probePlatform(goos, goarch string) (ProbeResult, error) {
+	type outcome struct {
+		result ProbeResult
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		// The diagnostic's manual transitions must never return a modified
+		// thread to the scheduler, even if restoring its initial policy fails.
+		runtime.LockOSThread()
+		result, err := probePlatformThread(goos, goarch)
+		done <- outcome{result, err}
+	}()
+	result := <-done
+	return result.result, result.err
+}
+
+func probePlatformThread(goos, goarch string) (ProbeResult, error) {
 	res := ProbeResult{
 		GOOS:      goos,
 		GOARCH:    goarch,

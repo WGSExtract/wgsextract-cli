@@ -18,6 +18,9 @@ inputs:
       "auto" to install whenever npm-install is not "none").
     required: false
     default: auto
+  go-cache:
+    description: Restore trusted Go compiler inputs for CLI tests, never release builds.
+    default: "false"
   rust:
     description: Install the current stable Rust toolchain ("true" or "false").
     required: false
@@ -44,6 +47,16 @@ inputs:
       npm ci checks them against package-lock.json.
     required: false
     default: "true"
+outputs:
+  go-cache-key:
+    description: Exact Go input cache key for a trusted caller to save after building.
+    value: ${{ steps.go-cache-plan.outputs.key }}
+  go-cache-paths:
+    description: Go compiler and module download directories.
+    value: ${{ steps.go-cache-plan.outputs.paths }}
+  go-cache-hit:
+    description: Whether the exact Go input cache was restored.
+    value: ${{ steps.go-cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -52,6 +65,28 @@ runs:
       with:
         go-version-file: daemon/go.mod
         cache: false
+    - name: Locate Go compiler and module inputs
+      id: go-cache-plan
+      if: inputs.go-cache == 'true' && (inputs.go == 'true' || (inputs.go == 'auto' && inputs.npm-install != 'none'))
+      shell: bash
+      env:
+        MODULE_HASH: ${{ hashFiles('daemon/go.mod', 'daemon/go.sum') }}
+      run: |
+        version=$(go env GOVERSION)
+        echo "key=go-inputs-v1-${RUNNER_OS}-${RUNNER_ARCH}-${version}-${MODULE_HASH}" >> "$GITHUB_OUTPUT"
+        {
+          echo 'paths<<GO_CACHE_PATHS'
+          go env GOCACHE
+          echo "$(go env GOPATH)/pkg/mod"
+          echo 'GO_CACHE_PATHS'
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore Go compiler and module inputs
+      id: go-cache
+      if: inputs.go-cache == 'true' && (inputs.go == 'true' || (inputs.go == 'auto' && inputs.npm-install != 'none'))
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.go-cache-plan.outputs.paths }}
+        key: ${{ steps.go-cache-plan.outputs.key }}
 
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       if: inputs.npm-install != 'none'

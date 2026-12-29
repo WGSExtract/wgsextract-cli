@@ -152,10 +152,9 @@ def _git_short_sha(root: Path | None) -> str:
         )
         if raw_direct:
             payload = json.loads(raw_direct)
+            vcs_info = payload.get("vcs_info") if isinstance(payload, dict) else None
             commit_id = (
-                payload.get("vcs_info", {}).get("commit_id")
-                if isinstance(payload, dict)
-                else None
+                vcs_info.get("commit_id") if isinstance(vcs_info, dict) else None
             )
             if isinstance(commit_id, str) and _HEX_SHA.fullmatch(commit_id):
                 return commit_id[:9].lower()

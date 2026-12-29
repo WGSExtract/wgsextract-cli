@@ -4025,6 +4025,7 @@
 "next.library.limit.added" = "Ce fichier a été ajouté, mais il ne figure pas dans cette liste incomplète. Le fichier lui-même est en sécurité et peut toujours être ouvert directement dans un outil."  # i18n-source-hash:7054ef86
 "next.library.limit.assignment" = "Impossible de vérifier à qui appartient ce fichier. Vérifiez que les dossiers de la bibliothèque sont lisibles et disponibles hors ligne."  # i18n-source-hash:51c51c7a
 "next.library.limit.bound" = "La vérification du propriétaire a atteint sa limite de temps ou de taille à %{path}. Vérifiez l’accès aux dossiers ou réduisez le nombre ou la taille des catalogues."  # i18n-source-hash:73993cc8
+"next.library.limit.catalogRestore" = "La modification n’a pas été enregistrée et ces catalogues n’ont pas pu être restaurés : %{path}. Actualisez la bibliothèque et vérifiez les modifications."  # i18n-source-hash:c2002d8a
 "next.library.limit.count.one" = "La bibliothèque s’est arrêtée après avoir répertorié %{count} fichier."  # i18n-source-hash:6412681e
 "next.library.limit.count.other" = "La bibliothèque s’est arrêtée après avoir répertorié %{count} fichiers."  # i18n-source-hash:824bd526
 "next.library.limit.link" = "Impossible de vérifier le propriétaire via le lien %{path}. Utilisez le fichier ou le dossier d’origine."  # i18n-source-hash:530ee3f9
@@ -4291,6 +4292,19 @@
 "next.policy.unavailableTag" = "Indisponible"  # i18n-source-hash:2c9c1f79
 "next.policy.useTypeLoadFailed" = "Impossible de charger l’usage prévu. Vérifiez les paramètres avant de continuer."  # i18n-source-hash:2f48b665
 "next.policy.useTypeLoading" = "Vérification de l’usage prévu…"  # i18n-source-hash:9144c4c5
+"next.reads.ambiguous" = "Plusieurs jeux de lectures correspondent ; choisissez les fichiers à utiliser."  # i18n-source-hash:606e2a48
+"next.reads.automatic" = "Jeu de lectures choisi automatiquement : %{files}."  # i18n-source-hash:f431ba0b
+"next.reads.change" = "Pour en choisir un autre, ouvrez le menu du fichier de lectures et choisissez « %{control} »."  # i18n-source-hash:ddab59da
+"next.reads.default" = "Jeu de lectures par défaut : %{files}."  # i18n-source-hash:05cfe011
+"next.reads.identity" = "Impossible de vérifier que les fichiers de lectures choisis sont distincts."  # i18n-source-hash:90521d23
+"next.reads.incomplete" = "Le jeu de lectures est incomplet ; choisissez un fichier Read 1 correspondant."  # i18n-source-hash:a7660b64
+"next.reads.invalid" = "Les fichiers de lectures choisis ne peuvent pas être utilisés ensemble ; choisissez un autre jeu de lectures."  # i18n-source-hash:9e6c94c8
+"next.reads.names" = "Les noms des fichiers choisis n’identifient pas une paire de lectures correspondante ; vérifiez que ces fichiers vont ensemble."  # i18n-source-hash:0e0d9e19
+"next.reads.otherMany" = "%{count} autres jeux de lectures sont disponibles."  # i18n-source-hash:dfb2a96f
+"next.reads.otherOne" = "%{count} autre jeu de lectures est disponible."  # i18n-source-hash:e037b8cd
+"next.reads.saved" = "Jeu de lectures enregistré : %{files}."  # i18n-source-hash:8b68988d
+"next.reads.unavailable" = "Impossible de confirmer la disponibilité des fichiers de lectures choisis ; vérifiez leur emplacement."  # i18n-source-hash:369b0386
+"next.reads.unresolved" = "Certains choix de lectures enregistrés n’ont pas pu être appliqués. Vérifiez les fichiers et choisissez le jeu à utiliser."  # i18n-source-hash:172cfd14
 "next.recipe.ancestryEvidence" = "Mélange Ancestral Roots enregistré"  # i18n-source-hash:0dad4683
 "next.recipe.ancientMarkers" = "ADN ancien"  # i18n-source-hash:629cc565
 "next.recipe.ancientMarkersHelp" = "Utilisez les tables de marqueurs d’ADN ancien pour le placement dans l’arbre Y à faible couverture."  # i18n-source-hash:a8ba37d7
@@ -5293,6 +5307,7 @@
 "next.shell.libraryCounts" = "%{people}, %{files}."  # i18n-ignore
 "next.shell.libraryEditFailed" = "Impossible d'enregistrer le changement. Vérifiez que la bibliothèque est toujours disponible et essayez à nouveau."  # i18n-source-hash:2b119010
 "next.shell.libraryHelp" = "Les fichiers restent en place sur vos disques. Ils ne sont ni copiés ni envoyés."  # i18n-source-hash:e3fd09bb
+"next.shell.librarySavedRefreshRequired" = "Votre modification a été enregistrée, mais la bibliothèque n’a pas pu être actualisée. Actualisez la bibliothèque sans soumettre à nouveau la modification."  # i18n-source-hash:c43bd227
 "next.shell.librarySource" = "Source de la bibliothèque"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marqueur: %{marker}"  # i18n-source-hash:f5c3dacd
 "next.shell.lineageQuality" = "Qualité déclarée: %{quality}"  # i18n-source-hash:319a7ccf
@@ -7232,6 +7247,7 @@
 "next.verify.errors.this-verification-receipt-is-no-longer-current-verify" = "Cette vérification n’est plus à jour. Vérifiez à nouveau la conversion. Si WGS Extract a redémarré, lancez d’abord une nouvelle conversion."  # i18n-source-hash:616175f8
 "next.verify.errors.verification-did-not-finish-keep-the-original" = "La vérification n'a pas fini. Gardez l'original."  # i18n-source-hash:94f0b503
 "next.verify.errors.wgs-extract-is-applying-your-folder-changes" = "WGS Extract applique vos modifications de dossiers et n’a pas lancé la demande. Réessayez dans un instant."  # i18n-source-hash:673049e6
+"next.verify.errors.workspaceChanged" = "Rien n’a été lancé. Réessayez."  # i18n-source-hash:c8b31e2b
 "next.verify.failedWithRecovery" = "Un problème est survenu lors du déplacement. Le fichier est conservé à l’emplacement de récupération ci-dessous. L’emplacement d’origine a peut-être aussi été restauré ; vérifiez les deux avant de le restaurer vous-même."  # i18n-source-hash:6e4d68aa
 "next.verify.heading" = "Vérifiez le nouveau fichier"  # i18n-source-hash:d0874837
 "next.verify.ineligible.bam-sort" = "Le tri réécrit le fichier BAM. Seule une conversion BAM/CRAM complète vérifiée peut remplacer l’original."  # i18n-source-hash:995b9863

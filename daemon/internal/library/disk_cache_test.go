@@ -443,7 +443,7 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 			AllowedRoots: []string{root, subLink + "/../future"},
 			CacheDir:     cacheInsideDotDot,
 		})
-		if _, _, ok := svcDotDot.cacheDirConfig(); ok {
+		if _, _, ok, _ := svcDotDot.cacheDirConfig(); ok {
 			t.Fatal("cacheDirConfig must fail closed (ok=false) when raw configured protected root contains '..'")
 		}
 		_ = svcDotDot.Close()
@@ -729,7 +729,8 @@ func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T
 
 	// 1. Warm the SSD cache so library-scan-cache.v1.json exists on disk with a warm snapshot.
 	svc1 := NewService(opts)
-	if _, err := svc1.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+	snap, err := svc1.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
 		t.Fatalf("svc1 Snapshot: %v", err)
 	}
 	if err := svc1.Close(); err != nil {
@@ -742,7 +743,7 @@ func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T
 	}
 	defer func() { _ = os.Chmod(cacheDir, 0o700) }()
 
-	// 3. invalidateCacheDurable and RunExternalMutation MUST return an error (never silently succeed!)
+	// 3. Invalidation reports the error; an import cannot start without a fresh guard.
 	//    and retain dirty=true while the stale warm file remains on disk.
 	svc2 := NewService(opts)
 	defer func() {
@@ -755,10 +756,12 @@ func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T
 	if !svc2.cache.isDirty() {
 		t.Fatal("expected dirty=true after failed durable invalidation")
 	}
-	if _, err := svc2.RunExternalMutation(context.Background(), SnapshotOptions{IncludeUnlisted: true}, func(_ ExternalMutationContext) error {
+	callbackRan := false
+	if receipt, err := svc2.RunExternalMutation(context.Background(), snap.Version, SnapshotOptions{IncludeUnlisted: true}, func(_ ExternalMutationContext) error {
+		callbackRan = true
 		return nil
-	}); err == nil {
-		t.Fatal("expected RunExternalMutation to propagate durable invalidation failure on read-only cacheDir")
+	}); err == nil || receipt != nil || callbackRan {
+		t.Fatalf("import started without a fresh guard: %+v, %v, callback=%t", receipt, err, callbackRan)
 	}
 
 	// 4. Restore 0700 -> durable invalidation now succeeds and clears persisted last_snapshot cleanly.
@@ -850,6 +853,8 @@ func TestDiskCacheDurableMutationInvalidationBeforeRestart(t *testing.T) {
 	// 2. Reopen svc2, run a real mutation (EditPerson renaming Alice -> Alicia), then DO NOT call Close()
 	//    (simulating immediate process exit / crash right after mutation completes!).
 	svc2 := NewService(opts)
+	// Stop its timer only after the restart assertions, before later policy-hook tests.
+	defer svc2.Close()
 	before, err := svc2.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 	if err != nil || len(before.People) != 1 {
 		t.Fatalf("svc2 Snapshot: err=%v", err)
@@ -954,7 +959,9 @@ func TestDiskCacheDiscardsVersion1EntriesWrittenBeforeRacilyCleanChecks(t *testi
 	if headers, fps := loadedEntries(t, writePayload(t, diskCacheSchemaVersion)); headers != 1 || fps != 1 {
 		t.Fatalf("current-version cache should load, got headers=%d fingerprints=%d", headers, fps)
 	}
-	if headers, fps := loadedEntries(t, writePayload(t, 1)); headers != 0 || fps != 0 {
-		t.Fatalf("version 1 cache entries must be discarded, got headers=%d fingerprints=%d", headers, fps)
+	for _, oldVersion := range []int{1, 2} {
+		if headers, fps := loadedEntries(t, writePayload(t, oldVersion)); headers != 0 || fps != 0 {
+			t.Fatalf("version %d cache entries must be discarded, got headers=%d fingerprints=%d", oldVersion, headers, fps)
+		}
 	}
 }

@@ -10,7 +10,7 @@
   import Status from "./components/Status.svelte";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { LibraryError, register, sameBrowseFile, type BrowseEntry, type Registration } from "./library-edit.ts";
-  import { ownershipProblem } from "./library-limit.ts";
+  import { ownershipProblem, staleLibraryMessage } from "./library-limit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile, Library, Person } from "./library.ts";
@@ -255,11 +255,10 @@
 
   function failed(choice: Choice, reason: unknown) {
     const code = reason instanceof LibraryError ? reason.code : undefined;
-    if (code === "library_changed") {
-      requiresReview = text.libraryChanged;
-    } else if (reason instanceof LibraryError && code === "ownership_restore_failed") {
-      choice.uncertain = true;
-      requiresReview = ownershipProblem(reason);
+    const problem = staleLibraryMessage(reason);
+    if (problem) {
+      if (code !== "library_changed") choice.uncertain = true;
+      requiresReview = problem;
     } else if (reason instanceof LibraryError && code === "library_truncated") {
       choice.error = ownershipProblem(reason);
     } else if (reason instanceof LibraryError && reason.status < 500) {
@@ -304,6 +303,10 @@
             for (const other of unsaved) {
               if (!other.personId && other.name.trim() === name) other.personId = receipt.person_id;
             }
+          }
+          if (receipt.refresh_required) {
+            requiresReview = text.librarySavedRefreshRequired;
+            break;
           }
           if (receipt.version) selectionVersion = receipt.version;
           else if (index + 1 < batch.length) {

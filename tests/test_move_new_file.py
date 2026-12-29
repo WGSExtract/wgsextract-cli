@@ -40,7 +40,14 @@ def test_move_new_file_refuses_existing_destination(
     if existing == "file":
         destination.write_bytes(b"old bytes")
     elif existing == "symlink":
-        destination.symlink_to(tmp_path / "absent")
+        try:
+            destination.symlink_to(tmp_path / "absent")
+        except OSError as error:
+            if error.errno in {errno.ENOSYS, errno.ENOTSUP} or (
+                os.name == "nt" and error.winerror == 1314
+            ):
+                pytest.skip(f"Symlinks unavailable: {error}")
+            raise
     else:
         destination.mkdir()
     identity = destination.lstat()

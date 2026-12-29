@@ -77,34 +77,3 @@ func diskEstimateInteger(raw json.RawMessage) (float64, bool) {
 	exact, ok := new(big.Rat).SetString(string(raw))
 	return number, ok && exact.IsInt()
 }
-
-// decodeEstimateDisks leaves the unapproved Estimate envelope map-backed. Only
-// array members are DiskEstimate boundaries; absent, null and non-array disk
-// values retain their old acceptance until the separate envelope decision.
-func decodeEstimateDisks(raw []byte, out map[string]any) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return err
-	}
-	return decodeEstimateDiskValue(fields["disk"], out)
-}
-
-func decodeEstimateDiskValue(value json.RawMessage, out map[string]any) error {
-	if len(value) == 0 || value[0] != '[' {
-		return nil
-	}
-	var rows []json.RawMessage
-	if err := json.Unmarshal(value, &rows); err != nil {
-		return err
-	}
-	disks := make([]DiskEstimate, 0, len(rows))
-	for _, row := range rows {
-		disk, err := parseDiskEstimateResponse(row)
-		if err != nil {
-			return err
-		}
-		disks = append(disks, *disk)
-	}
-	out["disk"] = disks
-	return nil
-}

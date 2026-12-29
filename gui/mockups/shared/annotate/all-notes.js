@@ -56,7 +56,19 @@
   function importLocal(incoming) {
     if (!incoming || !Array.isArray(incoming.pages)) throw new Error("Expected an all-notes export");
     incoming.pages.forEach(function (doc) {
-      if (!doc.page || !doc.notes) throw new Error("Invalid page");
+      if (!doc || typeof doc.page !== "string" || !doc.page || !doc.notes ||
+          typeof doc.notes !== "object" || Array.isArray(doc.notes)) throw new Error("Invalid page");
+      Object.keys(doc.notes).forEach(function (id) {
+        var note = doc.notes[id];
+        if (!note || typeof note !== "object" || typeof note.text !== "string" ||
+            typeof note.author !== "string" || (note.status !== "open" && note.status !== "resolved")) {
+          throw new Error("Invalid note");
+        }
+        if (note.replies === undefined) note.replies = [];
+        if (!Array.isArray(note.replies) || note.replies.some(function (reply) {
+          return !reply || typeof reply.text !== "string" || typeof reply.author !== "string";
+        })) throw new Error("Invalid replies");
+      });
     });
     incoming.pages.forEach(function (doc) {
       W.notes.saveLocalDoc(doc);

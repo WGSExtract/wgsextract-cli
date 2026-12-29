@@ -13,6 +13,7 @@ import (
 
 	toml "github.com/pelletier/go-toml/v2"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/atomicfile"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
@@ -259,7 +260,7 @@ func writeFileAtomically(target string, data []byte, mode os.FileMode) error {
 			return err
 		}
 	}
-	if err := os.Rename(tmp, target); err != nil {
+	if err := atomicfile.Replace(tmp, target); err != nil {
 		cleanup()
 		return err
 	}

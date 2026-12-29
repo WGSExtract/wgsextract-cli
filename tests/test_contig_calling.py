@@ -1484,3 +1484,148 @@ def test_2639_split_batches_streams_compressed_parts_without_buffering(
     with ThreadPoolExecutor(max_workers=3) as pool:
         counts = list(pool.map(_count, parts))
     assert counts == [per_contig, 0, per_contig]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX descriptor limits")
+def test_pump_pipe_allocation_failure_closes_already_open_descriptors():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import errno
+import os
+import resource
+from wgsextract_cli.commands.call.contig_calling import _pump
+resource.setrlimit(resource.RLIMIT_NOFILE, (128, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+held = []
+try:
+    while True:
+        held.append(os.open(os.devnull, os.O_RDONLY))
+except OSError as error:
+    assert error.errno == errno.EMFILE
+for _ in range(3):
+    os.close(held.pop())
+try:
+    _pump(["unused"], [[["unused"]]], lambda source, sinks: None, description="allocation", cancel_event=None)
+except OSError as error:
+    assert error.errno == errno.EMFILE
+else:
+    raise AssertionError("allocation unexpectedly succeeded")
+free = []
+try:
+    while True:
+        free.append(os.open(os.devnull, os.O_RDONLY))
+except OSError as error:
+    assert error.errno == errno.EMFILE
+assert len(free) == 3, f"leaked {3 - len(free)} pipe descriptors"
+""",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_pump_failed_sink_preserves_error_without_cancelling_siblings():
+    shared = threading.Event()
+    producer = [
+        sys.executable,
+        "-c",
+        "import os; [os.write(1, b'x' * 65536) for _ in range(100)]",
+    ]
+    sink = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('sink disk failure'); sys.exit(23)",
+    ]
+    with pytest.raises(WGSExtractError, match="sink disk failure"):
+        contig_calling._pump(
+            producer,
+            [[sink]],
+            contig_calling._tee,
+            description="sink test",
+            cancel_event=shared,
+        )
+    assert not shared.is_set()
+
+
+def test_pump_partial_thread_start_preserves_start_error(monkeypatch):
+    original = threading.Thread.start
+    count = 0
+
+    def start(thread):
+        nonlocal count
+        if threading.current_thread() is threading.main_thread():
+            count += 1
+            if count == 2:
+                # The real threading API rejects restarting a completed thread.
+                finished = threading.Thread(target=lambda: None)
+                original(finished)
+                finished.join()
+                original(finished)
+        return original(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    shared = threading.Event()
+    with pytest.raises(RuntimeError, match="threads can only be started once"):
+        contig_calling._pump(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            [[[sys.executable, "-c", "pass"]]],
+            contig_calling._tee,
+            description="start test",
+            cancel_event=shared,
+        )
+    assert not shared.is_set()
+
+
+@pytest.mark.parametrize("phase", ["copy-einval", "close-pipe"])
+def test_pump_failed_sink_wins_over_followup_io_error(phase):
+    import errno
+
+    shared = threading.Event()
+    source = [sys.executable, "-c", "import time; time.sleep(60)"]
+    sink = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('sink root failure'); sys.exit(23)",
+    ]
+
+    def copy(stream, outputs):
+        # EOF arrives only after the failed sink cancels the source and its
+        # worker closes the parent's pipe end. Then provoke a real EINVAL.
+        assert stream.read() == b""
+        if phase == "close-pipe":
+            outputs[0].write(b"x")  # flushed by the pump's output cleanup
+            return
+        try:
+            os.read(stream.fileno(), -1)
+        except OSError as error:
+            assert error.errno == errno.EINVAL
+            raise
+
+    with pytest.raises(WGSExtractError, match="sink root failure"):
+        contig_calling._pump(
+            source, [[sink]], copy, description="EINVAL test", cancel_event=shared
+        )
+    assert not shared.is_set()
+
+
+@pytest.mark.parametrize(
+    "partial", ["chr1", "chr1\tbad"], ids=["missing-position", "invalid-position"]
+)
+def test_pump_failed_source_wins_over_splice_parse_error(partial):
+    source = [
+        sys.executable,
+        "-c",
+        f"import sys; sys.stdout.write({partial!r}); sys.stderr.write('source root failure'); sys.exit(23)",
+    ]
+    sink = [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"]
+    shared = threading.Event()
+    splice = contig_calling._Splice([], None, [], False)
+    with pytest.raises(WGSExtractError, match="source root failure"):
+        contig_calling._pump(
+            source, [[sink]], splice, description="splice test", cancel_event=shared
+        )
+    assert not shared.is_set()

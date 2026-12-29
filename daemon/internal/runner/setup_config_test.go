@@ -175,7 +175,7 @@ func TestBootstrapConfigRespectsExistingChoices(t *testing.T) {
 	}
 	defaults := []byte("cpu_threads = 8\nlog_dir = 'logs'\nreference_library = 'reference'\n")
 	for _, mode := range []string{"createIfMissing", "mergeMissing", "mergeMissing"} {
-		if err := applyBootstrapConfig(path, mode, defaults, filepath.Dir(path)); err != nil {
+		if err := applyBootstrapConfig(path, mode, defaults, filepath.Dir(path), filepath.Dir(path)); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := os.ReadFile(path)
@@ -202,5 +202,20 @@ func TestBootstrapTOMLHandlesUnicodePaths(t *testing.T) {
 	got, err := bootstrapTOML("\uFEFF" + `{"contents":"reference_library = 'Zoë/資料'"}`)
 	if err != nil || string(got) != "reference_library = 'Zoë/資料'" {
 		t.Fatalf("bootstrap path changed: %q (%v)", got, err)
+	}
+}
+
+func TestReferenceGenomeLibraryRelativeRoot(t *testing.T) {
+	workspace := t.TempDir()
+	nested := filepath.Join(workspace, "legacy", "genomes")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "ref.fa"), []byte("reference"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := referenceGenomeLibrary(map[string]any{"reference_library": "legacy"}, filepath.Join(workspace, "default"), workspace, workspace)
+	if !ok || got != nested {
+		t.Fatalf("got %q, %v; want %q", got, ok, nested)
 	}
 }

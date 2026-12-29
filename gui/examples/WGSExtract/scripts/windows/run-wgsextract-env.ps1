@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 if ($args.Count -lt 1) {
-    Write-Error "Usage: run-wgsextract-env.ps1 COMMAND [ARG...]"
+    [Console]::Error.WriteLine("Usage: run-wgsextract-env.ps1 COMMAND [ARG...]")
     exit 64
 }
 
@@ -212,7 +212,7 @@ if (-not $env:PIXI_CACHE_DIR) {
 # (Windows setup does not embed Pixi).
 $pixi = $env:PIXI
 if ($pixi -and -not (Test-Path -LiteralPath $pixi -PathType Leaf)) {
-    Write-Error "PIXI is set but is not executable: $pixi"
+    [Console]::Error.WriteLine("PIXI is set but is not executable: $pixi")
     exit 127
 }
 if (-not $pixi) {
@@ -245,7 +245,7 @@ if ($commandName -eq "wgsextract" -and -not $env:PIXI -and
     $arguments = @("-X", "utf8", (Join-Path $scriptsRoot "installed_cli.py"), "launch", $activation, $fallback) + @($args | Select-Object -Skip 1)
 }
 if (-not $executable) {
-    Write-Error "Pixi was not found. Run the WGS Extract setup action again."
+    [Console]::Error.WriteLine("Pixi was not found. Run the WGS Extract setup action again.")
     exit 127
 }
 

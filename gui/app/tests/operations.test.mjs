@@ -18,7 +18,7 @@ globalThis.document = {
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { configSettingChanged, ensureDataSource, fieldValueChanged, openBundleWorkspace, retryDataSource, runAction, runSetup } = await import("../dist/web/src/client/operations.js");
-const { beginActionPrecheckRender, endActionPrecheckRender, ensureActionPrecheck } = await import("../dist/web/src/client/operations-data.js");
+const { actionStatusRefKey, beginActionPrecheckRender, endActionPrecheckRender, ensureActionPrecheck } = await import("../dist/web/src/client/operations-data.js");
 const { blockSetupDuringContextChange } = await import("../dist/web/src/client/operations-setup.js");
 const { ensureSetupPreflight } = await import("../dist/web/src/client/operations-setup-preflight.js");
 const { renderIconTitle, renderInlineError } = await import("../dist/web/src/client/model.js");
@@ -3116,3 +3116,10 @@ for (const disconnected of [false, true]) {
     assert.deepEqual(state.fieldValues, { sample: "replacement" });
   });
 }
+
+ test("row action status keys include control identity", () => {
+ const ref = {pageID:"p", sectionID:"s", actionID:"run"};
+ assert.equal(actionStatusRefKey(ref), "p/s/run");
+ assert.equal(actionStatusRefKey({...ref, controlID:"a"}), "p/s/a/run");
+ assert.notEqual(actionStatusRefKey({...ref, controlID:"a"}), actionStatusRefKey({...ref, controlID:"b"}));
+ });

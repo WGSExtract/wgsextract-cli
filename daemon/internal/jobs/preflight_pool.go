@@ -138,7 +138,10 @@ type preflightWorkerPool struct {
 	prewarmWG            sync.WaitGroup
 	idleTTL              time.Duration
 	reaper               *time.Timer
+	reaperGeneration     uint64
 	closed               bool
+	testBeforeReap       func()
+	testAfterReap        func()
 	testOnReleaseDiscard func() // optional test seam invoked while releaseDiscard runs
 }
 
@@ -280,6 +283,7 @@ func (p *preflightWorkerPool) checkout(key string) (*warmPreflightWorker, bool) 
 	if len(p.idle) == 0 && p.reaper != nil {
 		p.reaper.Stop()
 		p.reaper = nil
+		p.reaperGeneration++
 	}
 	p.mu.Unlock()
 
@@ -366,7 +370,7 @@ func (p *preflightWorkerPool) checkin(w *warmPreflightWorker) {
 		p.idle = p.idle[1:]
 	}
 	if p.reaper == nil {
-		p.reaper = time.AfterFunc(p.ttlLocked(), p.reapExpired)
+		p.scheduleReaperLocked(p.ttlLocked())
 	}
 	p.mu.Unlock()
 
@@ -375,10 +379,36 @@ func (p *preflightWorkerPool) checkin(w *warmPreflightWorker) {
 	}
 }
 
+func (p *preflightWorkerPool) scheduleReaperLocked(delay time.Duration) {
+	if p.reaper != nil {
+		p.reaper.Stop()
+	}
+	p.reaperGeneration++
+	generation := p.reaperGeneration
+	p.reaper = time.AfterFunc(delay, func() { p.reapExpiredGeneration(generation) })
+}
+
 func (p *preflightWorkerPool) reapExpired() {
+	p.mu.Lock()
+	generation := p.reaperGeneration
+	p.mu.Unlock()
+	p.reapExpiredGeneration(generation)
+}
+
+func (p *preflightWorkerPool) reapExpiredGeneration(generation uint64) {
+	if p.testBeforeReap != nil {
+		p.testBeforeReap()
+	}
+	if p.testAfterReap != nil {
+		defer p.testAfterReap()
+	}
 	now := time.Now()
 	var discard []*warmPreflightWorker
 	p.mu.Lock()
+	if generation != p.reaperGeneration || p.closed {
+		p.mu.Unlock()
+		return
+	}
 	ttl := p.ttlLocked()
 	var keep []*warmPreflightWorker
 	var nextDelay time.Duration
@@ -399,7 +429,7 @@ func (p *preflightWorkerPool) reapExpired() {
 		if nextDelay < warmPreflightMinReapDelay {
 			nextDelay = warmPreflightMinReapDelay
 		}
-		p.reaper = time.AfterFunc(nextDelay, p.reapExpired)
+		p.scheduleReaperLocked(nextDelay)
 	} else {
 		p.reaper = nil
 	}
@@ -416,6 +446,7 @@ func (p *preflightWorkerPool) closeAll() {
 	if p.reaper != nil {
 		p.reaper.Stop()
 		p.reaper = nil
+		p.reaperGeneration++
 	}
 	cancels := make([]context.CancelFunc, 0, len(p.prewarmCancels))
 	for cancelPtr := range p.prewarmCancels {
@@ -573,7 +604,7 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 		lastUsed: time.Now(),
 	}
 	go func() {
-		_, _ = io.Copy(io.Discard, stderrPipe)
+		e.drainPreflightStderr(stderrPipe, fmt.Sprintf("warm worker %d", cmd.Process.Pid))
 		close(w.exited)
 	}()
 

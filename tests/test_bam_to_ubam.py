@@ -395,3 +395,13 @@ def test_fastq_to_ubam_ignores_configured_input_and_ref_but_rejects_explicit(
             "--ref",
             str(configured_ref),
         )
+
+
+def test_bare_fastq_name_is_input_error(tmp_path):
+    from wgsextract_cli.commands.reads._ubam import _first_fastq_name
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    path = tmp_path / "bad.fq"
+    path.write_text("@\nA\n+\nI\n")
+    with pytest.raises(WGSExtractError, match="FASTQ"):
+        _first_fastq_name(str(path))

@@ -4025,6 +4025,7 @@
 "next.library.limit.added" = "Diese Datei wurde hinzugefügt, fehlt aber in dieser unvollständigen Liste. Die Datei selbst ist sicher und kann weiterhin direkt in einem Werkzeug geöffnet werden."  # i18n-source-hash:7054ef86
 "next.library.limit.assignment" = "Es ließ sich nicht prüfen, wem diese Datei gehört. Überprüfen Sie, ob die Bibliotheksordner lesbar und offline verfügbar sind."  # i18n-source-hash:51c51c7a
 "next.library.limit.bound" = "Die Prüfung der Dateizuordnung hat bei %{path} das Zeit- oder Größenlimit erreicht. Prüfen Sie den Ordnerzugriff oder verringern Sie die Anzahl oder Größe der Kataloge."  # i18n-source-hash:73993cc8
+"next.library.limit.catalogRestore" = "Die Änderung wurde nicht gespeichert und diese Kataloge konnten nicht wiederhergestellt werden: %{path}. Aktualisieren Sie die Bibliothek und prüfen Sie die Änderungen."  # i18n-source-hash:c2002d8a
 "next.library.limit.count.one" = "Die Bibliothek hat nach %{count} aufgelisteten Datei angehalten."  # i18n-source-hash:6412681e
 "next.library.limit.count.other" = "Die Bibliothek hat nach %{count} aufgelisteten Dateien angehalten."  # i18n-source-hash:824bd526
 "next.library.limit.link" = "Die Dateizuordnung lässt sich nicht über eine Verknüpfung bei %{path} prüfen. Verwenden Sie die ursprüngliche Datei oder den ursprünglichen Ordner."  # i18n-source-hash:530ee3f9
@@ -4291,6 +4292,19 @@
 "next.policy.unavailableTag" = "Nicht verfügbar"  # i18n-source-hash:2c9c1f79
 "next.policy.useTypeLoadFailed" = "Die Nutzungsart konnte nicht geladen werden. Prüfen Sie die Einstellungen, bevor Sie fortfahren."  # i18n-source-hash:2f48b665
 "next.policy.useTypeLoading" = "Nutzungsart wird geprüft…"  # i18n-source-hash:9144c4c5
+"next.reads.ambiguous" = "Mehrere Lesedatensätze passen; wählen Sie die zu verwendenden Dateien."  # i18n-source-hash:606e2a48
+"next.reads.automatic" = "Automatisch gewählter Lesedatensatz: %{files}."  # i18n-source-hash:f431ba0b
+"next.reads.change" = "Um einen anderen zu wählen, öffnen Sie das Menü der Lesedatei und wählen Sie „%{control}“."  # i18n-source-hash:ddab59da
+"next.reads.default" = "Standard-Lesedatensatz: %{files}."  # i18n-source-hash:05cfe011
+"next.reads.identity" = "Es konnte nicht geprüft werden, ob die gewählten Lesedateien unterschiedlich sind."  # i18n-source-hash:90521d23
+"next.reads.incomplete" = "Der Lesedatensatz ist unvollständig; wählen Sie eine passende Read-1-Datei."  # i18n-source-hash:a7660b64
+"next.reads.invalid" = "Die gewählten Lesedateien können nicht zusammen verwendet werden; wählen Sie einen anderen Lesedatensatz."  # i18n-source-hash:9e6c94c8
+"next.reads.names" = "Die gewählten Dateinamen kennzeichnen kein passendes Lesepaar; prüfen Sie, ob diese Dateien zusammengehören."  # i18n-source-hash:0e0d9e19
+"next.reads.otherMany" = "%{count} weitere Lesedatensätze sind verfügbar."  # i18n-source-hash:dfb2a96f
+"next.reads.otherOne" = "%{count} weiterer Lesedatensatz ist verfügbar."  # i18n-source-hash:e037b8cd
+"next.reads.saved" = "Gespeicherter Lesedatensatz: %{files}."  # i18n-source-hash:8b68988d
+"next.reads.unavailable" = "Die Verfügbarkeit der gewählten Lesedateien konnte nicht bestätigt werden; prüfen Sie ihren Speicherort."  # i18n-source-hash:369b0386
+"next.reads.unresolved" = "Einige gespeicherte Leseauswahlen konnten nicht angewendet werden. Prüfen Sie die Dateien und wählen Sie den gewünschten Lesedatensatz."  # i18n-source-hash:172cfd14
 "next.recipe.ancestryEvidence" = "Gespeicherte Ancestral-Roots-Mischung"  # i18n-source-hash:0dad4683
 "next.recipe.ancientMarkers" = "Alte DNA"  # i18n-source-hash:629cc565
 "next.recipe.ancientMarkersHelp" = "Verwenden Sie Markertabellen für alte DNA zur Einordnung im Y-Stammbaum bei geringer Abdeckung."  # i18n-source-hash:a8ba37d7
@@ -5293,6 +5307,7 @@
 "next.shell.libraryCounts" = "%{people}, %{files}."  # i18n-ignore
 "next.shell.libraryEditFailed" = "Konnte die Änderung nicht speichern. Überprüfen Sie, ob die Bibliothek noch verfügbar ist, und versuchen Sie es erneut."  # i18n-source-hash:2b119010
 "next.shell.libraryHelp" = "Sie bleiben dort, wo sie sich auf Ihren Festplatten befinden; nichts wird kopiert oder hochgeladen."  # i18n-source-hash:e3fd09bb
+"next.shell.librarySavedRefreshRequired" = "Deine Änderung wurde gespeichert, aber die Bibliothek konnte nicht aktualisiert werden. Aktualisiere die Bibliothek; sende die Änderung nicht erneut."  # i18n-source-hash:c43bd227
 "next.shell.librarySource" = "Bibliotheksquelle"  # i18n-source-hash:debb93b5
 "next.shell.lineageMarker" = "Marker: %{marker}"  # i18n-ignore
 "next.shell.lineageQuality" = "Gemeldete Qualität: %{quality}"  # i18n-source-hash:319a7ccf
@@ -7232,6 +7247,7 @@
 "next.verify.errors.this-verification-receipt-is-no-longer-current-verify" = "Diese Überprüfung ist nicht mehr aktuell. Überprüfen Sie die Konvertierung erneut. Wenn WGS Extract neu gestartet wurde, führen Sie zuerst eine neue Konvertierung aus."  # i18n-source-hash:616175f8
 "next.verify.errors.verification-did-not-finish-keep-the-original" = "Die Überprüfung ist nicht abgeschlossen. Behalten Sie das Original."  # i18n-source-hash:94f0b503
 "next.verify.errors.wgs-extract-is-applying-your-folder-changes" = "WGS Extract übernimmt gerade Ihre Ordneränderungen und hat die Anfrage nicht gestartet. Versuchen Sie es gleich noch einmal."  # i18n-source-hash:673049e6
+"next.verify.errors.workspaceChanged" = "Es wurde nichts gestartet. Versuchen Sie es erneut."  # i18n-source-hash:c8b31e2b
 "next.verify.failedWithRecovery" = "Beim Verschieben ist ein Problem aufgetreten. Die Datei ist unter dem unten angegebenen Wiederherstellungspfad erhalten. Möglicherweise wurde auch der ursprüngliche Pfad wiederhergestellt; prüfen Sie beide, bevor Sie sie selbst wiederherstellen."  # i18n-source-hash:6e4d68aa
 "next.verify.heading" = "Überprüfen Sie die neue Datei"  # i18n-source-hash:d0874837
 "next.verify.ineligible.bam-sort" = "Beim Sortieren wird die BAM-Datei neu geschrieben. Nur eine geprüfte vollständige BAM/CRAM-Konvertierung kann das Original ersetzen."  # i18n-source-hash:995b9863

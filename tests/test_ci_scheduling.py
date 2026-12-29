@@ -9,7 +9,13 @@ import pytest
 
 from scripts.ci_impact_results import file_results
 from scripts.ci_shard_receipt import combine
-from scripts.ci_test_shards import Shard, artifact_durations, plan, suite_files
+from scripts.ci_test_shards import (
+    LANES,
+    Shard,
+    artifact_durations,
+    plan,
+    suite_files,
+)
 from scripts.ci_test_tiers import shared_fake_data
 from tests import worker_resources
 from wgsextract_cli.core.alignment.memory import WindowsCommitLimits
@@ -358,6 +364,53 @@ def test_1492_ubuntu_pr_budget_includes_selector_and_receipt(
             )
         )
         == pr_job_count
+    )
+
+
+def test_windows_duration_shards_preserve_selected_node_ids(
+    pytester: pytest.Pytester,
+) -> None:
+    lane, seconds_per_module, count = "windows", 1000, 3
+    files = []
+    Path("tests").mkdir()
+    for index in range(8):
+        path = pytester.makepyfile(
+            **{
+                f"test_selected_{index}": "import pytest\n@pytest.mark.parametrize('value', [1, 2])\n"
+                "def test_case(value): assert value > 0\n"
+            }
+        )
+        target = Path("tests") / path.name
+        path.rename(target)
+        files.append(target.as_posix())
+    pytester.makepyfile(test_unselected="def test_excluded(): pass")
+    selection = json.dumps(files)
+    durations = dict.fromkeys(files, float(seconds_per_module))
+    shards = plan(lane, selection, durations, pull_request=True)
+    assert len(shards) == count
+
+    def collect(targets: list[str]) -> list[str]:
+        result = pytester.runpytest_inprocess("--collect-only", "-q", *targets)
+        assert result.ret == pytest.ExitCode.OK
+        return [line for line in result.stdout.lines if "::test_case[" in line]
+
+    before = collect(files)
+    after = [
+        node for shard in shards for node in collect(json.loads(shard["selection"]))
+    ]
+    assert len(before) == 16
+    assert sorted(before) == sorted(after)
+    assert len(after) == len(set(after))
+    config = LANES[lane]
+    job_seconds = [
+        shard["seconds"] + (config.lead_setup if index == 0 else config.repeated_setup)
+        for index, shard in enumerate(shards)
+    ]
+    # Whole files limit exact balance; the lead must get less pytest work.
+    assert shards[0]["seconds"] < max(shard["seconds"] for shard in shards[1:])
+    assert (
+        max(job_seconds) - min(job_seconds)
+        <= seconds_per_module / config.effective_workers
     )
 
 
@@ -1027,3 +1080,196 @@ def test_2977_a_lease_count_fits_the_memory_leased_with_it(
     )
     result = pytester.runpytest_subprocess("-p", "xdist", "-n", "logical")
     result.assert_outcomes(passed=1)
+
+
+@pytest.mark.parametrize("file_count", [2, 8, 24])
+@pytest.mark.parametrize("seconds", [10, 600, 1800])
+def test_windows_rebalance_never_adds_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_count: int, seconds: int
+) -> None:
+    from scripts import ci_test_shards
+
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    paths = [f"tests/test_balance_{index}.py" for index in range(file_count)]
+    for path in paths:
+        Path(path).touch()
+    durations = {path: float(seconds + index) for index, path in enumerate(paths)}
+    selection = json.dumps(paths)
+    after = plan("windows", selection, durations, pull_request=True)
+    original_pack = ci_test_shards.pack
+    monkeypatch.setattr(
+        ci_test_shards,
+        "pack",
+        lambda groups, count, **kwargs: original_pack(groups, count),
+    )
+    before = plan("windows", selection, durations, pull_request=True)
+    assert len(before) == len(after)
+
+
+@pytest.mark.parametrize(
+    ("workers", "warm", "directory", "expected"),
+    [
+        (0, False, True, False),
+        (0, True, True, True),
+        (0, True, False, False),
+        (4, False, True, True),
+    ],
+)
+def test_repository_scan_warmup_is_explicit_for_serial_collection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workers: int,
+    warm: bool,
+    directory: bool,
+    expected: bool,
+) -> None:
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    target = tmp_path / "tests"
+    target.mkdir()
+    if not directory:
+        target = target / "test_named.py"
+        target.touch()
+    options = {"numprocesses": workers, "warm_repo_scans": warm}
+    config = SimpleNamespace(
+        getoption=lambda name, default=None: options.get(name, default),
+        args=[str(target)],
+        invocation_params=SimpleNamespace(dir=tmp_path),
+        stash={},
+    )
+    calls = []
+    monkeypatch.setattr(
+        conftest.subprocess,
+        "Popen",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    conftest._start_repo_scan_warmup(config, tmp_path / "scans")
+    assert len(calls) == int(expected)
+    if expected:
+        assert calls[0][0][0][1:3] == ["-m", "scripts.ci_scan_cache"]
+        assert conftest._REPO_SCAN_WARMUP in config.stash
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "status"),
+    [
+        (None, "stopped"),
+        (0, "finished"),
+        (1, "failed (exit 1)"),
+        (-9, "failed (exit -9)"),
+    ],
+)
+@pytest.mark.parametrize(
+    "test_status", [pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED]
+)
+def test_scan_warmup_cleanup_does_not_replace_test_outcomes(
+    exit_code: int | None,
+    status: str,
+    test_status: pytest.ExitCode,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    calls = []
+    process = SimpleNamespace(
+        poll=lambda: exit_code,
+        kill=lambda: calls.append("kill"),
+        wait=lambda: calls.append("wait"),
+    )
+    session = SimpleNamespace(
+        config=SimpleNamespace(stash={conftest._REPO_SCAN_WARMUP: process}),
+        exitstatus=test_status,
+    )
+    conftest.pytest_sessionfinish(session)
+    assert calls == (["kill", "wait"] if exit_code is None else [])
+    assert session.exitstatus == test_status
+    assert capsys.readouterr().out == f"\nRepository scan warmer: {status}\n"
+
+
+def test_queue_collection_warms_scans_without_changing_worker_budget() -> None:
+    import yaml
+
+    job = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
+    )["jobs"]["queue-smoke"]
+    collect = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Import the CLI and collect the tests on the merged tree"
+    )["run"]
+    assert '"--warm-repo-scans"' in collect
+    assert '"--collect-only", "-n", "0"' in collect
+    assert job["env"]["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "4"
+
+
+def test_session_without_scan_warmer_prints_no_status(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    session = SimpleNamespace(
+        config=SimpleNamespace(stash={}), exitstatus=pytest.ExitCode.TESTS_FAILED
+    )
+    conftest.pytest_sessionfinish(session)
+    assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("status", ["finished", "failed (exit 1)", "stopped"])
+@pytest.mark.parametrize("collection_exit", [0, 2])
+@pytest.mark.parametrize("status_at_end", [False, True])
+def test_queue_collection_echoes_warmer_status_without_changing_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: str,
+    collection_exit: int,
+    status_at_end: bool,
+) -> None:
+    import shutil
+    import subprocess
+    from typing import Any
+
+    import yaml
+
+    from wgsextract_cli.core import dependencies
+
+    job = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
+    )["jobs"]["queue-smoke"]
+    script = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Import the CLI and collect the tests on the merged tree"
+    )["run"]
+    source = script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "out").mkdir()
+    monkeypatch.setattr(shutil, "which", lambda _: "wgsextract")
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda _: "fastvep")
+    line = f"Repository scan warmer: {status}\n"
+    detail = "collection detail\n" * 101
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        handle = kwargs.get("stdout")
+        if handle is not None:
+            assert "--collect-only" in command
+            handle.write(detail + line if status_at_end else line + detail)
+            return subprocess.CompletedProcess(command, collection_exit)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if collection_exit:
+        with pytest.raises(SystemExit) as raised:
+            exec(compile(source, "queue-collection", "exec"), {})
+        assert raised.value.code == collection_exit
+    else:
+        exec(compile(source, "queue-collection", "exec"), {})
+    assert capsys.readouterr().out.splitlines().count(line.strip()) == 1

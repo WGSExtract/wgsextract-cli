@@ -271,7 +271,11 @@ def parse_rows(
         if not rsid or not raw_chrom or not pos_text.isdigit():
             skipped += 1
             continue
-        pos = int(pos_text)
+        try:
+            pos = int(pos_text)
+        except ValueError:
+            skipped += 1
+            continue
         if len(fields) >= 5:
             a1 = fields[3].strip()
             a2 = fields[4].strip()

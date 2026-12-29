@@ -423,3 +423,33 @@ def test_bfa_requires_complete_terminator(tail):
 
     with pytest.raises(WGSExtractError):
         list(iter_bfa_stream(io.BytesIO(BFA_MAGIC + b"\0" * 4 + tail)))
+
+
+def test_3161_unindexed_binary_fast_inspection(tmp_path):
+    import io
+
+    from wgsextract_cli.core.raw.bfa import BfaWriter
+
+    stream = io.BytesIO()
+    with BfaWriter(stream, write_footer=False) as writer:
+        writer.write_contig_ascii(">chr1", "A")
+    path = tmp_path / "sample.bfa.gz"
+    path.write_bytes(gzip.compress(stream.getvalue(), mtime=0))
+    result = analyze_cfasta_file(path)
+    assert result.contig_count == 1
+    assert result.total_bases == 1
+
+
+def test_3161_unindexed_binary_truncated_gzip_is_diagnostic(tmp_path):
+    import io
+
+    from wgsextract_cli.core.raw.bfa import BfaWriter
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    stream = io.BytesIO()
+    with BfaWriter(stream, write_footer=False) as writer:
+        writer.write_contig_ascii(">chr1", "A" * 100000)
+    path = tmp_path / "truncated.bfa.gz"
+    path.write_bytes(gzip.compress(stream.getvalue(), mtime=0)[:-12])
+    with pytest.raises(WGSExtractError, match="Could not read consensus FASTA"):
+        analyze_cfasta_file(path)

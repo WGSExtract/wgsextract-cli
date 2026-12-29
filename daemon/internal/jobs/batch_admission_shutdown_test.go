@@ -39,16 +39,18 @@ func TestSubmitBatchShutdownRollbackCompletesBeforeHistoryClose(t *testing.T) {
 			closeFinished.Store(true)
 			closeDone <- cerr
 		}()
-		// Wait until Close() has marked m.closing = true and entered m.wg.Wait().
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			mgr.mu.Lock()
-			closing := mgr.closing
-			mgr.mu.Unlock()
-			if closing {
-				break
-			}
-			time.Sleep(2 * time.Millisecond)
+		// Close broadcasts this condition when admission is stopped.
+		mgr.mu.Lock()
+		timedOut := false
+		timer := time.AfterFunc(2*time.Second, func() { mgr.mu.Lock(); timedOut = true; mgr.cond.Broadcast(); mgr.mu.Unlock() })
+		for !mgr.closing && !timedOut {
+			mgr.cond.Wait()
+		}
+		closing := mgr.closing
+		timer.Stop()
+		mgr.mu.Unlock()
+		if !closing {
+			t.Fatal("shutdown did not reach closing transition")
 		}
 	}
 

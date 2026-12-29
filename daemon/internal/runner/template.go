@@ -784,7 +784,40 @@ func ParseResultDocumentText(text, format string) *ResultDocument {
 	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil || raw == nil {
 		return nil
 	}
-	return ParseResultDocument(raw, format)
+	doc := ParseResultDocument(raw, format)
+	if doc == nil || len(doc.Outputs) == 0 {
+		return doc
+	}
+	// Raw and metrics retain their float64 contract with existing consumers.
+	// Decode only output sizes a second time to avoid rounding integer tokens.
+	var fields struct {
+		Outputs []json.RawMessage `json:"outputs"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &fields); err != nil {
+		return doc
+	}
+	outputIndex := 0
+	for _, item := range fields.Outputs {
+		var output map[string]json.RawMessage
+		if err := json.Unmarshal(item, &output); err != nil {
+			continue
+		}
+		var path string
+		if err := json.Unmarshal(output["path"], &path); err != nil || path == "" {
+			continue
+		}
+		doc.Outputs[outputIndex].SizeBytes = nil
+		var size any
+		decoder := json.NewDecoder(strings.NewReader(string(output["size_bytes"])))
+		decoder.UseNumber()
+		if err := decoder.Decode(&size); err == nil {
+			if n, ok := exactSize(size); ok {
+				doc.Outputs[outputIndex].SizeBytes = &n
+			}
+		}
+		outputIndex++
+	}
+	return doc
 }
 
 // ParseResultDocument validates and normalizes a raw result document object.
@@ -843,8 +876,7 @@ func ParseResultDocument(raw map[string]any, format string) *ResultDocument {
 				Exists:  exists,
 				Metrics: extractScalars(m["metrics"]),
 			}
-			if sb, ok := floatField(m["size_bytes"]); ok {
-				n := int64(sb)
+			if n, ok := exactSize(m["size_bytes"]); ok {
 				rf.SizeBytes = &n
 			}
 			if fp := stringField(m["fingerprint"]); fp != "" {
@@ -880,6 +912,22 @@ func ParseResultDocument(raw map[string]any, format string) *ResultDocument {
 func stringField(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+func exactSize(v any) (int64, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		value, err := n.Int64()
+		return value, err == nil && value >= 0
+	case int64:
+		return n, n >= 0
+	case int:
+		return int64(n), n >= 0
+	case float64:
+		return int64(n), n >= 0 && n < float64(math.MaxInt64) && math.Trunc(n) == n
+	default:
+		return 0, false
+	}
 }
 
 func floatField(v any) (float64, bool) {

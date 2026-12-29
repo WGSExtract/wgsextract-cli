@@ -20,6 +20,7 @@ from wgsextract_cli.core.gene_map import (
     gene_map_exists,
     resolve_gene_map_reflib,
 )
+from wgsextract_cli.core.read_inventory import observe_read, resolve_library_reads
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.ref_library import ncount as reference_ncount
 from wgsextract_cli.core.ref_library import resolver as reference_resolver
@@ -72,17 +73,24 @@ def test_n_count_paths_honor_outdir():
         ("sample_R1.trimmed.fq.gz", 0),
     ],
 )
-def test_fastq_rank_reads_mate_marker_tokens(name, rank):
-    assert genome_library._fastq_rank(Path(name)) == rank
+def test_read_name_reads_mate_marker_tokens(name, rank):
+    from wgsextract_cli.core.read_names import read_name
+
+    assert {"r1": 0, "r2": 1, "unlabelled": 2}[read_name(Path(name))[0]] == rank
 
 
 def test_fastq_pair_keys_keep_run_numbers(tmp_path):
     for name in ["run_10_R1.fastq.gz", "run_10_R2.fastq.gz", "run_20_R1.fastq.gz"]:
         (tmp_path / name).write_text("@r\nA\n+\nI\n", encoding="utf-8")
 
-    sets = genome_library._find_fastq_sets(tmp_path)
+    result = resolve_library_reads(
+        tuple(observe_read(p) for p in sorted(tmp_path.iterdir())), {}
+    )
+    choices = result.candidates or (result.selected,)
 
-    assert [(r1.name, r2.name if r2 else None) for r1, r2 in sets] == [
+    assert [
+        (Path(c.r1.path).name, Path(c.r2.path).name if c.r2 else None) for c in choices
+    ] == [
         ("run_10_R1.fastq.gz", "run_10_R2.fastq.gz"),
         ("run_20_R1.fastq.gz", None),
     ]
@@ -101,9 +109,14 @@ def test_fastq_sets_pair_common_mate_naming(tmp_path, pair):
     for name in pair:
         (tmp_path / name).write_text("@r\nA\n+\nI\n", encoding="utf-8")
 
-    sets = genome_library._find_fastq_sets(tmp_path)
+    result = resolve_library_reads(
+        tuple(observe_read(p) for p in sorted(tmp_path.iterdir())), {}
+    )
+    choices = result.candidates or (result.selected,)
 
-    assert [(r1.name, r2.name if r2 else None) for r1, r2 in sets] == [pair]
+    assert [
+        (Path(c.r1.path).name, Path(c.r2.path).name if c.r2 else None) for c in choices
+    ] == [pair]
 
 
 def test_genome_config_rewrite_keeps_unknown_keys(tmp_path):
@@ -111,7 +124,7 @@ def test_genome_config_rewrite_keeps_unknown_keys(tmp_path):
     config_path = tmp_path / genome_library.GENOME_CONFIG_NAME
     config_path.write_text('notes = "keep me"\nthreads = 4\n', encoding="utf-8")
 
-    config = genome_library._load_or_create_genome_config(tmp_path)
+    config, _ = genome_library._load_or_create_genome_config(tmp_path)
 
     assert config["alignment"] == "sample.cram"
     text = config_path.read_text(encoding="utf-8")
@@ -703,3 +716,175 @@ def test_a_wrong_build_genome_whose_name_names_no_build_is_not_used(
 
     assert (lib.fasta, lib.build) == (None, "hg38")
     assert lib.vep_cache == str(tmp_path / "lib" / "vep")
+
+
+def test_annotation_resolver_ignores_directories(tmp_path):
+    from wgsextract_cli.core.ref_library.annotation_resolver import (
+        resolve_annotation_file,
+    )
+
+    configured = tmp_path / "configured"
+    configured.mkdir()
+    (tmp_path / "clinvar_hg38.vcf.gz").mkdir()
+    usable = tmp_path / "clinvar.vcf.gz"
+    usable.touch()
+    assert resolve_annotation_file(
+        str(configured), "clinvar", [".vcf.gz"], [[str(tmp_path)]], "hg38"
+    ) == str(usable)
+
+
+def test_bgz_fasta_description_and_dictionary(tmp_path):
+    from wgsextract_cli.core.ref_library.assets import _fasta_description
+
+    fasta = tmp_path / "local.fa.bgz"
+    fasta.write_bytes(gzip.compress(b">chr1 GRCh38 reference\nACGT\n", mtime=0))
+    assert _fasta_description(fasta) == "GRCh38 reference"
+
+
+def test_bgz_dictionary_suffix():
+    assert reference_dict_path("local.fa.bgz") == "local.dict"
+
+
+def test_damaged_chry_dictionary_does_not_confirm_candidate(tmp_path):
+    from wgsextract_cli.core.ref_library.assets import _candidate_confirms_chry_m5
+
+    fasta = tmp_path / "renamed.fa"
+    fasta.with_suffix(".dict").write_bytes(b"\xff")
+    assert not _candidate_confirms_chry_m5(str(fasta), "a" * 32, None)
+
+
+def test_mitochondrial_md5_ignores_quoted_description():
+    from wgsextract_cli.core.ref_library.mitochondrial import header_md5
+
+    header = (
+        "##contig=<ID=chrM,length=16569,md5="
+        + "a" * 32
+        + ',Description="source,md5='
+        + "b" * 32
+        + ', note">'
+    )
+    assert header_md5(header, "chrM") == "a" * 32
+
+
+def test_partial_vcf_header_requires_present_contigs(tmp_path):
+    from wgsextract_cli.core.ref_library.needs import _compatible_vcf_fasta
+
+    for name, lengths in [("a", "chr1\t10\n"), ("b", "chr1\t10\nchr2\t20\n")]:
+        (tmp_path / f"{name}.fa").touch()
+        (tmp_path / f"{name}.fa.fai").write_text(lengths)
+    assert _compatible_vcf_fasta(
+        [tmp_path], {"chr1": 10}, ["chr1", "chr2"], None, "Chr"
+    ) == str(tmp_path / "b.fa")
+
+
+@pytest.mark.parametrize("files", [[1], "chain", None, {"chain": 1}])
+def test_malformed_bootstrap_file_entries(tmp_path, files):
+    from wgsextract_cli.core.ref_library.processing import missing_shipped_resources
+
+    (tmp_path / "bootstrap_manifest.json").write_text(json.dumps({"files": files}))
+    assert missing_shipped_resources(str(tmp_path)) == []
+
+
+def test_size_probe_handles_excessive_content_length(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core.ref_library import remote_sizes
+
+    @contextmanager
+    def response(*args, **kwargs):
+        yield SimpleNamespace(headers={"Content-Length": "9" * 4301})
+
+    monkeypatch.setattr(remote_sizes, "http_response", response)
+    assert remote_sizes.probe_size("https://example.org/ref.fa.gz") is None
+
+
+def _microarray_v1_archive(tmp_path):
+    from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
+    from wgsextract_cli.core.microarray.all_sites import BUILD_TAGS, all_sites_name
+
+    archive = tmp_path / BOOTSTRAP_FILENAME
+    names = ["raw_file_templates/head/MyHeritage_V3.csv"]
+    names.extend(
+        "all_sites/" + all_sites_name(tag, prefixed) + suffix
+        for tag in BUILD_TAGS.values()
+        for prefixed in (True, False)
+        for suffix in ("", ".tbi")
+    )
+    with tarfile.open(archive, "w") as tar:
+        for name in names:
+            info = tarfile.TarInfo("microarray/" + name)
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+    return archive
+
+
+def test_microarray_incomplete_extraction_has_no_marker(tmp_path, monkeypatch):
+    from wgsextract_cli.core.ref_library import processing
+
+    if __import__("os").name == "nt":
+        pytest.skip("POSIX symlink fixture")
+    sites = tmp_path / "microarray" / "all_sites"
+    sites.mkdir(parents=True)
+    (sites / "All_SNPs_GRCh38_chr.tab.gz").symlink_to(sites / "missing")
+    _microarray_v1_archive(tmp_path)
+    monkeypatch.setattr(processing, "verify_download_sha256", lambda *args: True)
+    assert not processing.install_microarray_pack(str(tmp_path))
+    assert not (tmp_path / "microarray" / processing._MICROARRAY_PACK_MARKER).exists()
+    assert not processing.microarray_pack_installed(str(tmp_path))
+
+
+def test_microarray_v1_archive_installs_and_remains_installed(tmp_path, monkeypatch):
+    from wgsextract_cli.core.ref_library import processing
+
+    _microarray_v1_archive(tmp_path)
+    monkeypatch.setattr(processing, "verify_download_sha256", lambda *args: True)
+    assert processing.install_microarray_pack(str(tmp_path))
+    assert (tmp_path / "microarray" / processing._MICROARRAY_PACK_MARKER).is_file()
+    assert processing.microarray_pack_installed(str(tmp_path))
+
+
+def test_microarray_shipped_marker_remains_recognized(tmp_path):
+    from wgsextract_cli.core.ref_library import processing
+
+    root = tmp_path / "microarray"
+    (root / "raw_file_templates").mkdir(parents=True)
+    (root / "all_sites").mkdir()
+    (root / processing._MICROARRAY_PACK_MARKER).write_text("complete\n")
+    assert processing.microarray_pack_installed(str(tmp_path))
+
+
+def test_bgz_legacy_dictionary_and_ncounts_remain_readable(tmp_path):
+    from wgsextract_cli.core.ref_library.assets import sequence_dictionary
+    from wgsextract_cli.core.ref_library.removal import genome_paths
+
+    fasta = tmp_path / "ref.fa.bgz"
+    fasta.touch()
+    legacy = Path(str(fasta) + ".dict")
+    legacy.write_text("@SQ\tSN:chr1\tLN:4\n", encoding="utf-8")
+    counts = tuple(str(fasta) + suffix for suffix in ("_ncnt.csv", "_nbin.csv"))
+    for name in counts:
+        Path(name).write_text("counts\n", encoding="utf-8")
+    assert reference_dict_path(fasta) == str(legacy)
+    assert sequence_dictionary(fasta) == [{"SN": "chr1", "LN": "4"}]
+    assert n_count_paths(fasta) == counts
+    canonical = tmp_path / "ref.dict"
+    canonical.write_text("@SQ\tSN:chr2\tLN:8\n")
+    assert reference_dict_path(fasta) == str(canonical)
+    assert {legacy, canonical} <= set(genome_paths(fasta))
+    assert n_count_paths(fasta, tmp_path / "outputs") == (
+        str(tmp_path / "outputs/ref_ncnt.csv"),
+        str(tmp_path / "outputs/ref_nbin.csv"),
+    )
+
+
+def test_3161_default_fasta_skips_directory(tmp_path):
+    from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
+    from wgsextract_cli.core.ref_library.resolver import default_reference_fasta
+
+    name = next(iter(REF_GENOME_FILENAMES.values()))
+    (tmp_path / name).mkdir()
+    fasta = tmp_path / "genomes" / name
+    fasta.parent.mkdir()
+    fasta.write_text(">chr1\nACGT\n")
+    assert default_reference_fasta(tmp_path) == str(fasta)

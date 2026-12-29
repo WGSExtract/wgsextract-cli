@@ -53,7 +53,8 @@
         "files",
         "folders",
         "download_bytes"
-      ]
+      ],
+      "additionalProperties": false
     },
     "OfflineRerun": {
       "type": "object",
@@ -64,7 +65,8 @@
       },
       "required": [
         "kind"
-      ]
+      ],
+      "additionalProperties": false
     },
     "PublicDownloadTarget": {
       "type": "object",
@@ -100,7 +102,8 @@
         "kind",
         "id",
         "label"
-      ]
+      ],
+      "additionalProperties": false
     },
     "ReferenceDownload": {
       "type": "object",
@@ -384,7 +387,8 @@
         "field",
         "severity",
         "message"
-      ]
+      ],
+      "additionalProperties": false
     },
     "DiskEstimate": {
       "type": "object",
@@ -587,7 +591,8 @@
         "threads",
         "wall_time_class",
         "unknown"
-      ]
+      ],
+      "additionalProperties": false
     },
     "Health": {
       "type": "object",
@@ -1052,6 +1057,42 @@
         "avatar"
       ]
     },
+    "LibraryReadDiagnostics": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "alternative_sets": {
+          "type": "integer"
+        },
+        "choice": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pacbio_ambiguity": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "selected",
+        "alternative_sets",
+        "choice",
+        "warnings"
+      ]
+    },
     "LibraryPerson": {
       "type": "object",
       "properties": {
@@ -1090,6 +1131,12 @@
         },
         "catalog_unreadable": {
           "type": "boolean"
+        },
+        "read_defaults_unresolved": {
+          "type": "boolean"
+        },
+        "read_diagnostics": {
+          "$ref": "#/$defs/LibraryReadDiagnostics"
         }
       },
       "required": [
@@ -1294,7 +1341,11 @@
         },
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1419,12 +1470,32 @@
       ],
       "additionalProperties": false
     },
+    "LibraryMutationResult": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
     "LibraryPersonCreated": {
       "type": "object",
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "person_id": {
           "type": "string"
@@ -1517,7 +1588,11 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "deleted": {
           "type": "array",
@@ -1733,7 +1808,11 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "person_id": {
           "type": "string"
@@ -3037,7 +3116,11 @@
       "properties": {
         "version": {
           "type": "string",
+          "description": "Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "refresh_required": {
+          "type": "boolean"
         },
         "imported": {
           "type": "array",

@@ -8,7 +8,7 @@ import (
 )
 
 func TestInstalledRsidIndexFindsT2TIndexForCHM13(t *testing.T) {
-	refRoot := t.TempDir()
+	refRoot := realViewerTempDir(t)
 	downloads := filepath.Join(refRoot, "downloads")
 	if err := os.MkdirAll(downloads, 0o755); err != nil {
 		t.Fatal(err)

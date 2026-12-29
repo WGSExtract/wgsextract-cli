@@ -1,6 +1,9 @@
 name: Trusted Rust cache
 description: Cache Tauri dependencies, never PR-produced crates or signed artifacts.
 inputs:
+  shared-key:
+    description: Separate compiler profiles for checks and installers.
+    default: tauri
   writer:
     description: Only a build of the current main commit may seed production caches.
     default: "true"
@@ -18,7 +21,7 @@ runs:
       id: cache
       with:
         prefix-key: ${{ github.ref == 'refs/heads/ci/916-compiler-cache' && 'measure-916-rust-v1' || 'tauri-rust-v1' }}
-        shared-key: tauri
+        shared-key: ${{ inputs.shared-key }}
         workspaces: gui/app/web/packagers/tauri -> target
         cache-bin: "false"
         cache-workspace-crates: "false"

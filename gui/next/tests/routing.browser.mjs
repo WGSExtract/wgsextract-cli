@@ -425,7 +425,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
           })
         );
         await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
-        await page.route("**/api/next/jobs/*", (route) => {
+        await page.route(/\/api\/next\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) => {
           const pathname = new URL(route.request().url()).pathname;
           const id = pathname.split("/").pop();
           requestedJobIds.push(id);
@@ -595,7 +595,7 @@ describe("routing", { concurrency: SUITE_CONCURRENCY }, () => {
         })
       );
       await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [listedJob] } }));
-      await page.route("**/api/next/jobs/*", (route) => {
+      await page.route(/\/api\/next\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) => {
         const pathname = new URL(route.request().url()).pathname;
         const id = pathname.split("/").pop();
         requestedJobIds.push(id);

@@ -41,7 +41,27 @@ class TestMicroarrayRealData:
         os.symlink(input_path, self.isolated_input)
 
         md5_sig = calculate_bam_md5(self.isolated_input)
-        self.ref_fasta = ReferenceLibrary(ref_path, md5_sig).fasta
+        library = ReferenceLibrary(ref_path, md5_sig, input_path=self.isolated_input)
+        self.ref_fasta = library.fasta
+        self.source_build = library.build
+        if self.source_build not in {"hg19", "hg38"}:
+            pytest.skip(
+                f"No verification coordinates for assembly {self.source_build!r}"
+            )
+        header = subprocess.run(
+            ["samtools", "view", "-H", self.isolated_input],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        ).stdout
+        self.source_contigs = {
+            field[3:]
+            for line in header.splitlines()
+            if line.startswith("@SQ\t")
+            for field in line.split("\t")
+            if field.startswith("SN:")
+        }
         if not self.ref_fasta or not os.path.exists(self.ref_fasta):
             pytest.skip(f"Reference FASTA not found: {self.ref_fasta}")
 
@@ -49,8 +69,7 @@ class TestMicroarrayRealData:
 
     def run_samtools_mpileup(self, chrom, pos):
         """Helper to get base at position from source BAM/CRAM."""
-        if not chrom.startswith("chr"):
-            chrom = f"chr{chrom}"
+        chrom = self.source_contig(chrom)
         region = f"{chrom}:{pos}-{pos}"
         cmd = [
             "samtools",
@@ -62,12 +81,12 @@ class TestMicroarrayRealData:
             self.isolated_input,
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
-        if res.returncode != 0 or not res.stdout.strip():
+        assert res.returncode == 0, res.stderr
+        if not res.stdout.strip():
             return None
 
         parts = res.stdout.strip().splitlines()[0].split("\t")
-        if len(parts) < 5:
-            return None
+        assert len(parts) >= 5, res.stdout
         ref_base, bases_str = parts[2].upper(), parts[4]
         called_bases = []
         i = 0
@@ -89,6 +108,38 @@ class TestMicroarrayRealData:
             i += 1
         return "".join(sorted(set(called_bases))) if called_bases else None
 
+    def source_contig(self, chrom):
+        for candidate in (
+            chrom,
+            chrom.removeprefix("chr"),
+            f"chr{chrom.removeprefix('chr')}",
+        ):
+            if candidate in self.source_contigs:
+                return candidate
+        raise AssertionError(f"Source alignment has no chromosome {chrom}")
+
+    def verify_vendor_genotypes(self, data_lines, *, delimiter, verified_snps, vendor):
+        comparisons = 0
+        for line in data_lines:
+            parts = line.replace('"', "").split(delimiter)
+            if len(parts) < 4 or parts[0] not in verified_snps:
+                continue
+            genotype = "".join(parts[3:]).replace(" ", "")
+            source_geno = self.run_samtools_mpileup(
+                "1", verified_snps[parts[0]][self.source_build]
+            )
+            if source_geno:
+                for base in genotype:
+                    if base not in "-0":
+                        assert base in source_geno, (
+                            vendor,
+                            parts[0],
+                            genotype,
+                            source_geno,
+                        )
+                        comparisons += 1
+        assert comparisons > 0, f"No informative genotype comparisons for {vendor}"
+
     def test_microarray_multi_vendor(self):
         """
         Runs microarray command for multiple vendors and verifies results.
@@ -107,7 +158,7 @@ class TestMicroarrayRealData:
         ]
 
         if not self.full_data:
-            args.extend(["--region", "chr1"])
+            args.extend(["--region", self.source_contig("1")])
 
         print("\n>>> Running multi-vendor microarray on real data...")
         try:
@@ -161,27 +212,57 @@ class TestMicroarrayRealData:
             print(f"Format {fmt_key}: {len(data_lines)} SNPs")
             assert len(data_lines) > 10000
 
-            # Check specific SNPs in this vendor file
-            delimiter = "," if filename.endswith(".csv") else "\t"
-            for line in data_lines:
-                # Remove quotes for CSV formats like MyHeritage
-                parts = line.replace('"', "").split(delimiter)
-                if len(parts) < 4:
-                    continue
-
-                snp_id = parts[0]
-                if snp_id in verified_snps:
-                    v = verified_snps[snp_id]
-                    # Genotype is the last field (or last two for Ancestry)
-                    genotype = "".join(parts[3:]).replace("\t", "").replace(" ", "")
-
-                    source_geno = self.run_samtools_mpileup("chr1", v["hg38"])
-                    if source_geno:
-                        print(
-                            f"[{fmt_key}] SNP {snp_id}: Output={genotype}, Source={source_geno}"
-                        )
-                        for b in genotype:
-                            if b not in "-0":  # Skip uncalled
-                                assert b in source_geno
+            self.verify_vendor_genotypes(
+                data_lines,
+                delimiter="," if filename.endswith(".csv") else "\t",
+                verified_snps=verified_snps,
+                vendor=fmt_key,
+            )
 
         print("<<< Multi-vendor verification complete.")
+
+
+@pytest.mark.parametrize("contig", ["1", "chr1"])
+def test_source_contig_matches_alignment_header(contig):
+    sample = TestMicroarrayRealData()
+    sample.source_contigs = {contig}
+    assert sample.source_contig("1") == contig
+    assert sample.source_contig("chr1") == contig
+
+
+@pytest.mark.parametrize("build, position", [("hg19", "752721"), ("hg38", "817341")])
+def test_vendor_verification_uses_source_assembly(build, position):
+    sample = TestMicroarrayRealData()
+    sample.source_build = build
+    queried = []
+
+    def pileup(chrom, pos):
+        queried.append((chrom, pos))
+        return "AG"
+
+    sample.run_samtools_mpileup = pileup
+    sample.verify_vendor_genotypes(
+        ["rs3131972\t1\t752721\tAG"],
+        delimiter="\t",
+        vendor="toy",
+        verified_snps={"rs3131972": {"hg19": "752721", "hg38": "817341"}},
+    )
+    assert queried == [("1", position)]
+
+
+@pytest.mark.parametrize(
+    "rows", [[], ["rs_other\t1\t752721\tAG"], ["rs3131972\t1\t752721\t--"]]
+)
+def test_vendor_verification_requires_informative_comparisons(rows):
+    sample = TestMicroarrayRealData()
+    sample.source_build = "hg19"
+    sample.run_samtools_mpileup = lambda chrom, pos: "AG"
+    with pytest.raises(
+        AssertionError, match="No informative genotype comparisons for toy"
+    ):
+        sample.verify_vendor_genotypes(
+            rows,
+            delimiter="\t",
+            vendor="toy",
+            verified_snps={"rs3131972": {"hg19": "752721"}},
+        )

@@ -90,7 +90,7 @@ def parse_command(argv: list[str]) -> argparse.Namespace | None:
     """``argv`` parsed as the CLI would parse it, or None when it wouldn't
     parse (running it reports that usage error itself)."""
     try:
-        return parse_command_line(argv)
+        return parse_command_line(argv, persist_genome=False)
     except UsageError:
         return None
 

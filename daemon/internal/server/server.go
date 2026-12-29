@@ -371,8 +371,10 @@ type Server struct {
 	onBeforeNativeSubmit           func()
 	onResultReaderWait             func(gen uint64)
 	onRestartAdmissionWait         func()
-	onSettingsDiskRead             func(kind, path string)
-	renameForMove                  func(from, to string) error
+	// onSettingsDiskRead observes parsed-cache misses, not content validation reads.
+	onSettingsReadComplete func(kind, path string)
+	onSettingsDiskRead     func(kind, path string)
+	renameForMove          func(from, to string) error
 
 	settingsCache settingsFileCache
 
@@ -623,6 +625,7 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
+	s.bindConfigFingerprint(cfg.NativeJobManager)
 	if cfg.PreflightAllowed != nil {
 		s.baseNativeAllowed = cloneAllowedRoots(cfg.PreflightAllowed)
 		s.hasBaseNativeAllowed = true
@@ -736,6 +739,7 @@ func New(cfg Config) (*Server, error) {
 			s.mcpOwnedManager = mcpMgr
 			s.mcpTempDir = tmpDir
 		}
+		s.bindConfigFingerprint(mcpMgr)
 		s.mcpManager = mcpMgr
 		if cfg.PreflightAllowed != nil {
 			s.baseMCPAllowed = cloneAllowedRoots(cfg.PreflightAllowed)
@@ -1068,6 +1072,7 @@ func (s *Server) UpdateWorkspace(newUpstream *url.URL, newUpstreamToken string, 
 // UpdateNativeJobManager atomically updates the workspace's native Go JobManager and advances
 // workspace generation, cancelling existing workspace-bound streams when cancelExistingStreams is true.
 func (s *Server) UpdateNativeJobManager(newManager *jobs.Manager, cancelExistingStreams bool) uint64 {
+	s.bindConfigFingerprint(newManager)
 	s.workspaceMu.Lock()
 	prevCancel := s.workspace.cancel
 	wsCtx, wsCancel := context.WithCancel(s.serverCtx)
@@ -1166,6 +1171,7 @@ func (s *Server) detachNativeJobsForMove() {
 }
 
 func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) error {
+	s.bindConfigFingerprint(mgr)
 	s.workspaceMu.Lock()
 	if s.nativeJobsClosing {
 		s.workspaceMu.Unlock()

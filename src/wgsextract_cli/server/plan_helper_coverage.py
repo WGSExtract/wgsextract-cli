@@ -99,7 +99,7 @@ def handle_job_coverage(
     if not raw_job:
         raise RequestError(400, "usage", "'job' must be a JSON object.")
     op_name = raw_job.get("op")
-    if op_name not in coverage_results.OPERATIONS:
+    if not isinstance(op_name, str) or op_name not in coverage_results.OPERATIONS:
         raise RequestError(
             404, "no_coverage_result", "This job did not calculate coverage."
         )

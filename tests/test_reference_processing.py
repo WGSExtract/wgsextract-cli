@@ -224,6 +224,30 @@ def test_installed_genome_is_reindexed_without_downloading(tmp_path, monkeypatch
 
 
 @needs_htslib
+@pytest.mark.parametrize("restart", [False, True], ids=["in-place", "restart"])
+def test_process_bgz_writes_canonical_dictionary_with_legacy_present(
+    tmp_path, monkeypatch, restart
+):
+    directory = tmp_path / "genomes"
+    directory.mkdir()
+    ref = directory / "ref.fa.bgz"
+    ref.write_bytes(_bgzip(FASTA))
+    run_command(["samtools", "dict", str(ref), "-o", f"{ref}.dict"])
+    canonical = directory / "ref.dict"
+    assert not canonical.exists()
+
+    if restart:
+        genome = _genome(final=ref.name)
+        _fake_download(monkeypatch, {genome["url"]: ref.read_bytes()})
+        assert rp.download_and_process_genome(genome, str(tmp_path), restart=True)
+    else:
+        assert rp.process_reference_file(str(ref))
+
+    assert canonical.is_file()
+    assert _region(ref, "chrA:61-80") == CHR_A[60:80]
+
+
+@needs_htslib
 def test_partial_is_resumed_unless_restarting(tmp_path, monkeypatch):
     genomes = tmp_path / "genomes"
     genomes.mkdir()
@@ -1752,7 +1776,16 @@ def test_template_matches_bcftools_definition(alias):
     def rules(text):
         return [line.split() for line in text.splitlines() if line.strip()]
 
-    assert rules(rp._ploidy_content(alias)) == rules(rp._PLOIDY_TEMPLATES[alias])
+    result = rp.run_command(
+        ["bcftools", "call", "--ploidy", f"{alias}?"],
+        capture_output=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+    )
+    external = (result.stdout or "") + (result.stderr or "")
+    assert "chrX" in external and "*" in external, external
+    assert rules(external) == rules(rp._PLOIDY_TEMPLATES[alias])
+    assert rules(rp._ploidy_content(alias)) == rules(external)
 
 
 @needs_htslib

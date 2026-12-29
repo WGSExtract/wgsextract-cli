@@ -699,3 +699,29 @@ def test_1176_an_invalid_context_file_is_a_usage_error(tmp_path, served_cpic):
         "report", "make", "--workspace", str(folder), "--pgx-context", str(context)
     )
     assert code == 2
+
+
+def test_medication_review_uses_selected_phenotype_manifest(tmp_path, served_cpic):
+    folder = _sample(tmp_path)
+    _pharmcat(
+        folder,
+        {
+            "CYP2C19": [
+                ("*1/*2", "Intermediate Metabolizer", "Intermediate Metabolizer")
+            ]
+        },
+        {"CYP2C19": ("high", "")},
+    )
+    manifest = next(
+        path
+        for path in folder.rglob("*.json")
+        if '"command": "health pgx"' in path.read_text()
+    )
+    document = json.loads(manifest.read_text())
+    document["command"] = "annotate imported-pgx"
+    document["provenance"]["finished"] = "2025-02-01T00:00:00+00:00"
+    selected = manifest.with_name("new-pgx.manifest.json")
+    selected.write_text(json.dumps(document))
+    report = _report(folder, {"name": "clopidogrel", "population": "CVI ACS PCI"})
+    finding = _advisories(report["sections"]["medication_review"])["clopidogrel"]
+    assert finding["evidence"]["manifest"] == selected.relative_to(folder).as_posix()

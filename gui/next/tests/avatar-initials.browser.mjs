@@ -143,7 +143,7 @@ test("Avatar initials keep readable geometric clearance in Jobs, person headings
     );
     await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
     await page.route("**/api/next/jobs/*/events", (route) => route.fulfill({ status: 503 }));
-    await page.route("**/api/next/jobs/*", (route) => route.fulfill({ json: jobs[0] }));
+    await page.route(/\/api\/next\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) => route.fulfill({ json: jobs[0] }));
 
     await page.goto(`${url}/next/jobs`);
     const jobAvatars = page.locator('section[aria-label="Running"] .job-avatar');

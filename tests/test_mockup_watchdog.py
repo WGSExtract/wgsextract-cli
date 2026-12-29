@@ -216,3 +216,35 @@ def test_1451_overlapping_watchdogs_send_only_one_outage_alert(
     assert watchdog.run(now=100) == 1
     (outage,) = watchdog.messages()
     assert "down" in outage
+
+
+def test_3161_partial_health_transfer_is_unhealthy(tmp_path):
+    import socketserver
+    import threading
+
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.recv(8192)
+            self.request.sendall(
+                b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"ok":true}'
+            )
+
+    source = SCRIPT.read_text()
+    healthy = source[source.index("healthy() {") : source.index("alert() {")]
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        result = subprocess.run(
+            [
+                "sh",
+                "-c",
+                healthy + '\nurl="$1"; healthy',
+                "test",
+                f"http://127.0.0.1:{server.server_address[1]}",
+            ],
+            capture_output=True,
+            timeout=10,
+        )
+        thread.join(timeout=10)
+    assert result.returncode != 0
+    assert b"curl: (18)" in result.stderr

@@ -430,7 +430,13 @@ def coverage_receipt(
     job: Job, resolve: PathResolver
 ) -> tuple[Source, CoverageSummary] | None:
     """Normalize the job's structured result without reading file contents."""
-    if job["op"] not in OPERATIONS or job["status"] != "succeeded":
+    if (
+        not isinstance(job.get("op"), str)
+        or job.get("op") not in OPERATIONS
+        or job.get("status") != "succeeded"
+        or not isinstance(job.get("id"), str)
+        or not job.get("id")
+    ):
         return None
     result = _data(job.get("result"))
     params = _data(job.get("params"))

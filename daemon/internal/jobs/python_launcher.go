@@ -385,6 +385,13 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 		exitSentinelPipe io.ReadCloser
 	)
 	closePipes := func() {
+		// exec.Cmd closes these child endpoints only when Start is attempted.
+		// This cleanup also covers cancellation before Start.
+		for _, endpoint := range []any{cmd.Stdin, cmd.Stdout, cmd.Stderr} {
+			if closer, ok := endpoint.(io.Closer); ok {
+				_ = closer.Close()
+			}
+		}
 		if stdinPipe != nil {
 			_ = stdinPipe.Close()
 		}

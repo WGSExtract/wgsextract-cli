@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -107,7 +108,10 @@ sys.stdout.write(json.dumps({"leaked": leaked, "path": os.environ.get("PATH", ""
 		MaxStdoutBytes: 64 << 10,
 		MaxStderrBytes: 16 << 10,
 	})
-	if err != nil || res.WaitErr != nil {
+	if err != nil {
+		t.Fatalf("start RunHardenedPython: %v", err)
+	}
+	if res.WaitErr != nil {
 		t.Fatalf("RunHardenedPython(inherited) failed: err=%v waitErr=%v stderr=%q", err, res.WaitErr, string(res.Stderr))
 	}
 	var obs struct {
@@ -149,7 +153,10 @@ sys.stdout.write(json.dumps({"leaked": leaked, "path": os.environ.get("PATH", ""
 		MaxStdoutBytes: 64 << 10,
 		MaxStderrBytes: 16 << 10,
 	})
-	if err != nil || res2.WaitErr != nil {
+	if err != nil {
+		t.Fatalf("start RunHardenedPython: %v", err)
+	}
+	if res2.WaitErr != nil {
 		t.Fatalf("RunHardenedPython(custom) failed: err=%v waitErr=%v stderr=%q", err, res2.WaitErr, string(res2.Stderr))
 	}
 	if err := json.Unmarshal(res2.Stdout, &obs); err != nil {
@@ -245,7 +252,10 @@ sys.stdout.flush()
 		MaxStdoutBytes: 1024,
 		MaxStderrBytes: 4096,
 	})
-	if err != nil || res.WaitErr != nil {
+	if err != nil {
+		t.Fatalf("start RunHardenedPython: %v", err)
+	}
+	if res.WaitErr != nil {
 		t.Fatalf("RunHardenedPython failed on large stderr: err=%v waitErr=%v", err, res.WaitErr)
 	}
 	if string(res.Stdout) != "ok" {
@@ -358,4 +368,53 @@ os._exit(0)
 	}
 	t.Fatalf("descendant pid %d still alive (liveness=%v) after early parent exit + deadline",
 		info.DescendantPID, runner.ProbeDirectChildLiveness(info.DescendantPID))
+}
+
+type cancelOnPipeSetupContext struct {
+	context.Context
+	cancel   context.CancelFunc
+	fdDir    string
+	baseline int
+}
+
+func (c *cancelOnPipeSetupContext) Err() error {
+	fds, err := os.ReadDir(c.fdDir)
+	if err == nil && len(fds) >= c.baseline+6 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+func TestAbandonedPythonPipeSetupClosesChildEndpoints(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires /proc/self/fd")
+	}
+	py, err := testruntime.Python(t, "python3", "python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pipeCtx := &cancelOnPipeSetupContext{Context: ctx, cancel: cancel, fdDir: "/proc/self/fd", baseline: len(fds)}
+	proc, err := StartHardenedPython(pipeCtx, PythonLaunchOptions{Executable: py, Args: []string{"-c", "pass"}, StdinPipe: true, CaptureStdout: true, CaptureStderr: true})
+	if proc != nil {
+		_ = proc.Terminate()
+		_ = proc.Wait()
+		t.Fatal("fixture did not cancel before start")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("start error = %v", err)
+	}
+	after, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(fds) {
+		t.Fatalf("abandoned setup leaked %d descriptors", len(after)-len(fds))
+	}
 }

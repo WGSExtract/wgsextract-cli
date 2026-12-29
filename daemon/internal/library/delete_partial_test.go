@@ -54,11 +54,13 @@ func TestOutputDeletionReconcilesCompletedPaths(t *testing.T) {
 					return UnlinkVerifiedFile(target, roots, stamp)
 				}
 				var deleted []string
+				var refreshRequired bool
 				if operation == "DeleteOutputs" {
 					var res *DeleteOutputsResult
 					res, err = svc.DeleteOutputs(ctx, DeleteOutputsRequest{Version: preview.Version, Confirmed: true, PersonID: pid, FileIDs: ids})
 					if res != nil {
 						deleted = res.Deleted
+						refreshRequired = res.RefreshRequired
 					}
 				} else {
 					var res *LibraryPersonRemoved
@@ -72,6 +74,10 @@ func TestOutputDeletionReconcilesCompletedPaths(t *testing.T) {
 					want = paths[:1]
 					if !errors.Is(err, os.ErrPermission) {
 						t.Fatalf("missing unlink error: %v", err)
+					}
+				} else if operation == "DeleteOutputs" {
+					if err != nil || !refreshRequired {
+						t.Errorf("completed deletion must request refresh: refresh=%v err=%v", refreshRequired, err)
 					}
 				} else if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" {
 					t.Errorf("missing catalog conflict: %v", err)

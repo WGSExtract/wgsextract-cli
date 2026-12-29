@@ -200,6 +200,23 @@ def test_index_builds_fai_dict_and_bwa_index(tmp_path):
     assert not bwa_mem2.has_index(str(ref))
 
 
+@needs_tools("samtools", "bgzip", "bwa")
+def test_reindex_bgz_creates_canonical_dictionary_beside_legacy(tmp_path):
+    ref = _bgzipped_fasta(tmp_path, _random_seqs()).rename(tmp_path / "ref.fa.bgz")
+    legacy = Path(f"{ref}.dict")
+    run_command(["samtools", "dict", str(ref), "-o", str(legacy)])
+    previous = legacy.read_bytes()
+    canonical = tmp_path / "ref.dict"
+    assert not canonical.exists()
+
+    result = api.ref.index(RefIndexParams(ref=ref, aligner="bwa"))
+
+    assert canonical.is_file()
+    assert legacy.read_bytes() == previous
+    assert canonical in {Path(output.path) for output in result.outputs}
+    assert read_fai_lengths(ref) == {"chr1": 3000, "chr2": 1200}
+
+
 @needs_tools("samtools", "bgzip", "bwa-mem2")
 def test_index_with_bwa_mem2_builds_its_index_not_bwas(tmp_path, monkeypatch):
     ref = _bgzipped_fasta(tmp_path, _random_seqs())
@@ -1339,3 +1356,11 @@ def test_ref_list_catalog_does_not_report_unchecked_genomes_as_missing(
     assert "REFERENCE CATALOG (local status not checked)" in out
     assert _rows(out)["hs38"][2] == "not checked"
     assert "Install a genome with: wgsextract ref get <CODE>\n" in out
+
+
+def test_check_dict_matches_rejects_duplicate_contigs(tmp_path):
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\n" + "A" * 100 + "\n")
+    ref.with_suffix(".dict").write_text("@SQ\tSN:chr1\tLN:99\n@SQ\tSN:chr1\tLN:100\n")
+    with pytest.raises(core_commands.WGSExtractError, match="duplicate|repeated"):
+        core_commands._check_dict_matches(str(ref), {"chr1": 100})

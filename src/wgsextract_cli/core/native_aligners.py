@@ -113,7 +113,12 @@ class NativeAligner:
 
     @property
     def packaged(self) -> bool:
-        return _is_packaged(self.binary, self.path)
+        """A shipped prefix build, including Linux's normal PATH executable."""
+        return _is_packaged(self.binary, self.path) or (
+            on_linux()
+            and self.binary == "wgse-bwa"
+            and self.path == str(Path(sys.prefix) / "bin" / self.binary)
+        )
 
     @property
     def gpu(self) -> str | None:
@@ -743,7 +748,7 @@ def find_native_aligner(
     if path is None:
         if quiet or probe:
             return None
-        # No Linux package is published yet, so only Macs get the hint.
+        # The installation hint describes Mac packages; keep it quiet elsewhere.
         log = logging.info if apple_silicon() else logging.debug
         log(
             f"Aligning with {tool}: {binary}, which writes the same alignments "

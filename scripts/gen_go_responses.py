@@ -43,6 +43,11 @@ JOBS = {
         "OperationDescription",
         "Capabilities",
         "DiskEstimate",
+        "Diagnostic",
+        "PublicDownloadTarget",
+        "Estimate",
+        "DownloadRerun",
+        "OfflineRerun",
         "CoverageChromosome",
         "CoverageSummary",
         "CoverageBandRow",
@@ -65,7 +70,7 @@ LIBRARY = {
         "LibraryBrowse",
         "LibraryDisk",
         "LibraryDisks",
-        "LibraryRevision",
+        "LibraryMutationResult",
         "LibraryPersonCreated",
         "LibraryPersonRemoved",
         "LibraryRegistration",
@@ -73,6 +78,7 @@ LIBRARY = {
         "LibrarySelection",
         "LibraryFile",
         "LibraryReadiness",
+        "LibraryReadDiagnostics",
         "LibraryPerson",
         "Library",
         "LibraryRootDiagnostic",
@@ -86,6 +92,8 @@ LIBRARY = {
         "CoverageSummary",
     )
 }
+
+LIBRARY["LibraryMutationResult"] = "LibraryRevision"
 
 SERVER = {
     name: name
@@ -108,6 +116,7 @@ SERVER = {
 
 # See the exclusions in docs/development/go-response-models.md.
 NON_RESPONSES = {
+    "LibraryRevision",
     "LibraryBatchVisibility",
     "LibraryConfirmation",
     "LibraryFileMove",
@@ -123,14 +132,7 @@ NON_RESPONSES = {
     "LibraryScanRequest",
     "LibraryVisibility",
 }
-PENDING_MODELS = {
-    "Diagnostic",
-    "DownloadRerun",
-    "Estimate",
-    "OfflineRerun",
-    "PublicDownloadTarget",
-    "RepairTarget",
-}
+PENDING_MODELS = {"RepairTarget"}
 
 # The interactive coverage bridge and per-file receipts share schema definitions
 # but have different established field order and optional-value semantics.
@@ -148,6 +150,11 @@ ALPHABETICAL_MODELS = {
     ("jobs", "OperationDescription"),
     ("jobs", "Capabilities"),
     ("jobs", "DiskEstimate"),
+    ("jobs", "Diagnostic"),
+    ("jobs", "PublicDownloadTarget"),
+    ("jobs", "Estimate"),
+    ("jobs", "DownloadRerun"),
+    ("jobs", "OfflineRerun"),
     ("jobs", "WorkingCopyView"),
     ("jobs", "WorkingCopies"),
     ("jobs", "WorkingCopyRemoved"),
@@ -174,6 +181,12 @@ ALPHABETICAL_MODELS = {
 # working-copy inventory retains it for byte counts, and folder scans for IDs,
 # sizes and counts.
 FLOAT64_INTEGER_FIELDS = {
+    ("DownloadRerun", "download_bytes"),
+    ("Estimate", "download_bytes"),
+    ("Estimate", "memory_bytes"),
+    ("Estimate", "output_bytes"),
+    ("Estimate", "temp_bytes"),
+    ("Estimate", "threads"),
     ("WorkingCopyView", "bytes"),
     ("DiskEstimate", "estimated_bytes"),
     ("DiskEstimate", "available_bytes"),
@@ -228,6 +241,16 @@ INT64_FIELDS = {
 }
 # Pointer representation preserves explicit null or optional zero/false values.
 POINTER_FIELDS = {
+    ("Diagnostic", "environment"),
+    ("Diagnostic", "path"),
+    ("Diagnostic", "repair_op"),
+    ("Diagnostic", "tool"),
+    ("PublicDownloadTarget", "options"),
+    ("Estimate", "online_only_digest"),
+    ("Estimate", "online_only_references"),
+    ("Estimate", "removal_targets"),
+    ("Estimate", "retains_combined_kit"),
+    ("DownloadRerun", "licences"),
     ("CoverageOutcome", "bands_unavailable"),
     ("CoverageOutcome", "summary"),
     ("LibraryScanFile", "online_only"),
@@ -473,6 +496,10 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 if prop != {"type": "array", "items": {"$ref": "#/$defs/RepairHint"}}:
                     raise ValueError("Expected LibraryReadiness repairs reference")
                 typ = "[]any"
+            elif package == "jobs" and name == "Diagnostic" and key == "repair":
+                if prop != {"$ref": "#/$defs/RepairHint"}:
+                    raise ValueError("Expected Diagnostic repair reference")
+                typ = "map[string]any"
             elif package == "jobs" and name == "DiskEstimate" and key == "components":
                 # Dynamic integer costs retain the former map decoder's numbers.
                 if prop != {

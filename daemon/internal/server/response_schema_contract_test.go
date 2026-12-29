@@ -891,6 +891,11 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl, minimal: jobsRefDl},
 		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
 		{name: "jobs.WorkingCopyView", defName: "WorkingCopyView", full: jobs.WorkingCopyView{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}, minimal: jobs.WorkingCopyView{}},
+		{name: "jobs.PublicDownloadTarget", defName: "PublicDownloadTarget", full: jobs.PublicDownloadTarget{Kind: "resource", ID: "x", Label: "X", Options: &map[string]any{"flag": false, "build": "hg38"}}, minimal: jobs.PublicDownloadTarget{Kind: "analysis"}},
+		{name: "jobs.Diagnostic", defName: "Diagnostic", full: jobs.Diagnostic{Code: "missing", Field: "input", Severity: "error", Message: "Missing", Download: &jobs.PublicDownloadTarget{Kind: "reference"}, Environment: strPtr(""), Path: strPtr("a"), Tool: strPtr("tool"), RepairOp: strPtr("ref/get"), Repair: map[string]any{"op": "ref/get", "path": "a", "params": map[string]any{}, "future": true}}, minimal: jobs.Diagnostic{Severity: "warning"}},
+		{name: "jobs.Estimate", defName: "Estimate", full: jobs.Estimate{Ready: true, Params: map[string]any{"future": []any{nil}}, WorkingCopyMode: "auto", Diagnostics: []jobs.Diagnostic{{Severity: "warning"}}, Steps: []string{"step"}, Uncertainty: []string{}, Unknown: []string{"disk"}, Disk: &[]jobs.DiskEstimate{}, MemoryBytes: f64(1), TempBytes: f64(0), OutputBytes: f64(1), DownloadBytes: f64(0), Threads: f64(1), WallTimeClass: strPtr("under_hour"), OnlineOnlyDigest: strPtr(hex64), OnlineOnlyReferences: &[]string{"ref"}, RemovalTargets: &[]string{"x.bai"}, RetainsCombinedKit: boolPtr(false)}, minimal: jobs.Estimate{Params: map[string]any{}, Diagnostics: []jobs.Diagnostic{}, Steps: []string{}, Uncertainty: []string{}, Unknown: []string{}}},
+		{name: "jobs.DownloadRerun", defName: "DownloadRerun", full: jobs.DownloadRerun{Kind: "public-download", Plan: hex64, Files: []string{"a"}, Folders: []string{"b"}, Origins: []string{"o"}, DownloadBytes: f64(0), Licences: &[]string{"L"}}, minimal: jobs.DownloadRerun{Kind: "public-download", Files: []string{}, Folders: []string{}, Origins: []string{}}},
+		{name: "jobs.OfflineRerun", defName: "OfflineRerun", full: jobs.OfflineRerun{Kind: "offline"}, minimal: jobs.OfflineRerun{Kind: "offline"}},
 		{name: "jobs.DiskEstimate", defName: "DiskEstimate", full: jobs.DiskEstimate{AvailableBytes: &diskAvailable, Components: map[string]float64{"output": 512, "future": 0}, EstimatedBytes: &diskEstimated, Paths: []string{"sample"}}, minimal: jobs.DiskEstimate{Components: map[string]float64{}, Paths: []string{}}},
 		{name: "jobs.LibraryScanFile", defName: "LibraryScanFile", full: scanPlan.Entries[0].Files[0], minimal: jobs.LibraryScanFile{Origin: "generated"}},
 		{name: "jobs.LibraryScanProposal", defName: "LibraryScanProposal", full: scanPlan.Entries[0], minimal: jobs.LibraryScanProposal{Kind: "genome", Files: []jobs.LibraryScanFile{}}},
@@ -970,7 +975,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			full:    library.LibraryRemovableOutputs{Version: hex64, DestructiveAllowed: true, Files: []library.LibraryRemovableFile{{ID: hex64b, Name: "a.bam", Path: "/g/a.bam", SizeBytes: 100, Indexes: []string{}}}},
 			minimal: library.LibraryRemovableOutputs{Version: hex64, DestructiveAllowed: false, Files: []library.LibraryRemovableFile{}},
 		},
-		{name: "library.LibraryRevision", defName: "LibraryRevision", full: library.LibraryRevision{Version: hex64}, minimal: library.LibraryRevision{Version: hex64}},
+		{name: "library.LibraryRevision", defName: "LibraryMutationResult", full: library.LibraryRevision{Version: hex64}, minimal: library.LibraryRevision{Version: hex64}},
 		{name: "library.LibrarySelection", defName: "LibrarySelection", full: libSel, minimal: libSel},
 		{name: "library.LibrarySex", defName: "LibrarySex", full: libSex, minimal: libSex},
 	}
@@ -1055,6 +1060,12 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{defName: "WorkingCopyRemoved", payload: jobs.WorkingCopyRemoved{Removed: true}},
 		{defName: "WorkingCopies", payload: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}},
 		{defName: "WorkingCopyView", payload: jobs.WorkingCopyView{}},
+		{defName: "LibraryImportResult", payload: LibraryImportResult{Version: hex64, Imported: []jobs.LibraryImportItem{}, RefreshRequired: true}},
+		{defName: "LibraryMutationResult", payload: library.LibraryRevision{Version: hex64, RefreshRequired: true}},
+		{defName: "LibraryPersonCreated", payload: library.LibraryPersonCreated{Version: hex64, PersonID: hex64, RefreshRequired: true}},
+		{defName: "LibraryPersonRemoved", payload: library.LibraryPersonRemoved{Version: hex64, Deleted: []string{"output.bam"}, RefreshRequired: true}},
+		{defName: "LibraryFileMoved", payload: library.LibraryFileMoved{Version: hex64, PersonID: hex64, RefreshRequired: true}},
+		{defName: "LibraryRegistration", payload: library.LibraryRegistration{PersonID: hex64, FileID: hex64b, RefreshRequired: true}},
 	}
 	for _, ec := range envelopeCases {
 		t.Run("envelope."+ec.defName, func(t *testing.T) {

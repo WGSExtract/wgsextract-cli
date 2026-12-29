@@ -440,7 +440,13 @@ refuses missing/unpatched packages or unavailable PyTorch MPS, even with
 `--no-preflight`, rather than falling back or installing anything. On Apple
 Silicon, run `pixi install -e clair3-mps` to install the pinned 2.0.5 MPS package
 ([release and pin](../native/clair3/README.md#packaging-and-release)).
-The released MPS package does not include Clair3 2.0.6's fixes.
+The released MPS package does not include Clair3 2.0.6's fixes. The
+[qualified 0.2.0 candidate](../native/clair3/README.md#gvcf-likelihood-cache)
+uses 2.0.6, including its bounded gVCF likelihood cache. It is not installed
+by the current pin; publication and a pin/lockfile update are still required.
+The cache comparison preserved every VCF and gVCF record. Compared with the
+published 2.0.5 build, the candidate also includes upstream's allele-count
+fix, so some DP, AD and AF values differ; it is not a cache-only backport.
 Models are resolved and checked the same way as on the CPU; the MPS package
 redistributes **no weights** (ONT Rerio's licence is research-only).
 This is the WGSE-patched build; [upstream MPS support](https://github.com/WGSExtract/wgsextract-cli/issues/985)
@@ -695,9 +701,14 @@ DeepVariant stays the default. Results on all of chr20 are under
 `call small --caller clair3` keeps WhatsHap for the intermediate phasing that feeds
 full-alignment calling. To try LongPhase, pass
 `--use_longphase_for_intermediate_phasing=True` to the **native Clair3
-launcher**, not to `wgsextract call small --caller clair3`. On Apple Silicon, the native
-`wgse-clair3` launcher also accepts `--device=mps --use_gpu=False` to keep
-the streaming pipeline. Native invocations bypass WGS Extract's preflight.
+launcher**, not to `wgsextract call small --caller clair3`. Native invocations
+bypass WGS Extract's preflight. **On Linux ARM64, leave this flag unset** to keep
+WhatsHap: the `clair3` Pixi environment still installs LongPhase 2.1.1 build
+`h02b7777_0`, which hangs while parsing options ([#3206, Clair3 on Linux
+ARM64](https://github.com/WGSExtract/wgsextract-cli/issues/3206)).
+
+On Apple Silicon, the native `wgse-clair3` launcher also accepts
+`--device=mps --use_gpu=False` to keep the streaming pipeline.
 This setting is separate from the phaser selection in [`call phase`](#phasing).
 
 In the [paired HG002 ONT run](https://github.com/WGSExtract/wgsextract-cli/issues/1124#issuecomment-7175184658)
@@ -999,10 +1010,12 @@ wgsextract call phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa
   `phased_pct`, `phase_blocks` and `block_n50_bp` (block span = last minus
   first phased position, as `whatshap stats` measures it).
 - Linux and macOS only. LongPhase has no Intel-Mac build; WhatsHap is used there.
-  On Linux ARM64 the packaged LongPhase 2.1.1 (build `h02b7777_0`) never
-  finishes reading its options, so WGS Extract doesn't offer or run it
-  ([#2971, LongPhase ARM64 option parsing](https://github.com/WGSExtract/wgsextract-cli/issues/2971));
-  use `--phaser whatshap`.
+  On Linux ARM64 the phasing environment now installs a repaired LongPhase
+  build. WGS Extract still refuses LongPhase 2.1.1 build `h02b7777_0`, which
+  never finishes reading its options
+  ([#2971, LongPhase ARM64 option parsing](https://github.com/WGSExtract/wgsextract-cli/issues/2971)).
+  If you have that build, run `wgsextract tools get longphase` or use
+  `--phaser whatshap`.
 
 Measured on HG002 against the GIAB v4.2.1 phased benchmark
 (`whatshap compare`, all assessed pairs), 4 cores:

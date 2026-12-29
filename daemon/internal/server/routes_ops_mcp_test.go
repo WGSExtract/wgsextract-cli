@@ -69,7 +69,7 @@ type stubPreflightEvaluator struct {
 	lastPrepare    jobs.PrepareRequest
 
 	ops      []jobs.OperationSpec
-	estimate func(ctx context.Context, req jobs.EstimateRequest) (map[string]any, error)
+	estimate func(ctx context.Context, req jobs.EstimateRequest) (*jobs.Estimate, error)
 	prepare  func(ctx context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error)
 }
 
@@ -103,7 +103,14 @@ func (f *stubPreflightEvaluator) DescribeOperation(_ context.Context, opName str
 	return nil, &jobs.RequestError{Status: http.StatusNotFound, Code: "unknown_op", Message: fmt.Sprintf("No operation %q.", opName)}
 }
 
-func (f *stubPreflightEvaluator) Estimate(ctx context.Context, req jobs.EstimateRequest) (map[string]any, error) {
+func readyEstimate(params map[string]any) *jobs.Estimate {
+	return &jobs.Estimate{
+		Ready: true, Params: params, Diagnostics: []jobs.Diagnostic{}, Steps: []string{},
+		Unknown: []string{}, Uncertainty: []string{},
+	}
+}
+
+func (f *stubPreflightEvaluator) Estimate(ctx context.Context, req jobs.EstimateRequest) (*jobs.Estimate, error) {
 	f.recordAllowed(req.Context.Allowed)
 	f.mu.Lock()
 	f.lastEstimate = req
@@ -111,14 +118,7 @@ func (f *stubPreflightEvaluator) Estimate(ctx context.Context, req jobs.Estimate
 	if f.estimate != nil {
 		return f.estimate(ctx, req)
 	}
-	return map[string]any{
-		"ready":       true,
-		"params":      req.Params,
-		"diagnostics": []any{},
-		"steps":       []any{},
-		"unknown":     []any{},
-		"uncertainty": []any{},
-	}, nil
+	return readyEstimate(req.Params), nil
 }
 
 func (f *stubPreflightEvaluator) PrepareSubmission(ctx context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {

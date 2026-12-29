@@ -228,7 +228,7 @@ def y_mt_from_cfasta(
         first_meta = dict(reader.metadata)
         contigs = list(lengths)
         scanned: list[tuple[Any, str, dict[int, Any]]] = []
-        if not contigs:
+        if not reader.main_contigs:
             for header, seq, ins_map in reader.iter_contigs():
                 lengths[header.name] = len(seq)
                 scanned.append((header, seq, dict(ins_map)))

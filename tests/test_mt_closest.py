@@ -228,7 +228,13 @@ def test_lineage_closest_writes_ranking_and_skipped_records(
             (mitoleaf.SkippedRecord("C3", "Overlapping"),),
         ),
     )
-    details, outputs = closest.rank([], mt.RCRS, tmp_path, 1, None)
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    result = CommandResult(command="lineage mt")
+    with collecting(result):
+        details, outputs = closest.rank([], mt.RCRS, tmp_path, 1, None)
+    assert "Closest published mitogenomes" in result.text
+    assert "B2" in result.text
     assert [role for _, role in outputs] == [
         closest.SKIPPED_ROLE,
         closest.MATCHES_ROLE,

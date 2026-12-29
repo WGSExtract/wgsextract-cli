@@ -748,11 +748,13 @@ def test_1246_upgrade_keeps_cache_creation_record_across_path_spellings(
         ("current", "wgsextract tools check"),
     ],
 )
+@pytest.mark.parametrize("relative_pixi", ["absolute", "dot", "cdpath"])
 def test_2181_installer_runs_manifest_deps_check_task(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
     release_kind: str,
     task_cmd: str,
+    relative_pixi: str,
 ) -> None:
     """install.sh runs the downloaded release's own deps-check task so both
     pre-#2181 and current releases verify cleanly."""
@@ -768,6 +770,10 @@ def test_2181_installer_runs_manifest_deps_check_task(
     installation = tmp_path / f"install-{release_kind}"
     seen_log = tmp_path / f"seen-{release_kind}.log"
     binary = tmp_path / f"pixi-{release_kind}"
+    if relative_pixi == "cdpath":
+        binary = tmp_path / "tools" / binary.name
+        binary.parent.mkdir()
+        (tmp_path / "elsewhere" / "tools").mkdir(parents=True)
     binary.write_text(
         "#!/bin/sh\nset -eu\n"
         'if [ "$1" = run ] && [ "${2:-}" = --environment ] && [ "${3:-}" = default ] && [ "${4:-}" = --manifest-path ] && [ "${6:-}" = deps-check ]; then\n'
@@ -780,13 +786,19 @@ def test_2181_installer_runs_manifest_deps_check_task(
     env = {
         **{k: v for k, v in os.environ.items() if not k.startswith("WGSEXTRACT_")},
         "HOME": str(tmp_path),
-        "PIXI": str(binary),
+        "PIXI": {
+            "absolute": str(binary),
+            "dot": "./" + binary.name,
+            "cdpath": "tools/" + binary.name,
+        }[relative_pixi],
+        "CDPATH": str(tmp_path / "elsewhere"),
         "WGSEXTRACT_INSTALL_DIR": str(installation),
         "WGSEXTRACT_ARCHIVE_URL": str(archive),
         "WGSEXTRACT_NO_OPEN": "1",
     }
     result = subprocess.run(
         [str(SH), str(ROOT / "install.sh")],
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
@@ -921,3 +933,26 @@ def test_3007_setup_in_activated_shell_uses_own_default(
     assert result.returncode == 0, result.stdout + result.stderr
     launcher = (home / "bin/wgsextract").read_text()
     assert "--environment default" in launcher
+
+
+def test_m28_download_has_stall_deadline(tmp_path):
+    script = _install_script_text()
+    functions = script[
+        script.index("expand_home_path() {") : script.index("github_codeload_url() {")
+    ]
+    result = subprocess.run(
+        [
+            str(SH),
+            "-c",
+            functions
+            + '\ncurl() { printf "%s\\n" "$@"; }\ndownload_with_retry https://example.org/source archive\n',
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    args = result.stdout.splitlines()
+    for option in ("--connect-timeout", "--speed-time", "--speed-limit"):
+        assert option in args
+        assert int(args[args.index(option) + 1]) > 0

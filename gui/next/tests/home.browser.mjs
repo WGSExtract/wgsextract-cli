@@ -1100,8 +1100,9 @@ test(
       jobsPolls += 1;
       return route.fulfill({ json: { jobs } });
     });
-    await page.route(`${url}/v1/jobs/*`, (route) =>
-      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    await page.route(
+      (target) => target.origin === url && /^\/v1\/jobs\/(?!events$)[^/]+$/.test(target.pathname),
+      (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
     await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
     await page.route(`${url}/v1/ops/vcf/index`, (route) => {
@@ -2195,7 +2196,7 @@ test(
           })
         : route.fulfill({ json: { id: route.request().postDataJSON().dry_run ? "dry-fixture" : "run-fixture" } })
     );
-    await page.route("**/v1/jobs/*", (route) =>
+    await page.route(/\/v1\/jobs\/(?!events(?:\?|$))[^/]+$/, (route) =>
       route.fulfill({
         json: {
           id: new URL(route.request().url()).pathname.split("/").at(-1),
@@ -2969,6 +2970,28 @@ test("#3029: Move file offers the displayed owner when the list may omit another
   assert.ok(options.includes(people[0].name), `Truncated move targets: ${options}`);
   await target.selectOption(personId);
   assert.equal(await target.inputValue(), personId);
+});
+
+test("#3181: failed catalog recovery names affected paths and replaces Save with Refresh", async (t) => {
+  const { url } = await sharedRealEditsPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const path = "Original/genome-config.toml; Other/genome-config.toml";
+  await page.route(`**/v1/library/people/${personId}`, (route) =>
+    route.fulfill({ status: 500, json: { error: { code: "catalog_restore_failed", reason: "restore_failed", path } } })
+  );
+  await page.goto(`${url}${personPage}`);
+  await choosePersonAction(page, "Edit name and details…");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Note").fill("Edited note");
+  const save = dialog.getByRole("button", { name: "Done", exact: true });
+  await save.click();
+  const alert = await dialog.getByRole("alert").innerText();
+  assert.ok(alert.includes(path), alert);
+  assert.match(alert, /refresh the library and check/i);
+  assert.doesNotMatch(alert, /try again/i);
+  assert.equal(await save.count(), 0);
+  await dialog.getByRole("button", { name: "Refresh library" }).click();
+  await dialog.waitFor({ state: "hidden" });
 });
 
 test("#2998: Move file names unrestored catalogs and offers a refresh", async (t) => {

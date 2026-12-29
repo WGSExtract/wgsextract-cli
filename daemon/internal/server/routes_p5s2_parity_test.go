@@ -27,7 +27,7 @@ type stubParityPreflight struct {
 	mu                 sync.Mutex
 	downloadCalls      []map[string]any
 	downloadErr        error
-	downloadReviewPlan map[string]any
+	downloadReviewPlan *jobs.DownloadRerun
 	downloadSub        *jobs.PreparedSubmission
 
 	scanQuickCalls  []jobs.LibraryScanRequest
@@ -49,8 +49,8 @@ func (s *stubParityPreflight) DescribeOperation(_ context.Context, opName string
 	return &jobs.OperationDescription{Op: opName, Kind: jobs.KindJob, Certification: "Tested", Params: map[string]any{}}, nil
 }
 
-func (s *stubParityPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (map[string]any, error) {
-	return map[string]any{"ready": true}, nil
+func (s *stubParityPreflight) Estimate(_ context.Context, _ jobs.EstimateRequest) (*jobs.Estimate, error) {
+	return readyEstimate(map[string]any{}), nil
 }
 
 func (s *stubParityPreflight) PrepareSubmission(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
@@ -79,7 +79,7 @@ func (s *stubParityPreflight) PreparePublicDownload(_ context.Context, body map[
 	if _, hasPlan := body["plan"]; !hasPlan {
 		return &jobs.PublicDownloadResult{Review: true, Plan: plan}, nil
 	}
-	if planStr, _ := plan["plan"].(string); planStr != "" && body["plan"] != planStr {
+	if plan != nil && plan.Plan != "" && body["plan"] != plan.Plan {
 		return nil, &jobs.RequestError{Status: http.StatusConflict, Code: "download_plan_changed", Message: "Review the download again."}
 	}
 	return &jobs.PublicDownloadResult{Review: false, Plan: plan, Submission: sub}, nil
@@ -311,12 +311,12 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 	netMode := "full"
 
 	stub := &stubParityPreflight{
-		downloadReviewPlan: map[string]any{
-			"kind":    "public-download",
-			"plan":    planDigest,
-			"origins": []string{"https://example.org"},
-			"files":   []string{"hs38.fa.gz"},
-			"folders": []string{allowedDir},
+		downloadReviewPlan: &jobs.DownloadRerun{
+			Kind:    "public-download",
+			Plan:    planDigest,
+			Origins: []string{"https://example.org"},
+			Files:   []string{"hs38.fa.gz"},
+			Folders: []string{allowedDir},
 		},
 		downloadSub: &jobs.PreparedSubmission{
 			Op:                   "health/pgs",
@@ -531,12 +531,12 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 
 	spawner := &recordingWorkerSpawner{}
 	stub := &stubParityPreflight{
-		downloadReviewPlan: map[string]any{
-			"kind":    "public-download",
-			"plan":    planDigest,
-			"origins": []string{"https://example.org"},
-			"files":   []string{"hs38.fa.gz"},
-			"folders": []string{allowedDir},
+		downloadReviewPlan: &jobs.DownloadRerun{
+			Kind:    "public-download",
+			Plan:    planDigest,
+			Origins: []string{"https://example.org"},
+			Files:   []string{"hs38.fa.gz"},
+			Folders: []string{allowedDir},
 		},
 		downloadSub: &jobs.PreparedSubmission{
 			Op:                   "ref/get",
@@ -730,6 +730,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 	}
 
 	// 4. Valid import forwards retained fingerprint to evaluator and releases scan_id.
+	// The stale attempt must leave the original reviewed scan usable.
 	snap, err := lib.Snapshot(context.Background(), library.SnapshotOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -933,9 +934,9 @@ origin = "generated"
 	}
 }
 
-func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
+func startVerifiedSourceRemoval(t *testing.T) (*Server, *httptest.Server, *jobs.Manager, string) {
+	t.Helper()
+	root := realServerTempDir(t)
 	genBAM := filepath.Join(root, "gen.bam")
 	_ = os.WriteFile(genBAM, []byte("bam-gen"), 0o644)
 
@@ -987,11 +988,19 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 		t.Fatalf("bam/verify-conversion: got %d %v", st, ver)
 	}
 
+	return srv, ts, mgr, ver["id"].(string)
+}
+
+func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
+	t.Parallel()
+	srv, ts, mgr, verificationID := startVerifiedSourceRemoval(t)
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
 	// 1. Direct mgr.Submit without CheckRemoveSource MUST fail closed.
 	_, directErr := mgr.Submit(jobs.SubmitRequest{
 		Op:     jobs.RemoveSourceOp,
 		Kind:   jobs.KindJob,
-		Params: map[string]any{"verification_job_id": ver["id"], "confirmed": true},
+		Params: map[string]any{"verification_job_id": verificationID, "confirmed": true},
 	})
 	if directErr == nil {
 		t.Fatalf("expected mgr.Submit(RemoveSourceOp) without CheckRemoveSource to fail closed")
@@ -1000,7 +1009,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 	// 2. Detaching workspace clears nativeLibrary while retaining nativeJobs: HTTP route MUST refuse (503).
 	srv.detachWorkspaceForMove()
 	st, errBody := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/remove-source",
-		map[string]any{"verification_job_id": ver["id"], "confirmed": true}, desktopHdr)
+		map[string]any{"verification_job_id": verificationID, "confirmed": true}, desktopHdr)
 	if st != http.StatusServiceUnavailable || errBody["error"].(map[string]any)["code"] != "library_unavailable" {
 		t.Fatalf("bam/remove-source without nativeLibrary: got %d %v, want 503 library_unavailable", st, errBody)
 	}
@@ -1238,11 +1247,11 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 		t.Fatalf("old deep scan cancel after workspace change: got %d %v, want 404", st, body)
 	}
 
-	newSnap, err := newLib.Snapshot(context.Background(), library.SnapshotOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, oldID := range []string{quickID, deepID} {
+		newSnap, err := newLib.Snapshot(context.Background(), library.SnapshotOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
 		st, body := doParityRequest(t, http.MethodPost, ts.URL+"/v1/library/import", map[string]any{
 			"version":   newSnap.Version,
 			"scan_id":   oldID,

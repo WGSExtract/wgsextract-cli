@@ -118,8 +118,12 @@ def _gatk_region_args(
     fd, intervals = tempfile.mkstemp(
         dir=scratch_parent(outdir), prefix=".gatk_region_", suffix=".intervals"
     )
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        f.write(lines)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(lines)
+    except BaseException:
+        Path(intervals).unlink(missing_ok=True)
+        raise
     return ["-L", java_local_path(intervals)], intervals
 
 
@@ -509,9 +513,10 @@ def _run_gatk(
     region_args, region_file = _gatk_region_args(region, outdir, read_fai_lengths(ref))
     gatk_input: str | None = None
     temp_gatk_input = None
-    gatk_tmp = _gatk_tmp_dir()
+    gatk_tmp = None
 
     try:
+        gatk_tmp = _gatk_tmp_dir()
         gatk_input, temp_gatk_input = _prepare_gatk_input(
             input_file, region if stage else None, ref, outdir
         )
@@ -615,4 +620,5 @@ def _run_gatk(
         _cleanup_gatk_temp_input(temp_gatk_input)
         if region_file:
             Path(region_file).unlink(missing_ok=True)
-        shutil.rmtree(gatk_tmp, ignore_errors=True)
+        if gatk_tmp is not None:
+            shutil.rmtree(gatk_tmp, ignore_errors=True)

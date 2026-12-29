@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -210,7 +211,8 @@ def check_config_directory() -> CheckResult:
             probe.unlink(missing_ok=True)
             return CheckResult("Config directory", True, str(config_dir))
         except OSError as error:
-            probe.unlink(missing_ok=True)
+            with suppress(OSError):
+                probe.unlink(missing_ok=True)
             return CheckResult("Config directory", False, str(error))
     parent = nearest_existing_parent(config_dir)
     writable = os.access(parent, os.W_OK)
@@ -228,7 +230,7 @@ def nearest_existing_parent(path: Path) -> Path:
 
 
 def app_support_dir() -> Path:
-    override = os.environ.get("WGSEXTRACT_GUI_APP_DATA_NAME")
+    override = os.environ.get("WGSEXTRACT_GUI_APP_DATA_NAME", "").strip()
     name = safe_path_component(override) if override else "WGSExtract-gui-dev"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / name
@@ -247,7 +249,9 @@ def app_support_dir() -> Path:
 
 def safe_path_component(value: str) -> str:
     sanitized = "".join(
-        character if character.isalnum() or character in "-_." else "-"
+        character
+        if (character.isascii() and character.isalnum()) or character in "-_."
+        else "-" * (2 if ord(character) > 0xFFFF else 1)
         for character in value
     )
     trimmed = sanitized.strip(".-")

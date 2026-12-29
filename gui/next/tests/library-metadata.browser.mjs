@@ -358,6 +358,35 @@ async function startMetadataFixture(options = {}) {
   };
 }
 
+test("#3171: a saved edit with a failed refresh offers refresh rather than resubmission", async (t) => {
+  const { people } = await startMetadataFixture();
+  const [url, browser] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t)]);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  let writes = 0;
+  await page.route(`**/v1/library/people/${personId}`, async (route) => {
+    writes++;
+    people[0].first_tested = "2022";
+    await route.fulfill({ json: { version: route.request().postDataJSON().version, refresh_required: true } });
+  });
+  await page.goto(`${url}${personRoute}`);
+  await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+  await choosePersonAction(page, "Edit name and details…");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("First tested").fill("2022");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog
+    .getByText(
+      "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
+    )
+    .waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Done" }).count(), 0);
+  await dialog.getByRole("button", { name: "Refresh library" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(writes, 1);
+  await choosePersonAction(page, "Edit name and details…");
+  assert.equal(await dialog.getByLabel("First tested").inputValue(), "2022");
+});
+
 test("#2785: a failed Library editor chunk preserves layout and focus and the next edit retries", async (t) => {
   await startMetadataFixture();
   const [url, browser] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t)]);
@@ -1034,3 +1063,37 @@ test(
     assert.equal(remoteBodyText.includes(secretFallbackPath), false, "Remote session must not leak fallback path");
   }
 );
+
+test("#3170: entry-local read diagnostics explain defaults and unresolved choices", { timeout: 60_000 }, async (t) => {
+  const { people } = await startMetadataFixture();
+  Object.assign(people[0], {
+    read_defaults_unresolved: true,
+    read_diagnostics: {
+      status: "complete_pair",
+      selected: ["/data/Alice/lane_R1.fq", "/data/Alice/lane_R2.fq"],
+      alternative_sets: 2,
+      choice: "default",
+      warnings: [],
+    },
+  });
+  const [url, browser] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t)]);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(`${url}${personRoute}`);
+  await page.getByRole("heading", { name: "Alice Sample" }).waitFor();
+  await page
+    .locator(".read-diagnostic")
+    .filter({ hasText: "Default read set: /data/Alice/lane_R1.fq + /data/Alice/lane_R2.fq." })
+    .waitFor();
+  await page.locator(".read-diagnostic").filter({ hasText: "2 other read sets are available." }).waitFor();
+  await page.locator(".read-diagnostic").filter({ hasText: "Some saved read choices could not be applied." }).waitFor();
+  assert.equal(
+    (await page.locator(".read-diagnostic").allTextContents()).filter((note) => note.includes("Set as default")).length,
+    1
+  );
+  await assertMainFits(page);
+  await mkdir(new URL("../../../out/3170/", import.meta.url), { recursive: true });
+  await page.screenshot({
+    path: fileURLToPath(new URL("../../../out/3170/read-diagnostics.png", import.meta.url)),
+    fullPage: true,
+  });
+});

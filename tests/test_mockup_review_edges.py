@@ -178,6 +178,7 @@ def _running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterato
                 time.sleep(0.002)
         yield base
     finally:
+        test_failed = sys.exc_info()[0] is not None
         sys.argv = prev_argv
         server = captured.get("server")
         if server is not None:
@@ -196,6 +197,10 @@ def _running(tmp_path: Path, *args: str, wait_for_pages: bool = True) -> Iterato
         serve.Handler.repository = prev_handler_repo
         serve.Handler.allow_hosts = prev_allow_hosts
         serve.page_paths.cache_clear()
+        if not test_failed:
+            assert thread is None or not thread.is_alive(), "mockup server did not stop"
+            if errors:
+                raise errors[0]
 
 
 def _build_pages_in_process(
@@ -402,3 +407,26 @@ def test_776_large_import_roundtrips_and_slow_export_does_not_block_writes(
             )
             with urlopen(change, timeout=5) as response:
                 assert json.load(response)["notes"]["nbulk0000"]["status"] == "resolved"
+
+
+def test_running_reports_late_server_close_error(tmp_path, monkeypatch):
+    serve = _load_serve_module()
+    real_listen = serve.listen
+
+    def listen(host, port):
+        server = real_listen(host, port)
+        original_close = server.server_close
+
+        def close_invalid_socket():
+            os.close(server.fileno())
+            original_close()
+
+        server.server_close = close_invalid_socket
+        return server
+
+    monkeypatch.setattr(serve, "listen", listen)
+    with pytest.raises(OSError):
+        with _running(
+            tmp_path, "--db", str(tmp_path / "review.db"), wait_for_pages=False
+        ):
+            pass

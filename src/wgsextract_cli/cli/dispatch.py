@@ -54,6 +54,7 @@ from wgsextract_cli.core.last_run import LogTail, record_last_run
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.output_location import remove_if_empty
 from wgsextract_cli.core.process_registry import proc_registry
+from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
 from wgsextract_cli.core.ref_library.lookup import local_reference_lookup
 from wgsextract_cli.core.remote_input import check_public, is_url
 from wgsextract_cli.core.results import (
@@ -93,6 +94,11 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
     if not hasattr(args, "func"):
         raise RuntimeError("No command function is registered for parsed arguments.")
 
+    working_directory: Path | None
+    try:
+        working_directory = Path.cwd()
+    except OSError:
+        working_directory = None
     as_json = bool(getattr(args, "json", False))
     result = CommandResult(
         command=getattr(args, "_command", None)
@@ -170,7 +176,13 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
             logging.warning(f"Could not write the result manifest: {e}")
         remove_if_empty(getattr(args, "_created_outdir", None))
         _record_in_library(result)
-        record_last_run(result, log_tail=list(tail.lines), log_file=active_log_path())
+        record_last_run(
+            result,
+            log_tail=list(tail.lines),
+            log_file=active_log_path(),
+            working_directory=working_directory,
+            private_provenance=private,
+        )
         if result_file := getattr(args, "_result_file", None):
             try:
                 Path(result_file).write_text(
@@ -400,6 +412,10 @@ def _run_command(
         if (not private and "input" in explicit_dests)
         else None
     )
+    if not status:
+        validate_read_pair_inputs(
+            result.command, getattr(args, "r1", None), getattr(args, "r2", None)
+        )
     validate_alignment_preflight(
         result.command,
         input_path,

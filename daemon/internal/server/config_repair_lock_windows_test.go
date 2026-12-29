@@ -4,12 +4,103 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 )
+
+func TestConfigReadOnlyRepairSerializesAtomicSavesWindows(t *testing.T) {
+	for _, writer := range []string{"desktop", "remote access"} {
+		t.Run(writer, func(t *testing.T) {
+			cfg, path := configRepairFixture(t)
+			reader, err := openConfigFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			// Pause repair after it takes the config lock but before it can
+			// update the marker. Both save paths must wait on that config lock.
+			settingsLock := holdForeignSettingsLock(t, cfg.AppSettingsFilePath)
+			defer os.Remove(settingsLock)
+			repaired := make(chan error, 1)
+			go func() {
+				_, err := (&Server{cfg: cfg}).repairConfigReadOnly(path)
+				repaired <- err
+			}()
+			defer func() {
+				_ = os.Remove(settingsLock)
+				if repaired != nil {
+					<-repaired
+				}
+			}()
+			configLock := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock")
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				if _, err := os.Stat(configLock); err == nil {
+					break
+				}
+				select {
+				case err := <-repaired:
+					repaired = nil
+					t.Fatalf("repair ended before taking config lock: %v", err)
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("repair did not take config lock")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			saved := make(chan error, 1)
+			go func() {
+				if writer == "remote access" {
+					saved <- auth.WriteRemoteAccessConfig(path, false, "")
+					return
+				}
+				saved <- auth.WithSettingsFileLock(path, func(target string) error {
+					return writeConfigTOMLDocAtomically(target, map[string]any{"cpu_threads": 3})
+				})
+			}()
+			defer func() {
+				_ = os.Remove(settingsLock)
+				if saved != nil {
+					<-saved
+				}
+			}()
+			select {
+			case err := <-saved:
+				saved = nil
+				t.Fatalf("save completed while repair held config lock: %v", err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			if err := os.Remove(settingsLock); err != nil {
+				t.Fatal(err)
+			}
+			err = <-repaired
+			repaired = nil
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = <-saved
+			saved = nil
+			if err != nil {
+				t.Fatalf("save after repair: %v", err)
+			}
+			old, err := io.ReadAll(reader)
+			if err != nil || string(old) != "cpu_threads = 2\n" {
+				t.Fatalf("existing reader: %q (%v)", old, err)
+			}
+			current, err := os.ReadFile(path)
+			if err != nil || string(current) == string(old) {
+				t.Fatalf("replacement not visible: %q (%v)", current, err)
+			}
+		})
+	}
+}
 
 func holdForeignSettingsLock(t *testing.T, path string) string {
 	t.Helper()

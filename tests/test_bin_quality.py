@@ -1646,3 +1646,32 @@ def test_3157_program_id_requires_collision_suffix():
     )
     assert has_bin_quality_program("@PG\tID:wgsextract-bin-quality.1")
     assert has_bin_quality_program("@PG\tID:wgsextract-bin-quality")
+
+
+def test_replaced_input_is_not_published(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.reads import bin_quality
+
+    source = tmp_path / "reads.fastq"
+    source.write_bytes(_fastq())
+    original = hashlib.sha256
+    expected = original(_fastq()).hexdigest()
+
+    class ReplacingDigest:
+        def __init__(self, *args, **kwargs):
+            self.digest = original(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self.digest, name)
+
+        def hexdigest(self):
+            digest = self.digest.hexdigest()
+            if digest == expected:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(_fastq().replace(b"ACGT", b"TGCA"))
+                replacement.replace(source)
+            return digest
+
+    monkeypatch.setattr(bin_quality.hashlib, "sha256", ReplacingDigest)
+    result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source), check=False)
+    assert result.status == "failed"
+    assert not list(tmp_path.glob("*_illumina8.fastq.gz"))

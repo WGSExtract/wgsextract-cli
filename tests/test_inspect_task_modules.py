@@ -48,3 +48,16 @@ def test_inspect_and_coverage_task_modules_use_absolute_imports() -> None:
             for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom) and node.level
         ], path.relative_to(ROOT)
+
+
+def test_require_alignment_guides_hfasta_to_inspect(tmp_path):
+    import pytest
+
+    from wgsextract_cli.api import QcCoverageParams
+    from wgsextract_cli.commands.inspect.runner import _require_alignment
+    from wgsextract_cli.core.utils import UsageError
+
+    path = tmp_path / "sample.hfna"
+    path.write_text(">chr1\nACGT\n")
+    with pytest.raises(UsageError, match="inspect"):
+        _require_alignment(QcCoverageParams(input=path))

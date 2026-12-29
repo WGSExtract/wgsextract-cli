@@ -188,12 +188,16 @@ def _read_bins(path: Path) -> list[_Raw]:
 
 def bins_report_current(path: Path, input_path: str) -> bool:
     """A readable TSV bins report newer than the input."""
+    return bool(_load_current_bins(path, input_path))
+
+
+def _load_current_bins(path: Path, input_path: str) -> list[_Raw]:
     from wgsextract_cli.commands.inspect.render import is_fresh_output
 
     try:
-        return is_fresh_output(str(path), input_path) and bool(_read_bins(path))
+        return _read_bins(path) if is_fresh_output(str(path), input_path) else []
     except (OSError, ValueError, IndexError):
-        return False
+        return []
 
 
 def _fmt_len(bases: int) -> str:
@@ -286,10 +290,9 @@ def run_depth_bins(
         reuse
         and not region
         and table_format == "tsv"
-        and bins_report_current(output, input_path)
+        and (saved := _load_current_bins(output, input_path))
     ):
         logging.info("Using existing depth-bin report %s", output)
-        saved = _read_bins(output)
         # Depth 0 is what the bands leave of a whole contig: reports from
         # #1203 (the first N-aware bins) saved it less the Ns.
         raw = [(n, length, [length - sum(b[1:]), *b[1:]]) for n, length, _, b in saved]

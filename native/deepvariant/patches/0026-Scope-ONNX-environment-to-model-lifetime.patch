@@ -1,0 +1,70 @@
+Subject: [PATCH] Release ONNX environments before provider exit handlers (#3166)
+
+A function-static Env outlives the CUDA kernel registry registered when the
+provider is loaded. ReleaseEnv then calls CUDA_Provider::Shutdown on an
+already-destroyed registry, corrupting the heap after successful inference.
+Own Env with the model, releasing session and memory handles before Env.
+ORT's shared, refcounted underlying environment supports overlapping models
+and reconstruction after the last owner releases it.
+
+--- a/deepvariant/native/onnx_inference.cc
++++ b/deepvariant/native/onnx_inference.cc
+@@ -221,20 +221,19 @@
+                    "CUDAExecutionProvider") != providers.end();
+ }
+
+-Ort::Env& Environment() {
+-  // Fatal only: cuDNN's exhaustive algorithm search logs every convolution
+-  // plan it can't use as an error. Real failures reach us as exceptions.
+-  static Ort::Env env(ORT_LOGGING_LEVEL_FATAL, "wgse-deepvariant");
+-  return env;
+-}
+-
+ }  // namespace
+
+ struct OnnxInception::Impl {
+   int h = 0, w = 0, c = 0;
+   bool cuda = false;
++  // Release sessions before Env, and Env before process-exit handlers destroy
++  // the dynamically loaded CUDA provider's kernel registry. ORT refcounts its
++  // underlying Env, so overlapping models share it until the last owner exits.
++  // Fatal only: cuDNN's exhaustive search logs unusable plans as errors;
++  // real failures reach us as exceptions.
++  Ort::Env env{ORT_LOGGING_LEVEL_FATAL, "wgse-deepvariant"};
++  Ort::MemoryInfo cpu_memory{nullptr};
+   Ort::Session session{nullptr};
+-  Ort::MemoryInfo cpu_memory{nullptr};
+ };
+
+ OnnxInception::OnnxInception() : impl_(std::make_unique<Impl>()) {}
+@@ -250,7 +249,6 @@
+ std::unique_ptr<OnnxInception> OnnxInception::Create(
+     const std::string& dvw_path, int height, int width, int channels,
+     Device device, int cpu_threads, int gpu_id) {
+-  Environment();  // ONNX Runtime's logger, which the providers need.
+   auto weights = DvwWeights::Open(dvw_path);
+   if (!weights) {
+     LOG(ERROR) << "Cannot read the .dvw weights " << dvw_path;
+@@ -322,7 +320,7 @@
+       options.AppendExecutionProvider_CUDA_V2(*cuda_options);
+     }
+     Ort::Model model = build_model();
+-    return Ort::Session(Environment(), model, options);
++    return Ort::Session(out->impl_->env, model, options);
+   };
+
+   // One example through the session: CUDA libraries (cuDNN, cuBLAS) and
+--- a/deepvariant/native/CMakeLists.txt
++++ b/deepvariant/native/CMakeLists.txt
+@@ -198,6 +198,11 @@
+   absl::log
+   absl::strings
+ )
++if(WGSE_ONNX_LIFETIME_TEST)
++  add_executable(wgse_onnx_environment_lifetime EXCLUDE_FROM_ALL
++    "${WGSE_ONNX_LIFETIME_TEST}")
++  target_link_libraries(wgse_onnx_environment_lifetime PRIVATE dv_onnx_inference)
++endif()
+ endif()
+
+ # ---------------------------------------------------------------------------

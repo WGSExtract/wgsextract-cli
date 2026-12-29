@@ -129,12 +129,17 @@ jobs:
           environments: default
           scope: cli
 
+      - name: Key Chromium from locked Playwright versions
+        id: chromium-key
+        working-directory: .
+        run: python3 scripts/ci_chromium_cache.py >> "$GITHUB_OUTPUT"
+
       - name: Restore Chromium
         id: chromium-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+          key: ${{ steps.chromium-key.outputs.key }}
 
       - name: Install Chromium and Linux browser libraries
         working-directory: gui/app
@@ -149,7 +154,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+          key: ${{ steps.chromium-key.outputs.key }}
 
       - name: Install GUI Python lint tools
         run: python3 -m pip install --group './pyproject.toml:lint'
@@ -203,11 +208,16 @@ jobs:
         with:
           npm-install: ci-ignore-scripts
 
+      - name: Key Chromium from locked Playwright versions
+        id: chromium-key
+        working-directory: .
+        run: python3 scripts/ci_chromium_cache.py >> "$GITHUB_OUTPUT"
+
       - name: Restore Chromium
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+          key: ${{ steps.chromium-key.outputs.key }}
 
       - name: Install Chromium and Linux browser libraries
         working-directory: gui/next
@@ -249,11 +259,16 @@ jobs:
         with:
           npm-install: ci-ignore-scripts
 
+      - name: Key Chromium from locked Playwright versions
+        id: chromium-key
+        working-directory: .
+        run: python3 scripts/ci_chromium_cache.py >> "$GITHUB_OUTPUT"
+
       - name: Restore Chromium
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+          key: ${{ steps.chromium-key.outputs.key }}
 
       - name: Install Chromium and Linux browser libraries
         working-directory: gui/next

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReadDiagnostics from "./ReadDiagnostics.svelte";
   import { ChevronRight, Wrench } from "@lucide/svelte";
   import { inlineType } from "../../../../app/shared/artifact-type.ts";
   import ArtifactActions from "../../components/ArtifactActions.svelte";
@@ -14,7 +15,8 @@
   import { bytes, jobHref, time } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { jobsText, statusLabel as jobStatusText } from "../../jobs/text.ts";
-  import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
+  import { setFileOrigin, type LibraryAction } from "../../library-edit.ts";
+  import { staleLibraryMessage } from "../../library-limit.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
@@ -200,9 +202,10 @@
       );
       libraryEdit.changed(message("next.files.originUpdated"));
     } catch (reason) {
-      if (reason instanceof LibraryError && reason.code === "library_changed") {
-        actionError = text.libraryChanged;
-        libraryEdit.changed(text.libraryChanged);
+      const problem = staleLibraryMessage(reason);
+      if (problem) {
+        actionError = problem;
+        libraryEdit.changed(problem);
       } else {
         actionError = text.libraryEditFailed;
       }
@@ -338,6 +341,7 @@
         {/if}
       </span>
       <FileOriginBadges {file} primary={related.every((item) => item.primary)} />
+      {#if person && file.tag === "FASTQ" && file.primary}<ReadDiagnostics {person} />{/if}
       {#if referenceBuild}
         <span class="tag ref-pill">{referenceBuild}</span>
       {/if}

@@ -806,7 +806,9 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         genotypes, source, fasta = read(reference)
         if groups is not None and _painting.chip_density(genotypes):
             logging.info("Reading the painting reference's chip sites...")
-            chip = read(groups, genotypes.read_error)[0]
+            candidate = read(groups, genotypes.read_error)[0]
+            if len(candidate.rows):
+                chip = candidate
     result.add_input(source, "input")
     result.add_input(reference.path, "ancestry_reference")
     if regions is not None:

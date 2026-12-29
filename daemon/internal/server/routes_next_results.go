@@ -110,6 +110,10 @@ type jobSnapshot struct {
 	FinishedNs int64              `json:"-"`
 	Params     map[string]any     `json:"params,omitempty"`
 	Result     *jobResultSnapshot `json:"result,omitempty"`
+
+	ConfigFingerprint         string `json:"-"`
+	ConfigMetadataFingerprint string `json:"-"`
+	ConfigAllLocal            bool   `json:"-"`
 }
 
 type checkedFileResult struct {
@@ -1269,27 +1273,42 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 	if errS != nil || errF != nil {
 		return false
 	}
-	// Check config.toml hasn't changed since the job started.
-	cfgPath := s.activeConfigFilePath()
-	if cfgPath == "" {
-		return false
-	}
-	var cfgUnchanged bool
-	scopeErr := dataless.WithoutRecall(func() error {
-		info, err := os.Lstat(cfgPath)
-		if err != nil || !info.Mode().IsRegular() {
+	// Legacy records retain the timestamp checks below; they have no layer receipt.
+	if job.ConfigFingerprint != "" {
+		current := s.configFingerprint()
+		if current.Content == "" || current.Metadata == "" {
+			return false
+		}
+		if job.ConfigAllLocal && current.AllLocal {
+			if current.Content != job.ConfigFingerprint {
+				return false
+			}
+		} else if current.Metadata != job.ConfigMetadataFingerprint {
+			return false
+		}
+	} else {
+		// Check config.toml hasn't changed since the job started.
+		cfgPath := s.activeConfigFilePath()
+		if cfgPath == "" {
+			return false
+		}
+		var cfgUnchanged bool
+		scopeErr := dataless.WithoutRecall(func() error {
+			info, err := os.Lstat(cfgPath)
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+			id := statIdentity(info)
+			maxNs := id.MtimeNs
+			if id.CtimeNs > maxNs {
+				maxNs = id.CtimeNs
+			}
+			cfgUnchanged = !fileTimeAfterReceipt(maxNs, startedTS)
 			return nil
+		})
+		if scopeErr != nil || !cfgUnchanged {
+			return false
 		}
-		id := statIdentity(info)
-		maxNs := id.MtimeNs
-		if id.CtimeNs > maxNs {
-			maxNs = id.CtimeNs
-		}
-		cfgUnchanged = !fileTimeAfterReceipt(maxNs, startedTS)
-		return nil
-	})
-	if scopeErr != nil || !cfgUnchanged {
-		return false
 	}
 
 	inputPath, _ := job.Params["input"].(string)

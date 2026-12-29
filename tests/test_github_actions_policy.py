@@ -1041,10 +1041,11 @@ def test_ci12_app_release_watch_polls_daily_as_backstop() -> None:
         (WORKFLOWS / "app_release_watch.yml").read_text(encoding="utf-8")
     )
     crons = [item["cron"] for item in workflow[True]["schedule"]]
-    assert crons
-    for expr in crons:
-        minute, hour, *_ = expr.split()
-        assert hour != "*", f"app_release_watch.yml should not poll hourly: {expr!r}"
+    assert len(crons) == 1, "release watch must have exactly one daily schedule"
+    minute, hour, day, month, weekday = crons[0].split()
+    assert minute.isdecimal() and 0 <= int(minute) < 60, crons
+    assert hour.isdecimal() and 0 <= int(hour) < 24, crons
+    assert (day, month, weekday) == ("*", "*", "*"), crons
 
 
 def test_2786_scan_cache_is_pr_only_but_queue_still_routes() -> None:
@@ -1256,24 +1257,53 @@ def test_npm_cache_saves_only_after_both_locked_installs() -> None:
     assert save["if"] == "steps.npm-writer.outputs.trusted == 'true'"
 
 
-def test_main_push_seeds_the_windows_cli_daemon_cache() -> None:
+def test_main_push_warms_current_main_in_one_serial_workflow() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "warm_daemon_cache.yml").read_text())
+    job = workflow["jobs"]["cli"]
+    assert job["strategy"]["max-parallel"] == 1
+    assert set(workflow["jobs"]) == {"cli"}
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    checkout = job["steps"][0]
+    assert checkout["with"]["ref"] == "main"
+    assert [step["uses"] for step in job["steps"][1:]] == [
+        "./.github/actions/setup-wgsextractd",
+        "./.github/actions/setup-pixi",
+    ]
+    assert all(step["with"]["writer"] == "true" for step in job["steps"][1:])
+
+
+def test_main_push_seeds_matching_cli_pixi_environments() -> None:
     filename = "warm_daemon_cache.yml"
     workflow = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))
     assert set(workflow[True]) == {"push"}
     assert workflow[True]["push"]["branches"] == ["main"]
-    assert filename in triggered_workflows(["daemon/go.mod"])
-    assert filename not in triggered_workflows(["docs/ci_routing.md", "pixi.lock"])
-    job = workflow["jobs"]["daemon"]
-    windows_ci = yaml.safe_load(
-        (WORKFLOWS / "windows_ci.yml").read_text(encoding="utf-8")
-    )
-    assert job["runs-on"] == windows_ci["jobs"]["test-windows"]["with"]["runner"]
+    for path in (
+        "pixi.lock",
+        "pixi.toml",
+        ".github/actions/setup-pixi/action.yml",
+        "daemon/go.mod",
+    ):
+        assert filename in triggered_workflows([path])
+    assert filename not in triggered_workflows(["docs/ci_routing.md"])
+    job = workflow["jobs"]["cli"]
+    assert job["runs-on"] == "${{ matrix.runner }}"
+    expected = []
+    # Prioritize Windows without holding a Mac reservation through Ubuntu too.
+    for lane in ("windows", "macos", "ubuntu"):
+        caller = yaml.safe_load(
+            (WORKFLOWS / f"{lane}_ci.yml").read_text(encoding="utf-8")
+        )["jobs"][f"test-{lane}"]["with"]
+        expected.append({key: caller[key] for key in ("runner", "environments")})
+    assert job["strategy"]["matrix"]["include"] == expected
     setup = next(
         step
         for step in job["steps"]
-        if step.get("uses") == "./.github/actions/setup-wgsextractd"
+        if step.get("uses") == "./.github/actions/setup-pixi"
     )
-    assert setup["with"]["writer"] == "true"
+    assert setup["with"] == {
+        "environments": "${{ matrix.environments }}",
+        "writer": "true",
+    }
 
 
 def test_mypy_seeds_one_cache_per_toolchain_from_main() -> None:
@@ -1326,3 +1356,51 @@ def test_3156_dependabot_reports_updates_that_are_not_mappings() -> None:
     )
     assert len(errors) == 1
     assert "#1" in errors[0]
+
+
+def test_chromium_cache_key_is_shared_with_node_only_bugfix_replay() -> None:
+    keys = []
+    for filename, names in (
+        ("gui-ci.yml", ("checks", "next-browser", "next-browser-daemon")),
+        ("pr_ci.yml", ("bugfix-red-green",)),
+    ):
+        workflow = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))
+        for name in names:
+            steps = workflow["jobs"][name]["steps"]
+            plan = next(step for step in steps if step.get("id") == "chromium-key")
+            assert (
+                plan["run"]
+                == 'python3 scripts/ci_chromium_cache.py >> "$GITHUB_OUTPUT"'
+            )
+            for step in steps:
+                if step.get("with", {}).get("path") == "~/.cache/ms-playwright":
+                    assert steps.index(plan) < steps.index(step)
+                    keys.append(step["with"]["key"])
+    assert keys == ["${{ steps.chromium-key.outputs.key }}"] * 5
+
+
+def test_rust_shell_main_dispatch_can_seed_dependency_cache_without_new_jobs() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "gui-rust.yml").read_text(encoding="utf-8"))
+    assert set(workflow[True]) == {"pull_request", "workflow_dispatch", "workflow_call"}
+    shell = workflow["jobs"]["rust"]
+    restore = next(
+        step
+        for step in shell["steps"]
+        if step.get("uses") == "./.github/actions/rust-cache"
+    )
+    assert restore["with"]["writer"] == "${{ github.ref == 'refs/heads/main' }}"
+    assert restore["with"]["shared-key"] == "tauri-check"
+    assert any(
+        step.get("run") == "python gui/tools/tasks.py tauri-check"
+        for step in shell["steps"]
+    )
+    action = yaml.safe_load(
+        Path(".github/actions/rust-cache/action.yml").read_text(encoding="utf-8")
+    )
+    cache = action["runs"]["steps"][0]["with"]
+    assert action["inputs"]["shared-key"]["default"] == "tauri"
+    assert cache["shared-key"] == "${{ inputs.shared-key }}"
+    assert cache["cache-workspace-crates"] == "false"
+    assert cache["cache-bin"] == "false"
+    assert "github.event_name != 'pull_request'" in cache["save-if"]
+    assert "github.event_name != 'pull_request_target'" in cache["save-if"]

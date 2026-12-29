@@ -85,8 +85,8 @@ silicon. `macos-aligners-18` has 0.14.1, before that change, along with
 `wgse-bwa-mem2` 0.5.4, `wgse-bwa-mem3` 0.4.1 and `wgse-minimap2` 0.4.1.
 The `macos-aligners-17` (Apple Silicon) prerelease has `wgse-bwa` 0.13.0,
 `wgse-bwa-mem2` 0.5.3, `wgse-bwa-mem3` 0.4.0 and `wgse-minimap2` 0.4.0.
-The `linux-aligners-4` (Linux x86-64 and ARM64) prerelease has `wgse-bwa`
-0.14.0, plus `wgse-bwa-mem3` 0.4.0 and `wgse-minimap2` 0.4.0 for Linux
+The `linux-aligners-5` (Linux x86-64 and ARM64) release has `wgse-bwa`
+0.14.2, plus `wgse-bwa-mem3` 0.4.2 and `wgse-minimap2` 0.4.1 for Linux
 x86-64. The steps below install the
 Apple Silicon executables; on Linux, see
 [Linux x86-64 and NVIDIA GPUs](#linux-x86-64-and-nvidia-gpus-cuda). Earlier published `wgse-bwa`
@@ -96,7 +96,7 @@ when no dense side file is present. With a side file it refuses: those builds
 read it automatically and cannot honor the run's opt-in setting. Upgrade to
 0.12.1, or remove the side files with
 `wgsextract ref remove --dense-sa --ref <fasta>`.
-On Linux, `linux-aligners-4` has the 0.13.0 and 0.14.0 optimizations
+On Linux, `linux-aligners-5` retains the 0.13.0 and 0.14.0 optimizations
 described below.
 
 The `macos-aligners-17` prerelease speeds up `wgse-bwa` CPU alignment with
@@ -1079,24 +1079,19 @@ average (`power.txt`, `power-samples.tsv`).
 
 `wgse-bwa` also builds for Linux x86-64 and ARM64, as conda packages
 (`packaging/wgse-bwa`, built by `.github/workflows/linux_aligners.yml` and
-published as `linux-aligners-*` prereleases; `linux-aligners-4` has 0.14.0, and
-`wgse-bwa-mem3` 0.4.0 for x86-64, see
-[below](#wgse-bwa-mem3-on-linux-x86-64)).
-Download the package for your machine, check it against the SHA-256 digest
-GitHub publishes, and install it with conda or mamba into its own environment
-together with its runtime libraries (installing a local package file doesn't
-resolve dependencies). The CLI finds `wgse-bwa` on `PATH`:
+published as `linux-aligners-*` releases). The default Linux environment now
+includes wgse-bwa 0.14.2 from `linux-aligners-5`, pinned by URL and SHA-256 for
+both architectures. Install or update that environment from the repository:
 
 ```bash
-PKG=wgse-bwa-0.14.0-linux64_wgse_0.conda   # wgse-bwa-0.14.0-linuxaarch64_wgse_0.conda on ARM64
-gh release download linux-aligners-4 -R WGSExtract/wgsextract-cli -p "$PKG" --clobber
-gh release view linux-aligners-4 -R WGSExtract/wgsextract-cli --json assets \
-  --jq '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' |
-  grep -F "  $PKG" | sha256sum -c &&
-conda create -y -n wgse-bwa -c conda-forge "libgcc>=14" "libstdcxx>=14" "libzlib>=1.3.2,<2" &&
-conda install -y -n wgse-bwa "./$PKG" &&
-export PATH="$(conda run -n wgse-bwa printenv CONDA_PREFIX)/bin:$PATH"
+pixi install --locked
 ```
+
+Pixi verifies the package and installs its runtime libraries; a separate
+manual conda installation or PATH edit is no longer needed. The CLI finds
+`wgse-bwa` on the environment's `PATH`. The release also offers the optional
+x86-64 `wgse-bwa-mem3` 0.4.2 package, described
+[below](#wgse-bwa-mem3-on-linux-x86-64); it is not pinned in the default environment.
 
 - **CPU backend:** BWA's code with the exact CPU replacements described
   above. From 0.14.0 that includes the NEON seed extension and reference
@@ -1193,9 +1188,11 @@ time in one round and the same in the other. It peaked at 7.5 GiB against
 
 On the same machine and tier, bwa-mem3 0.16.0 `--compat=bwa-mem` on the CPU
 (as `wgse-bwa-mem3`, below) took 97.7 s and 761 s of CPU time, with the same records
-as BWA: faster than `wgse-bwa --cuda`. So `reads align` and `reads realign` on Linux run
-bwa-mem3 in bwa's place first when it's installed and fits, and `wgse-bwa`'s
-GPU backend next (#736; [hardware guide](../docs/hardware.md#nvidia-gpus-without-parabricks-wgse-bwa---cuda)).
+as BWA: faster than `wgse-bwa --cuda`. Auto mode in `reads align` and
+`reads realign` on Linux prefers usable bwa-mem3 when installed and its index and
+working pipeline fit available memory, followed by wgse-bwa and stock bwa
+when BWA is selected. Existing automatic bwa-mem2 handling is unchanged
+([hardware guide](../docs/hardware.md#nvidia-gpus-without-parabricks-wgse-bwa---cuda)).
 
 ### wgse-bwa-mem3 on Linux x86-64
 
@@ -1208,13 +1205,15 @@ in the `linux-aligners-*` prereleases; `packaging/wgse-bwa` leaves it out
 (`-DWGSE_BWA_MEM3=OFF`), and it builds without `wgse-bwa` (`-DWGSE_BWA=OFF`).
 On `PATH`, `reads align` and `reads realign` run it in Bioconda's bwa-mem3's place
 ([docs/hardware.md](../docs/hardware.md#bwa-mem3-on-linux)), with
-`--backend auto`. It needs an x86-64-v3 (AVX2) CPU. Install it as `wgse-bwa`
-above, in its own environment:
+`--backend auto`. It needs an x86-64-v3 (AVX2) CPU. Unlike wgse-bwa, this
+optional package is not in the default environment. Verify the downloaded
+package against GitHub's SHA-256 digest and install it with its runtime
+libraries in a separate environment:
 
 ```bash
-PKG=wgse-bwa-mem3-0.4.0-linux64_wgse_0.conda
-gh release download linux-aligners-4 -R WGSExtract/wgsextract-cli -p "$PKG" --clobber
-gh release view linux-aligners-4 -R WGSExtract/wgsextract-cli --json assets \
+PKG=wgse-bwa-mem3-0.4.2-linux64_wgse_0.conda
+gh release download linux-aligners-5 -R WGSExtract/wgsextract-cli -p "$PKG" --clobber
+gh release view linux-aligners-5 -R WGSExtract/wgsextract-cli --json assets \
   --jq '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' |
   grep -F "  $PKG" | sha256sum -c &&
 conda create -y -n wgse-bwa-mem3 -c conda-forge "libgcc>=14" "libstdcxx>=14" \
@@ -1295,17 +1294,17 @@ base-level alignment: the SSE4.1 and SSE2 `ksw_extd2` kernels, picked at run
 time as upstream's build does. Its tests compare it with unmodified upstream
 minimap2 2.31 as on a Mac (`tests/upstream.sh`).
 
-Its conda package (`packaging/wgse-minimap2`, 0.4.0, with the CUDA backend
+Its published conda package (`packaging/wgse-minimap2`, 0.4.1, with the CUDA backend
 below) is built by the same workflow and published next to `wgse-bwa` in the
 `linux-aligners-*` prereleases (first in `linux-aligners-3`; the commands below
-use `linux-aligners-4`).
+use `linux-aligners-5`).
 On `PATH`, `reads align` and `reads realign` run it in minimap2's place. For long reads
 they add `--backend auto`, so it uses the GPU when one is usable
 ([docs/hardware.md](../docs/hardware.md#nvidia-gpus-without-parabricks-wgse-bwa---cuda)).
 Install it as `wgse-bwa-mem3` above, in its own environment:
 
 ```bash
-TAG=linux-aligners-4 PKG=wgse-minimap2-0.4.0-linux64_wgse_0.conda
+TAG=linux-aligners-5 PKG=wgse-minimap2-0.4.1-linux64_wgse_0.conda
 gh release download "$TAG" -R WGSExtract/wgsextract-cli -p "$PKG" --clobber
 gh release view "$TAG" -R WGSExtract/wgsextract-cli --json assets \
   --jq '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' |

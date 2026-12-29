@@ -157,7 +157,7 @@ def default_reference_fasta(
             continue
         for file_name in REF_GENOME_FILENAMES.values():
             potential = str(Path(search_dir, file_name))
-            if read_scope.may_follow(potential) and Path(potential).exists():
+            if read_scope.may_follow(potential) and Path(potential).is_file():
                 return potential
     return (
         find_reference_fasta(root, input_path, root_path, probe=probe)
@@ -343,7 +343,7 @@ def reresolve_reference_for_build(
             if build_from_path(f"{key} {file_name}") != target:
                 continue
             potential = str(Path(search_dir, file_name))
-            if not (read_scope.may_follow(potential) and Path(potential).exists()):
+            if not (read_scope.may_follow(potential) and Path(potential).is_file()):
                 continue
             if not check_contigs:
                 return potential
@@ -1063,7 +1063,7 @@ class ReferenceLibrary:
                 continue
             for name in names:
                 potential = str(Path(search_dir, name))
-                if read_scope.may_follow(potential) and Path(potential).exists():
+                if read_scope.may_follow(potential) and Path(potential).is_file():
                     return potential
         return None
 

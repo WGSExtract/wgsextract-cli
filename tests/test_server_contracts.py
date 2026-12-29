@@ -1233,6 +1233,12 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
             "destructive"
         )
 
+    with _serve(tmp_path, [allowed], allow_destructive=True) as client:
+        status, review = client.request("POST", "/estimate", body)
+        assert status == 200 and review["ready"], review
+        validate(review, "Estimate")
+        assert "sample.bam.bai" in review["removal_targets"]
+
 
 def _microarray_estimate(
     client: Client, source: Path | str, **params: object

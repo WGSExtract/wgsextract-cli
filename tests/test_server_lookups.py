@@ -1,8 +1,10 @@
 """Focused server lookups regressions."""
 
 import contextlib
+import errno
 import gzip
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -11,6 +13,7 @@ import sqlite3
 import sys
 import time
 import urllib.parse
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -139,21 +142,103 @@ def test_1711_sparse_variant_search_stops_at_scan_budget(work, monkeypatch, boun
     assert (refused.value.status, refused.value.code) == (400, "query_limit")
 
 
+@pytest.mark.parametrize("action", ["lookup", "run_lookup"])
+@pytest.mark.parametrize("failure_stage", ["query", "context", "config"])
 def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
     work,
     monkeypatch,
+    capsys,
+    action,
+    failure_stage,
 ):
     path = work / "sample.manifest.json"
     path.write_text("{}", encoding="utf-8")
-    secret = "private operating system detail"
+    secret = "File is not a zip file"
     real_open = queries.open_lookup_file
 
     def failing_open(value, *args, **kwargs):
         if os.fspath(value) == str(path):
-            raise RuntimeError(secret)
+            # A real parser failure, rather than a mocked exception.
+            return zipfile.ZipFile(value)
         return real_open(value, *args, **kwargs)
 
-    monkeypatch.setattr(queries, "open_lookup_file", failing_open)
+    context = {"allowed": [str(work)]}
+    if failure_stage == "query":
+        monkeypatch.setattr(queries, "open_lookup_file", failing_open)
+    elif failure_stage == "context":
+        monkeypatch.setattr(
+            plan_helper, "parse_context", lambda _context: zipfile.ZipFile(path)
+        )
+    else:
+        context["config_path"] = str(path)
+        monkeypatch.setattr(
+            plan_helper, "use_config", lambda *args, **kwargs: zipfile.ZipFile(path)
+        )
+    reply = plan_helper.handle_request(
+        {
+            "action": action,
+            "name": "read_manifest",
+            "args": {"path": str(path)},
+            "context": context,
+        }
+    )
+    assert reply["ok"] is False
+    assert (reply["error"]["status"], reply["error"]["code"]) == (500, "internal")
+    assert secret not in json.dumps(reply)
+
+    diagnostics = capsys.readouterr().err
+    expected = secret if failure_stage == "query" else "lookup configuration failed"
+    assert diagnostics.splitlines() == [f"preflight lookup: BadZipFile: {expected}"]
+
+
+@pytest.mark.parametrize("folder_name", ["O'Brien WGS", "WGS (Jane Doe)"])
+@pytest.mark.parametrize("mode", ["one-shot", "warm"])
+def test_lookup_config_error_omits_workspace_folder(work, capsys, folder_name, mode):
+    workspace = work / folder_name
+    workspace.mkdir()
+    config = workspace / "config.toml"
+    config.write_text("[unclosed\n", encoding="utf-8")
+    path = work / "elsewhere" / "sample.manifest.json"
+    path.parent.mkdir()
+    path.write_text("{}", encoding="utf-8")
+    request = {
+        "action": "lookup" if mode == "one-shot" else "run_lookup",
+        "name": "read_manifest",
+        "args": {"path": str(path)},
+        "context": {
+            "allowed": [str(work)],
+            **(
+                {"config_path": str(config)}
+                if mode == "one-shot"
+                else {"workspace_dir": str(workspace)}
+            ),
+        },
+    }
+    stdin = io.StringIO(json.dumps(request) + "\n")
+    stdout = io.StringIO()
+    if mode == "warm":
+        plan_helper.run_serve_loop(stdin, stdout)
+    else:
+        plan_helper.run_stream(stdin, stdout)
+    reply = json.loads(stdout.getvalue().splitlines()[-1])
+    assert reply == {
+        "ok": False,
+        "error": {"status": 500, "code": "internal", "message": "Lookup failed."},
+    }
+    assert capsys.readouterr().err.splitlines() == [
+        "preflight lookup: WGSExtractError: lookup configuration failed"
+    ]
+
+
+def test_lookup_oserror_diagnostic_omits_filename(work, monkeypatch, capsys):
+    path = work / "sample.manifest.json"
+
+    def failing_lookup(*args):
+        raise PermissionError(errno.EACCES, "Permission denied", "Bo")
+
+    monkeypatch.setitem(
+        plan_helper._ACTION_HANDLERS, plan_helper.ACTION_LOOKUP, failing_lookup
+    )
     reply = plan_helper.handle_request(
         {
             "action": "lookup",
@@ -162,8 +247,13 @@ def test_1711_unexpected_lookup_errors_do_not_expose_exception_text(
             "context": {"allowed": [str(work)]},
         }
     )
-    assert reply["ok"] is False
-    assert (reply["error"]["status"], reply["error"]["code"]) == (500, "internal")
+    assert reply == {
+        "ok": False,
+        "error": {"status": 500, "code": "internal", "message": "Lookup failed."},
+    }
+    assert capsys.readouterr().err.splitlines() == [
+        "preflight lookup: PermissionError: Permission denied"
+    ]
 
 
 def _pharmcat_run(sample: Path, folder: Path) -> None:
@@ -383,10 +473,13 @@ def test_a_server_report_reads_no_evidence_outside_the_allowed_folders(
         job = mcp.call("job_status", job_id=started["id"], wait_seconds=120)
         return genes(job["structuredContent"])
 
-    assert over_mcp() == set()
-    _pharmcat_run(sample, sample)
-    assert over_mcp() == {"CYP2C19"}
-    assert mcp.close() == 0
+    try:
+        assert over_mcp() == set()
+        _pharmcat_run(sample, sample)
+        assert over_mcp() == {"CYP2C19"}
+    finally:
+        returncode = mcp.close()
+    assert returncode == 0
 
 
 def test_a_server_report_never_touches_a_refused_recorded_path(

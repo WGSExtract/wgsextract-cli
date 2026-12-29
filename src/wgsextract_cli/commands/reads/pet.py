@@ -32,7 +32,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.genome_library import pair_stem
+from wgsextract_cli.core.genome_library import _legacy_pair_stem, pair_stem
 from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.output_checks import warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
@@ -137,9 +137,10 @@ def run(job: PetJob) -> None:
     warn_alignment_sort_space(outdir, reads)
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
     stem = reads_stem(job.r1)
+    header_stem = _legacy_pair_stem(stem) if job.r2 else stem
     if job.r2:
         # Both mates go into one output, so it shouldn't be named after R1.
-        stem = pair_stem(stem)
+        stem = pair_stem(stem, job.r1, job.r2)
     base_name = f"{stem}_{job.species}"
     ext = ".cram" if job.format == "CRAM" else ".bam"
     out_bam = str(Path(outdir, base_name + ext))
@@ -148,7 +149,7 @@ def run(job: PetJob) -> None:
     logging.info(LOG_MESSAGES["pet_aligning"].format(species=job.species))
     align_cmd = [
         aligner, "mem", "-K", BWA_BATCH_BASES, "-t", threads,
-        "-R", read_group(stem),
+        "-R", read_group(header_stem),
     ]  # fmt: skip
     align_cmd += [ref_file, job.r1]
     try:

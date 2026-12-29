@@ -255,18 +255,21 @@ def is_translated(entry: ParsedEntry, source_value: str) -> bool:
 
 
 def update_source_hashes(source: ParsedFile, target_path: Path) -> int:
-    try:
-        raw = target_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return 0
+    parsed = parse_toml_file(target_path)
+    if (
+        source.parse_errors
+        or source.duplicate_keys
+        or parsed.parse_errors
+        or parsed.duplicate_keys
+    ):
+        raise ValueError("Cannot update malformed catalogue")
+    raw = target_path.read_text(encoding="utf-8")
     original_ends_with_newline = raw.endswith("\n")
     lines = raw.split("\n")
     if original_ends_with_newline and lines and lines[-1] == "":
         lines.pop()
 
-    entries_by_line = {
-        entry.line: entry for entry in parse_toml_file(target_path).entries
-    }
+    entries_by_line = {entry.line: entry for entry in parsed.entries}
     updated = 0
     multiline_delimiter = ""
     for idx, line in enumerate(lines):

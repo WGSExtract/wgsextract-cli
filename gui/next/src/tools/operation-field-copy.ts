@@ -191,6 +191,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "ref/index": ["next.data.field.reference-index-preset", "next.data.field.reference-index-preset-help"],
   },
   r1: {
+    "library/set": read1,
     ...forOps(["reads/convert", "qc/fastp", "reads/archive"], read1),
     "reads/align": ["next.data.recipe.read", "next.data.recipe.choose-the-first-fastq-or-a"],
     "reads/realign": ["next.data.recipe.read", "next.data.field.extracted-read-1-help"],
@@ -200,6 +201,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "reads/bin-quality": ["next.data.field.output-r2", "next.data.field.output-r2-quality-help"],
   },
   r2: {
+    "library/set": read2,
     ...forOps(["reads/convert", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"], read2),
   },
   sample: {

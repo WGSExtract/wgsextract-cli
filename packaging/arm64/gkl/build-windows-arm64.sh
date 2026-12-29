@@ -134,7 +134,12 @@ for pkg in crt winpthreads headers; do
     d="$MINGW_PREFIX/share/licenses/$pkg"
     if [ -d "$d" ]; then mkdir -p "$L/mingw-w64/$pkg" && cp -r "$d/." "$L/mingw-w64/$pkg/"; fi
 done
-test -n "$(ls -A "$L/llvm-runtime")" && test -n "$(ls -A "$L/mingw-w64")"
+for notices in "$L/llvm-runtime" "$L/mingw-w64"; do
+    if [ -z "$(find "$notices" -type f -print -quit)" ]; then
+        echo "Missing runtime license files: $notices" >&2
+        exit 1
+    fi
+done
 find "$BUILD/jar" -exec touch -h -d 2024-01-01T00:00:00Z {} +
 mkdir -p "$OUT"
 "$JAVA_HOME/bin/jar" --create --date=2024-01-01T00:00:00Z \

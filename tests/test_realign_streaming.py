@@ -226,7 +226,9 @@ def test_mem2_realign_prepares_missing_fai_before_index_preflight(
     assert not Path(str(ref) + ".fai").exists()
     assert not Path(str(ref) + ".ann").exists()
 
-    realign.run(_args(source, ref=str(ref), aligner="bwa-mem2", r1=pair[0], r2=pair[1]))
+    realign.run_realign(
+        _args(source, ref=str(ref), aligner="bwa-mem2", r1=pair[0], r2=pair[1])
+    )
 
     assert Path(str(ref) + ".fai").read_text(encoding="utf-8").split("\t")[:2] == [
         "chr1",
@@ -680,7 +682,10 @@ def test_1125_failed_late_memory_fallback_keeps_previous_alignment(
             pytest.raises(WGSExtractError, match="could not publish x_aligned"),
         ):
             realign.run(_args(source, **options, sample="new-sample"))
-    assert "Available RAM changed before streaming started" in caplog.text
+    assert (
+        "Available RAM changed before streaming started; extracting FASTQs."
+        in caplog.text
+    )
     assert output.read_bytes() == original
     _view("quickcheck", output)
 

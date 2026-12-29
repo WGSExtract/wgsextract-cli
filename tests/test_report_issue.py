@@ -989,3 +989,438 @@ def test_2969_legacy_unknown_is_not_a_version_mismatch(recorded):
         )
         == "- cnvpytor: 0.3.0"
     )
+
+
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("prefix_rows", [0, 80], ids=["first-row", "after-preview"])
+def test_batch_names_collects_json_vcf_stems(tmp_path, line_ending, prefix_rows):
+    import csv
+
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "batch.csv"
+    with batch.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator=line_ending)
+        writer.writerow(["name", "input", "vcf"])
+        for index in range(prefix_rows):
+            writer.writerow([f"preceding-sample-{index}", "", "ordinary.vcf"])
+        writer.writerow(
+            [
+                "different-sample-name",
+                "",
+                json.dumps(["/d/Jane_Doe.vcf.gz", "/d/a,b.vcf"]),
+            ]
+        )
+    names = batch_names(str(batch))
+    assert {"different-sample-name", "Jane_Doe", "a,b"} <= names
+
+
+@pytest.mark.parametrize(
+    ("count", "line_ending"),
+    [(1, "\n"), (2, "\n"), (1, "\r\n")],
+    ids=["comma-folder", "two-json-rows", "single-json-crlf"],
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"], ids=["plain", "bom"])
+def test_batch_names_collects_comma_folder_from_single_path_json(
+    tmp_path, count, line_ending, encoding
+):
+    import csv
+
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "batch.csv"
+    with batch.open("w", encoding=encoding, newline="") as stream:
+        writer = csv.writer(stream, lineterminator=line_ending)
+        writer.writerow(["name", "input", "vcf"])
+        for index in range(count):
+            writer.writerow(
+                [
+                    f"renamed-{index}",
+                    "",
+                    json.dumps([f"/data/Doe, Jane/person-{index}.vcf"]),
+                ]
+            )
+    names = batch_names(str(batch))
+    assert "Doe, Jane" in names
+    for index in range(count):
+        assert f"person-{index}" in names
+        assert f"renamed-{index}" in names
+
+
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        (
+            'notes,other\nPrivate Person,"[""/data/Doe, Jane/secret.vcf""]"\n',
+            {"Private Person", "Doe, Jane", "secret"},
+        ),
+        (
+            "name,vcf\nanonymous,/data/secret.vcf,Private Person\n",
+            {"Private Person", "secret"},
+        ),
+        ('name,vcf\nanonymous,"unterminated\nPrivate Person\n', {"Private Person"}),
+        ("name;vcf\nPrivate Person;/data/secret.vcf\n", {"Private Person", "secret"}),
+    ],
+    ids=["unknown-header", "extra-field", "broken-quoting", "unsupported-delimiter"],
+)
+def test_batch_names_redacts_all_fields_when_parsing_is_uncertain(
+    tmp_path, contents, expected
+):
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "uncertain.csv"
+    batch.write_text(contents, encoding="utf-8")
+    assert expected <= batch_names(str(batch))
+
+
+def test_batch_names_keeps_whole_comma_name_and_input_cells(tmp_path):
+    import re
+
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "people.csv"
+    batch.write_text('name,input\n"Doe, Jo","/data/Li, Wu.bam"\n', encoding="utf-8")
+    names = batch_names(str(batch))
+    assert {"Doe, Jo", "Li, Wu"} <= names
+    cleaned = Redactor(sensitive=names).text(
+        "Failed to process sample Doe, Jo: could not read Li, Wu.bam"
+    )
+    assert not re.search(r"\b(?:Doe|Jo|Li|Wu)\b", cleaned)
+
+
+def test_report_reads_batch_from_config(tmp_path, monkeypatch):
+    from wgsextract_cli.core.config import settings
+
+    batch = tmp_path / "people.csv"
+    batch.write_text("name,input\nKim Lee,/data/input.bam\n", encoding="utf-8")
+    monkeypatch.setitem(settings, "batch_file_path", str(batch))
+    record = issue_report.RunRecord(
+        "last run",
+        {"command": "workflow run", "provenance": {"params": {}}},
+        ["ERROR Failed to process sample Kim Lee: missing input"],
+    )
+    report = issue_report.build_report(run=record)
+    assert "Kim" not in _report_text(report)
+    assert "Lee" not in _report_text(report)
+
+
+@pytest.mark.parametrize("equals", [False, True], ids=["separate", "equals"])
+@pytest.mark.parametrize("option", ["--batch", "--bat"])
+def test_report_reads_batch_from_log_provenance(tmp_path, equals, option):
+    batch = tmp_path / "people.csv"
+    batch.write_text("name,input\nKim Lee,/data/input.bam\n", encoding="utf-8")
+    log = tmp_path / "workflow.log"
+    log.write_text(
+        "ERROR Failed to process sample Kim Lee: missing input\n", encoding="utf-8"
+    )
+    argv = [
+        "workflow",
+        "run",
+        *([f"{option}={batch}"] if equals else [option, str(batch)]),
+    ]
+    Path(f"{log}.provenance.json").write_text(
+        json.dumps({"argv": argv, "status": "failed"}), encoding="utf-8"
+    )
+    report = api.support.build_issue_report(api.ReportIssueParams(run=log))
+    assert "Kim" not in _report_text(report)
+    assert "Lee" not in _report_text(report)
+
+
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        ("name|vcf\nKim Lee|/data/x.vcf\n", {"Kim Lee"}),
+        ("name|vcf\n'Kim Lee'|/data/x.vcf\n", {"Kim Lee"}),
+        (
+            'name\tinput\nanonymous\t"unterminated\nKim Lee\tC:\\data\\Robert.bam\n',
+            {"Kim Lee", "Robert"},
+        ),
+        (
+            "name input vcf\nKim Lee /data/Robert.bam /data/variants.vcf\n",
+            {"Kim Lee", "Robert"},
+        ),
+        ("name, input, vcf\nA, /data/a.bam\n", {"A", "/data/a.bam"}),
+    ],
+    ids=["pipe", "single-quotes", "broken-tsv", "space-header", "short-row"],
+)
+def test_batch_names_uncertain_fields_are_individually_collected(
+    tmp_path, contents, expected
+):
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "uncertain.csv"
+    batch.write_text(contents, encoding="utf-8")
+    names = batch_names(str(batch))
+    assert expected <= names
+
+
+def test_batch_names_includes_names_beyond_old_row_limit(tmp_path):
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "long.csv"
+    batch.write_text(
+        "name,input\n"
+        + "anonymous,/data/common.bam\n" * 100_000
+        + "Last Private,/data/last.bam\n",
+        encoding="utf-8",
+    )
+    assert "Last Private" in batch_names(str(batch))
+
+
+@pytest.mark.parametrize("source", ["last", "log"])
+def test_batch_relative_paths_use_recorded_working_directory(
+    tmp_path, monkeypatch, capfd, source
+):
+    origin = tmp_path / "original"
+    origin.mkdir()
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (origin / "people.csv").write_text(
+        "name,input\nKim Lee,missing.bam\n", encoding="utf-8"
+    )
+    log = tmp_path / "workflow.log"
+    monkeypatch.chdir(origin)
+    code, _, _ = _cli(
+        capfd,
+        "workflow",
+        "run",
+        "--batch",
+        "people.csv",
+        "--outdir",
+        str(tmp_path / "out"),
+        "--log-file",
+        str(log),
+    )
+    assert code != 0
+    saved = json.loads(last_run_path().read_text(encoding="utf-8"))
+    assert saved.get("working_directory") == str(origin)
+    metadata = json.loads(Path(f"{log}.provenance.json").read_text(encoding="utf-8"))
+    assert metadata.get("working_directory") == str(origin)
+    monkeypatch.chdir(other)
+    report = api.support.build_issue_report(
+        api.ReportIssueParams(run=log if source == "log" else None)
+    )
+    assert "Lee" not in _report_text(report)
+    assert not report.to_dict().get("privacy_warnings")
+
+
+@pytest.mark.parametrize("unavailable", ["deleted", "oversized"])
+def test_unreadable_batch_warns_at_top_without_removing_evidence(
+    tmp_path, capfd, unavailable
+):
+    batch = tmp_path / "people.csv"
+    batch.write_text("name,input\nKim Lee,missing.bam\n", encoding="utf-8")
+    if unavailable == "deleted":
+        batch.unlink()
+    else:
+        batch.write_bytes(b"name,input\n" + b"\n" * 16_000_000)
+    manifest = {
+        "schema": "wgsextract.result/1",
+        "command": "workflow run",
+        "status": "failed",
+        "exit_code": 1,
+        "error": {"kind": "failure", "message": "Retain this error evidence"},
+        "warnings": [{"code": "example", "message": "Retain this warning evidence"}],
+        "provenance": {"params": {"batch": str(batch)}},
+    }
+    record = issue_report.RunRecord(
+        "last failed run", manifest, ["ERROR Retain this log evidence"]
+    )
+    report = issue_report.build_report(
+        run=record, description="description " * 1000, max_url_length=1000
+    )
+    assert report.body.startswith("> WARNING:")
+    assert report.diagnostics.startswith("> WARNING:")
+    assert "could not be redacted" in report.diagnostics.splitlines()[0]
+    assert "before sharing" in report.diagnostics.splitlines()[0]
+    assert _issue_fields(report.url)["diagnostics"].startswith("> WARNING:")
+    assert "Retain this error evidence" in report.body
+    assert "Retain this warning evidence" in report.body
+    assert "Retain this log evidence" in report.body
+    assert report.to_dict().get("privacy_warnings")
+    saved = tmp_path / "failed.manifest.json"
+    saved.write_text(json.dumps(manifest), encoding="utf-8")
+    code, output, _ = _cli(
+        capfd,
+        "report-issue",
+        "--run",
+        str(saved),
+        "--print",
+        "--outdir",
+        str(tmp_path / "reports"),
+    )
+    assert code == 0
+    assert output.startswith("WARNING:")
+
+
+def test_batch_duplicate_two_letter_names_are_redacted():
+    cleaned = Redactor().text(
+        "Batch names 'Li' and 'li' use the same output folder. Give each sample a unique name."
+    )
+    assert "'Li'" not in cleaned and "'li'" not in cleaned
+    assert "use the same output folder" in cleaned
+
+
+def test_legacy_relative_batch_does_not_trust_report_folder_namesake(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "people.csv").write_text(
+        "name,input\nDifferent Person,other.bam\n", encoding="utf-8"
+    )
+    record = issue_report.RunRecord(
+        "old run",
+        {"command": "workflow run", "provenance": {"params": {"batch": "people.csv"}}},
+    )
+    report = issue_report.build_report(run=record)
+    assert report.to_dict().get("privacy_warnings")
+
+
+def test_legacy_relative_batch_collects_current_candidate_but_keeps_warning(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "people.csv").write_text(
+        "name,input\nKim Lee,missing.bam\n", encoding="utf-8"
+    )
+    record = issue_report.RunRecord(
+        "old run",
+        {"command": "workflow run", "provenance": {"params": {"batch": "people.csv"}}},
+        ["ERROR Batch analysis failed for sample(s): Kim Lee"],
+    )
+    report = issue_report.build_report(run=record)
+    assert report.privacy_warnings
+    assert "Lee" not in _report_text(report)
+
+
+@pytest.mark.parametrize(
+    ("params", "warns"),
+    [
+        ({"input": "/data/one.bam"}, False),
+        ({"vcf_inputs": ["/data/one.vcf"]}, False),
+        ({"entry": "one"}, False),
+        ({}, True),
+    ],
+    ids=["input", "vcfs", "entry", "batch-only"],
+)
+def test_unused_configured_batch_does_not_warn(tmp_path, monkeypatch, params, warns):
+    from wgsextract_cli.core.config import settings
+
+    monkeypatch.setitem(settings, "batch_file_path", str(tmp_path / "absent.csv"))
+    record = issue_report.RunRecord(
+        "run", {"command": "workflow run", "provenance": {"params": params}}
+    )
+    assert bool(issue_report.build_report(run=record).privacy_warnings) is warns
+
+
+def test_unused_readable_configured_batch_still_collects_names(tmp_path, monkeypatch):
+    from wgsextract_cli.core.config import settings
+
+    batch = tmp_path / "people.csv"
+    batch.write_text("name,input\nKim Lee,missing.bam\n", encoding="utf-8")
+    monkeypatch.setitem(settings, "batch_file_path", str(batch))
+    record = issue_report.RunRecord(
+        "run",
+        {
+            "command": "workflow run",
+            "provenance": {"params": {"input": "/data/one.bam"}},
+        },
+        ["ERROR Earlier evidence from Kim Lee"],
+    )
+    report = issue_report.build_report(run=record)
+    assert not report.privacy_warnings
+    assert "Lee" not in _report_text(report)
+
+
+@pytest.mark.parametrize("option", ["--entry", "--vcf-input"])
+def test_log_single_sample_override_does_not_warn_about_configured_batch(
+    tmp_path, monkeypatch, option
+):
+    from wgsextract_cli.core.config import settings
+
+    monkeypatch.setitem(settings, "batch_file_path", str(tmp_path / "absent.csv"))
+    log = tmp_path / "workflow.log"
+    log.write_text("ERROR Missing single-sample input\n", encoding="utf-8")
+    Path(f"{log}.provenance.json").write_text(
+        json.dumps({"argv": ["workflow", "run", option, "one"], "status": "failed"}),
+        encoding="utf-8",
+    )
+    report = api.support.build_issue_report(api.ReportIssueParams(run=log))
+    assert not report.privacy_warnings
+
+
+def test_log_only_report_redacts_working_directory_with_spaces(tmp_path, monkeypatch):
+    import argparse
+    import logging
+
+    from wgsextract_cli.core.run_log import run_logging
+
+    folder = tmp_path / "Jane Doe"
+    folder.mkdir()
+    log = tmp_path / "run.log"
+    with monkeypatch.context() as context:
+        context.chdir(folder)
+        with run_logging(
+            argparse.Namespace(log_file=str(log), log_dir=None, ref=None), ["inspect"]
+        ):
+            logging.info("Keep this diagnostic")
+    Path(f"{log}.provenance.json").unlink()
+    report = api.support.build_issue_report(api.ReportIssueParams(run=log))
+    assert "Keep this diagnostic" in report.diagnostics
+    assert "Doe" not in _report_text(report)
+
+
+def test_record_last_run_keeps_unknown_working_directory_null(tmp_path, monkeypatch):
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.last_run import record_last_run
+    from wgsextract_cli.core.results import CommandResult
+
+    monkeypatch.setitem(settings, "state_directory", str(tmp_path / "state"))
+    record_last_run(
+        CommandResult(command="workflow run"),
+        log_tail=[],
+        log_file=None,
+        working_directory=None,
+    )
+    assert (
+        json.loads(last_run_path().read_text(encoding="utf-8"))["working_directory"]
+        is None
+    )
+
+
+@pytest.mark.parametrize("vcs", [None, [], "bad", 42])
+def test_m28_optional_vcs_metadata(tmp_path, monkeypatch, vcs):
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core.issue_report import environment
+
+    monkeypatch.setattr(
+        environment.importlib.metadata,
+        "distribution",
+        lambda _: SimpleNamespace(read_text=lambda _: json.dumps({"vcs_info": vcs})),
+    )
+    assert environment._git_short_sha(None) == ""
+
+
+@pytest.mark.parametrize("result", [None, [], "bad", 42])
+def test_m28_last_run_requires_mapping(tmp_path, result):
+    from wgsextract_cli.core.issue_report.runs import load_run
+
+    path = tmp_path / "last.json"
+    path.write_text(json.dumps({"schema": "wgsextract.last-run/1", "result": result}))
+    with pytest.raises(api.UsageError, match="result"):
+        load_run(path, commands=())
+
+
+def test_m28_batch_csv_overflow_is_redacted(tmp_path):
+    import csv
+
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    path = tmp_path / "batch.csv"
+    path.write_text("sample,input\nPrivateName," + "x" * (csv.field_size_limit() + 1))
+    names = batch_names(str(path))
+    assert "PrivateName" in names
+    assert "PrivateName" not in Redactor(sensitive=names).text(
+        "Failed to process sample PrivateName"
+    )

@@ -179,3 +179,185 @@ class TestAnalyzeBatch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("filename", ["a,b.vcf", "a;b.vcf"])
+def test_generated_batch_roundtrips_vcf_punctuation(tmp_path, monkeypatch, filename):
+    from wgsextract_cli.api import WorkflowBatchParams
+    from wgsextract_cli.commands.workflow import run
+
+    scan = tmp_path / "scan"
+    scan.mkdir()
+    vcf = scan / filename
+    vcf.write_text("##fileformat=VCFv4.2\n")
+    batch = tmp_path / "batch.csv"
+    run.run_batch_gen(WorkflowBatchParams(directory=scan, output=batch))
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert [job.vcf_inputs for job in observed] == [(str(vcf),)]
+
+
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("prefix_rows", [0, 80], ids=["first-row", "after-preview"])
+def test_batch_json_vcfs_preserve_csv_quoting(
+    tmp_path, monkeypatch, line_ending, prefix_rows
+):
+    import json
+
+    from wgsextract_cli.commands.workflow import run
+
+    batch = tmp_path / "batch.csv"
+    paths = [str(tmp_path / "Jane_Doe.vcf.gz"), str(tmp_path / "a,b.vcf")]
+    with batch.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator=line_ending)
+        writer.writerow(["name", "input", "vcf"])
+        for index in range(prefix_rows):
+            writer.writerow([f"preceding-sample-{index}", "", "ordinary.vcf"])
+        writer.writerow(["renamed-sample", "", json.dumps(paths)])
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert observed[-1].vcf_inputs == tuple(paths)
+
+
+@pytest.mark.parametrize("delimiter", [",", "\t"], ids=["csv", "tsv"])
+def test_batch_reader_preserves_comma_folders_and_bom(tmp_path, monkeypatch, delimiter):
+    import json
+
+    from wgsextract_cli.commands.workflow import run
+
+    batch = tmp_path / "batch.csv"
+    paths = [str(tmp_path / "Doe, Jane" / f"person-{index}.vcf") for index in range(2)]
+    with batch.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream, delimiter=delimiter)
+        writer.writerow(["name", "input", "vcf"])
+        for index, path in enumerate(paths):
+            writer.writerow([f"renamed-{index}", "", json.dumps([path])])
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert [job.vcf_inputs for job in observed] == [(path,) for path in paths]
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "name, input, vcf\nA, /data/a.bam, \n",
+        "name,input,vcf\nA,/data/a.bam\n",
+        "name,input,VCF(s),\nA,/data/a.bam,,\n",
+        "name,input,notes,notes\nA,/data/a.bam,one,two\n",
+    ],
+    ids=["spaces", "short-row", "punctuation-and-empty-extra", "duplicate-extra"],
+)
+def test_handwritten_batch_keeps_compatible_inputs(tmp_path, monkeypatch, contents):
+    from wgsextract_cli.commands.workflow import run
+
+    batch = tmp_path / "handwritten.csv"
+    batch.write_text(contents, encoding="utf-8")
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert len(observed) == 1
+    assert observed[0].input == "/data/a.bam"
+    assert observed[0].vcf_inputs == ()
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "name input vcf\nA /data/a.bam /data/a.vcf\n",
+        "name,sample,input\nA,B,/data/a.bam\n",
+        "name\nA\t/data/a.bam\n",
+        "name\nA,/data/a.bam\n",
+        "input\n/data/a.bam,/data/b.bam\n",
+        "name,input\nPrivateName," + "x" * (csv.field_size_limit() + 1),
+        'name,input\nPrivateName,"unterminated\n',
+    ],
+    ids=[
+        "space-header",
+        "ambiguous-name-columns",
+        "single-column-with-delimiter",
+        "single-name-column-with-extra-csv-field",
+        "single-input-column-with-extra-csv-field",
+        "oversized-field",
+        "broken-quoting",
+    ],
+)
+def test_ambiguous_batch_has_clear_error(tmp_path, contents):
+    from wgsextract_cli.commands.workflow import run
+    from wgsextract_cli.core.utils import UsageError
+
+    batch = tmp_path / "ambiguous.csv"
+    batch.write_text(contents, encoding="utf-8")
+    with pytest.raises(UsageError, match="comma- or tab-separated.*header"):
+        run.run_batch_comprehensive(
+            run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+        )
+
+
+def test_batch_rejects_more_than_16_mb_before_csv_parsing(tmp_path):
+    from wgsextract_cli.commands.workflow import run
+    from wgsextract_cli.core.utils import UsageError
+
+    batch = tmp_path / "large.csv"
+    batch.write_bytes(b"name,input\n" + b"\n" * 16_000_000)
+    with pytest.raises(UsageError, match="16 MB"):
+        run.run_batch_comprehensive(
+            run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+        )
+
+
+@pytest.mark.parametrize(
+    ("column", "cell", "expected"),
+    [
+        ("input", '"/data/Family, A.bam"', "/data/Family, A.bam"),
+        ("input", "/data/A;B.bam", "/data/A;B.bam"),
+        ("name", '"Family, A"', "Family, A"),
+        ("name", "Family; A", "Family; A"),
+    ],
+    ids=["quoted-comma-path", "semicolon-path", "quoted-comma-name", "semicolon-name"],
+)
+def test_single_column_batch_preserves_punctuation(
+    tmp_path, monkeypatch, column, cell, expected
+):
+    from wgsextract_cli.commands.workflow import run
+    from wgsextract_cli.core.workflow_batch import read_batch_csv
+
+    batch = tmp_path / "single.csv"
+    batch.write_text(f"{column}\n{cell}\n", encoding="utf-8")
+    parsed = read_batch_csv(batch)
+    assert parsed.confident
+    assert parsed.headers == [column]
+    assert parsed.rows == [[expected]]
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert len(observed) == 1
+    assert observed[0].input == (expected if column == "input" else None)
+    assert Path(observed[0].outdir).name == (
+        expected if column == "name" else "sample1"
+    )
+
+
+def test_single_vcf_column_accepts_legacy_semicolon_list(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.workflow import run
+
+    batch = tmp_path / "single.csv"
+    batch.write_text("vcf\n/data/a.vcf;/data/b.vcf\n", encoding="utf-8")
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert observed[0].vcf_inputs == ("/data/a.vcf", "/data/b.vcf")

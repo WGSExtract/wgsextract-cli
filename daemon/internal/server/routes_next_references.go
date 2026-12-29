@@ -935,19 +935,18 @@ func (s *Server) handleNextReferencesDownload(w http.ResponseWriter, r *http.Req
 		downloadBytes = nil
 		licences = ancestryLicences
 	} else {
-		planMap, perr := s.reviewPublicDownloadPlan(r.Context(), ws, caps, selector)
+		plan, perr := s.reviewPublicDownloadPlan(r.Context(), ws, caps, selector)
 		if perr != nil {
 			writeHTTPError(w, perr, false)
 			return
 		}
-		planKind, _ = planMap["kind"].(string)
-		planID, _ = planMap["plan"].(string)
-		origins = extractStringList(planMap["origins"])
-		files = extractStringList(planMap["files"])
-		folders = extractStringList(planMap["folders"])
-		licences = extractStringList(planMap["licences"])
-		if db, ok := planMap["download_bytes"].(float64); ok && db > 0 {
-			downloadBytes = db
+		planKind, planID = plan.Kind, plan.Plan
+		origins, files, folders = plan.Origins, plan.Files, plan.Folders
+		if plan.Licences != nil {
+			licences = *plan.Licences
+		}
+		if plan.DownloadBytes != nil && *plan.DownloadBytes > 0 {
+			downloadBytes = *plan.DownloadBytes
 		}
 	}
 
@@ -1061,7 +1060,7 @@ func (s *Server) handleNextReferencesDownload(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, respPayload)
 }
 
-func (s *Server) reviewPublicDownloadPlan(ctx context.Context, ws workspaceSnapshot, caps refServerCaps, selector map[string]any) (map[string]any, *auth.HTTPError) {
+func (s *Server) reviewPublicDownloadPlan(ctx context.Context, ws workspaceSnapshot, caps refServerCaps, selector map[string]any) (*jobs.DownloadRerun, *auth.HTTPError) {
 	if caps.native {
 		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		pctx.Network = "off"
@@ -1075,7 +1074,15 @@ func (s *Server) reviewPublicDownloadPlan(ctx context.Context, ws workspaceSnaps
 		}
 		return res.Plan, nil
 	}
-	return s.callUpstreamDownload(ctx, ws, selector, "", "")
+	raw, herr := s.callUpstreamDownload(ctx, ws, selector, "", "")
+	if herr != nil {
+		return nil, herr
+	}
+	plan, err := jobs.DecodeDownloadRerun(raw)
+	if err != nil {
+		return nil, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the public download plan."}
+	}
+	return plan, nil
 }
 
 func (s *Server) launchPublicDownload(ctx context.Context, ws workspaceSnapshot, caps refServerCaps, launchBody map[string]any, jobID, originHeader string) (string, *auth.HTTPError) {
@@ -1152,18 +1159,18 @@ func (s *Server) launchPublicDownload(ctx context.Context, ws workspaceSnapshot,
 		}
 		return snap.ID(), nil
 	}
-	resMap, herr := s.callUpstreamDownload(ctx, ws, launchBody, jobID, originHeader)
+	raw, herr := s.callUpstreamDownload(ctx, ws, launchBody, jobID, originHeader)
 	if herr != nil {
 		return "", herr
 	}
-	jid, _ := resMap["id"].(string)
-	if jid != jobID {
+	var resMap map[string]any
+	if json.Unmarshal(raw, &resMap) != nil || resMap["id"] != jobID {
 		return "", &auth.HTTPError{Status: http.StatusBadGateway, Message: "Unexpected download job response."}
 	}
-	return jid, nil
+	return jobID, nil
 }
 
-func (s *Server) callUpstreamDownload(ctx context.Context, ws workspaceSnapshot, body map[string]any, jobID, origin string) (map[string]any, *auth.HTTPError) {
+func (s *Server) callUpstreamDownload(ctx context.Context, ws workspaceSnapshot, body map[string]any, jobID, origin string) ([]byte, *auth.HTTPError) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, &auth.HTTPError{Status: http.StatusInternalServerError, Message: err.Error()}
@@ -1191,22 +1198,19 @@ func (s *Server) callUpstreamDownload(ctx context.Context, ws workspaceSnapshot,
 	}
 	defer resp.Body.Close()
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
-	var parsed map[string]any
 	if readErr != nil || len(raw) > 2<<20 {
 		return nil, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the public download plan."}
 	}
-	decodeErr := json.Unmarshal(raw, &parsed)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var parsed map[string]any
+		_ = json.Unmarshal(raw, &parsed)
 		code := ""
 		if eMap, ok := parsed["error"].(map[string]any); ok {
 			code, _ = eMap["code"].(string)
 		}
 		return nil, &auth.HTTPError{Status: resp.StatusCode, Message: extractUpstreamErrorMessage(raw, resp.StatusCode), Code: code}
 	}
-	if decodeErr != nil || parsed == nil {
-		return nil, &auth.HTTPError{Status: http.StatusBadGateway, Message: "Could not read the public download plan."}
-	}
-	return parsed, nil
+	return raw, nil
 }
 
 func (s *Server) checkJobExists(ctx context.Context, ws workspaceSnapshot, caps refServerCaps, jobID string) bool {
@@ -1571,22 +1575,6 @@ func (s *Server) handleNextReferencesRemove(w http.ResponseWriter, r *http.Reque
 	}
 	s.invalidateReferencesCache()
 	writeJSON(w, http.StatusOK, details)
-}
-
-func extractStringList(v any) []string {
-	arr, ok := v.([]any)
-	if !ok || len(arr) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(arr))
-	for _, item := range arr {
-		s, ok := item.(string)
-		if !ok {
-			return nil
-		}
-		out = append(out, s)
-	}
-	return out
 }
 
 func cloneFlatMap(src map[string]any) map[string]any {

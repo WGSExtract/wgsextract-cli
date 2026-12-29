@@ -422,7 +422,13 @@ def test_genome_keeps_an_input_in_any_spelling_argparse_accepts(genome, argv):
         ),
     ],
 )
-def test_genome_keeps_command_inputs_the_user_gave(genome, argv, field, expected):
+def test_genome_keeps_command_inputs_the_user_gave(
+    genome, argv, field, expected, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    if field == "r1":
+        for name in ("a_R1.fq.gz", "a_R2.fq.gz"):
+            (tmp_path / name).write_bytes(b"reads")
     args = _dispatched(["--genome", "ken", *argv])
     assert getattr(args, field) == expected
 

@@ -436,7 +436,12 @@ def test_2194_gnomad_v4_refuses_symlinked_contig_part_and_partial(
 
     monkeypatch.setattr(gnomad_af, "GNOMAD_V4_CONTIGS", ["chr1"])
     partial = parts_dir / "chr1.tsv.gz.partial"
-    partial.symlink_to(secret)
+    try:
+        partial.symlink_to(secret)
+    except OSError as error:
+        if os.name == "nt" and getattr(error, "winerror", None) == 1314:
+            pytest.skip("Symlinks require Windows developer mode")
+        raise
     with read_scope.limited_to_folders([allowed]):
         with pytest.raises(WGSExtractError, match="symbolic link"):
             gnomad_af.build_gnomad_af(str(library), download=True)
@@ -480,3 +485,30 @@ def test_2364_gnomad_partial_with_another_hard_link_is_not_truncated(
         gnomad_af._open_part_nofollow(partial, write=True)
 
     assert outside.read_bytes() == b"do-not-touch"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
+def test_gnomad_symlink_setup_does_not_skip_posix_permission_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root bypasses the directory permissions used by this regression")
+    symlink_to = Path.symlink_to
+
+    def denied_by_filesystem(path, target, **kwargs):
+        parent = path.parent
+        mode = parent.stat().st_mode
+        parent.chmod(0o555)
+        try:
+            return symlink_to(path, target, **kwargs)
+        finally:
+            parent.chmod(mode)
+
+    monkeypatch.setattr(Path, "symlink_to", denied_by_filesystem)
+    try:
+        with pytest.raises(PermissionError):
+            test_2194_gnomad_v4_refuses_symlinked_contig_part_and_partial(
+                tmp_path, monkeypatch
+            )
+    except pytest.skip.Exception:
+        pytest.fail("POSIX permission errors must not skip symlink coverage")

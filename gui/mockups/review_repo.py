@@ -227,13 +227,15 @@ class ReviewRepo:
                         else "",
                     )
                 )
-            (self.cache / "preview-index.html").write_text(
+            index = self.cache / "preview-index.html.partial"
+            index.write_text(
                 previews.index_page(rows).replace(
                     "Notes made\n    on a preview stay in your browser: export them from the Notes panel.",
                     'Notes are shared on this server. <a href="/notes.html">All notes</a>.',
                 ),
                 encoding="utf-8",
             )
+            index.replace(self.cache / "preview-index.html")
             manifest = self.cache / "current.json.partial"
             manifest.write_text(
                 json.dumps(

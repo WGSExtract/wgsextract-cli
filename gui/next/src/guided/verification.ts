@@ -171,7 +171,7 @@ const refusals = new Map([
   [400, ["usage", "confirmation_required"]],
   [403, [destructiveDisabledCode(), labFileProtectedCode(), "path_not_allowed", "bad_host", "bad_origin"]],
   [404, ["unknown_op", "not_found"]],
-  [409, [conversionRequiredCode(), "verification_required", "in_use", "workspace_busy"]],
+  [409, [conversionRequiredCode(), "verification_required", "in_use", "workspace_busy", "workspace_changed"]],
   [503, ["busy", "stopping", "job_server_unavailable", "job_server_restarting"]],
 ]);
 
@@ -179,6 +179,7 @@ const retryableMoveRefusals = new Set([
   "busy",
   "in_use",
   "workspace_busy",
+  "workspace_changed",
   "job_server_unavailable",
   "job_server_restarting",
 ]);

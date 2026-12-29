@@ -27,6 +27,13 @@ Status = Literal["queued", "running", "succeeded", "failed", "cancelled", "inter
 Timestamp = Annotated[str, Constraints(format="date-time")]
 LIBRARY_VERSION_PATTERN = "^[a-f0-9]{64}$"
 LibraryVersion = Annotated[str, Constraints(pattern=LIBRARY_VERSION_PATTERN)]
+LibraryMutationVersion = Annotated[
+    str,
+    Constraints(
+        pattern=LIBRARY_VERSION_PATTERN,
+        description="Inventory version. When refresh_required is true, this is the stale pre-commit inventory version, not proof of a fresh scan. Refresh; do not replay the saved mutation.",
+    ),
+]
 
 
 class ErrorDetailRequired(TypedDict):
@@ -302,6 +309,18 @@ class LibraryAvatarRemoval(TypedDict):
     avatar: LibraryAvatar | None
 
 
+class LibraryReadDiagnosticsRequired(TypedDict):
+    status: str
+    selected: list[str]
+    alternative_sets: int
+    choice: str
+    warnings: list[str]
+
+
+class LibraryReadDiagnostics(LibraryReadDiagnosticsRequired, total=False):
+    pacbio_ambiguity: bool
+
+
 class LibraryPersonRequired(TypedDict):
     id: str
     name: str
@@ -317,6 +336,8 @@ class LibraryPerson(LibraryPersonRequired, total=False):
     sex_evidence: LibrarySex
     avatar: LibraryAvatar
     catalog_unreadable: bool
+    read_defaults_unresolved: bool
+    read_diagnostics: LibraryReadDiagnostics
 
 
 class LibraryRootDiagnosticRequired(TypedDict):
@@ -378,7 +399,8 @@ class LibraryRegistrationIds(TypedDict):
 
 
 class LibraryRegistration(LibraryRegistrationIds, total=False):
-    version: LibraryVersion
+    version: LibraryMutationVersion
+    refresh_required: bool
 
 
 class LibrarySuggestionEvidence(TypedDict):
@@ -420,7 +442,15 @@ class LibraryPersonCreate(LibraryPersonCreateRequired, total=False):
     relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
 
 
-class LibraryPersonCreated(LibraryRevision):
+class _LibraryMutationRequired(TypedDict):
+    version: LibraryMutationVersion
+
+
+class LibraryMutationResult(_LibraryMutationRequired, total=False):
+    refresh_required: bool
+
+
+class LibraryPersonCreated(LibraryMutationResult):
     person_id: str
 
 
@@ -445,7 +475,7 @@ class LibraryPersonRemove(LibraryConfirmation, total=False):
     ]
 
 
-class LibraryPersonRemoved(LibraryRevision, total=False):
+class LibraryPersonRemoved(LibraryMutationResult, total=False):
     deleted: list[str]
 
 
@@ -498,7 +528,7 @@ class LibraryFileMove(LibraryFileMoveRequired, total=False):
     name: Annotated[str, Constraints(pattern="^.{1,120}$")]
 
 
-class LibraryFileMoved(LibraryRevision):
+class LibraryFileMoved(LibraryMutationResult):
     person_id: str
 
 

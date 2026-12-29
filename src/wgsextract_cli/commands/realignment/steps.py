@@ -683,8 +683,7 @@ def _run_steps(
                 )
         except align_cmd.StreamingMemoryUnavailable:
             logging.info(
-                "Available RAM changed before streaming started; extracting "
-                "FASTQs without changing the aligner."
+                "Available RAM changed before streaming started; extracting FASTQs."
             )
             needs = _extracted_alignment_needs(
                 job, target, outdir, threads, memory, reads, read_length, minimap2

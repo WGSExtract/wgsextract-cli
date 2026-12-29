@@ -31,7 +31,7 @@ from wgsextract_cli.core.errors import NetworkRestricted
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.prebuilt_indexes import SidecarBundlePin
 from wgsextract_cli.core.ref_library.assets import (
-    reference_dict_path,
+    fasta_prefix,
     verify_sequence_signature,
 )
 from wgsextract_cli.core.ref_library.downloads import (
@@ -634,7 +634,7 @@ def install_prebuilt_sidecars(
             # Publish .fai last so readers never observe an installed .fai
             # without its companion .dict and .gzi already in place.
             outputs = {
-                extracted.dict_file: Path(reference_dict_path(fasta)),
+                extracted.dict_file: Path(fasta_prefix(fasta) + ".dict"),
                 extracted.gzi: Path(f"{fasta}.gzi"),
                 extracted.fai: Path(f"{fasta}.fai"),
             }

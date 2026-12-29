@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -275,35 +275,34 @@ def _running_proxy(
         kwargs={"poll_interval": 0.05},
         daemon=True,
     )
-    upstream_thread.start()
+    with ExitStack() as cleanup:
+        cleanup.callback(upstream_server.server_close)
+        upstream_thread.start()
+        cleanup.callback(upstream_thread.join, timeout=3.0)
+        cleanup.callback(upstream_server.shutdown)
 
-    queue_path = tmp_path / "out" / "dev-annotations" / "queue.jsonl"
-    config = proxy.ProxyConfig(
-        listen="127.0.0.1:0",
-        upstream=f"http://{u_host}:{u_port}",
-        repo=tmp_path,
-        queue=queue_path,
-        sink=sink_name,
-        allowed_origins=allowed_origins,
-    )
-    proxy_server = proxy.create_proxy_server(config, sink=sink)
-    p_host = str(proxy_server.server_address[0])
-    p_port = int(proxy_server.server_address[1])
-    proxy_thread = threading.Thread(
-        target=proxy_server.serve_forever,
-        kwargs={"poll_interval": 0.05},
-        daemon=True,
-    )
-    proxy_thread.start()
-    try:
+        queue_path = tmp_path / "out" / "dev-annotations" / "queue.jsonl"
+        config = proxy.ProxyConfig(
+            listen="127.0.0.1:0",
+            upstream=f"http://{u_host}:{u_port}",
+            repo=tmp_path,
+            queue=queue_path,
+            sink=sink_name,
+            allowed_origins=allowed_origins,
+        )
+        proxy_server = proxy.create_proxy_server(config, sink=sink)
+        p_host = str(proxy_server.server_address[0])
+        p_port = int(proxy_server.server_address[1])
+        proxy_thread = threading.Thread(
+            target=proxy_server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
+        cleanup.callback(proxy_server.server_close)
+        proxy_thread.start()
+        cleanup.callback(proxy_thread.join, timeout=3.0)
+        cleanup.callback(proxy_server.shutdown)
         yield (p_host, p_port), (u_host, u_port), state, queue_path
-    finally:
-        proxy_server.shutdown()
-        proxy_server.server_close()
-        upstream_server.shutdown()
-        upstream_server.server_close()
-        proxy_thread.join(timeout=3.0)
-        upstream_thread.join(timeout=3.0)
 
 
 def _http_request(
@@ -2040,3 +2039,32 @@ def test_truncated_html_is_not_relayed_as_complete():
     with pytest.raises(http.client.IncompleteRead):
         handler._relay_upstream_response("GET", None, Response(b"<html>truncated"))
     assert handler.wfile.getvalue() == b""
+
+
+def test_proxy_bind_failure_closes_upstream(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    upstream = []
+    real_server = http.server.ThreadingHTTPServer
+    real_proxy = proxy.create_proxy_server
+
+    def record_server(*args, **kwargs):
+        server = real_server(*args, **kwargs)
+        upstream.append(server)
+        return server
+
+    def occupied_proxy(config, **kwargs):
+        host, port = upstream[0].server_address
+        return real_proxy(replace(config, listen=f"{host}:{port}"), **kwargs)
+
+    monkeypatch.setattr(http.server, "ThreadingHTTPServer", record_server)
+    monkeypatch.setattr(proxy, "create_proxy_server", occupied_proxy)
+    monkeypatch.setattr(proxy.DevAnnotateServer, "allow_reuse_address", False)
+    try:
+        with pytest.raises(OSError):
+            with _running_proxy(tmp_path):
+                pytest.fail("proxy bound an occupied port")
+        assert upstream[0].fileno() == -1
+    finally:
+        upstream[0].shutdown()
+        upstream[0].server_close()

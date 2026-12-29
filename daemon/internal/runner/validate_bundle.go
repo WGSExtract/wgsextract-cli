@@ -610,7 +610,7 @@ func validateJobServerRaw(v any) error {
 	}
 	if t, ok := m["startupTimeoutSeconds"]; ok && t != nil {
 		f, ok := t.(float64)
-		if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 || f*1e9 < 1 || f*1e9 >= float64(math.MaxInt64) {
 			return errors.New("Invalid jobServer.startupTimeoutSeconds: expected a positive number.")
 		}
 	}
@@ -840,7 +840,7 @@ func validateDataSourceRaw(v any, fieldPath string) error {
 	}
 	if ts, ok := m["timeoutSeconds"]; ok && ts != nil {
 		f, ok := ts.(float64)
-		if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 || f*1e9 < 1 || f*1e9 >= float64(math.MaxInt64) {
 			return fmt.Errorf("%s.timeoutSeconds must be a positive number.", fieldPath)
 		}
 	}
@@ -848,6 +848,9 @@ func validateDataSourceRaw(v any, fieldPath string) error {
 		tm, ok := tr.(map[string]any)
 		if !ok {
 			return fmt.Errorf("Invalid %s.transform: expected an object.", fieldPath)
+		}
+		if err := requireNonEmptyField(tm["module"], fieldPath+".transform.module"); err != nil {
+			return err
 		}
 		if err := validateBundledScriptRelPath(tm["module"], fieldPath+".transform.module"); err != nil {
 			return err

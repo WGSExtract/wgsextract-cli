@@ -18,6 +18,7 @@ from tests.htslib_helpers import (
     write_build_vcf,
     write_fasta,
 )
+from tests.server_contract_validation import validate
 from tests.server_helpers import _serve
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -270,6 +271,7 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
         missing = next(
             d for d in preflight["diagnostics"] if d["code"] == "analysis_data_missing"
         )
+        validate(preflight, "Estimate")
         assert missing["download"] == {
             "kind": "analysis",
             "id": "health/pgs",
@@ -282,6 +284,7 @@ def test_2177_first_run_pgs_preflight_review_and_consented_launch(
             {"kind": "analysis", "id": "health/pgs", "options": params},
         )
         assert status == 200 and plan["kind"] == "public-download"
+        validate(plan, "DownloadRerun")
         assert set(plan["origins"]) == {
             "https://www.pgscatalog.org",
             "https://ftp.ebi.ac.uk",
@@ -407,6 +410,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             missing = next(
                 d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
             )
+            validate(body, "Estimate")
             assert missing["download"]["kind"] == "analysis"
             assert missing["download"]["id"] == expected_id
 
@@ -416,6 +420,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
                 {"kind": "analysis", "id": expected_id, "options": req_params},
             )
             assert status == 200 and plan["kind"] == "public-download", (op, plan)
+            validate(plan, "DownloadRerun")
             assert plan["origins"] and plan["files"] and plan["folders"]
             assert plan["licences"]
 
@@ -424,6 +429,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             "GET", f"/jobs/{failed_y.id}/rerun?download=1"
         )
         assert status == 200 and rerun_plan["kind"] == "public-download"
+        validate(rerun_plan, "DownloadRerun")
         assert rerun_plan["download_bytes"] and rerun_plan["licences"]
 
         # Annotation tools report scoped resource download targets and review via POST /data/downloads.
@@ -444,6 +450,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             missing = next(
                 d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
             )
+            validate(body, "Estimate")
             assert missing["download"]["kind"] == "resource"
             assert missing["download"]["id"] == expected_resource
             assert missing["download"].get("options") == expected_options
@@ -456,6 +463,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
                 review_body["options"] = expected_options
             status, plan = client.request("POST", "/data/downloads", review_body)
             assert status == 200 and plan["kind"] == "public-download", (op, plan)
+            validate(plan, "DownloadRerun")
             assert plan["origins"] and plan["files"] and plan["folders"]
             assert plan["licences"]
 
@@ -851,3 +859,101 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
         "id": "lineage/y",
         "label": "Yleaf tree and marker tables",
     }
+
+
+def test_3161_cadd_missing_snv_itemizes_installer_downloads(tmp_path):
+    from wgsextract_cli.server.preflight_analysis_data import _track_missing
+
+    assets = _track_missing("cadd", str(tmp_path), [str(tmp_path)], "hg38")
+    assert len(assets) == 4
+    assert all(len(asset.urls) == 1 for asset in assets)
+    assert sum(asset.urls[0].endswith(".tbi") for asset in assets) == 2
+
+
+@pytest.mark.parametrize("indexed", [False, True], ids=["unindexed", "indexed"])
+def test_3161_cadd_snv_table_is_sufficient(tmp_path, indexed):
+    from wgsextract_cli.server.preflight_analysis_data import _track_missing
+
+    snv = tmp_path / "cadd_hg38.tsv.gz"
+    snv.touch()
+    if indexed:
+        Path(f"{snv}.tbi").touch()
+    assert _track_missing("cadd", str(tmp_path), [str(tmp_path)], "hg38") == []
+
+
+def test_3161_cadd_tables_do_not_require_downloaded_indexes(tmp_path):
+    from wgsextract_cli.server.preflight_analysis_data import _track_missing
+
+    for name in ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"):
+        (tmp_path / name).touch()
+    assert _track_missing("cadd", str(tmp_path), [str(tmp_path)], "hg38") == []
+
+
+def test_3161_cadd_explicit_indel_does_not_require_library_copy(tmp_path):
+    from wgsextract_cli.api._specs.annotate import AnnotateCaddParams
+    from wgsextract_cli.server.preflight_analysis_data import missing_analysis_data
+
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "cadd_hg38.tsv.gz").touch()
+    indel = tmp_path / "custom-indel.tsv.gz"
+    indel.touch()
+    params = AnnotateCaddParams(
+        input=tmp_path / "calls.vcf", ref=library, cadd_indel_file=indel
+    )
+    assert missing_analysis_data(params, "hg38") == []
+
+
+def test_3161_cadd_unknown_build_does_not_select_hg38(tmp_path):
+    from wgsextract_cli.server.preflight_analysis_data import _track_missing
+
+    for name in ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"):
+        for suffix in ("", ".tbi"):
+            (tmp_path / f"{name}{suffix}").touch()
+    assets = _track_missing("cadd", str(tmp_path), [str(tmp_path)], None)
+    assert len(assets) == 4
+    assert all(len(asset.urls) == 1 for asset in assets)
+
+
+@pytest.mark.parametrize(
+    ("location", "expected_files"),
+    [
+        ("root", 4),
+        ("beside", 4),
+        ("configured", 4),
+        ("alias", 4),
+        ("downloads", 2),
+        ("ref", 2),
+    ],
+)
+def test_3161_cadd_indel_estimate_uses_installer_location(
+    tmp_path, monkeypatch, location, expected_files
+):
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.server.preflight_analysis_data import _track_missing
+
+    library = tmp_path / "library"
+    beside = tmp_path / "beside"
+    directories = {
+        "root": library,
+        "beside": beside,
+        "configured": tmp_path / "custom",
+        "alias": library / "downloads",
+        "downloads": library / "downloads",
+        "ref": library / "ref",
+    }
+    name = (
+        "cadd_indel_GRCh38.tsv.gz" if location == "alias" else "cadd_indel_hg38.tsv.gz"
+    )
+    indel = directories[location] / name
+    indel.parent.mkdir(parents=True)
+    indel.touch()
+    Path(f"{indel}.tbi").touch()
+    if location == "configured":
+        monkeypatch.setitem(settings, "cadd_indel_tsv_path", str(indel))
+    assets = _track_missing("cadd", str(library), [str(library), str(beside)], "hg38")
+    assert len(assets) == expected_files
+    assert all(len(asset.urls) == 1 for asset in assets)
+    assert (
+        sum("gnomad" in asset.urls[0].lower() for asset in assets) == expected_files - 2
+    )

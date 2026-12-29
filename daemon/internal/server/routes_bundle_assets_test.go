@@ -894,3 +894,58 @@ func TestImportProbeInvalidationRejectsInflightResult(t *testing.T) {
 		t.Fatal("invalidated in-flight probe repopulated cache")
 	}
 }
+
+func TestConfiguredPythonFallbackRejectsTruncatedStdout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub test")
+	}
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+
+	bundleDir := t.TempDir()
+	wsDir := t.TempDir()
+	venvBin := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(venvBin, 0o755); err != nil {
+		t.Fatalf("mkdir venv bin: %v", err)
+	}
+	fakePy := filepath.Join(venvBin, "python")
+	fakePyBody := `#!/bin/sh
+if [ "$1" != -m ]; then exit 0; fi
+printf diagnostic
+dd if=/dev/zero bs=1048576 count=17 2>/dev/null | tr '\000' ' '
+printf '{}'
+`
+
+	if err := os.WriteFile(fakePy, []byte(fakePyBody), 0o755); err != nil {
+		t.Fatalf("write fake python: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(venvBin, "wgsextract"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatalf("write sibling wgsextract: %v", err)
+	}
+
+	wrapperBody := "#!/bin/sh\nprintf 'Error: WGS Extract bundle runtime is not installed at /missing/app.\\nRun the WGS Extract setup action before running commands.\\n' >&2\nexit 127\n"
+	writeTestWGSExtractBundle(t, bundleDir, wrapperBody)
+
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:       bundleDir,
+		WorkspaceDir:     wsDir,
+		PythonExecutable: fakePy,
+		ListenPort:       48201,
+		APIToken:         "tok-fallback",
+	})
+
+	var dsPayload dataSourceProbeRequest
+	dsPayload.Source.PageID = "tools"
+	dsPayload.Source.SectionID = "tool-management"
+	dsPayload.Source.ControlID = "tools"
+	rawDS, _ := json.Marshal(dsPayload)
+	dsReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/datasource", bytes.NewReader(rawDS))
+	dsReq.Host = "127.0.0.1:48201"
+	dsReq.RemoteAddr = "127.0.0.1:54321"
+	dsReq.Header.Set("X-GFC-Token", "tok-fallback")
+	dsReq.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, dsReq)
+	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "truncated") {
+		t.Fatalf("fallback accepted truncated response: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}

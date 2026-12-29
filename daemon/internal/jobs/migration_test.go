@@ -1760,3 +1760,66 @@ func TestMarkerReadDoesNotFollowAParentLinkSwappedIn(t *testing.T) {
 		t.Fatalf("read through the swapped link: %q, %v", raw, err)
 	}
 }
+
+func TestStartupMigrationScreensRawNetworkJobsDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix double-slash normalization")
+	}
+	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{JobsDir: "/" + t.TempDir()})
+	if err != nil || out.Skipped != "network_path" {
+		t.Fatalf("raw network jobs root: %+v, %v", out, err)
+	}
+}
+
+func TestStartupMigrationRecoveryWithoutCandidates(t *testing.T) {
+	state := t.TempDir()
+	writeJSONFixture(t, filepath.Join(state, MigrationInProgressFilename), map[string]any{"schema": MigrationMarkerSchema, "version": ExpectedMigrationVersion, "roots": []string{filepath.Join(state, "jobs")}})
+	called := false
+	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{JobsDir: filepath.Join(state, "jobs"), StateDir: state, RunPython: func(context.Context, []string) error { called = true; return nil }})
+	if err != nil || !called {
+		t.Fatalf("pending recovery skipped: %+v, %v", out, err)
+	}
+}
+
+func TestMigrationSurfacesRealTreeTerminationTimeoutAfterLeaderSuccess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix process-group fixture")
+	}
+	py, err := testruntime.Python(t, "python3", "python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `import subprocess,sys
+child = subprocess.Popen([sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); print('ready',flush=True); time.sleep(30)"],stdout=subprocess.PIPE)
+child.stdout.readline()
+print(child.pid,flush=True)
+`
+	original := migrationStartPython
+	var proc *HardenedPythonProcess
+	migrationStartPython = func(ctx context.Context, opts PythonLaunchOptions) (*HardenedPythonProcess, error) {
+		opts.TerminationTimeout = time.Nanosecond
+		var err error
+		proc, err = StartHardenedPython(ctx, opts)
+		return proc, err
+	}
+	defer func() {
+		migrationStartPython = original
+		if proc != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = runner.TerminateProcessTree(ctx, proc.PID(), 0)
+			_ = proc.Terminate()
+			_ = proc.Wait()
+		}
+	}()
+	_, err = runCommandMigrationPython(context.Background(), StartupMigrationOptions{Executable: py}, []string{"-c", script})
+	if proc == nil || proc.TerminateErr() == nil {
+		t.Fatal("fixture did not exhaust real tree-termination deadline")
+	}
+	if proc.Wait() != nil {
+		t.Fatal("leader failed")
+	}
+	if err == nil || !strings.Contains(err.Error(), "terminate process tree") {
+		t.Fatalf("successful leader hid failed descendant teardown: %v", err)
+	}
+}

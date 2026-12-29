@@ -29,6 +29,7 @@ from wgsextract_cli.core.genome_library import (
     pair_stem,
     read_genome_config,
 )
+from wgsextract_cli.core.read_names import READ_SUFFIXES
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
@@ -890,3 +891,76 @@ def test_health_callability_dispatches_explicit_vcf_on_vcf_only_genome(
 )
 def test_pair_stem_drops_the_mate_marker(stem, expected):
     assert pair_stem(stem) == expected
+
+
+def test_tools_needs_parse_does_not_persist_discovered_genome(library):
+    from wgsextract_cli.commands.tools.needs import parse_command
+
+    genome = _genome(library, "sample", "sample.bam")
+    parsed = parse_command(["inspect", "--genome", "sample"])
+    assert parsed is not None
+    assert parsed.input == str(genome / "sample.bam")
+    assert not (genome / GENOME_CONFIG_NAME).exists()
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((Path(__file__).parent / "fixtures/read_set/names.json").read_text()),
+)
+def test_pair_stem_shared_names(case):
+    if "pair_stem" not in case:
+        return
+    stem = case["path"][: -len(case["extension"])]
+    assert pair_stem(stem, case["path"], case.get("mate")) == case["pair_stem"]
+
+
+def test_pair_stem_keeps_legacy_name_for_different_extensions():
+    from wgsextract_cli.commands.qc.commands import fastp_stem
+
+    assert (
+        fastp_stem("run.R1.sample_1.fastq.gz", "run.R1.sample_2.fq.gz")
+        == "run.sample_1"
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads(
+        (Path(__file__).parent / "fixtures/read_set/output_names.json").read_text()
+    ),
+)
+def test_pair_stem_output_name_contract(tmp_path, case):
+    from wgsextract_cli.commands.alignment.common import aligned_output_path
+    from wgsextract_cli.commands.qc.commands import fastp_stem
+
+    assert fastp_stem(case["r1"], case["r2"]) == case["pair_stem"]
+    for fmt, extension in (("BAM", ".bam"), ("CRAM", ".cram")):
+        output = aligned_output_path(str(tmp_path), case["r1"], case["r2"], fmt)
+        assert Path(output) == tmp_path / f"{case['pair_stem']}_aligned{extension}"
+
+
+@pytest.mark.parametrize(
+    "extension",
+    [ext for ext in READ_SUFFIXES if ext.startswith((".fastq", ".fq"))],
+)
+def test_pair_stem_corrects_run_collisions_for_every_fastq_suffix(extension):
+    from wgsextract_cli.commands.qc.commands import fastp_stem
+
+    for run in ("R1", "R2"):
+        for suffix in (extension, extension.upper()):
+            tail = (
+                suffix.rsplit(".", 1)[0]
+                if extension not in {".fastq", ".fq", ".fastq.gz", ".fq.gz"}
+                else ""
+            )
+            expected = f"run.{run}.sample{tail}"
+            assert (
+                fastp_stem(f"run.{run}.sample_1{suffix}", f"run.{run}.sample_2{suffix}")
+                == expected
+            )
+            assert (
+                fastp_stem(
+                    f"run.{run}.sample_R1{suffix}", f"run.{run}.sample_R2{suffix}"
+                )
+                == expected
+            )
