@@ -485,7 +485,8 @@ def test_external_ambiguous_read_selection_reports_paths(sample, tmp_path):
     sample = reload(sample)
     with pytest.raises(WGSExtractError, match="Ambiguous FASTQ") as error:
         select_reads()
-    assert str(outside) in str(error.value)
+    # Catalogue paths in diagnostics use POSIX separators on every platform.
+    assert outside.as_posix() in str(error.value)
 
 
 @pytest.mark.parametrize("stale", ["blank", "excluded"])
