@@ -406,12 +406,13 @@ def native_short_read_aligner(
     # Linux auto mode uses the qualified wgse-bwa package first (#3058).
     # Explicit choices and saved compact work retain the MEM3-first order.
     native = None
-    if (
+    prefer_linux_bwa = (
         on_linux()
         and tool == "bwa"
         and requested_aligner(job) == "auto"
         and not job.compact_checkpoint
-    ):
+    )
+    if prefer_linux_bwa:
         native = find_native_aligner(tool, job.native_aligners, probe=True)
     stand_in = None
     if native is None:
@@ -428,6 +429,10 @@ def native_short_read_aligner(
         )
     dense = bool(job.dense_suffix_array)
     if stand_in is not None:
+        if prefer_linux_bwa:
+            find_native_aligner(
+                tool, job.native_aligners, quiet=True, instead=stand_in.binary
+            )
         if announce:
             dense_suffix_array.other_aligner(stand_in.binary, enabled=dense)
             if not stand_in.staged:

@@ -594,6 +594,54 @@ def test_3058_linux_auto_falls_back_without_usable_wgse_bwa(
     )
     assert result.metrics.get("native_aligner", "bwa") == expected
     assert _samtools("view", bam) == _upstream_baselines("bwa").records
+    if native == "unusable":
+        (warning,) = result.warnings
+        assert warning.code == "native_aligner_unusable"
+        assert warning.details["binary"] == "wgse-bwa"
+        assert warning.details["aligner"] == expected
+        assert f"Aligning with {expected} instead" in warning.message
+    else:
+        assert not result.warnings
+
+
+@pytest.mark.usefixtures("linux")
+@pytest.mark.parametrize("aligner", ["bwa-mem2", "bwa-mem3"])
+def test_3058_linux_explicit_mem2_or_mem3_ignores_wgse_bwa(
+    tmp_path, mem3_bin, fake_pixi, _upstream_baselines, aligner
+):
+    reads = _mem3_reads(tmp_path)
+    _install_build(mem3_bin, "bwa", _cuda_capabilities("bwa"))
+    _env_bwa_mem3(fake_pixi, mem3_bin)
+
+    bam, result = _align(reads, tmp_path / "out", "--aligner", aligner)
+
+    assert result.metrics["aligner"] == aligner
+    assert _mapper(bam, "bwa-mem2" if aligner == "bwa-mem2" else "bwa").startswith(
+        "bwa-mem2 mem " if aligner == "bwa-mem2" else "bwa-mem3 mem --compat=bwa-mem "
+    )
+    assert (
+        _samtools("view", bam)
+        == _upstream_baselines("bwa-mem2" if aligner == "bwa-mem2" else "bwa").records
+    )
+    assert not result.warnings
+
+
+@pytest.mark.usefixtures("apple_silicon")
+def test_3058_mac_auto_keeps_mem3_ahead_of_wgse_bwa(
+    tmp_path, mem3_bin, _upstream_baselines
+):
+    reads = _mem3_reads(tmp_path)
+    Path(reads.ref + ".0123").unlink(missing_ok=True)
+    _install_build(mem3_bin, "bwa")
+    _install_bwa_mem3(mem3_bin)
+
+    bam, result = _align(reads, tmp_path / "out")
+
+    assert _mapper(bam).startswith("wgse-bwa-mem3 --backend auto mem --compat=bwa-mem ")
+    assert result.metrics["aligner"] == "bwa"
+    assert result.metrics["native_aligner"] == "wgse-bwa-mem3"
+    assert _samtools("view", bam) == _upstream_baselines("bwa").records
+    assert not result.warnings
 
 
 @pytest.mark.usefixtures("linux_x86_64")

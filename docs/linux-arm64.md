@@ -22,16 +22,18 @@ installations and removes an empty destination created for a fresh attempt.
 
 ## Supported phase-1 commands
 
-The default environment includes native BWA, bwa-mem2, minimap2, samtools,
+The default environment includes wgse-bwa, stock BWA, bwa-mem2, minimap2, samtools,
 HTSlib, bcftools, fastp, samblaster, Haplogrep 3 and haplocheck, alongside native Yleaf-derived
 Y-DNA analysis (reference tables download on demand). This covers `reads align`,
 `reads realign`, BAM/CRAM sorting/indexing/conversion, bcftools calling, microarray
 export, `info`/coverage and Y/mtDNA lineage commands. BWA uses NEON KSW;
 bwa-mem2's native ARM build uses sse2neon (an intrinsics translation library,
-not an x86 emulator); minimap2 uses its NEON backend. With the optional
-`bwa-mem3` environment (`pixi install --locked -e bwa-mem3`), bwa-mem3 writes
-bwa's exact records about five times as fast, in its place
-([bwa-mem3 on Linux](hardware.md#bwa-mem3-on-linux)).
+not an x86 emulator); minimap2 uses its NEON backend. When auto selects BWA,
+it prefers usable wgse-bwa. With the optional `bwa-mem3` environment
+(`pixi install --locked -e bwa-mem3`), explicit `--aligner bwa` retains MEM3-first
+substitution. MEM3 writes bwa's exact records and was about five times as fast
+in the measured ARM64 comparison; installing it no longer changes auto's
+preference for wgse-bwa ([bwa-mem3 on Linux](hardware.md#bwa-mem3-on-linux)).
 
 VEP is available separately: run `pixi install --locked -e vep` before
 annotation, just as on Linux x86_64. The CLI only validates that the environment

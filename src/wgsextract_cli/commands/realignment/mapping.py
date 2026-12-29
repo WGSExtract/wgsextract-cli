@@ -180,7 +180,7 @@ def _records_native_gpu_preference(
     ):
         return False
     plan = _current_plan(job, target, reads)
-    # Installing the Mac package must not turn an existing config preference
+    # Installing a shipped package must not turn an existing config preference
     # into a new journal setting for an already completed upstream alignment.
     if job.prefer_native_gpu is None and plan.native and plan.native.packaged:
         return False
