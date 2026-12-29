@@ -2450,7 +2450,7 @@ func migrateLegacyRegistryToMyGenomes(
 		return nil
 	})
 	if err != nil {
-		if discoveryFolder != normMG || !errors.Is(err, os.ErrNotExist) {
+		if hasPersonWork || discoveryFolder != normMG || !errors.Is(err, os.ErrNotExist) {
 			recordDeferral(discoveryFolder, err.Error())
 		}
 		return
@@ -2825,7 +2825,7 @@ func migrateLegacyRegistryToMyGenomes(
 					return err
 				})
 				if cerr != nil {
-					recordDeferral(normMG, fmt.Sprintf("genome folder creation failed: %v", cerr))
+					recordDeferral(normMG, "genome folder creation failed")
 					continue
 				}
 				entry = created

@@ -84,6 +84,9 @@ func TestReadMigrationWriteDiagnostics(t *testing.T) {
 				if depth == 0 {
 					scopes++
 					if scopes == refuseScope {
+						if mode == "create" {
+							return errCatalogSaveFailed(filepath.Join(genomes, "PrivatePerson"), os.ErrPermission)
+						}
 						return errors.New("write policy refused")
 					}
 				}
@@ -110,7 +113,14 @@ func TestReadMigrationWriteDiagnostics(t *testing.T) {
 					t.Errorf("refused registry folder allowed %d probes", registryProbes)
 				}
 			}
-			assertMigrationLog(t, logs.String(), wantFolder, reason+": write policy refused", 1)
+			if mode == "create" {
+				assertMigrationLog(t, logs.String(), wantFolder, reason+" (count=1)", 1)
+				if strings.Contains(logs.String(), "PrivatePerson") {
+					t.Errorf("creation error leaked person folder: %q", logs.String())
+				}
+			} else {
+				assertMigrationLog(t, logs.String(), wantFolder, reason+": write policy refused", 1)
+			}
 			after, err := os.ReadFile(registry)
 			if err != nil {
 				t.Fatal(err)
@@ -165,7 +175,7 @@ func TestReadMigrationSourceDiagnosticsCount(t *testing.T) {
 }
 
 func TestInspectMicroarrayCandidateReadErrors(t *testing.T) {
-	for _, name := range []string{"sample.txt", "sample.zip"} {
+	for _, name := range []string{"sample.txt", "sample.txt.gz", "sample.zip"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(realTempDir(t), name)
 			writeFile(t, path, []byte("fixture"))
@@ -179,6 +189,55 @@ func TestInspectMicroarrayCandidateReadErrors(t *testing.T) {
 			_, err = inspectMicroarrayCandidate(f, "reads", name, 7)
 			if !errors.Is(err, os.ErrClosed) {
 				t.Errorf("want read error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestReadMigrationMissingDriveWithPersonWork(t *testing.T) {
+	for _, assignments := range []bool{false, true} {
+		t.Run(fmt.Sprintf("assignments=%v", assignments), func(t *testing.T) {
+			root := realTempDir(t)
+			genomes := filepath.Join(root, "unavailable-drive", "genomes")
+			registry := filepath.Join(root, "state", "library.json")
+			person := newHexToken16()
+			reg := RegistryFile{Revision: newHexToken16()}
+			if assignments {
+				source := filepath.Join(root, "reads", "sample.fq")
+				reg.Assignments = map[string]RegistryAssignment{PathID(source): {Person: person, Location: source}}
+			} else {
+				reg.People = map[string]RegistryPerson{person: {Name: "Imported"}}
+			}
+			before, err := json.Marshal(reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, registry, before)
+			logs := captureMigrationLogs(t)
+			depth, scopes := 0, 0
+			defer dataless.SetThreadPolicyHookForTest(func(_ int32, fn func() error) error {
+				if depth == 0 {
+					scopes++
+					// Allow registry reading; model an unplugged drive during discovery.
+					if scopes == 2 {
+						return os.ErrNotExist
+					}
+				}
+				depth++
+				defer func() { depth-- }()
+				return fn()
+			})()
+			migrateLegacyRegistryToMyGenomes(t.Context(), genomes, registry, nil)
+			assertMigrationLog(t, logs.String(), genomes, os.ErrNotExist.Error(), 1)
+			after, err := os.ReadFile(registry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Error("missing drive changed legacy registry")
+			}
+			if _, err := os.Stat(genomes); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("discovery refusal created a genome root: %v", err)
 			}
 		})
 	}
