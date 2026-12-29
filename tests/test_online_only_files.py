@@ -103,9 +103,8 @@ def test_2223_forbid_reads_catches_path_open(
 # --- Core helper tests --------------------------------------------------------
 
 
-@pytest.mark.parametrize("offline_attr", _OFFLINE_ATTRS)
 def test_2223_is_cloud_offline_detects_regular_files_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offline_attr: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sample = tmp_path / "sample.bam"
     sample.write_bytes(b"data")
@@ -118,10 +117,11 @@ def test_2223_is_cloud_offline_detects_regular_files_only(
     assert is_cloud_offline_path(sample) is False
 
     monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
-    assert is_cloud_offline(_fake_stat(sample.stat(), attrs=offline_attr)) is True
     assert is_cloud_offline(_fake_stat(sample.stat(), attrs=0)) is False
-    # Partly synced directories carry offline/recall attributes; never flag them.
-    assert is_cloud_offline(_fake_stat(folder.stat(), attrs=offline_attr)) is False
+    for offline_attr in _OFFLINE_ATTRS:
+        assert is_cloud_offline(_fake_stat(sample.stat(), attrs=offline_attr)) is True
+        # Partly synced directories carry offline/recall attributes; never flag them.
+        assert is_cloud_offline(_fake_stat(folder.stat(), attrs=offline_attr)) is False
 
 
 def test_patch_cloud_stats_does_not_mark_recreated_file_with_reused_inode(
