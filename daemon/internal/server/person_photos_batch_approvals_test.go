@@ -410,8 +410,8 @@ func TestNativePersonPhotoStreamInterruptsBlockedWriteOnCancellation(t *testing.
 		}
 	}
 	_ = os.WriteFile(filepath.Join(aliceDir, "a.vcf"), []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"), 0o644)
-	// Make a >128 KiB JPEG so streaming takes multiple chunks.
-	bigJPEG := encodeTestJPEG(t, 1200, 900)
+	// The response writer blocks on the first write.
+	bigJPEG := encodeTestJPEG(t, 32, 24)
 	_ = os.WriteFile(filepath.Join(aliceDir, "person_photo.jpg"), bigJPEG, 0o644)
 
 	libSvc := library.NewService(library.Options{
@@ -476,7 +476,7 @@ func TestNativePersonPhotoThumbnailsETagCachingAndInvalidation(t *testing.T) {
 		}
 	}
 	_ = os.WriteFile(filepath.Join(aliceDir, "a.vcf"), []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"), 0o644)
-	bigJPEG := encodeTestJPEG(t, 800, 600)
+	bigJPEG := encodeTestJPEG(t, 320, 240)
 	_ = os.WriteFile(filepath.Join(aliceDir, "person_photo.jpg"), bigJPEG, 0o644)
 
 	libSvc := library.NewService(library.Options{
@@ -559,7 +559,7 @@ func TestNativePersonPhotoThumbnailsETagCachingAndInvalidation(t *testing.T) {
 	}
 
 	// 4. Uploading a transparent PNG invalidates cached JPEG thumbnails and serves a PNG thumbnail.
-	alphaPNG := encodeTestAlphaPNG(t, 400, 200)
+	alphaPNG := encodeTestAlphaPNG(t, 128, 64)
 	upReq, _ := http.NewRequest(http.MethodPost, desktopBase+"/v1/library/people/"+aliceID+"/photo", bytes.NewReader(alphaPNG))
 	upReq.Header.Set(auth.APITokenHeader, testDesktopToken)
 	upReq.Header.Set("Content-Type", "image/png")

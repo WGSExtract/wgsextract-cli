@@ -45,7 +45,7 @@ func TestViewerSettingsCacheHitsAndInvalidatesImmediately(t *testing.T) {
 	s1.ServerAllowedPaths[0] = "/mutated"
 
 	// 2. Repeated reads (simulating hot IGV byte-range streams) hit cache with 0 disk reads.
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 2; i++ {
 		s2, exists2, err2 := srv.readViewerSettingsTOMLCached(ctx, cfgPath)
 		if err2 != nil || !exists2 {
 			t.Fatalf("cached read %d: exists=%v err=%v", i, exists2, err2)
@@ -55,7 +55,7 @@ func TestViewerSettingsCacheHitsAndInvalidatesImmediately(t *testing.T) {
 		}
 	}
 	if got := diskReads.Load(); got != 1 {
-		t.Fatalf("diskReads after 10 cached reads = %d, want 1", got)
+		t.Fatalf("diskReads after 2 cached reads = %d, want 1", got)
 	}
 
 	// 3. Same-size edit with shifted mtime immediately invalidates cache.

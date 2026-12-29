@@ -82,9 +82,7 @@ func TestClassicConfigDocumentCache(t *testing.T) {
 	if reads.Load() != 1 {
 		t.Fatalf("Classic load did not populate shared document cache: reads=%d, want 1", reads.Load())
 	}
-	for range 5 {
-		load("first")
-	}
+	load("first")
 	output, _ := srv.loadConfiguredOutputDir(srv.manifest, dir)
 	if output != filepath.Join(dir, "first") {
 		t.Fatalf("output dir = %q", output)

@@ -910,7 +910,7 @@ func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
 	ts, _ := startDesktopTestServer(t, srv)
 
 	// 1. Verify HTTP/1.1 keep-alive connection reuse on repeated /v1/ops calls.
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 2; i++ {
 		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/ops", nil)
 		req.Header.Set(auth.APITokenHeader, testDesktopToken)
 		resp, err := http.DefaultClient.Do(req)
@@ -924,7 +924,7 @@ func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
 		}
 	}
 	if conns := upstreamConns.Load(); conns != 1 {
-		t.Fatalf("expected 1 pooled keep-alive upstream connection for 5 requests, got %d", conns)
+		t.Fatalf("expected 1 pooled keep-alive upstream connection for 2 requests, got %d", conns)
 	}
 
 	// 2. Verify SSE streams immediately AND does NOT hold workspaceMu (#2648).

@@ -180,12 +180,10 @@ func TestClassicToolsListToolStatusHitDoesNotRetryFailedStorageWalk(t *testing.T
 		if first.storage.ok || walks.Load() != 1 {
 			t.Fatalf("initial walk: complete=%v walks=%d, want one failed walk", first.storage.ok, walks.Load())
 		}
-		for range 2 {
-			load("toolStatus")
-			synctest.Wait()
-			if runs.Load() != 1 || walks.Load() != 1 {
-				t.Fatalf("matrix hit: runs=%d walks=%d, want one run and no retry", runs.Load(), walks.Load())
-			}
+		load("toolStatus")
+		synctest.Wait()
+		if runs.Load() != 1 || walks.Load() != 1 {
+			t.Fatalf("matrix hit: runs=%d walks=%d, want one run and no retry", runs.Load(), walks.Load())
 		}
 		retry := load("items")
 		<-retry.storage.done

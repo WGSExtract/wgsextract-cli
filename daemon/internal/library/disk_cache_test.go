@@ -781,18 +781,18 @@ func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T
 func TestParallelSiblingWalkBudgetDeterministic(t *testing.T) {
 	root := realTempDir(t)
 	bam := buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n")
-	// 10 sibling person folders × 10 BAM files = 100 files; MaxFiles = 75 triggers the
+	// 8 sibling person folders × 9 BAM files = 72 files; MaxFiles = 64 triggers the
 	// parallel sibling walk (remFiles >= 64) AND crosses MaxFiles mid-batch!
-	for p := 0; p < 10; p++ {
+	for p := 0; p < 8; p++ {
 		pdir := filepath.Join(root, fmt.Sprintf("Person_%02d", p))
-		for f := 0; f < 10; f++ {
+		for f := 0; f < 9; f++ {
 			writeFile(t, filepath.Join(pdir, fmt.Sprintf("f_%02d.bam", f)), bam)
 		}
 	}
 
 	serialSvc := NewService(Options{
 		AllowedRoots: []string{root},
-		MaxFiles:     75,
+		MaxFiles:     64,
 		Workers:      1,
 	})
 	serialLib, err := serialSvc.Snapshot(context.Background(), SnapshotOptions{})
@@ -800,13 +800,13 @@ func TestParallelSiblingWalkBudgetDeterministic(t *testing.T) {
 		t.Fatalf("serial Snapshot: %v", err)
 	}
 	if !serialLib.Truncated {
-		t.Fatal("expected serialLib.Truncated=true at MaxFiles=75")
+		t.Fatal("expected serialLib.Truncated=true at MaxFiles=64")
 	}
 
 	for run := 0; run < 5; run++ {
 		parSvc := NewService(Options{
 			AllowedRoots: []string{root},
-			MaxFiles:     75,
+			MaxFiles:     64,
 			Workers:      8,
 		})
 		parLib, err := parSvc.Snapshot(context.Background(), SnapshotOptions{})

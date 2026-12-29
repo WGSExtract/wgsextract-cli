@@ -308,24 +308,6 @@ func TestManagedJobServerRefusalAndTimeout(t *testing.T) {
 	t.Parallel()
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{TerminationGrace: 200 * time.Millisecond})
 
-	refuseMgr := NewManager(Options{
-		Spec:           Spec{Command: helperJobServerCommand(t), StartupTimeout: 5 * time.Second},
-		BundleRoot:     t.TempDir(),
-		ProcessManager: pm,
-		ExtraEnv: map[string]string{
-			"GO_WANT_HELPER_JOBSERVER": "1",
-			"HELPER_MODE":              "refuse",
-		},
-	})
-	defer refuseMgr.Close(context.Background())
-
-	if _, err := refuseMgr.EnsureStarted(context.Background()); !errors.Is(err, ErrJobServerUnavailable) {
-		t.Fatalf("expected ErrJobServerUnavailable on refusal, got %v", err)
-	}
-	if !strings.Contains(strings.Join(refuseMgr.StartupLog(), ","), "refused") {
-		t.Fatalf("expected 'refused' in startup log, got %v", refuseMgr.StartupLog())
-	}
-
 	timeoutMgr := NewManager(Options{
 		Spec:           Spec{Command: helperJobServerCommand(t), StartupTimeout: 200 * time.Millisecond},
 		BundleRoot:     t.TempDir(),

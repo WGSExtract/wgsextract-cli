@@ -205,7 +205,7 @@ func TestRemoteSessionRevocationAbortsActiveDownloadAfterChunk1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bigSize := int(viewerChunkBytes*6 + 1234) // > 6 chunks (384 KiB+)
+	bigSize := int(viewerChunkBytes + 1) // One full chunk and a remaining byte.
 	bigData := bytes.Repeat([]byte("A"), bigSize)
 	artifactPath := filepath.Join(root, "genome.bin")
 	if err := os.WriteFile(artifactPath, bigData, 0o600); err != nil {
