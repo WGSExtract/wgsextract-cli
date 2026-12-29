@@ -294,6 +294,54 @@ def test_shared_read_filename_observations(case):
 
 @pytest.mark.parametrize(
     "case",
+    json.loads(
+        (Path(__file__).parent / "fixtures/read_set/name_sets.json").read_text()
+    ),
+    ids=lambda case: case["name"],
+)
+def test_shared_read_filename_sets(case, tmp_path):
+    from wgsextract_cli.core.read_inventory import observe_read
+    from wgsextract_cli.core.read_set import (
+        ReadChoice,
+        ReadSetRequest,
+        resolve_read_set,
+    )
+
+    files = []
+    for name in case["files"]:
+        path = tmp_path / name
+        path.write_bytes(b"reads")
+        files.append(observe_read(path))
+    result = resolve_read_set(ReadSetRequest(tuple(files)))
+    assert result.status == case["status"]
+    if case["status"] == "complete_pair":
+        assert result.selected.r1 == files[0]
+        assert result.selected.r2 == files[1]
+    else:
+        assert result.selected is None
+        assert all(
+            choice.r2 is None
+            or (
+                choice.r1 is not None
+                and choice.r1.role == "r1"
+                and choice.r2.role == "r2"
+            )
+            for choice in result.candidates
+        )
+    anchored = resolve_read_set(
+        ReadSetRequest(tuple(files), saved=ReadChoice(files[0]))
+    )
+    if case["name"] == "four-chunk-set":
+        assert anchored.selected.r1 == files[0]
+        assert anchored.selected.r2 == files[2]
+    elif case["status"] == "ambiguous":
+        assert anchored.status == "single_end"
+        assert anchored.selected.r1 == files[0]
+        assert anchored.selected.r2 is None
+
+
+@pytest.mark.parametrize(
+    "case",
     json.loads((Path(__file__).parent / "fixtures/read_set/ranking.json").read_text()),
     ids=lambda case: case["name"],
 )

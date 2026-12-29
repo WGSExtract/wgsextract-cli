@@ -122,3 +122,13 @@ The owner approved retaining automatic catalogue defaults on 2026-12-28. All
 ranking cases now run in both languages. Bare folder discovery still requires
 a choice when several sets are eligible. Display counts include usable choices
 in every origin tier, not just the tier used to infer a default.
+
+
+`names.json` covers filename roles/families in Go and Python and the desktop
+mate label. A number directly after an R1/R2 token is a chunk (including
+`s_R1_1` and `s_R1_2`); it must not turn two R1 files into a pair. A later numeric
+mate after intervening sample text overrides an earlier run token. Trim Galore
+repeats the mate after `_val_`, optionally preceded by a three-digit chunk.
+`name_sets.json` tests discovery and saved-anchor resolution from these actual
+names, including the ambiguous four-file chunk set. Catalogue ranking is still
+tested separately in `ranking.json`; these cases do not change that policy.

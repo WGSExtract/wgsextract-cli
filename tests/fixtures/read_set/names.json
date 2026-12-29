@@ -29,5 +29,13 @@
  {"path":"run.R2.sample_R1_001.fastq.gz","role":"r1","family":"run.r2.sample_r#_001","extension":".fastq.gz"},
  {"path":"run.R2.sample_R2_001.fastq.gz","role":"r2","family":"run.r2.sample_r#_001","extension":".fastq.gz"},
  {"path":"run.R2.sample_1.fastq.gz","role":"r1","family":"run.r2.sample_#","extension":".fastq.gz"},
- {"path":"run.R2.sample_2.fastq.gz","role":"r2","family":"run.r2.sample_#","extension":".fastq.gz"}
+ {"path":"run.R2.sample_2.fastq.gz","role":"r2","family":"run.r2.sample_#","extension":".fastq.gz"},
+ {"path":"s_S1_L001_R1_001_val_1.fq.gz","role":"r1","family":"s_s1_l001_r#_001_val_#","extension":".fq.gz"},
+ {"path":"s_R1_1.fq.gz","role":"r1","family":"s_r#_1","extension":".fq.gz"},
+ {"path":"s_R1_2.fq.gz","role":"r1","family":"s_r#_2","extension":".fq.gz"},
+ {"path":"s_S1_L001_R2_001_val_2.fq.gz","role":"r2","family":"s_s1_l001_r#_001_val_#","extension":".fq.gz"},
+ {"path":"s_R2_1.fq.gz","role":"r2","family":"s_r#_1","extension":".fq.gz"},
+ {"path":"s_R2_2.fq.gz","role":"r2","family":"s_r#_2","extension":".fq.gz"},
+ {"path":"run_R1_1.fq.gz","role":"r1","family":"run_r#_1","extension":".fq.gz"},
+ {"path":"run_R1_2.fq.gz","role":"r1","family":"run_r#_2","extension":".fq.gz"}
 ]

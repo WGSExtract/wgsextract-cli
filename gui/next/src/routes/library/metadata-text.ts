@@ -26,8 +26,12 @@ const trailingMate = /(?<![^._-])([12])(?:[._-]\d{3})?$/;
 
 export function fastqMate(name: string): 1 | 2 | undefined {
   const stem = name.replace(fastqExt, "");
-  const explicit = [...stem.matchAll(explicitMate)];
-  const raw = explicit.at(-1)?.[1] ?? trailingMate.exec(stem)?.[1];
+  const explicit = [...stem.matchAll(explicitMate)].at(-1);
+  const trailing = trailingMate.exec(stem);
+  // A number directly after R1/R2 is a chunk; a later numeric mate wins
+  // over an earlier run token, matching the Go and Python name adapters.
+  const chunk = explicit && trailing && /^[._-]$/.test(stem.slice(explicit.index + explicit[0].length, trailing.index));
+  const raw = chunk ? explicit[1] : (trailing?.[1] ?? explicit?.[1]);
   return raw === "1" ? 1 : raw === "2" ? 2 : undefined;
 }
 

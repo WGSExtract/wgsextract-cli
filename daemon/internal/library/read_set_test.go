@@ -150,3 +150,54 @@ func TestReadLegacyRankingSharedPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestReadFilenameSetsSharedContract(t *testing.T) {
+	data, err := os.ReadFile("../../../tests/fixtures/read_set/name_sets.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name   string
+		Files  []string
+		Status string
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			var files []*readCandidate
+			for _, name := range tc.Files {
+				files = append(files, readCandidateFromMeta(name, OriginLab, confined.FileMeta{IsRegular: true}))
+			}
+			result := resolveReadSet(readRequest{Candidates: files})
+			if result.Status != tc.Status {
+				t.Fatalf("got %#v; want %s", result, tc.Status)
+			}
+			if tc.Status == "complete_pair" {
+				if result.Selected.R1 != files[0] || result.Selected.R2 != files[1] {
+					t.Fatalf("wrong pair: %#v", result.Selected)
+				}
+			} else {
+				if result.Selected != nil {
+					t.Fatalf("selected ambiguous set: %#v", result.Selected)
+				}
+				for _, choice := range result.Candidates {
+					if choice.R2 != nil && (choice.R1 == nil || choice.R1.Role != "r1" || choice.R2.Role != "r2") {
+						t.Fatalf("invalid pair: %#v", choice)
+					}
+				}
+			}
+			anchored := resolveReadSet(readRequest{Candidates: files, Saved: &readChoice{R1: files[0], Origin: "saved_legacy"}})
+			if tc.Name == "four-chunk-set" {
+				if anchored.Selected.R1 != files[0] || anchored.Selected.R2 != files[2] {
+					t.Fatalf("wrong anchored pair: %#v", anchored)
+				}
+			} else if tc.Status == "ambiguous" {
+				if anchored.Status != "single_end" || anchored.Selected.R1 != files[0] || anchored.Selected.R2 != nil {
+					t.Fatalf("paired two R1 files: %#v", anchored)
+				}
+			}
+		})
+	}
+}

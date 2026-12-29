@@ -1,0 +1,44 @@
+[
+  {
+    "name": "trim-galore-chunk",
+    "files": [
+      "s_S1_L001_R1_001_val_1.fq.gz",
+      "s_S1_L001_R2_001_val_2.fq.gz"
+    ],
+    "status": "complete_pair"
+  },
+  {
+    "name": "one-chunk-pair",
+    "files": [
+      "s_R1_1.fq.gz",
+      "s_R2_1.fq.gz"
+    ],
+    "status": "complete_pair"
+  },
+  {
+    "name": "two-read-one-chunks",
+    "files": [
+      "s_R1_1.fq.gz",
+      "s_R1_2.fq.gz"
+    ],
+    "status": "ambiguous"
+  },
+  {
+    "name": "four-chunk-set",
+    "files": [
+      "s_R1_1.fq.gz",
+      "s_R1_2.fq.gz",
+      "s_R2_1.fq.gz",
+      "s_R2_2.fq.gz"
+    ],
+    "status": "ambiguous"
+  },
+  {
+    "name": "run-token-direct-numbers",
+    "files": [
+      "run_R1_1.fq.gz",
+      "run_R1_2.fq.gz"
+    ],
+    "status": "ambiguous"
+  }
+]

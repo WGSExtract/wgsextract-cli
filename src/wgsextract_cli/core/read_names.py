@@ -27,6 +27,7 @@ READ_SUFFIXES = (
 )
 _TOKENS = re.compile(r"[^._-]+")
 _TRAILING = re.compile(r"(^|[._-])([12])([._-][0-9]{3})?$")
+_TRIM_GALORE_REPEAT = re.compile(r"([._-][0-9]{3})?_val_")
 
 
 def read_file_extension(path: str) -> str:
@@ -48,14 +49,17 @@ def read_name(path: Path) -> tuple[ReadRole, str, str]:
     ]
     marker = markers[-1] if markers else None
     trailing = _TRAILING.search(stem)
-    if trailing:
+    # A number directly after R1/R2 is a chunk, not a second mate token.
+    if trailing and not (
+        marker and stem[marker.end() : trailing.start(2)] in {".", "_", "-"}
+    ):
         role: ReadRole = "r1" if trailing[2] == "1" else "r2"
         family = stem[: trailing.start(2)] + "#" + stem[trailing.end(2) :]
-        # Trim Galore repeats the same mate in R1_val_1 / R2_val_2.
+        # Trim Galore repeats the mate after an optional three-digit chunk.
         # Earlier run tokens are not mate markers and must remain distinct.
         if (
             marker
-            and stem[marker.end() : trailing.start(2)] == "_val_"
+            and _TRIM_GALORE_REPEAT.fullmatch(stem[marker.end() : trailing.start(2)])
             and marker.group()[-1] == trailing[2]
         ):
             family = family[: marker.end() - 1] + "#" + family[marker.end() :]

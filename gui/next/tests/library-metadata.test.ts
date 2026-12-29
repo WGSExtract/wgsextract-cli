@@ -119,5 +119,6 @@ test("#3170: filename mate labels match the shared read-set fixtures", () => {
   for (const item of cases) {
     if (item.role === "alignment" || item.role === "pacbio_reads") continue;
     assert.equal(fastqMate(item.path), item.role === "r1" ? 1 : item.role === "r2" ? 2 : undefined, item.path);
+    assert.equal(canSetPrimary([sampleFile({ tag: "FASTQ", name: item.path })]), item.role !== "r2", item.path);
   }
 });
