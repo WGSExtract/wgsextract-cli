@@ -277,6 +277,8 @@ def test_handwritten_batch_keeps_compatible_inputs(tmp_path, monkeypatch, conten
         "name input vcf\nA /data/a.bam /data/a.vcf\n",
         "name,sample,input\nA,B,/data/a.bam\n",
         "name\nA\t/data/a.bam\n",
+        "name\nA,/data/a.bam\n",
+        "input\n/data/a.bam,/data/b.bam\n",
         "name,input\nPrivateName," + "x" * (csv.field_size_limit() + 1),
         'name,input\nPrivateName,"unterminated\n',
     ],
@@ -284,6 +286,8 @@ def test_handwritten_batch_keeps_compatible_inputs(tmp_path, monkeypatch, conten
         "space-header",
         "ambiguous-name-columns",
         "single-column-with-delimiter",
+        "single-name-column-with-extra-csv-field",
+        "single-input-column-with-extra-csv-field",
         "oversized-field",
         "broken-quoting",
     ],
@@ -310,6 +314,40 @@ def test_batch_rejects_more_than_16_mb_before_csv_parsing(tmp_path):
         run.run_batch_comprehensive(
             run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
         )
+
+
+@pytest.mark.parametrize(
+    ("column", "cell", "expected"),
+    [
+        ("input", '"/data/Family, A.bam"', "/data/Family, A.bam"),
+        ("input", "/data/A;B.bam", "/data/A;B.bam"),
+        ("name", '"Family, A"', "Family, A"),
+        ("name", "Family; A", "Family; A"),
+    ],
+    ids=["quoted-comma-path", "semicolon-path", "quoted-comma-name", "semicolon-name"],
+)
+def test_single_column_batch_preserves_punctuation(
+    tmp_path, monkeypatch, column, cell, expected
+):
+    from wgsextract_cli.commands.workflow import run
+    from wgsextract_cli.core.workflow_batch import read_batch_csv
+
+    batch = tmp_path / "single.csv"
+    batch.write_text(f"{column}\n{cell}\n", encoding="utf-8")
+    parsed = read_batch_csv(batch)
+    assert parsed.confident
+    assert parsed.headers == [column]
+    assert parsed.rows == [[expected]]
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert len(observed) == 1
+    assert observed[0].input == (expected if column == "input" else None)
+    assert Path(observed[0].outdir).name == (
+        expected if column == "name" else "sample1"
+    )
 
 
 def test_single_vcf_column_accepts_legacy_semicolon_list(tmp_path, monkeypatch):

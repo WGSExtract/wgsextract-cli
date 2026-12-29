@@ -133,7 +133,10 @@ def main() -> int:
         help="Report QUAL/PL separately; require every other field to match exactly",
     )
     args = parser.parse_args()
-    if args.report.resolve() in {args.left.resolve(), args.right.resolve()}:
+    if args.report.resolve() in {args.left.resolve(), args.right.resolve()} or (
+        args.report.exists()
+        and any(args.report.samefile(source) for source in (args.left, args.right))
+    ):
         parser.error("Report must not overwrite an input")
     with (
         args.left.open(encoding="utf-8") as left,

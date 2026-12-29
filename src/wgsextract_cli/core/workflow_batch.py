@@ -101,12 +101,15 @@ def read_batch_csv(path: Path, *, errors: str = "strict") -> BatchCSV:
             )
             next(reader)
             rows = [row for row in reader if row]
-            if (
-                len(headers) == 1
-                and "vcf" not in headers[0].lower()
-                and any(any(char in row[0] for char in ",\t;|") for row in rows)
-            ):
-                continue
+            if len(headers) == 1 and "vcf" not in headers[0].lower():
+                # Reject extra CSV fields, not punctuation in decoded values.
+                # Quoted commas/tabs and literal semicolons remain cell data.
+                stream.seek(0)
+                comma_rows = csv.reader(
+                    stream, delimiter=",", skipinitialspace=True, strict=True
+                )
+                if any(len(row) > 1 for row in comma_rows):
+                    continue
             if all(len(row) <= len(headers) for row in rows):
                 confident = all(len(row) == len(headers) for row in rows)
                 padded = [row + [""] * (len(headers) - len(row)) for row in rows]

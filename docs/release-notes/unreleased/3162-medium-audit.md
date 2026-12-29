@@ -13,6 +13,6 @@
 - Clean up annotation and consensus subprocesses after failures, remove temporary Y-STR files after failed reads, and report malformed cache metadata and duplicate reference dictionary contigs.
 
 - Problem reports redact complete batch sample names and input filenames, including batches selected in settings or recorded in run logs. Uncertain batch fields are treated as names rather than omitted.
-- Hand-written batch files retain support for spaces after delimiters, short rows, and unused extra columns. Missing or ambiguous key headers now produce a clear usage error.
+- Hand-written batch files retain support for spaces after delimiters, short rows, and unused extra columns. Single-column sample names and alignment paths retain quoted commas and literal semicolons. Missing or ambiguous key headers now produce a clear usage error.
 - New run records retain their working folder so problem reports can find relative batch paths. If a batch file cannot be read, the report and preview warn that its sample names could not be redacted and should be checked before sharing; diagnostic evidence is retained.
 - Batch files are limited to 16 MB. Larger files get a usage error when run and the same redaction warning when reported. Single-column VCF batches continue to accept semicolon-separated paths.
