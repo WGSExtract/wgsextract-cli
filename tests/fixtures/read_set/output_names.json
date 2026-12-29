@@ -1,0 +1,102 @@
+[
+  {
+    "r1": "s_R1_rep_1.fa",
+    "r2": "s_R2_rep_1.fa",
+    "pair_stem": "s_rep_1"
+  },
+  {
+    "r1": "s_R1_rep_2.fa",
+    "r2": "s_R2_rep_2.fa",
+    "pair_stem": "s_rep_2"
+  },
+  {
+    "r1": "s_R1_rep_1.fasta",
+    "r2": "s_R2_rep_1.fasta",
+    "pair_stem": "s_rep_1"
+  },
+  {
+    "r1": "s_R1_rep_2.fasta",
+    "r2": "s_R2_rep_2.fasta",
+    "pair_stem": "s_rep_2"
+  },
+  {
+    "r1": "s_R1_rep_1.fna",
+    "r2": "s_R2_rep_1.fna",
+    "pair_stem": "s_rep_1"
+  },
+  {
+    "r1": "s_R1_rep_2.fna",
+    "r2": "s_R2_rep_2.fna",
+    "pair_stem": "s_rep_2"
+  },
+  {
+    "r1": "s_R1_rep_1.txt",
+    "r2": "s_R2_rep_1.txt",
+    "pair_stem": "s_rep_1"
+  },
+  {
+    "r1": "s_R1_rep_2.txt",
+    "r2": "s_R2_rep_2.txt",
+    "pair_stem": "s_rep_2"
+  },
+  {
+    "r1": "s_R1_rep_1.gz",
+    "r2": "s_R2_rep_1.gz",
+    "pair_stem": "s_rep_1"
+  },
+  {
+    "r1": "s_R1_rep_2.gz",
+    "r2": "s_R2_rep_2.gz",
+    "pair_stem": "s_rep_2"
+  },
+  {
+    "r1": "s_R1_rep_1.fa.gz",
+    "r2": "s_R2_rep_1.fa.gz",
+    "pair_stem": "s_rep_1.fa"
+  },
+  {
+    "r1": "s_R1_rep_2.fa.gz",
+    "r2": "s_R2_rep_2.fa.gz",
+    "pair_stem": "s_rep_2.fa"
+  },
+  {
+    "r1": "s_R1_rep_1.txt.gz",
+    "r2": "s_R2_rep_1.txt.gz",
+    "pair_stem": "s_rep_1.txt"
+  },
+  {
+    "r1": "s_R1_rep_2.txt.gz",
+    "r2": "s_R2_rep_2.txt.gz",
+    "pair_stem": "s_rep_2.txt"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.bgz",
+    "r2": "run.R1.sample_2.fastq.bgz",
+    "pair_stem": "run.sample_1.fastq"
+  },
+  {
+    "r1": "run.R2.sample_1.fastq.bgz",
+    "r2": "run.R2.sample_2.fastq.bgz",
+    "pair_stem": "run.sample_1.fastq"
+  },
+  {
+    "r1": "run.R1.sample_1.fastq.gz",
+    "r2": "run.R1.sample_2.fastq.gz",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "run.R1.sample_R1.fastq.gz",
+    "r2": "run.R1.sample_R2.fastq.gz",
+    "pair_stem": "run.R1.sample"
+  },
+  {
+    "r1": "sample_1.fastq.gz",
+    "r2": "sample_2.fastq.gz",
+    "pair_stem": "sample"
+  },
+  {
+    "r1": "sample_R1.fastq.gz",
+    "r2": "sample_R2.fastq.gz",
+    "pair_stem": "sample"
+  }
+]

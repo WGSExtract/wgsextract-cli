@@ -905,15 +905,16 @@ def test_fastp_run_local_pairs_publish_distinct_outputs(tmp_path):
 
 
 @needs_tools("fastp")
-def test_fastp_keeps_explicit_replicate_and_pretrimmed_names(tmp_path):
+@pytest.mark.parametrize("extension", [".fastq", ".fa", ".txt"])
+def test_fastp_keeps_explicit_replicate_and_pretrimmed_names(tmp_path, extension):
     outdir = tmp_path / "out"
     for r1_name, r2_name in [
         ("s_R1_rep_1", "s_R2_rep_1"),
         ("s_R1_rep_2", "s_R2_rep_2"),
         ("s_R1.trimmed_val_1", "s_R2.trimmed_val_2"),
     ]:
-        r1 = _fastq(tmp_path / f"{r1_name}.fastq", NAMES, 1)
-        r2 = _fastq(tmp_path / f"{r2_name}.fastq", NAMES, 2)
+        r1 = _fastq(tmp_path / f"{r1_name}{extension}", NAMES, 1)
+        r2 = _fastq(tmp_path / f"{r2_name}{extension}", NAMES, 2)
         run_wgsextract(
             "qc",
             "fastp",

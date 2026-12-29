@@ -899,7 +899,12 @@ def pair_stem(stem: str, r1: str | None = None, r2: str | None = None) -> str:
         return _legacy_pair_stem(stem)
     role1, family1, extension1 = read_name(Path(r1))
     role2, family2, extension2 = read_name(Path(r2))
-    if {role1, role2} != {"r1", "r2"} or family1 != family2 or extension1 != extension2:
+    if (
+        not extension1
+        or {role1, role2} != {"r1", "r2"}
+        or family1 != family2
+        or extension1 != extension2
+    ):
         return _legacy_pair_stem(stem)
     positions = read_mate_positions(stem)
     if not positions:

@@ -129,12 +129,21 @@ app, and drives app pair grouping and Go companion metadata tests. Optional
 `pair_stem` is the expected shared output stem when the row's `path` is supplied
 as R1 and its optional `mate` is supplied as R2. These fields test output naming,
 not inferred pairing: explicit mates may disagree with the filename observations.
-Only opposite roles with identical family and extension use corrected precedence;
-other explicit pairs retain the old R1-derived output stem. For example,
+Only opposite roles with identical family and a recognised, nonempty extension
+use corrected precedence; other explicit pairs retain the old R1-derived output
+stem. For example,
 `s_R1_rep_1`/`s_R2_rep_1` and `s_R1_rep_2`/`s_R2_rep_2` keep distinct `s_rep_1`
 and `s_rep_2` output stems. `s_R1.trimmed_val_1` paired with
 `s_R2.trimmed_val_2` keeps `s.trimmed_val_1`; `1_001`/`2_001` keeps `_001`.
 None of this changes content validation or explicit read selection.
+
+`output_names.json` tests the actual Python output-name consumers, including
+`reads_stem` suffix stripping, through `fastp_stem` and `aligned_output_path`.
+Each row supplies explicit `r1` and `r2` filenames and the expected `pair_stem`.
+It covers distinct replicate names with unrecognised extensions, the unchanged
+`.fastq.bgz` behavior, and alternative numeric/explicit mate spellings that share
+one output stem. Unlike the direct helper cases in `names.json`, these cases do
+not assume the whole recognised extension has already been stripped.
 
 The filename observation rules remain unchanged: A number directly after an R1/R2 token is a chunk (including
 `s_R1_1` and `s_R1_2`); it must not turn two R1 files into a pair. A later numeric
