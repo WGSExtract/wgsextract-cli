@@ -297,21 +297,19 @@ def test_shared_read_filename_observations(case):
     json.loads((Path(__file__).parent / "fixtures/read_set/ranking.json").read_text()),
     ids=lambda case: case["name"],
 )
-def test_legacy_catalogue_ranking_policy(case, tmp_path):
+def test_catalogue_ranking_policy(case, tmp_path):
     from wgsextract_cli.core.read_inventory import (
-        legacy_ranked_read_default,
         observe_read,
+        ranked_read_default,
     )
     from wgsextract_cli.core.read_set import ReadSetRequest, resolve_read_set
 
-    if case["pending_owner"]:
-        pytest.skip("Requiring a multi-lane choice remains an owner-held decision")
     files = []
     for name in case["ranked_paths"]:
         path = tmp_path / name
         path.write_bytes(b"x" * case.get("sizes", {}).get(name, 1))
         files.append(observe_read(path))
-    result = legacy_ranked_read_default(resolve_read_set(ReadSetRequest(tuple(files))))
+    result = ranked_read_default(resolve_read_set(ReadSetRequest(tuple(files))))
     assert result.status == case["status"]
     assert result.selected is not None
     assert [
@@ -504,3 +502,74 @@ def test_discovery_persists_both_read_slots_as_one_choice(sample, stale):
         "fastq_r1": first.path,
         "fastq_r2": second.path,
     }
+
+
+def test_summary_explains_default_and_all_origin_tiers_without_saving(sample):
+    a1, a2 = reads(sample, "a_R1.fq"), reads(sample, "a_R2.fq")
+    b1, b2 = reads(sample, "b_R1.fq"), reads(sample, "b_R2.fq")
+    b1.origin = b2.origin = "generated"
+    sample.files = [a1, a2, b1, b2]
+    sample.set_primary("fastq_r1", a1.path)
+    sample.set_primary("fastq_r2", a2.path)
+    sample = reload(sample)
+    before = sample.config_path.read_bytes()
+    row = summary(sample)
+    assert row["read_diagnostics"]["alternative_sets"] == 1
+    assert row["read_diagnostics"]["selected"] == [str(a1.path), str(a2.path)]
+    assert "Default read set" in row["read_messages"][0]
+    assert "--r1 PATH --r2 PATH" in row["read_messages"][0]
+    assert sample.config_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("command", ["align", "fastp"])
+def test_read_consumers_report_selection_without_changing_it(
+    sample, monkeypatch, command
+):
+    a1, a2, b1, b2 = [
+        reads(sample, name) for name in ("a_R1.fq", "a_R2.fq", "b_R1.fq", "b_R2.fq")
+    ]
+    sample.files = [a1, a2, b1, b2]
+    sample.set_primary("fastq_r1", b1.path)
+    sample.set_primary("fastq_r2", b2.path)
+    sample = reload(sample)
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    result = CommandResult("reads align" if command == "align" else "qc fastp")
+    args = Namespace(
+        genome="sample",
+        command="reads" if command == "align" else "qc",
+        reads_cmd="align",
+        qc_cmd="fastp" if command == "fastp" else None,
+        r1=None,
+        r2=None,
+        outdir=None,
+    )
+    with collecting(result):
+        apply_genome_selection(args, set())
+    assert (args.r1, args.r2) == (str(b1.path), str(b2.path))
+    assert len(result.warnings) == 1
+    assert result.warnings[0].code == "read_selection"
+    assert result.warnings[0].details["alternative_sets"] == 1
+    assert str(b1.path) in result.warnings[0].message
+
+
+def test_summary_keeps_bad_read_problem_local_and_single_choice_quiet(sample):
+    file = reads(sample, "a_R1.fq")
+    sample.files = [file]
+    sample.set_primary("fastq_r1", file.path)
+    assert summary(sample)["read_messages"] == []
+    sample.set_primary("fastq_r2", file.path)
+    row = summary(sample)
+    assert row["read_diagnostics"]["status"] == "invalid"
+    assert row["read_messages"]
+
+
+def test_summary_labels_in_memory_auto_pick_without_persisting(sample):
+    sample.files = [
+        reads(sample, name) for name in ("a_R1.fq", "a_R2.fq", "b_R1.fq", "b_R2.fq")
+    ]
+    row = summary(sample)
+    assert row["read_diagnostics"]["alternative_sets"] == 1
+    assert row["read_diagnostics"]["choice"] == "automatic"
+    assert "Automatically picked" in row["read_messages"][0]
+    assert not sample.primary

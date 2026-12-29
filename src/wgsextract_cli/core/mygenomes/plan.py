@@ -22,7 +22,6 @@ from wgsextract_cli.core.dataless_io import (
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     GenomeConfigChanged,
-    fastq_mate,
 )
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
@@ -62,10 +61,11 @@ from wgsextract_cli.core.paths import (
 from wgsextract_cli.core.pinned_folder import pin_folder
 from wgsextract_cli.core.read_inventory import (
     READ_SLOTS,
-    legacy_ranked_read_default,
     observe_read,
+    ranked_read_default,
     resolve_library_reads,
 )
+from wgsextract_cli.core.read_names import read_name
 from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
 from wgsextract_cli.core.read_set import ReadChoice, ReadSetRequest, resolve_read_set
 from wgsextract_cli.core.result_files import OUTSIDE_CALL_SOURCE_SUFFIX
@@ -333,7 +333,7 @@ def infer_typed_defaults(
         {key: value for key, value in chosen.items() if key in READ_SLOTS},
     )
     if not any(slot in chosen for slot in READ_SLOTS):
-        resolution = legacy_ranked_read_default(resolution)
+        resolution = ranked_read_default(resolution)
     if resolution.status in {"complete_pair", "single_end"}:
         assert resolution.selected is not None
         for slot, file in zip(
@@ -560,7 +560,7 @@ def primary_slot(role: str, path: Path) -> str | None:
     if role == "microarray":
         return "microarray"
     if role == "fastq":
-        return "fastq_r2" if fastq_mate(path) == 2 else "fastq_r1"
+        return "fastq_r2" if read_name(path)[0] == "r2" else "fastq_r1"
     return None
 
 
@@ -649,8 +649,8 @@ def set_primary_defaults(
             else ReadChoice(observed, origin="explicit_default")
         )
     elif read_edits:
-        r1_files = [file for file in read_edits if fastq_mate(file.path) == 1]
-        r2_files = [file for file in read_edits if fastq_mate(file.path) == 2]
+        r1_files = [file for file in read_edits if read_name(file.path)[0] == "r1"]
+        r2_files = [file for file in read_edits if read_name(file.path)[0] == "r2"]
         if len(read_edits) != 2 or len(r1_files) != 1 or len(r2_files) != 1:
             raise UsageError(
                 "Choose one labelled R1/R2 pair with --primary, or use --r1 PATH --r2 PATH for an unlabelled pair."

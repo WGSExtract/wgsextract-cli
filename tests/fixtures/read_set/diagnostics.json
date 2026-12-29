@@ -1,0 +1,89 @@
+[
+  {
+    "name": "other-origin-tier",
+    "files": [
+      {
+        "path": "a_R1.fq"
+      },
+      {
+        "path": "a_R2.fq"
+      },
+      {
+        "path": "b_R1.fq",
+        "origin": "generated"
+      },
+      {
+        "path": "b_R2.fq",
+        "origin": "generated"
+      }
+    ],
+    "selected": [
+      "a_R1.fq",
+      "a_R2.fq"
+    ],
+    "other": 1
+  },
+  {
+    "name": "unavailable-not-an-alternative",
+    "files": [
+      {
+        "path": "a_R1.fq"
+      },
+      {
+        "path": "a_R2.fq"
+      },
+      {
+        "path": "b_R1.fq",
+        "availability": "missing"
+      },
+      {
+        "path": "b_R2.fq"
+      }
+    ],
+    "selected": [
+      "a_R1.fq",
+      "a_R2.fq"
+    ],
+    "other": 0
+  },
+  {
+    "name": "pair-aliases-count-once",
+    "files": [
+      {
+        "path": "a_R1.fq",
+        "identity": "1"
+      },
+      {
+        "path": "a_R2.fq",
+        "identity": "2"
+      },
+      {
+        "path": "alias_R1.fq",
+        "identity": "1",
+        "origin": "generated"
+      },
+      {
+        "path": "alias_R2.fq",
+        "identity": "2",
+        "origin": "generated"
+      }
+    ],
+    "selected": [
+      "a_R1.fq",
+      "a_R2.fq"
+    ],
+    "other": 0
+  },
+  {
+    "name": "single-choice",
+    "files": [
+      {
+        "path": "one.fq"
+      }
+    ],
+    "selected": [
+      "one.fq"
+    ],
+    "other": 0
+  }
+]

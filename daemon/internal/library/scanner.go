@@ -5065,6 +5065,7 @@ func (s *Service) assembleLibrary(
 	for pid, p := range peopleMap {
 		SortFiles(p.Files)
 		applyPrimaryMarks(p, personOverlay[pid], reg, locationsByID)
+		applyReadDiagnostics(p, personOverlay[pid], reg, locationsByID, fullStampsByID)
 		people = append(people, *p)
 	}
 	SortPeople(people)

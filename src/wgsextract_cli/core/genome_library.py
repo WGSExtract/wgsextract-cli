@@ -5,7 +5,7 @@ import re
 import stat
 import sys
 from argparse import Namespace
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from uuid import uuid4
@@ -28,7 +28,6 @@ from wgsextract_cli.core.read_inventory import (
     resolve_library_reads,
     saved_read_choice,
 )
-from wgsextract_cli.core.read_names import read_name
 from wgsextract_cli.core.read_pair_inputs import SAME_READ_FILE_MESSAGE
 from wgsextract_cli.core.read_set import (
     ReadCandidate,
@@ -772,13 +771,9 @@ def _set_fastq_inputs(
                 else "FASTQ set",
                 "fastq_r1 and fastq_r2",
                 [
-                    Path(
-                        choice.r1.path
-                        if choice.r1
-                        else choice.r2.path
-                        if choice.r2
-                        else ""
-                    )
+                    (Path(choice.r1.path), Path(choice.r2.path) if choice.r2 else None)
+                    if choice.r1
+                    else Path(choice.r2.path if choice.r2 else "")
                     for choice in resolution.candidates
                     if choice.r1 or choice.r2
                 ],
@@ -788,6 +783,19 @@ def _set_fastq_inputs(
             "Choose --r1 and --r2 together, or update the library read defaults."
         )
     assert resolution.selected is not None
+    from wgsextract_cli.core.read_diagnostics import read_diagnostics, read_messages
+    from wgsextract_cli.core.results import warn
+
+    diagnostic = read_diagnostics(
+        candidates, resolution, "saved" if explicit else "default"
+    )
+    for message in read_messages(diagnostic):
+        warn(
+            "read_selection",
+            message,
+            entry=str(genome_dir),
+            alternative_sets=diagnostic["alternative_sets"] if diagnostic else 0,
+        )
     for field, file in (("r1", resolution.selected.r1), ("r2", resolution.selected.r2)):
         if file is not None and field not in explicit_dests and hasattr(args, field):
             setattr(args, field, file.path)
@@ -906,12 +914,6 @@ def _suffix_rank(path: Path, suffixes: tuple[str, ...]) -> int:
     return len(suffixes)
 
 
-def fastq_mate(path: Path) -> int | None:
-    """1 or 2 for a FASTQ named as read 1 or read 2, None when unpaired."""
-    role, _, _ = read_name(path)
-    return 1 if role == "r1" else 2 if role == "r2" else None
-
-
 def _relative(path: Path, root: Path) -> str:
     try:
         return path.relative_to(root).as_posix()
@@ -928,7 +930,7 @@ def _ambiguous_error(
     genome_dir: Path,
     label: str,
     config_key: str,
-    candidates: list[Path] | list[tuple[Path, Path | None]],
+    candidates: Sequence[Path | tuple[Path, Path | None]],
 ) -> WGSExtractError:
     config_path = genome_dir / GENOME_CONFIG_NAME
     rendered = []
@@ -941,4 +943,9 @@ def _ambiguous_error(
     return WGSExtractError(
         f"Ambiguous {label} files under {genome_dir}: {', '.join(rendered)}. "
         f"Edit {config_path} and set {config_key} to the intended relative path."
+        + (
+            " Or choose a pair with 'wgsextract library set ENTRY --r1 PATH --r2 PATH'."
+            if config_key == "fastq_r1 and fastq_r2"
+            else ""
+        )
     )

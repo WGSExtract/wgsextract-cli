@@ -1,7 +1,6 @@
 [
   {
     "name": "legacy-multiple-lanes",
-    "pending_owner": false,
     "ranked_paths": [
       "L002_R1.fq",
       "L002_R2.fq",
@@ -19,20 +18,21 @@
     }
   },
   {
-    "name": "require-choice-multiple-lanes",
-    "pending_owner": true,
+    "name": "automatic-multiple-lanes-size-tie",
     "ranked_paths": [
       "L002_R1.fq",
       "L002_R2.fq",
       "L001_R1.fq",
       "L001_R2.fq"
     ],
-    "status": "ambiguous",
-    "selected": null
+    "status": "complete_pair",
+    "selected": [
+      "L001_R1.fq",
+      "L001_R2.fq"
+    ]
   },
   {
     "name": "labelled-before-new-single",
-    "pending_owner": false,
     "ranked_paths": [
       "single.fq",
       "pair_R1.fq",
@@ -50,7 +50,6 @@
   },
   {
     "name": "r1-size-not-r2-size",
-    "pending_owner": false,
     "ranked_paths": [
       "small_R1.fq",
       "small_R2.fq",
@@ -70,7 +69,6 @@
   },
   {
     "name": "path-breaks-size-ties",
-    "pending_owner": false,
     "ranked_paths": [
       "z_R1.fq",
       "z_R2.fq",

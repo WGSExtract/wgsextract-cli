@@ -70,10 +70,9 @@ def saved_read_choice(existing: dict[str, Path]) -> ReadChoice | None:
     )
 
 
-def legacy_ranked_read_default(result: ReadSetResolution) -> ReadSetResolution:
-    """Keep current automatic ranking for independent usable sets in one tier.
+def ranked_read_default(result: ReadSetResolution) -> ReadSetResolution:
+    """Rank independent usable sets by origin, R1 label, size, then path.
 
-    Requiring a choice among multi-lane sets is an owner-held policy change.
     Never rank away an orphan, an unavailable input, or competing mates of one
     file. Size and path provide a shared, registration-order-independent ranking.
     """

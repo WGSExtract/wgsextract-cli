@@ -195,9 +195,9 @@ func applyEntryReadPaths(entry *MyGenomesEntry, paths map[string]string) {
 	}
 }
 
-// legacyRankedReadDefault preserves automatic ranking only for independent,
-// usable sets. A require-choice replacement awaits the owner's policy decision.
-func legacyRankedReadDefault(result readResolution) readResolution {
+// rankedReadDefault preserves automatic ranking only for independent,
+// usable sets, by origin, R1 label, size, then path.
+func rankedReadDefault(result readResolution) readResolution {
 	if result.Status != "ambiguous" || result.Reason != "multiple_sets" {
 		return result
 	}
@@ -262,7 +262,7 @@ func chooseEntryReadDefaults(entry *MyGenomesEntry, observations map[string]*rea
 	saved := readChoiceFromPaths(entryReadPaths(entry), observations)
 	result := resolveReadSet(readRequest{Candidates: files, Saved: saved})
 	if saved == nil {
-		result = legacyRankedReadDefault(result)
+		result = rankedReadDefault(result)
 	}
 	if result.Status == "complete_pair" || result.Status == "single_end" {
 		applyEntryReadPaths(entry, readChoicePaths(result.Selected))

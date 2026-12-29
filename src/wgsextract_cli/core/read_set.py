@@ -252,3 +252,28 @@ def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
         if result.selected == choices[0]:
             return result
     return _check_choice(choices[0], request.excluded)
+
+
+def usable_read_sets(candidates: tuple[ReadCandidate, ...]) -> tuple[ReadChoice, ...]:
+    """List usable choices in every origin tier, without selecting a new default."""
+    choices: list[ReadChoice] = []
+    for origin in ("lab", "generated"):
+        result = resolve_read_set(
+            ReadSetRequest(tuple(f for f in candidates if f.origin == origin))
+        )
+        for choice in result.candidates or (
+            (result.selected,) if result.selected else ()
+        ):
+            if _check_choice(choice, frozenset()).status in {
+                "complete_pair",
+                "single_end",
+            }:
+                choices.append(choice)
+    return _unique_choices(choices)
+
+
+def other_read_sets(candidates: tuple[ReadCandidate, ...], selected: ReadChoice) -> int:
+    return sum(
+        not (_same_file(choice.r1, selected.r1) and _same_file(choice.r2, selected.r2))
+        for choice in usable_read_sets(candidates)
+    )

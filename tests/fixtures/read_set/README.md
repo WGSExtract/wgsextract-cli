@@ -117,3 +117,8 @@ Automatic ranking uses one shared order: lab tier, labelled R1 before
 unlabelled, larger R1 size first, then original path as a stable tie-break.
 Registration order and the newly added file have no special priority. Optional
 `size` observations default to zero when unknown.
+
+The owner approved retaining automatic catalogue defaults on 2026-12-28. All
+ranking cases now run in both languages. Bare folder discovery still requires
+a choice when several sets are eligible. Display counts include usable choices
+in every origin tier, not just the tier used to infer a default.

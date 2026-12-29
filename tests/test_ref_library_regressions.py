@@ -73,8 +73,10 @@ def test_n_count_paths_honor_outdir():
         ("sample_R1.trimmed.fq.gz", 0),
     ],
 )
-def test_fastq_mate_reads_mate_marker_tokens(name, rank):
-    assert {1: 0, 2: 1, None: 2}[genome_library.fastq_mate(Path(name))] == rank
+def test_read_name_reads_mate_marker_tokens(name, rank):
+    from wgsextract_cli.core.read_names import read_name
+
+    assert {"r1": 0, "r2": 1, "unlabelled": 2}[read_name(Path(name))[0]] == rank
 
 
 def test_fastq_pair_keys_keep_run_numbers(tmp_path):

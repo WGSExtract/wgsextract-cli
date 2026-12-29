@@ -89,6 +89,8 @@ def run_list(params: LibraryListParams) -> None:
             f"  {row['name']}{f' ({facts})' if facts else ''}: {row['files']} files, "
             f"{_size(row['size'])}; {marks or 'no results yet'}"
         )
+        for message in row.get("read_messages", []):
+            human_output(f"    {message}")
     if singlets:
         human_output(
             f"  {SINGLETS_FOLDER}: {singlet_row['testers']} testers, "
@@ -118,6 +120,8 @@ def run_show(params: LibraryShowParams) -> None:
     human_output(f"{found.name} ({found.id}): {found.folder}")
     if photo := details.get("photo"):
         human_output(f"  Photo: {photo['path']} ({photo['media_type']})")
+    for message in details.get("read_messages", []):
+        human_output(f"  {message}")
     for view in details["file_list"]:
         human_output(_file_line(view))
 

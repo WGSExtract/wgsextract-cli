@@ -128,7 +128,6 @@ func TestReadLegacyRankingSharedPolicy(t *testing.T) {
 	}
 	var cases []struct {
 		Name     string
-		Pending  bool     `json:"pending_owner"`
 		Ranked   []string `json:"ranked_paths"`
 		Status   string
 		Selected []string
@@ -139,15 +138,12 @@ func TestReadLegacyRankingSharedPolicy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			if tc.Pending {
-				t.Skip("Requiring a multi-lane choice remains an owner-held decision")
-			}
 			var files []*readCandidate
 			for _, p := range tc.Ranked {
 				f := readCandidateFromMeta(p, OriginLab, confined.FileMeta{IsRegular: true, Size: tc.Sizes[p]})
 				files = append(files, f)
 			}
-			result := legacyRankedReadDefault(resolveReadSet(readRequest{Candidates: files}))
+			result := rankedReadDefault(resolveReadSet(readRequest{Candidates: files}))
 			if result.Status != tc.Status || result.Selected == nil || result.Selected.R1.Path != tc.Selected[0] || result.Selected.R2.Path != tc.Selected[1] {
 				t.Fatalf("wrong legacy rank: %#v", result)
 			}

@@ -423,6 +423,28 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
     from wgsextract_cli.core.mygenomes.plan import infer_typed_defaults
 
     primary = infer_typed_defaults([v.file for v in files], entry.primary)
+    from wgsextract_cli.core.read_diagnostics import read_diagnostics, read_messages
+    from wgsextract_cli.core.read_inventory import (
+        READ_SLOTS,
+        observe_read,
+        resolve_library_reads,
+    )
+    from wgsextract_cli.core.read_names import read_name
+
+    candidates = tuple(
+        observe_read(v.file.path, v.file.origin)
+        for v in files
+        if (v.file.role == "fastq" or read_name(v.file.path)[0] == "pacbio_reads")
+        and not v.file.hidden
+        and not v.file.archive
+        and not entry.is_excluded(v.file.path)
+    )
+    reads = {key: path for key, path in primary.items() if key in READ_SLOTS}
+    diagnostic = read_diagnostics(
+        candidates,
+        resolve_library_reads(candidates, reads),
+        "default" if any(key in entry.primary for key in READ_SLOTS) else "automatic",
+    )
     photo = detect_person_photo(entry.folder, person_name=entry.name)
     return {
         "id": entry.id,
@@ -441,6 +463,11 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
         "size": size,
         "roles": roles,
         "primary": {key: str(path) for key, path in primary.items()},
+        **(
+            {"read_diagnostics": diagnostic, "read_messages": read_messages(diagnostic)}
+            if diagnostic
+            else {}
+        ),
         "microarray": next(
             (str(v.file.path) for v in present if v.file.role == "microarray"), ""
         ),
