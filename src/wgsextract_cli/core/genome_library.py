@@ -911,6 +911,21 @@ def pair_stem(stem: str, r1: str | None = None, r2: str | None = None) -> str:
         or extension1 != extension2
     ):
         return _legacy_pair_stem(stem)
+    # reads_stem deliberately retains shipped suffix handling for output names
+    # and BAM headers. Inspect the full FASTQ stem here, but rename only where
+    # run-token precedence actually needs correcting. Compressed Trim Galore
+    # names retain their shipped stems, as do all read-group fields.
+    full_stem = Path(r1).name[: -len(extension1)]
+    corrected = _matched_pair_stem(full_stem)
+    if len(read_mate_positions(full_stem)) == 1 and corrected != _legacy_pair_stem(
+        full_stem
+    ):
+        return corrected + stem[len(full_stem) :]
+    return _matched_pair_stem(stem)
+
+
+def _matched_pair_stem(stem: str) -> str:
+    """Remove the observed mate token, keeping the R1 Trim Galore spelling."""
     positions = read_mate_positions(stem)
     if not positions:
         return stem

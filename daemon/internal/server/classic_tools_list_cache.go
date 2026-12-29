@@ -31,7 +31,7 @@ type classicToolsListKey struct {
 	// Command hashes the bundle, the script, its arguments and every environment value
 	// the data source run passes to the CLI.
 	Command [32]byte
-	// ConfigFiles hashes the stamps of the config.toml files the CLI may read.
+	// ConfigFiles hashes metadata and contents of config.toml files the CLI may read.
 	ConfigFiles [32]byte
 }
 
@@ -293,7 +293,7 @@ func (s *Server) classicToolsListCommandHash(bundleRoot string, spec *runner.Dat
 	return sha256.Sum256(encoded)
 }
 
-// classicToolsListConfigStamp hashes the stamps of every config.toml the CLI may read:
+// classicToolsListConfigStamp hashes metadata and content of each config.toml the CLI may read:
 // the wrapper's (the configured path, else the users workspace's) and the daemon's layers.
 func (s *Server) classicToolsListConfigStamp(bundleRoot string, extraEnv map[string]string) [32]byte {
 	ws := s.activeWorkspaceDir()
@@ -324,7 +324,7 @@ func (s *Server) classicToolsListConfigStamp(bundleRoot string, extraEnv map[str
 	paths = append(paths, s.effectiveConfigLayerPathsFor("")...)
 	h := sha256.New()
 	for _, p := range paths {
-		writeStampToHash(h, statPathStamp(p))
+		writeStampToHash(h, contentPathStamp(p))
 	}
 	var sum [32]byte
 	copy(sum[:], h.Sum(nil))

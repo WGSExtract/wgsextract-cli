@@ -140,7 +140,7 @@ func (s *Server) readConfigLayerInfo(layer configLayerSnapshot, info os.FileInfo
 	if info.Size() > maxConfigFingerprintBytes {
 		return layer, errors.New("configuration layer is too large")
 	}
-	f, err := os.Open(layer.Path)
+	f, err := openConfigFile(layer.Path)
 	if err != nil {
 		return layer, err
 	}
