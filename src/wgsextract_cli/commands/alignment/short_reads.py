@@ -396,50 +396,32 @@ def native_short_read_aligner(
     (AlignerCommand.memory_model).
     bwa-mem3 (wgse-bwa-mem3 on Apple Silicon, Bioconda's on Linux) writes
     either's exact records faster, so it runs in their place when it fits
-    (bwa_mem3_stand_in), except Linux auto mode prefers a usable wgse-bwa.
+    (bwa_mem3_stand_in). Linux auto falls back to wgse-bwa when MEM3 cannot fit.
     Saved compact MEM3 work keeps its original aligner.
     wgse-bwa reads the reference's dense suffix-array file only when the run
     asks (job.dense_suffix_array, dense_suffix_array.for_alignment); it
     counts as index memory.
     """
 
-    # Linux auto mode uses the qualified wgse-bwa package first (#3058).
-    # Explicit choices and saved compact work retain the MEM3-first order.
-    native = None
-    prefer_linux_bwa = (
-        on_linux()
-        and tool == "bwa"
-        and requested_aligner(job) == "auto"
-        and not job.compact_checkpoint
+    stand_in = bwa_mem3_stand_in(
+        job,
+        tool,
+        ref,
+        threads=threads,
+        memory=memory,
+        samblaster=samblaster,
+        reads=reads,
+        read_length=read_length,
+        additional_ram_bytes=additional_ram_bytes,
     )
-    if prefer_linux_bwa:
-        native = find_native_aligner(tool, job.native_aligners, probe=True)
-    stand_in = None
-    if native is None:
-        stand_in = bwa_mem3_stand_in(
-            job,
-            tool,
-            ref,
-            threads=threads,
-            memory=memory,
-            samblaster=samblaster,
-            reads=reads,
-            read_length=read_length,
-            additional_ram_bytes=additional_ram_bytes,
-        )
     dense = bool(job.dense_suffix_array)
     if stand_in is not None:
-        if prefer_linux_bwa:
-            find_native_aligner(
-                tool, job.native_aligners, quiet=True, instead=stand_in.binary
-            )
         if announce:
             dense_suffix_array.other_aligner(stand_in.binary, enabled=dense)
             if not stand_in.staged:
                 stand_in.announce()
         return stand_in, stand_in.sort_memory(memory)
-    if native is None:
-        native = find_native_aligner(tool, job.native_aligners)
+    native = find_native_aligner(tool, job.native_aligners)
     if tool != "bwa":
         if announce:
             aligner_name = native.binary if native else tool
@@ -752,7 +734,15 @@ def bwa_mem3_build(job: AlignJob, tool: str, ref: str) -> NativeAligner | None:
             "wgse-bwa-mem3 0.4.2 fixes this."
         )
         return None
-    if native is None and tool == "bwa":
+    if (
+        native is None
+        and tool == "bwa"
+        and not (
+            on_linux()
+            and requested_aligner(job) == "auto"
+            and not job.compact_checkpoint
+        )
+    ):
         return find_compact_mem3(job.native_aligners)
     return native
 
@@ -877,6 +867,32 @@ def fit_mem3(
             sort = job.compact_checkpoint
             size = needed("bwa-mem3-compact", sort=sort, staged=True)
             return staged_plan(saved, sort, size)
+    if on_linux() and requested_aligner(job) == "auto" and not job.compact_checkpoint:
+        # A new automatic run uses BWA rather than compact MEM3 under memory
+        # pressure. Saved compact work above retains its original execution plan.
+        if not compact_only:
+            if stand_in <= limit:
+                return aligner
+            cpu_needed = needed("bwa-mem3")
+            if aligner.gpu and cpu_needed <= limit:
+                return replace(aligner, gpu=False)
+            stand_in = cpu_needed
+        fallback = find_native_aligner(tool, job.native_aligners, probe=True)
+        name = fallback.binary if fallback else tool
+        message = (
+            f"Aligning with {name}: bwa-mem3's index and working pipeline need "
+            f"{stand_in / 1024**3:.2f} GiB, but the memory budget has "
+            f"{limit / 1024**3:.2f} GiB available."
+        )
+        logging.info(message)
+        current_result().warn(
+            "bwa_mem3_memory",
+            message,
+            aligner=name,
+            required_bytes=stand_in,
+            available_bytes=limit,
+        )
+        return None
     if compact_only and stand_in <= limit:
         if explicit:
             raise UsageError(

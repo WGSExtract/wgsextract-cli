@@ -65,8 +65,11 @@ from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.commands.alignment.common import AlignJob
+from wgsextract_cli.commands.alignment.short_reads import native_short_read_aligner
 from wgsextract_cli.core import native_aligners, process_registry
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
@@ -539,10 +542,10 @@ def test_linux_bwa_mem3_from_its_environment_stands_in_for_bwa_only(
 @pytest.mark.usefixtures("linux")
 @pytest.mark.parametrize("cuda", [True, False])
 @pytest.mark.parametrize("options", [("--aligner", "bwa"), ()])
-def test_3058_linux_auto_prefers_wgse_bwa_but_explicit_bwa_keeps_mem3(
+def test_3058_linux_auto_and_explicit_bwa_prefer_mem3(
     tmp_path, mem3_bin, fake_pixi, _upstream_baselines, cuda, options
 ):
-    # Auto prefers the qualified wgse-bwa; explicit bwa keeps #736's order.
+    # Auto and explicit BWA both prefer a fitting MEM3.
     reads = _mem3_reads(tmp_path)
     # Without bwa-mem2's .0123 file auto keeps bwa's records.
     Path(reads.ref + ".0123").unlink(missing_ok=True)
@@ -552,25 +555,18 @@ def test_3058_linux_auto_prefers_wgse_bwa_but_explicit_bwa_keeps_mem3(
     bam, result = _align(reads, tmp_path / "auto", *options)
     upstream = _upstream_baselines("bwa")
 
-    if options:
-        assert _mapper(bam).startswith("bwa-mem3 mem --compat=bwa-mem ")
-        assert result.metrics["native_aligner"] == "bwa-mem3"
-        assert result.metrics["native_aligner_backend"] == "cpu"
-    else:
-        assert _mapper(bam).startswith(
-            "wgse-bwa --backend auto mem " if cuda else "wgse-bwa mem "
-        )
-        assert result.metrics["native_aligner"] == "wgse-bwa"
-        assert result.metrics["native_aligner_backend"] == ("cuda" if cuda else "cpu")
+    assert _mapper(bam).startswith("bwa-mem3 mem --compat=bwa-mem ")
+    assert result.metrics["native_aligner"] == "bwa-mem3"
+    assert result.metrics["native_aligner_backend"] == "cpu"
     assert _samtools("view", bam) == upstream.records
     assert result.metrics["aligner"] == "bwa"
     assert not result.warnings
 
 
 @pytest.mark.usefixtures("linux")
-@pytest.mark.parametrize("native", ["absent", "unusable", "off"])
+@pytest.mark.parametrize("native", ["usable", "absent", "unusable", "off"])
 @pytest.mark.parametrize("mem3", [False, True])
-def test_3058_linux_auto_falls_back_without_usable_wgse_bwa(
+def test_3058_linux_auto_mem3_and_bwa_availability(
     tmp_path, mem3_bin, fake_pixi, _upstream_baselines, native, mem3
 ):
     reads = _mem3_reads(tmp_path)
@@ -588,13 +584,21 @@ def test_3058_linux_auto_falls_back_without_usable_wgse_bwa(
 
     bam, result = _align(reads, tmp_path / "out", *options)
 
-    expected = "bwa-mem3" if mem3 and native != "off" else "bwa"
+    expected = (
+        "bwa-mem3"
+        if mem3 and native != "off"
+        else ("wgse-bwa" if native == "usable" else "bwa")
+    )
     assert _mapper(bam).startswith(
-        "bwa-mem3 mem --compat=bwa-mem " if expected == "bwa-mem3" else "bwa mem "
+        {
+            "bwa-mem3": "bwa-mem3 mem --compat=bwa-mem ",
+            "wgse-bwa": "wgse-bwa --backend auto mem ",
+            "bwa": "bwa mem ",
+        }[expected]
     )
     assert result.metrics.get("native_aligner", "bwa") == expected
     assert _samtools("view", bam) == _upstream_baselines("bwa").records
-    if native == "unusable":
+    if native == "unusable" and not mem3:
         (warning,) = result.warnings
         assert warning.code == "native_aligner_unusable"
         assert warning.details["binary"] == "wgse-bwa"
@@ -755,10 +759,10 @@ def test_linux_x86_64_wgse_bwa_mem3_stands_in_before_biocondas_on_its_gpu(
 
 @pytest.mark.usefixtures("linux_x86_64")
 @pytest.mark.parametrize("options", [("--aligner", "bwa"), ()])
-def test_3058_linux_auto_prefers_wgse_bwa_to_native_mem3_on_cuda(
+def test_3058_linux_auto_prefers_native_mem3_on_cuda(
     tmp_path, mem3_bin, fake_pixi, _upstream_baselines, options
 ):
-    # With both native packages installed, only explicit bwa keeps MEM3 first.
+    # With both native packages installed, MEM3 runs when it fits.
     reads = _mem3_reads(tmp_path)
     # Without bwa-mem2's .0123 file auto keeps bwa's records.
     Path(reads.ref + ".0123").unlink(missing_ok=True)
@@ -769,16 +773,10 @@ def test_3058_linux_auto_prefers_wgse_bwa_to_native_mem3_on_cuda(
     bam, result = _align(reads, tmp_path / "auto", *options)
     upstream = _upstream_baselines("bwa")
 
-    assert _mapper(bam).startswith(
-        "wgse-bwa-mem3 --backend auto mem --compat=bwa-mem "
-        if options
-        else "wgse-bwa --backend auto mem "
-    )
+    assert _mapper(bam).startswith("wgse-bwa-mem3 --backend auto mem --compat=bwa-mem ")
     assert _samtools("view", bam) == upstream.records
     assert result.metrics["aligner"] == "bwa"
-    assert result.metrics["native_aligner"] == (
-        "wgse-bwa-mem3" if options else "wgse-bwa"
-    )
+    assert result.metrics["native_aligner"] == "wgse-bwa-mem3"
     assert result.metrics["native_aligner_backend"] == "cuda"
     assert not result.warnings
 
@@ -1007,3 +1005,53 @@ def test_auto_with_only_wgse_bwa_mem3_keeps_bwas_records(tmp_path, mem3_bin):
 
     assert result.metrics["aligner"] == "bwa"
     assert result.metrics["bwa_mem3_mode"] == "compat=bwa-mem"
+
+
+@pytest.mark.usefixtures("linux")
+@pytest.mark.parametrize("native", ["usable", "absent", "unusable"])
+@pytest.mark.parametrize("margin", [-1, 0, 1])
+@pytest.mark.parametrize("memory", ["256M", "1G"])
+def test_3058_linux_auto_mem3_memory_boundary(
+    tmp_path, mem3_bin, fake_pixi, ram, native, margin, memory
+):
+    reads = _mem3_reads(tmp_path, **_GENOME_SIZED)
+    Path(reads.ref + ".0123").unlink(missing_ok=True)
+    _env_bwa_mem3(fake_pixi, mem3_bin)
+    if native != "absent":
+        _install_build(
+            mem3_bin,
+            "bwa",
+            _cuda_capabilities("bwa", cuda_available=False),
+            status=1 if native == "unusable" else 0,
+        )
+    needed = _mem3_needed(reads, "bwa-mem3", memory=memory)
+    ram(64 * GIB, available=needed + margin)
+
+    result = CommandResult(command="reads align")
+    with collecting(result):
+        command, sorting = native_short_read_aligner(
+            AlignJob(threads=2),
+            "bwa",
+            reads.ref,
+            threads="2",
+            memory=memory,
+            samblaster=False,
+            reads=280,
+            read_length=100,
+        )
+
+    expected = (
+        "bwa-mem3" if margin >= 0 else ("wgse-bwa" if native == "usable" else "bwa")
+    )
+    assert command.binary == expected
+    assert sorting == memory
+    notes = [w for w in result.warnings if w.code == "bwa_mem3_memory"]
+    if margin < 0:
+        (note,) = notes
+        assert note.details["aligner"] == expected
+        assert note.details["required_bytes"] == needed
+        assert note.details["available_bytes"] == needed - 1
+        assert f"Aligning with {expected}" in note.message
+        assert "memory" in note.message
+    else:
+        assert not notes

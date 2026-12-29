@@ -463,6 +463,16 @@ never become the latest release:
   `native/bwa/CMakeLists.txt`, `WGSE_BWA_MEM3_VERSION` in
   `native/bwa-mem3/CMakeLists.txt` or `WGSE_MINIMAP2_VERSION` in
   `native/minimap2/CMakeLists.txt` together with the recipe's `version`.
+  Each aligner needs its own full-genome comparison before entering the default
+  environment. Prefer MEM3 in the default install wherever a published package
+  has passed that qualification; do not treat wgse-bwa's comparison as MEM3's.
+  Linux x86-64 also needs a baseline-compatible package: linux-aligners-5 MEM3
+  requires x86-64-v3 and cannot solve in the default environment. Do not raise
+  the default CPU baseline to install it. Its full-genome qualification is #3052.
+  Linux ARM64 has no published wgse-bwa-mem3 package, and macos-aligners-18 has no
+  conda assets. Keep MEM3 unpinned until compatible publication and qualification.
+  Generate locks on lin-zenbook and check that only the intended platform and
+  aligner entries change.
 - **macOS DeepVariant** (`macos-deepvariant-N`): Actions > macOS DeepVariant >
   Run workflow. It publishes the Apple Silicon `wgse-deepvariant` tarball built
   from `native/deepvariant/` and its WGS weights converted from Google's image,

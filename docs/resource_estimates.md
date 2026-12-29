@@ -398,8 +398,12 @@ or making an over-budget GPU plan the default. Its native footprint/wired
 peaks were 10.409/5.551 GiB despite only 8.633 GiB largest-child RSS.
 
 The memory estimate is the selected aligner's. On Linux, auto prefers usable
-wgse-bwa, now included in the default environment, when BWA is selected.
-Explicit `--aligner bwa` keeps MEM3 first. When bwa-mem3 stands in for bwa
+MEM3 when it fits, then wgse-bwa (included in the default environment), then
+stock bwa when BWA is selected. Automatic bwa-mem2 handling stays unchanged.
+The estimate includes the existing sort memory setting, duplicate marking and
+concurrent realignment collation. A result note names the fallback and memory
+budget when MEM3 does not fit. New Linux auto runs do not switch to compact
+MEM3 under memory pressure; saved compact checkpoints retain MEM3. When bwa-mem3 stands in for bwa
 (`--compat=bwa-mem`), it needs about twice bwa's RAM (5M pairs on hs38:
 14.7 GiB peak at 16 threads against bwa's 6.6 GiB; `wgse-bwa --cuda` peaked at
 6.3 GiB at 8 threads), so its pipeline must fit the RAM available. Fallbacks

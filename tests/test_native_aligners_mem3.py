@@ -22,6 +22,7 @@ from tests.test_native_aligners import (
     _align,
     _bloat_0123,
     _capabilities,
+    _env_bwa_mem3,
     _mapper,
     _mem3_needed,
     _mem3_reads,
@@ -57,7 +58,7 @@ from tests.test_native_aligners import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from wgsextract_cli.commands.alignment import preparation
+from wgsextract_cli.commands.alignment import preparation, short_reads
 from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core import (
@@ -345,8 +346,9 @@ def test_compact_refuses_when_sorting_would_exceed_ram(tmp_path, mem3_bin, ram):
 
 
 @pytest.mark.usefixtures("linux")
-def test_auto_can_use_compact_alone_unless_native_builds_are_off(
-    tmp_path, mem3_bin, ram
+@pytest.mark.parametrize("stock", [False, True])
+def test_linux_auto_keeps_bwa_instead_of_compact(
+    tmp_path, mem3_bin, fake_pixi, ram, stock
 ):
     reads = _mem3_reads(tmp_path)
     _bloat_0123(reads.ref)
@@ -354,10 +356,12 @@ def test_auto_can_use_compact_alone_unless_native_builds_are_off(
     _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
     ram(16 * GIB, available=10 * GIB)
 
+    if stock:
+        _env_bwa_mem3(fake_pixi, mem3_bin)
     compact, _ = _align(reads, tmp_path / "compact")
     plain, _ = _align(reads, tmp_path / "plain", "--native-aligners", "off")
 
-    assert _mapper(compact).startswith("wgse-bwa-mem3-compact mem --compat=bwa-mem ")
+    assert _mapper(compact).startswith("bwa mem ")
     assert _mapper(plain).startswith("bwa mem ")
     assert _samtools("view", compact) == _samtools("view", plain)
 
@@ -384,7 +388,7 @@ def compact_reads(tmp_path, staging_bin):
 
 
 @pytest.mark.usefixtures("linux")
-@pytest.mark.parametrize("aligner", ["auto", "bwa-mem3"])
+@pytest.mark.parametrize("aligner", ["bwa", "bwa-mem3"])
 def test_compact_sorts_after_mapping_when_only_that_fits(
     tmp_path, compact_reads, aligner
 ):
@@ -416,8 +420,11 @@ def test_saved_compact_mapping_resumes_when_more_ram_is_free(
         return real_pipeline(stages, description=description, **options)
 
     monkeypatch.setattr(staged_alignment, "run_pipeline", pipeline)
-    with pytest.raises(WGSExtractError, match="interrupted"):
-        _align(compact_reads, tmp_path / "out")
+    # Create a checkpoint with the earlier Linux automatic compact policy.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(short_reads, "on_linux", lambda: False)
+        with pytest.raises(WGSExtractError, match="interrupted"):
+            _align(compact_reads, tmp_path / "out")
     ram(64 * GIB)
     if wgse_bwa_installed:
         # Installing wgse-bwa must not discard a saved compact MEM3 mapping.

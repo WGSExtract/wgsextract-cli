@@ -29,11 +29,13 @@ Y-DNA analysis (reference tables download on demand). This covers `reads align`,
 export, `info`/coverage and Y/mtDNA lineage commands. BWA uses NEON KSW;
 bwa-mem2's native ARM build uses sse2neon (an intrinsics translation library,
 not an x86 emulator); minimap2 uses its NEON backend. When auto selects BWA,
-it prefers usable wgse-bwa. With the optional `bwa-mem3` environment
-(`pixi install --locked -e bwa-mem3`), explicit `--aligner bwa` retains MEM3-first
-substitution. MEM3 writes bwa's exact records and was about five times as fast
-in the measured ARM64 comparison; installing it no longer changes auto's
-preference for wgse-bwa ([bwa-mem3 on Linux](hardware.md#bwa-mem3-on-linux)).
+it prefers usable MEM3 if installed and its index and working pipeline fit
+available memory, then wgse-bwa, then stock bwa. Install Bioconda's optional
+MEM3 with `pixi install --locked -e bwa-mem3`; there is no published Linux ARM64
+`wgse-bwa-mem3` conda package yet. MEM3 writes bwa's exact records and was about
+five times as fast in the measured ARM64 comparison. Automatic bwa-mem2 selection
+remains unchanged where it applies
+([bwa-mem3 on Linux](hardware.md#bwa-mem3-on-linux)).
 
 VEP is available separately: run `pixi install --locked -e vep` before
 annotation, just as on Linux x86_64. The CLI only validates that the environment
