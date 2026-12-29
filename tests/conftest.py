@@ -442,9 +442,15 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Fail the run if a test wrote the checkout's state/ or real user config."""
     warmup = session.config.stash.get(_REPO_SCAN_WARMUP, None)
-    if warmup is not None and warmup.poll() is None:
-        warmup.kill()
-        warmup.wait()
+    if warmup is not None:
+        code = warmup.poll()
+        if code is None:
+            warmup.kill()
+            warmup.wait()
+            status = "stopped"
+        else:
+            status = "finished" if code == 0 else f"failed (exit {code})"
+        print(f"\nRepository scan warmer: {status}", flush=True)
     before = session.config.stash.get(_CHECKOUT_STATE_SNAPSHOT, None)
     if before is None:
         return

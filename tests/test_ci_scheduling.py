@@ -1153,9 +1153,23 @@ def test_repository_scan_warmup_is_explicit_for_serial_collection(
         assert conftest._REPO_SCAN_WARMUP in config.stash
 
 
-@pytest.mark.parametrize("exit_code", [None, 1])
+@pytest.mark.parametrize(
+    ("exit_code", "status"),
+    [
+        (None, "stopped"),
+        (0, "finished"),
+        (1, "failed (exit 1)"),
+        (-9, "failed (exit -9)"),
+    ],
+)
+@pytest.mark.parametrize(
+    "test_status", [pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED]
+)
 def test_scan_warmup_cleanup_does_not_replace_test_outcomes(
     exit_code: int | None,
+    status: str,
+    test_status: pytest.ExitCode,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     from types import SimpleNamespace
 
@@ -1168,10 +1182,13 @@ def test_scan_warmup_cleanup_does_not_replace_test_outcomes(
         wait=lambda: calls.append("wait"),
     )
     session = SimpleNamespace(
-        config=SimpleNamespace(stash={conftest._REPO_SCAN_WARMUP: process})
+        config=SimpleNamespace(stash={conftest._REPO_SCAN_WARMUP: process}),
+        exitstatus=test_status,
     )
     conftest.pytest_sessionfinish(session)
     assert calls == (["kill", "wait"] if exit_code is None else [])
+    assert session.exitstatus == test_status
+    assert capsys.readouterr().out == f"\nRepository scan warmer: {status}\n"
 
 
 def test_queue_collection_warms_scans_without_changing_worker_budget() -> None:
@@ -1188,3 +1205,71 @@ def test_queue_collection_warms_scans_without_changing_worker_budget() -> None:
     assert '"--warm-repo-scans"' in collect
     assert '"--collect-only", "-n", "0"' in collect
     assert job["env"]["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "4"
+
+
+def test_session_without_scan_warmer_prints_no_status(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from types import SimpleNamespace
+
+    from tests import conftest
+
+    session = SimpleNamespace(
+        config=SimpleNamespace(stash={}), exitstatus=pytest.ExitCode.TESTS_FAILED
+    )
+    conftest.pytest_sessionfinish(session)
+    assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("status", ["finished", "failed (exit 1)", "stopped"])
+@pytest.mark.parametrize("collection_exit", [0, 2])
+@pytest.mark.parametrize("status_at_end", [False, True])
+def test_queue_collection_echoes_warmer_status_without_changing_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: str,
+    collection_exit: int,
+    status_at_end: bool,
+) -> None:
+    import shutil
+    import subprocess
+    from typing import Any
+
+    import yaml
+
+    from wgsextract_cli.core import dependencies
+
+    job = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
+    )["jobs"]["queue-smoke"]
+    script = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Import the CLI and collect the tests on the merged tree"
+    )["run"]
+    source = script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "out").mkdir()
+    monkeypatch.setattr(shutil, "which", lambda _: "wgsextract")
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda _: "fastvep")
+    line = f"Repository scan warmer: {status}\n"
+    detail = "collection detail\n" * 101
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        handle = kwargs.get("stdout")
+        if handle is not None:
+            assert "--collect-only" in command
+            handle.write(detail + line if status_at_end else line + detail)
+            return subprocess.CompletedProcess(command, collection_exit)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if collection_exit:
+        with pytest.raises(SystemExit) as raised:
+            exec(compile(source, "queue-collection", "exec"), {})
+        assert raised.value.code == collection_exit
+    else:
+        exec(compile(source, "queue-collection", "exec"), {})
+    assert capsys.readouterr().out.splitlines().count(line.strip()) == 1

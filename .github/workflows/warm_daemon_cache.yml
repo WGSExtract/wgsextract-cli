@@ -29,9 +29,9 @@ jobs:
         include:
           - runner: windows-latest
             environments: default dev gatk vep-rs fastvep
-          - runner: ubuntu-latest
-            environments: default dev vep-rs fastvep delly
           - runner: macos-26
+            environments: default dev vep-rs fastvep delly
+          - runner: ubuntu-latest
             environments: default dev vep-rs fastvep delly
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15

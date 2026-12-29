@@ -1636,7 +1636,7 @@ including docs: routing must not hide a secret in prose.
 A push to `main` starts gitleaks and the auto-merge conflict watch. CodeQL
 retains its Markdown exclusion; Release, Pages and Copilot setup retain
 their path filters. Daemon, Pixi lock/manifest and setup-action changes also start the CLI cache
-warmer. Its matrix lists Windows first; each job reads current main and builds
+warmer. Its matrix lists Windows, macOS, then Ubuntu; each job reads current main and builds
 and caches the daemon before installing the Pixi environments on that
 OS, with only one runner active at a time. Replaced pending runs therefore
 cover both cache families rather than dropping one. Admission reserves its
@@ -1797,7 +1797,9 @@ then executes the selected tests without a pass cache. During serial collection,
 `--warm-repo-scans` starts the existing content-keyed scan warmer in parallel.
 It caches content-keyed parsing results, never test verdicts; every guard still executes on the
 merged tree. An unfinished warmer is stopped when collection ends, and missing
-cache entries are rebuilt normally by the smoke tests. The smoke job has a
+cache entries are rebuilt normally by the smoke tests. Collection reports whether
+the warmer finished, failed or was stopped, and echoes that status to the job
+log without changing the collection result. The smoke job has a
 10-minute budget; full suites run nightly and before release.
 
 Ubuntu scheduled regular pytest also passes `--real-stand-ins`, exercising caller

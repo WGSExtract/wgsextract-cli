@@ -1287,8 +1287,8 @@ def test_main_push_seeds_matching_cli_pixi_environments() -> None:
     job = workflow["jobs"]["cli"]
     assert job["runs-on"] == "${{ matrix.runner }}"
     expected = []
-    # Keep the same three jobs and environments, but create Windows first.
-    for lane in ("windows", "ubuntu", "macos"):
+    # Prioritize Windows without holding a Mac reservation through Ubuntu too.
+    for lane in ("windows", "macos", "ubuntu"):
         caller = yaml.safe_load(
             (WORKFLOWS / f"{lane}_ci.yml").read_text(encoding="utf-8")
         )["jobs"][f"test-{lane}"]["with"]

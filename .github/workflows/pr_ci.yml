@@ -601,9 +601,15 @@ jobs:
                   stderr=subprocess.STDOUT,
                   check=False,
               )
+          lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+          for line in lines:
+              if line.startswith("Repository scan warmer:"):
+                  print(line, flush=True)
           if proc.returncode != 0:
-              lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-              sys.stdout.write("\n".join(lines[-100:]) + "\n")
+              sys.stdout.write("\n".join(
+                  line for line in lines[-100:]
+                  if not line.startswith("Repository scan warmer:")
+              ) + "\n")
               sys.exit(proc.returncode)
           PY
       - name: Execute the bounded cross-platform smoke suite
