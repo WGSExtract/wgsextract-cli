@@ -695,9 +695,14 @@ DeepVariant stays the default. Results on all of chr20 are under
 `call small --caller clair3` keeps WhatsHap for the intermediate phasing that feeds
 full-alignment calling. To try LongPhase, pass
 `--use_longphase_for_intermediate_phasing=True` to the **native Clair3
-launcher**, not to `wgsextract call small --caller clair3`. On Apple Silicon, the native
-`wgse-clair3` launcher also accepts `--device=mps --use_gpu=False` to keep
-the streaming pipeline. Native invocations bypass WGS Extract's preflight.
+launcher**, not to `wgsextract call small --caller clair3`. Native invocations
+bypass WGS Extract's preflight. **On Linux ARM64, leave this flag unset** to keep
+WhatsHap: the `clair3` Pixi environment still installs LongPhase 2.1.1 build
+`h02b7777_0`, which hangs while parsing options ([#3206, Clair3 on Linux
+ARM64](https://github.com/WGSExtract/wgsextract-cli/issues/3206)).
+
+On Apple Silicon, the native `wgse-clair3` launcher also accepts
+`--device=mps --use_gpu=False` to keep the streaming pipeline.
 This setting is separate from the phaser selection in [`call phase`](#phasing).
 
 In the [paired HG002 ONT run](https://github.com/WGSExtract/wgsextract-cli/issues/1124#issuecomment-7175184658)
