@@ -82,7 +82,9 @@ func TestClassicConfigDocumentCache(t *testing.T) {
 	if reads.Load() != 1 {
 		t.Fatalf("initial Classic load: content reads=%d, want 1", reads.Load())
 	}
-	load("first")
+	for range 5 {
+		load("first")
+	}
 	output, _ := srv.loadConfiguredOutputDir(srv.manifest, dir)
 	if output != filepath.Join(dir, "first") {
 		t.Fatalf("output dir = %q", output)
