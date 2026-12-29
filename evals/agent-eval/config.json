@@ -1,7 +1,7 @@
 {
-  "model": "gemini-4-carbon-high",
+  "model": "gemini-4-carbon-medium",
   "workers": 4,
-  "print_timeout": "150s",
+  "print_timeout": "210s",
   "agents_md": "AGENTS.md",
   "extra_instruction_files": [
     "gui/AGENTS.md"

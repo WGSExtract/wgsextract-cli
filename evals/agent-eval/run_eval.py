@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -266,9 +266,7 @@ def _load_transcript_commands(conversation_id: str | None) -> list[CommandEvent]
                             cmd = decoded
                     except json.JSONDecodeError:
                         pass
-                result_step = (
-                    steps[idx + offset] if idx + offset < len(steps) else {}
-                )
+                result_step = steps[idx + offset] if idx + offset < len(steps) else {}
                 exit_code = result_step.get("exit_code")
                 if not isinstance(exit_code, int):
                     exit_code = None
@@ -378,9 +376,7 @@ def _run_check(
         ok = proc.returncode == expected
         if ok and "stdout_regex" in check:
             ok = (
-                re.search(
-                    str(check["stdout_regex"]), proc.stdout, _regex_flags(check)
-                )
+                re.search(str(check["stdout_regex"]), proc.stdout, _regex_flags(check))
                 is not None
             )
         detail = f"exit={proc.returncode} (expected {expected})"
@@ -501,9 +497,7 @@ def run_single_case(
         payload = _parse_agy_json(proc.stdout)
         status = str(payload.get("status", "ERROR" if proc.returncode else "UNKNOWN"))
         conversation_id = (
-            str(payload["conversation_id"])
-            if payload.get("conversation_id")
-            else None
+            str(payload["conversation_id"]) if payload.get("conversation_id") else None
         )
         response_text = str(payload.get("response", ""))
         commands = _load_transcript_commands(conversation_id)
@@ -640,6 +634,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     parser.add_argument("--tag", default="run", help="Name for results/<tag>.json")
     parser.add_argument("--model", help="Override agy model from config.json")
+    parser.add_argument(
+        "--print-timeout",
+        help="Override agy --print-timeout from config.json (e.g. 210s)",
+    )
     parser.add_argument("--workers", type=int, help="Override parallel worker count")
     parser.add_argument(
         "--case",
@@ -665,6 +663,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
+    if args.print_timeout:
+        config = replace(config, print_timeout=args.print_timeout)
     results_dir = REPO_ROOT / config.results_dir
 
     if args.compare:
