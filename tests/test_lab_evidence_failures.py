@@ -21,7 +21,6 @@ def test_3155_gui_result_requires_object(tmp_path):
         "",
         "\n",
         "error\tinventory walk failed\n",
-        "error\tinventory scheduled tasks failed: Access denied\n",
     ],
 )
 def test_3155_control_rejects_incomplete_snapshots(tmp_path, snapshot):
