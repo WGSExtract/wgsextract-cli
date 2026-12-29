@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 const (
@@ -173,10 +174,18 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 	if absCache, err := filepath.Abs(canonCache); err == nil {
 		canonCache = mapDarwinSystemRootAlias(filepath.Clean(absCache))
 	}
-	for _, spec := range resolveProtectedRootSpecs(protected) {
-		if spec.uncertain || (spec.canonicalPath != "" && isPathWithinRoot(canonCache, spec.canonicalPath)) {
-			return "", nil, false
+	blocked := false
+	err := dataless.WithoutMaterialization(func() error {
+		for _, spec := range resolveProtectedRootSpecs(protected) {
+			if spec.uncertain || (spec.canonicalPath != "" && isPathWithinRoot(canonCache, spec.canonicalPath)) {
+				blocked = true
+				break
+			}
 		}
+		return nil
+	})
+	if err != nil || blocked {
+		return "", nil, false
 	}
 	return cacheDir, protected, true
 }

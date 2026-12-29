@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,6 +198,8 @@ type Service struct {
 	opts     Options
 	scanMu   sync.Mutex
 	cache    *scanCache
+
+	overlapLookupWarning sync.Once
 
 	inflightMu sync.Mutex
 	inflight   *inflightScan
@@ -453,7 +456,8 @@ func (s *Service) RelocateOptions(oldRoot, newRoot string) Options {
 
 // StateDirInAllowedRoots reports whether the library.json parent directory falls inside
 // any configured allowed root, browse root, or authorized My Genomes root (matching
-// library_browse.py:state_dir_in_library_roots).
+// library_browse.py:state_dir_in_library_roots). Unverifiable containment also
+// returns true, so callers cannot authorize work on an unprotected state directory.
 func (s *Service) StateDirInAllowedRoots() bool {
 	s.cfgMu.RLock()
 	regPath := strings.TrimSpace(s.opts.RegistryPath)
@@ -463,13 +467,14 @@ func (s *Service) StateDirInAllowedRoots() bool {
 	s.cfgMu.RUnlock()
 	normRoots := normalizeConfiguredRoots(roots)
 	normMG := normalizeConfiguredPath(mgRoot)
-	if stateDirInRoots(regPath, effectiveScanRoots(normRoots, normMG)) {
-		return true
+	protected := append(effectiveScanRoots(normRoots, normMG), normalizeConfiguredRoots(browseRoots)...)
+	overlap, err := stateDirOverlap(regPath, protected)
+	if err != nil {
+		s.overlapLookupWarning.Do(func() {
+			log.Print("wgsextractd: library work deferred: state-directory overlap could not be verified")
+		})
 	}
-	if len(browseRoots) > 0 {
-		return stateDirInRoots(regPath, normalizeConfiguredRoots(browseRoots))
-	}
-	return false
+	return overlap || err != nil
 }
 
 func (s *Service) maxEntriesBudget() int {
@@ -482,30 +487,59 @@ func (s *Service) maxEntriesBudget() int {
 	return n
 }
 
+// stateDirInRoots fails closed for callers that only need admission, not diagnostics.
 func stateDirInRoots(regPath string, roots []string) bool {
-	if strings.TrimSpace(regPath) == "" {
-		return false
-	}
+	overlap, err := stateDirOverlap(regPath, roots)
+	return overlap || err != nil
+}
+
+func stateDirOverlap(regPath string, roots []string) (bool, error) {
 	normReg := normalizeConfiguredPath(regPath)
-	if normReg == "" {
-		return false
+	if normReg == "" || len(roots) == 0 {
+		return false, nil
 	}
 	stateDir := filepath.Dir(normReg)
-	realState := ""
-	if resolved, err := filepath.EvalSymlinks(stateDir); err == nil {
-		realState = filepath.Clean(resolved)
-	}
+	// Lexical overlap needs no filesystem access, including for missing folders.
 	for _, r := range roots {
 		if isPathWithinRoot(stateDir, r) {
-			return true
-		}
-		if realState != "" {
-			if realR, err := filepath.EvalSymlinks(r); err == nil && isPathWithinRoot(realState, filepath.Clean(realR)) {
-				return true
-			}
+			return true, nil
 		}
 	}
-	return false
+	var overlap bool
+	err := dataless.WithoutMaterialization(func() error {
+		realState, err := resolveOverlapPath(stateDir)
+		if err != nil {
+			return err
+		}
+		for _, r := range roots {
+			realRoot, err := resolveOverlapPath(r)
+			if err != nil {
+				return err
+			}
+			if isPathWithinRoot(realState, realRoot) {
+				overlap = true
+				return nil
+			}
+		}
+		return nil
+	})
+	return overlap, err
+}
+
+// resolveOverlapPath must run inside WithoutMaterialization. Missing directories
+// are supported: use the protected-root resolver's symlink expansion to project
+// their nonexistent suffix, rather than treating ENOENT as proof of non-overlap.
+func resolveOverlapPath(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return filepath.Clean(resolved), nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if projected, ok := expandSymlinksIncludingDangling(path); ok {
+			return projected, nil
+		}
+	}
+	return "", err
 }
 
 // effectiveScanRoots returns the roots scanned for library inventory and catalog provenance:
