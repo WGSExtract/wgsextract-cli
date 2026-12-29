@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
@@ -546,7 +548,9 @@ func (h *Handler) touchSession(sessionID string) (string, bool) {
 		delete(h.sessions, sessionID)
 		return "", false
 	}
-	sess.lastSeen = now
+	if now.After(sess.lastSeen) {
+		sess.lastSeen = now
+	}
 	return sess.protocolVersion, true
 }
 
@@ -956,8 +960,36 @@ func acceptsEventStream(accept string) bool {
 	if trimmed == "" {
 		return true
 	}
-	lower := strings.ToLower(trimmed)
-	return strings.Contains(lower, "text/event-stream") || strings.Contains(lower, "*/*")
+	best, quality := -1, 0.0
+	for _, item := range strings.Split(trimmed, ",") {
+		media, params, err := mime.ParseMediaType(strings.TrimSpace(item))
+		if err != nil {
+			continue
+		}
+		specificity := -1
+		switch media {
+		case "*/*":
+			specificity = 0
+		case "text/*":
+			specificity = 1
+		case "text/event-stream":
+			specificity = 2
+		}
+		if specificity < 0 {
+			continue
+		}
+		q := 1.0
+		if raw, ok := params["q"]; ok {
+			q, err = strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(q) || q < 0 || q > 1 {
+				q = 0
+			}
+		}
+		if specificity > best || (specificity == best && q > quality) {
+			best, quality = specificity, q
+		}
+	}
+	return quality > 0
 }
 
 func (h *Handler) dispatchTool(
@@ -1227,14 +1259,24 @@ func expandLeadingTilde(raw string) string {
 	return raw
 }
 
+func reportCandidateMtime(meta confined.FileMeta) (float64, bool) {
+	stamp := time.Unix(0, meta.MtimeNs)
+	return float64(stamp.Unix()) + float64(stamp.Nanosecond())*1e-9, meta.IsRegular
+}
+
 func selectReportFileInDir(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
+	directory, err := os.Open(dir)
+	if err != nil {
+		return "", nil
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(-1)
 	if err != nil {
 		return "", nil
 	}
 	type candidate struct {
 		path  string
-		mtime int64
+		mtime float64
 	}
 	var found []candidate
 	for _, entry := range entries {
@@ -1242,11 +1284,14 @@ func selectReportFileInDir(dir string) (string, error) {
 			continue
 		}
 		p := filepath.Join(dir, entry.Name())
-		st, serr := os.Stat(p)
+		meta, serr := confined.StatChildNoFollow(directory, entry.Name())
 		if serr != nil {
 			continue
 		}
-		found = append(found, candidate{path: p, mtime: st.ModTime().UnixNano()})
+		mtime, regular := reportCandidateMtime(meta)
+		if regular {
+			found = append(found, candidate{path: p, mtime: mtime})
+		}
 	}
 	if len(found) == 0 {
 		return "", nil

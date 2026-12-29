@@ -759,6 +759,8 @@ class CallImputeParams(Params):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.min_gp is not None and self.min_gp > 1:
+            raise UsageError("--min-gp must be between 0 and 1.")
         provided = sum(
             item is not None for item in (self.input, self.vcf_input, self.raw_input)
         )

@@ -1308,3 +1308,32 @@ def assert_valid(result: api.Result) -> None:
     document = json.loads(json.dumps(result.to_dict()))
     errors = sorted(VALIDATOR.iter_errors(document), key=lambda e: list(e.path))
     assert not errors, "\n".join(f"{list(e.path)}: {e.message}" for e in errors)
+
+
+def test_m28_empty_ancestry_inputs():
+    with pytest.raises(api.UsageError, match="at least one input"):
+        api.AncestryRelateParams(inputs=())
+
+
+def test_m28_impute_probability_range():
+    with pytest.raises(api.UsageError, match="min-gp"):
+        api.CallImputeParams(vcf_input=Path("kit.vcf"), min_gp=1.1)
+
+
+def test_m28_report_selectors_exclusive():
+    with pytest.raises(api.UsageError, match="--run"):
+        api.ReportIssueParams(run=Path("run.log"), last_failed=True)
+
+
+def test_m28_list_threshold_minimum():
+    with pytest.raises(api.UsageError, match="at least 0"):
+        api.AnnotateClinvarParams(input=Path("kit.vcf"), confidence_depth=[-2, -1])
+
+
+def test_m28_config_error_returns_result(tmp_path, monkeypatch):
+    params = api.WorkflowRunParams(vcf_inputs=(tmp_path / "kit.vcf",))
+    monkeypatch.setitem(settings, "output_directory", str(tmp_path / "out"))
+    monkeypatch.setitem(settings, "confidence_min_depth", 30)
+    monkeypatch.setitem(settings, "confidence_high_depth", 20)
+    result = api.workflow.run(params, check=False)
+    assert result.exit_code == 2

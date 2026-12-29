@@ -24,6 +24,7 @@ from typing import Any
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core._atomic_write import atomic_write
 from wgsextract_cli.core.microarray.identity import identity_policy
 from wgsextract_cli.core.microarray.quality import quality_policy
 from wgsextract_cli.core.microarray.quirks import quirks_mode
@@ -163,6 +164,10 @@ def check(unit: Unit, inputs: Mapping[str, Any]) -> Unit:
     for output in outputs:
         if not isinstance(output, dict) or not isinstance(output.get("path"), str):
             return unit
+        if not isinstance(output.get("role"), str) or not output["role"]:
+            return unit
+        if not isinstance(output.get("metrics", {}), dict):
+            return unit
         if file_identity(output["path"]) != output.get("file"):
             logging.info(f"Regenerating {unit.key}: {output['path']} changed")
             return unit
@@ -209,12 +214,11 @@ def save(
         document["tally"] = _tally_json(tally)
     if autosomal is not None:
         document["autosomal"] = _tally_json(autosomal)
-    tmp = unit.sidecar.with_name(unit.sidecar.name + ".tmp")
     try:
-        tmp.write_text(
-            json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n"
+        atomic_write(
+            unit.sidecar,
+            (json.dumps(document, indent=2) + "\n").encode("utf-8"),
+            new_mode=0o666,
         )
-        tmp.replace(unit.sidecar)
     except OSError as e:
         logging.warning(f"Could not save {unit.sidecar}: {e}")
-        tmp.unlink(missing_ok=True)

@@ -13,7 +13,7 @@ from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import DownloadRequired
-from wgsextract_cli.core.microarray.raw_info import quick_raw_sex
+from wgsextract_cli.core.microarray.raw_info import raw_rows_sex
 from wgsextract_cli.core.microarray.raw_liftover import ChainLifter
 from wgsextract_cli.core.microarray.raw_liftover_chains import (
     BUILD_NAMES,
@@ -477,7 +477,7 @@ def export_raw_vcf(
         raise UsageError(
             "No input sites have verified reference bases; supply a matching indexed --ref FASTA."
         )
-    sex = quick_raw_sex(input_path) or "unknown"
+    sex = raw_rows_sex(raw.header, raw.rows) or "unknown"
     details: dict[str, object] = {
         "source_build": source,
         "target_build": target,

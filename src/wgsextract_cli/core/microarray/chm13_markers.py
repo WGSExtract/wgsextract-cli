@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import csv
 import re
 from collections.abc import Mapping
 
 from wgsextract_cli.core.chromosomes import chromosome_name
-from wgsextract_cli.core.microarray.indel_probes import _manifest_stream
+from wgsextract_cli.core.microarray.indel_probes import _manifest_stream, manifest_rows
 from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
     get_template_format,
@@ -29,23 +28,9 @@ def manifest_exclusions(
 ) -> tuple[set[str], dict[tuple[str, int], str]]:
     ids: set[str] = set()
     sites: dict[tuple[str, int], str] = {}
-    required = {"Name", "SNP", "GenomeBuild", "Chr", "MapInfo", "SourceSeq"}
     for path in bindings.values():
         with _manifest_stream(path) as stream:
-            reader = csv.reader(stream)
-            for header in reader:
-                header = [field.strip() for field in header]
-                if required <= set(header):
-                    break
-            else:
-                raise WGSExtractError(
-                    "Indel manifest lacks Illumina probe/sequence columns."
-                )
-            for fields in reader:
-                fields = [field.strip() for field in fields]
-                if fields and fields[0] == "[Controls]":
-                    break
-                row = dict(zip(header, fields, strict=False))
+            for row in manifest_rows(stream):
                 allele_groups = re.findall(
                     r"\[([^\]]+)\]",
                     row.get("SNP", "") + " " + row.get("SourceSeq", ""),

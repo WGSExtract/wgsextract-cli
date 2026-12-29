@@ -111,6 +111,11 @@ class AncestryRelateParams(Params):
             block_size=self.segment_block_size,
         )
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.inputs:
+            raise UsageError("ancestry relate needs at least one input file.")
+
     def default_outdir(self) -> Path:
         """The first input's folder; for a sketch in an earlier run's
         ``somalier/`` folder, that run's folder."""

@@ -513,14 +513,14 @@ def _run(
         default_outdir = getattr(params, "outdir", None) is None and not settings.get(
             "output_directory"
         )
-        params = _one_vcf_input(with_config_defaults(params))
-        if not params.PRIVATE_PROVENANCE:
-            result.provenance.params = redact_params(params.to_dict())
         unregister = (
             cancel.on_cancel(lambda: proc_registry.cancel(scope)) if cancel else None
         )
         created = None
         try:
+            params = _one_vcf_input(with_config_defaults(params))
+            if not params.PRIVATE_PROVENANCE:
+                result.provenance.params = redact_params(params.to_dict())
             checkpoint()
             report("start", params.COMMAND, 0.0)
             verify_platform_support(params)

@@ -996,3 +996,43 @@ def test_fetch_fasta_bases_failed_contig_leaves_only_its_sites_unknown(
     _faidx_spy(monkeypatch, fail_contig="chr2")
     bases = fetch_fasta_bases(three_contig_fasta, {"1": [1, 2], "2": [1, 2], "X": [3]})
     assert bases == {("1", 1): "A", ("1", 2): "C", ("X", 3): "A"}
+
+
+def test_m28_large_raw_optional_sex_does_not_abort(tmp_path, reference):
+    raw = tmp_path / "large.txt"
+    raw.write_text(
+        "# Reference build: GRCh37\n# strand: forward\n"
+        + "#"
+        + "x" * (32 << 20)
+        + "\nrs1\t1\t1\tAG\n"
+    )
+    details = export_raw_vcf(
+        raw, tmp_path / "out.vcf.gz", tmp_path / "audit.tsv", ref=str(reference)
+    )
+    assert details["vcf_sites"] == 1
+    assert details["inferred_sex"] == "unknown"
+
+
+def test_m28_gvcf_otherend_is_not_end(tmp_path, reference):
+    from wgsextract_cli.commands.microarray.vcf import _expand_gvcf_targets
+
+    source = tmp_path / "in.vcf"
+    source.write_text(
+        '##fileformat=VCFv4.2\n##contig=<ID=1,length=100>\n##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n##INFO=<ID=OTHEREND,Number=1,Type=Integer,Description="Other">\n##ALT=<ID=NON_REF,Description="Nonref">\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n1\t10\t.\tA\t<NON_REF>\t.\t.\tEND=20\tGT:DP\t0/0:20\n1\t15\t.\tA\t.\t.\t.\tOTHEREND=15\tGT:DP\t0/0:20\n'
+    )
+    targets = tmp_path / "targets.tsv"
+    targets.write_text("1\t15\n1\t16\n")
+    output = tmp_path / "out.vcf.gz"
+    _expand_gvcf_targets(
+        str(source),
+        str(output),
+        ref_vcf_tab=str(targets),
+        ref_fasta=str(reference),
+        selection=[],
+        outdir=str(tmp_path),
+    )
+    records = run_command(
+        ["bcftools", "view", "-H", str(output)], capture_output=True
+    ).stdout.splitlines()
+    assert [line.split("\t")[1] for line in records] == ["15", "16"]
+    assert records[1] == "1\t16\t.\tA\t.\t.\t.\t.\tGT:DP\t0/0:."

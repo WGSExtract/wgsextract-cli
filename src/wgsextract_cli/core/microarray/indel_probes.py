@@ -70,6 +70,23 @@ def _manifest_stream(path: str) -> Iterator[TextIO]:
         yield stream
 
 
+def manifest_rows(stream: TextIO) -> Iterator[dict[str, str]]:
+    """Read stripped Illumina probe rows up to the controls section."""
+    required = {"Name", "SNP", "GenomeBuild", "Chr", "MapInfo", "SourceSeq"}
+    reader = csv.reader(stream)
+    for fields in reader:
+        header = [field.strip() for field in fields]
+        if required <= set(header):
+            break
+    else:
+        raise WGSExtractError("Indel manifest lacks Illumina probe/sequence columns.")
+    for fields in reader:
+        fields = [field.strip() for field in fields]
+        if fields and fields[0] == "[Controls]":
+            break
+        yield dict(zip(header, fields, strict=False))
+
+
 def read_indel_manifest(
     path: str, *, indel_ids: set[str] | None = None
 ) -> dict[tuple[str, str, int], IndelProbe]:
@@ -81,23 +98,11 @@ def read_indel_manifest(
     """
     if not Path(path).is_file():
         raise WGSExtractError(f"Indel manifest not found: {path}")
-    required = {"Name", "SNP", "GenomeBuild", "Chr", "MapInfo", "SourceSeq"}
     probes: dict[tuple[str, str, int], IndelProbe] = {}
     contexts: dict[tuple[str, str, int], str] = {}
     rejected: set[tuple[str, str, int]] = set()
     with _manifest_stream(path) as stream:
-        reader = csv.reader(stream)
-        for header in reader:
-            if required <= set(header):
-                break
-        else:
-            raise WGSExtractError(
-                "Indel manifest lacks Illumina probe/sequence columns."
-            )
-        for fields in reader:
-            if fields and fields[0] == "[Controls]":
-                break
-            row = dict(zip(header, fields, strict=False))
+        for row in manifest_rows(stream):
             if row.get("SNP") not in {"[I/D]", "[D/I]"}:
                 continue
             if indel_ids is not None and row.get("Name"):

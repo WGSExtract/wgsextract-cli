@@ -246,17 +246,14 @@ func (w *diskUsageWalk) directoryBytes(rootPath string, opts *DiskUsageOptions, 
 		}()
 
 		visited := 0
-		for len(stack) > 0 && visited < maxEntries {
+		for len(stack) > 0 {
 			if err := w.ctx.Err(); err != nil {
 				w.failed(err)
 				break
 			}
 			top := &stack[len(stack)-1]
 			if top.idx >= len(top.pending) {
-				remaining := maxEntries - visited
-				if remaining <= 0 {
-					break
-				}
+				remaining := maxEntries - visited + 1
 				batch := diskWalkBatchSize
 				if remaining < batch {
 					batch = remaining
@@ -275,6 +272,10 @@ func (w *diskUsageWalk) directoryBytes(rootPath string, opts *DiskUsageOptions, 
 				top.idx = 0
 			}
 
+			if visited == maxEntries {
+				w.failed(errors.New("disk walk entry limit reached"))
+				break
+			}
 			entry := top.pending[top.idx]
 			top.idx++
 			visited++
@@ -314,9 +315,6 @@ func (w *diskUsageWalk) directoryBytes(rootPath string, opts *DiskUsageOptions, 
 			} else if meta.IsRegular {
 				total += countSize(meta)
 			}
-		}
-		if visited == maxEntries {
-			w.failed(errors.New("disk walk entry limit reached"))
 		}
 		return nil
 	}); err != nil {
