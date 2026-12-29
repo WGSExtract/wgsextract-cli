@@ -287,17 +287,54 @@ def test_ensure_vcf_prepared_requires_bgzip(tmp_path):
 
 
 @needs_tools("bgzip", "tabix")
-def test_1924_concurrent_vcf_preparation_produces_one_indexed_copy(tmp_path):
+def test_1924_concurrent_vcf_preparation_produces_one_indexed_copy(
+    tmp_path, monkeypatch
+):
+    from contextlib import contextmanager
+    from threading import Event, Lock
+
     vcf = tmp_path / "in.vcf"
     header = (
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=chr1,length=50000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     )
-    body = "".join(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n" for pos in range(1, 50_001))
+    body = "chr1\t50000\t.\tA\tG\t.\tPASS\t.\n"
     vcf.write_bytes((header + body).encode("utf-8"))
     # Make both calls prepare the same output even if scratch allocation races.
     input_scratch_directory(tmp_path)
+    original_lock = variant_files.build_lock
+    original_run = variant_files.run_command
+    bgzip_entered, second_attempt = Event(), Event()
+    state_lock = Lock()
+    attempts, compressions = [], []
+
+    @contextmanager
+    def observed_lock(path, *args, **kwargs):
+        with state_lock:
+            attempts.append(path)
+            second = len(attempts) == 2
+        if second:
+            assert bgzip_entered.wait(30), (
+                "first compressor did not reach its lock-held boundary"
+            )
+            assert Path(path).is_file(), "the first preparation must own the real lock"
+            second_attempt.set()
+        with original_lock(path, *args, **kwargs):
+            yield
+
+    def observed_run(command, *args, **kwargs):
+        if Path(command[0]).stem == "bgzip":
+            with state_lock:
+                compressions.append(command)
+            bgzip_entered.set()
+            assert second_attempt.wait(30), (
+                "second preparation did not reach lock acquisition"
+            )
+        return original_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(variant_files, "build_lock", observed_lock)
+    monkeypatch.setattr(variant_files, "run_command", observed_run)
     start = Barrier(2, timeout=30)
 
     def prepare():
@@ -308,6 +345,8 @@ def test_1924_concurrent_vcf_preparation_produces_one_indexed_copy(tmp_path):
         first, second = pool.submit(prepare), pool.submit(prepare)
         path = first.result(timeout=60)
         assert path == second.result(timeout=60)
+    assert len(compressions) == 1
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
     assert _tabix_fetch(path, "chr1", 50000, 50000) == [
         "chr1\t50000\t.\tA\tG\t.\tPASS\t."
     ]

@@ -92,6 +92,78 @@ class Uninstall:
         return output
 
 
+def _wait_for_lock_attempt(process, marker: Path) -> None:
+    deadline = time.monotonic() + 30
+    while not marker.exists():
+        if process.poll() is not None or time.monotonic() >= deadline:
+            process_registry.terminate_trees([process])
+            output, _ = process.communicate(timeout=120)
+            raise AssertionError(
+                f"Uninstaller did not reach a contended cache lock: {output}"
+            )
+        time.sleep(0.005)
+
+
+def _observe_uninstall_lock(
+    uninstall: Uninstall, marker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if uninstall.posix:
+        folder = marker.with_name(marker.name + "-tools")
+        folder.mkdir()
+        original_path = uninstall.env["PATH"]
+        for name in ("flock", "lockf", "perl"):
+            tool = shutil.which(name, path=original_path)
+            if tool is None:
+                continue
+            real = str(Path(tool).resolve())
+            code = f"""import os, subprocess, sys
+from pathlib import Path
+real = {real!r}
+name = {name!r}
+arguments = sys.argv[1:]
+probe = arguments.copy()
+if name == 'flock':
+    probe[probe.index('-w') + 1] = '0'
+elif name == 'lockf':
+    probe[probe.index('-t') + 1] = '0'
+else:
+    probe[-1] = '0'
+    probe[probe.index('-e') + 1] = probe[probe.index('-e') + 1].replace('sleep 1', '')
+result = subprocess.run([real, *probe], pass_fds=(9,), capture_output=True)
+expected = 75 if name == 'lockf' else 1
+if result.returncode != expected:
+    raise SystemExit('lock probe did not report contention: ' + repr(result.stderr))
+Path({str(marker)!r}).write_text('blocked', encoding='utf-8')
+os.execv(real, [real, *arguments])
+"""
+            python_tool(folder, name, code)
+        uninstall.env["PATH"] = str(folder) + os.pathsep + original_path
+    else:
+        original_command = uninstall.command
+        source = (ROOT / "scripts/windows_install_layout.ps1").read_text(
+            encoding="utf-8"
+        )
+        anchor = "            Start-Sleep -Milliseconds 500"
+        assert source.count(anchor) == 1
+        escaped = str(marker).replace("'", "''")
+        observed = marker.with_suffix(".ps1")
+        observed.write_text(
+            source.replace(
+                anchor,
+                f"            [IO.File]::WriteAllText('{escaped}', 'blocked')\n"
+                + anchor,
+            ),
+            encoding="utf-8",
+        )
+
+        def command(install):
+            argv = original_command(install)
+            argv[argv.index("-File") + 1] = str(observed)
+            return argv
+
+        monkeypatch.setattr(uninstall, "command", command)
+
+
 @pytest.fixture
 def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The cache folder of a user whose ~/.cache doesn't exist yet."""
@@ -315,14 +387,17 @@ def test_3105_uninstall_waits_for_an_install_that_is_recording_its_use(
     uninstall: Uninstall,
     use_install: Callable[[str], Path],
     basecall: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Without the shared lock, the entry went between the other install's check
     that it exists and its use."""
     install = use_install("one")
     basecall()
+    marker = cache.parents[2] / "uninstall-lock-attempt"
+    _observe_uninstall_lock(uninstall, marker, monkeypatch)
     with exclusive_lock(cache / "installs" / "records"):
         process = uninstall.start(install)
-        time.sleep(4)
+        _wait_for_lock_attempt(process, marker)
         assert process.poll() is None
         use = cache / "installs" / "other" / "dorado-models" / MODEL
         use.parent.mkdir(parents=True)
@@ -334,16 +409,40 @@ def test_3105_uninstall_waits_for_an_install_that_is_recording_its_use(
 
 
 def test_3105_recording_waits_for_an_uninstall_and_survives_its_cleanup(
-    cache: Path, use_install: Callable[[str], Path]
+    cache: Path, use_install: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     use_install("one")
     entry = cache / "dorado-models" / "new"
     guard = cache / "installs" / "records.guard"
     guard.parent.mkdir(parents=True)
+    from contextlib import contextmanager
+
+    from wgsextract_cli.core import cache_records
+
+    attempted = threading.Event()
+
+    @contextmanager
+    def observed_lock(path, *args, **kwargs):
+        assert Path(path) == guard.with_suffix("")
+        checks = 0
+        original_checkpoint = kwargs.pop("checkpoint", None)
+
+        def checkpoint():
+            nonlocal checks
+            if original_checkpoint is not None:
+                original_checkpoint()
+            checks += 1
+            if checks == 2:
+                attempted.set()
+
+        with exclusive_lock(path, *args, checkpoint=checkpoint, **kwargs):
+            yield
+
+    monkeypatch.setattr(cache_records, "exclusive_lock", observed_lock)
     recorder = threading.Thread(target=record_cache_use, args=(entry,))
     with exclusive_lock(guard.with_suffix("")):
         recorder.start()
-        time.sleep(0.5)
+        assert attempted.wait(30), "recorder did not retry the held lock"
         assert not list(cache.glob("installs/*/dorado-models/new"))
         if sys.platform != "win32":
             # As uninstall.sh does; Windows refuses while the recorder has it open.
@@ -471,17 +570,21 @@ def test_3105_uninstall_sh_locks_with_what_the_system_has_or_keeps_the_cache(
     use_install: Callable[[str], Path],
     basecall: Callable[..., None],
     locker: str | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if locker and not any(Path(d, locker).exists() for d in ("/usr/bin", "/bin")):
         pytest.skip(f"no {locker}")
     uninstall = Uninstall(cache.parents[1], posix=True)
     only_lockers(uninstall, tmp_path / "bin", *([locker] if locker else []))
+    marker = tmp_path / "uninstall-lock-attempt"
+    if locker:
+        _observe_uninstall_lock(uninstall, marker, monkeypatch)
     install = use_install("one")
     basecall()
     with exclusive_lock(cache / "installs" / "records"):
         process = uninstall.start(install)
         if locker:
-            time.sleep(2)
+            _wait_for_lock_attempt(process, marker)
             assert process.poll() is None
             assert (cache / "dorado-models" / MODEL).is_dir()
         else:
