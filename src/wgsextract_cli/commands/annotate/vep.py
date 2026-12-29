@@ -539,11 +539,11 @@ def _run_vep_on_input(
                 preprocess_vcf_chr_prefix(vep_input_vcf, chr_vcf, threads)
                 vep_input_vcf = chr_vcf
 
-            vcf_type = (
-                detect_vcf_type(current_input)
-                if params.vcf_type == "auto"
-                else params.vcf_type
-            )
+            vcf_type = params.vcf_type
+            if vcf_type == "auto":
+                # Alignment calling above makes small variants regardless of the
+                # BAM/CRAM name; only supplied callsets need filename inference.
+                vcf_type = "snp-indel" if is_bam else detect_vcf_type(current_input)
             # Reports stay in scratch until the result and index publish successfully.
             with atomic_output(final_output, private_staging=True) as vep_output:
                 vep_cmd = _build_vep_command(
