@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -144,8 +144,13 @@ func executableFingerprint(executable string) string {
 	if realPath, err := filepath.EvalSymlinks(exePath); err == nil {
 		exePath = realPath
 	}
-	if info, err := os.Stat(exePath); err == nil {
-		return fmt.Sprintf("%s|%d|%d", exePath, info.Size(), info.ModTime().UnixNano())
+	// Package installs normally replace the executable object. Include its full
+	// identity and change time without reading executable data (or recalling it).
+	// An in-place, same-object edit can still collide on coarse change times;
+	// package/source changes without an executable change need explicit invalidation.
+	if meta, err := confined.StatPath(exePath, true); err == nil {
+		id := meta.ObjectID()
+		return fmt.Sprintf("%s|%d|%d|%d|%d|%s|%d", exePath, meta.Size, meta.MtimeNs, id.Dev, id.Ino, id.Ino128, meta.CtimeNs)
 	}
 	return exePath
 }
