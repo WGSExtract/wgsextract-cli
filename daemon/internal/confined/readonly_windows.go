@@ -24,10 +24,10 @@ func RepairReadOnlyFileInDir(parent *os.File, name string, record func() error) 
 	if err := verifyWindowsLocalParent(parent); err != nil {
 		return false, err
 	}
-	// Unlike config readers, this mutation handle excludes replacement until
-	// the marker commits or rollback restores the attributes on this object.
-	// Config repair holds the same settings lock as config saves, so those
-	// writers wait for repair rather than opening a competing rename handle.
+	// Config repair holds the same settings lock as config saves, excluding
+	// cooperating writers until the marker commits or rollback finishes.
+	// This handle only pins rollback to the original object; it does not
+	// prevent replacement by writers that ignore the settings lock.
 	const fileWriteAttributes = 0x100
 	h, err := ntOpenRelativeNoFollow(syscall.Handle(parent.Fd()), name,
 		ntSynchronize|ntFileReadAttributes|fileWriteAttributes, ntFileShareRead,

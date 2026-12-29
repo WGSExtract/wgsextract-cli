@@ -4,10 +4,12 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -77,8 +79,18 @@ func TestConfigReadOnlyRepairSerializesAtomicSavesWindows(t *testing.T) {
 				t.Fatalf("save completed while repair held config lock: %v", err)
 			case <-time.After(100 * time.Millisecond):
 			}
-			if err := os.Remove(settingsLock); err != nil {
-				t.Fatal(err)
+			// A polling lock reader may briefly deny deletion on Windows.
+			// Keep retries well below repair's one-second acquisition timeout.
+			deadline = time.Now().Add(200 * time.Millisecond)
+			for {
+				err := os.Remove(settingsLock)
+				if err == nil {
+					break
+				}
+				if (!errors.Is(err, syscall.Errno(32)) && !errors.Is(err, syscall.ERROR_ACCESS_DENIED)) || time.Now().After(deadline) {
+					t.Fatal(err)
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
 			err = <-repaired
 			repaired = nil
@@ -94,9 +106,17 @@ func TestConfigReadOnlyRepairSerializesAtomicSavesWindows(t *testing.T) {
 			if err != nil || string(old) != "cpu_threads = 2\n" {
 				t.Fatalf("existing reader: %q (%v)", old, err)
 			}
+			want := "cpu_threads = 3\n"
+			if writer == "remote access" {
+				want = "cpu_threads = 2\n\n[remote_access]\nenabled = false\n"
+			}
 			current, err := os.ReadFile(path)
-			if err != nil || string(current) == string(old) {
-				t.Fatalf("replacement not visible: %q (%v)", current, err)
+			if err != nil || string(current) != want {
+				t.Fatalf("saved config: got %q, want %q (%v)", current, want, err)
+			}
+			info, err := os.Stat(path)
+			if err != nil || info.Mode().Perm()&0o200 == 0 {
+				t.Fatalf("saved config is not writable: %v (%v)", info, err)
 			}
 		})
 	}
