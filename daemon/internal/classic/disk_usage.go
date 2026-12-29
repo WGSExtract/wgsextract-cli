@@ -27,9 +27,10 @@ type DiskUsageOptions struct {
 	ExcludePaths []string
 	SeenInodes   map[string]struct{}
 	// HardlinkSizes receives the unique hardlinks included in this walk's total.
-	HardlinkSizes map[string]int64
-	MaxDepth      int
-	MaxEntries    int
+	HardlinkSizes           map[string]int64
+	RequireCompleteIdentity bool
+	MaxDepth                int
+	MaxEntries              int
 }
 
 func isUnsafeFSPath(p string) bool {
@@ -119,6 +120,15 @@ func countMetaSize(meta confined.FileMeta, seenInodes map[string]struct{}) int64
 	return meta.Size
 }
 
+func countBridgeMetaSize(meta confined.FileMeta, seen map[string]struct{}, requireComplete bool) (int64, error) {
+	if requireComplete && meta.IsRegular && meta.Nlink > 1 {
+		if _, ok := meta.CompleteID(); !ok {
+			return 0, confined.ErrUnknownIdentity
+		}
+	}
+	return countMetaSize(meta, seen), nil
+}
+
 // RecursiveDirectoryBytes sums regular-file bytes under rootPath, matching
 // gui/examples/WGSExtract/transforms/disk-usage.mjs:
 //   - follows a symlinked root directory itself (via CanonicalPath)
@@ -132,6 +142,18 @@ func countMetaSize(meta confined.FileMeta, seenInodes map[string]struct{}) int64
 func RecursiveDirectoryBytes(rootPath string, opts *DiskUsageOptions) int64 {
 	walk := diskUsageWalk{ctx: context.Background()}
 	return walk.directoryBytes(rootPath, opts, false)
+}
+
+// MeasureDirectoryBytes returns complete native totals and the full identities of
+// hardlinks counted, for the offline Node bridge. Missing roots count as zero;
+// partial walks and unavailable hardlink identities are errors, not cacheable totals.
+func MeasureDirectoryBytes(root string, excludes []string) (int64, map[string]int64, error) {
+	links := make(map[string]int64)
+	walk := diskUsageWalk{ctx: context.Background()}
+	bytes := walk.directoryBytes(root, &DiskUsageOptions{
+		ExcludePaths: excludes, HardlinkSizes: links, RequireCompleteIdentity: true,
+	}, true)
+	return bytes, links, walk.err
 }
 
 // Keep summing after filesystem errors, as Classic does, but let callers that
@@ -177,7 +199,11 @@ func (w *diskUsageWalk) directoryBytes(rootPath string, opts *DiskUsageOptions, 
 	}
 
 	countSize := func(meta confined.FileMeta) int64 {
-		size := countMetaSize(meta, seenInodes)
+		size, err := countBridgeMetaSize(meta, seenInodes, opts != nil && opts.RequireCompleteIdentity)
+		if err != nil {
+			w.failed(err)
+			return 0
+		}
 		if size > 0 && opts != nil && opts.HardlinkSizes != nil {
 			if id, ok := meta.CompleteID(); meta.Nlink > 1 && ok && (id.Ino != 0 || id.Ino128 != "") {
 				opts.HardlinkSizes[fmt.Sprintf("%d:%s", id.Dev, meta.FileIDText())] = size

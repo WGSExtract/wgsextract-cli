@@ -1,4 +1,6 @@
 // Shared async offline disk-usage helpers for WGSExtract library list transforms.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -37,7 +39,7 @@ function countInodeSize(info, seenInodes) {
  * canonical paths in `excludePaths`, and deduplicates hardlinks via `seenInodes`
  * using 64-bit `bigint` device/inode numbers.
  */
-export async function recursiveDirectoryBytes(rootPath, { excludePaths = [], seenInodes = new Set() } = {}) {
+async function nodeDirectoryBytes(rootPath, { excludePaths = [], seenInodes = new Set() } = {}) {
     if (!rootPath || typeof rootPath !== "string") return 0;
     const resolvedRoot = await canonicalPath(rootPath);
     const excluded = await Promise.all(excludePaths.filter(Boolean).map((entry) => canonicalPath(entry)));
@@ -81,6 +83,62 @@ export async function recursiveDirectoryBytes(rootPath, { excludePaths = [], see
     }
     await walk(resolvedRoot);
     return total;
+}
+
+const execFileAsync = promisify(execFile);
+
+/** Full native identities on Windows; an explicit legacy result if the bridge fails.
+ * WGSEXTRACTD_BIN is the existing daemon override; otherwise use the installed PATH.
+ * The daemon runs once per root, offline. No per-file processes or HTTP server.
+ */
+export async function recursiveDirectoryUsage(rootPath, {
+    platform = process.platform,
+    daemonPath = process.env.WGSEXTRACTD_BIN?.trim() || "wgsextractd",
+    warn = console.warn,
+    excludePaths = [],
+    seenInodes = new Set(),
+} = {}) {
+    if (!rootPath || typeof rootPath !== "string") return { bytes: 0, identity: "full" };
+    if (platform === "win32") {
+        try {
+            const root = await canonicalPath(rootPath);
+            const excluded = await Promise.all(excludePaths.filter(Boolean).map(canonicalPath));
+            const request = execFileAsync(daemonPath, ["disk-usage"], {
+                windowsHide: true, maxBuffer: 64 * 1024 * 1024,
+            });
+            // execFile does not accept an input option. Ending stdin also lets the
+            // daemon verify that this is exactly one JSON request.
+            request.child.stdin.on("error", () => {}); // Early exit is reported by execFile.
+            request.child.stdin.end(JSON.stringify({ root, excludePaths: excluded }));
+            const { stdout } = await request;
+            const result = JSON.parse(stdout);
+            if (!Number.isFinite(result.bytes) || result.bytes < 0
+                || !result.hardlinkSizes || typeof result.hardlinkSizes !== "object"
+                || Array.isArray(result.hardlinkSizes)) throw new Error("invalid disk-usage response");
+            const links = Object.entries(result.hardlinkSizes);
+            if (links.some(([key, size]) => !/^\d+:\d+$/.test(key) || !Number.isFinite(size) || size < 0)) {
+                throw new Error("invalid disk-usage identity");
+            }
+            let bytes = result.bytes;
+            // A separate namespace prevents a full ID from aliasing a legacy
+            // index if another root in this same display refresh used fallback.
+            for (const [key, size] of links) {
+                if (seenInodes.has(`full:${key}`)) bytes -= size;
+            }
+            if (bytes < 0) throw new Error("invalid disk-usage total");
+            for (const [key] of links) seenInodes.add(`full:${key}`);
+            return { bytes, identity: "full" };
+        } catch {
+            warn("Disk usage is using legacy file identity because the native query failed; hardlink totals may be inaccurate.");
+            return { bytes: await nodeDirectoryBytes(rootPath, { excludePaths, seenInodes }), identity: "legacy" };
+        }
+    }
+    return { bytes: await nodeDirectoryBytes(rootPath, { excludePaths, seenInodes }), identity: "full" };
+}
+
+/** Numeric compatibility entry point for the library transforms. */
+export async function recursiveDirectoryBytes(rootPath, options = {}) {
+    return (await recursiveDirectoryUsage(rootPath, options)).bytes;
 }
 
 const scanConcurrency = 32;

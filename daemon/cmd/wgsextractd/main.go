@@ -86,6 +86,12 @@ func readAllowedPathsFromConfig(configPath string) []string {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "disk-usage":
+			if err := runDiskUsage(os.Stdin, os.Stdout); err != nil {
+				fmt.Fprintf(os.Stderr, "wgsextractd disk-usage: %v\n", err)
+				os.Exit(1)
+			}
+			return
 		case "probe-dataless":
 			os.Exit(runProbeDataless())
 		case "sniff":
