@@ -91,7 +91,12 @@ samblaster = ">=0.1.26,<0.2"
 # Reads GERP bigWig scores for `annotate gerp`; Bioconda builds Linux and macOS.
 pybigwig = ">=0.3.24,<0.4"
 
+[feature.bio-tools.target.linux-aarch64.dependencies]
+# Qualified Linux aligners release; keep stock bwa for --native-aligners off.
+wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-aligners-5/wgse-bwa-0.14.2-linuxaarch64_wgse_1.conda", sha256 = "f82e99e36917ff11a33a27a5863d359192f36159de5941cd23704e89bf2e3341" }
+
 [feature.bio-tools.target.linux-64.dependencies]
+wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-aligners-5/wgse-bwa-0.14.2-linux64_wgse_1.conda", sha256 = "992a703c49e9ff02ffa10e21bed4d22efd1944373322d5b523ac06196fceabb6" }
 wget = ">=1.25,<2"
 # Used for BAM indexing and conversion; the osx-arm64 build segfaults
 # even on --version.

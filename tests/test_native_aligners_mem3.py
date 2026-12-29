@@ -401,9 +401,10 @@ def test_compact_sorts_after_mapping_when_only_that_fits(
     assert not list(tmp_path.rglob("*.staged-*/*.bam"))
 
 
-@pytest.mark.usefixtures("linux_x86_64")
+@pytest.mark.usefixtures("linux")
+@pytest.mark.parametrize("wgse_bwa_installed", [False, True])
 def test_saved_compact_mapping_resumes_when_more_ram_is_free(
-    tmp_path, compact_reads, ram, monkeypatch
+    tmp_path, compact_reads, staging_bin, ram, monkeypatch, wgse_bwa_installed
 ):
     real_pipeline = staged_alignment.run_pipeline
     steps = []
@@ -418,6 +419,13 @@ def test_saved_compact_mapping_resumes_when_more_ram_is_free(
     with pytest.raises(WGSExtractError, match="interrupted"):
         _align(compact_reads, tmp_path / "out")
     ram(64 * GIB)
+    if wgse_bwa_installed:
+        # Installing wgse-bwa must not discard a saved compact MEM3 mapping.
+        _install_build(
+            staging_bin,
+            "bwa",
+            _capabilities("bwa", metal_available=False, metal_hardware_supported=False),
+        )
 
     bam, result = _align(compact_reads, tmp_path / "out")
 

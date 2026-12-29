@@ -54,6 +54,7 @@ from wgsextract_cli.core.native_aligners import (
     installed_build,
     native_gpu_preference,
     native_setting,
+    on_linux,
     on_windows_x64,
     platform_binaries,
     windows_mem3,
@@ -395,27 +396,36 @@ def native_short_read_aligner(
     (AlignerCommand.memory_model).
     bwa-mem3 (wgse-bwa-mem3 on Apple Silicon, Bioconda's on Linux) writes
     either's exact records faster, so it runs in their place when it fits
-    (bwa_mem3_stand_in), ahead of a GPU build.
+    (bwa_mem3_stand_in), except Linux auto mode prefers a usable wgse-bwa.
+    Saved compact MEM3 work keeps its original aligner.
     wgse-bwa reads the reference's dense suffix-array file only when the run
     asks (job.dense_suffix_array, dense_suffix_array.for_alignment); it
     counts as index memory.
     """
 
-    # bwa-mem3 goes first, then the build (on its GPU when it fits), then
-    # upstream. Even on Linux with an NVIDIA GPU: on an RTX 3090 and a Ryzen 5
-    # 5600X, bwa-mem3 --compat=bwa-mem on the CPU aligned 5M pairs in 98 s
-    # against wgse-bwa --cuda's 131 s, with the same records (#736).
-    stand_in = bwa_mem3_stand_in(
-        job,
-        tool,
-        ref,
-        threads=threads,
-        memory=memory,
-        samblaster=samblaster,
-        reads=reads,
-        read_length=read_length,
-        additional_ram_bytes=additional_ram_bytes,
-    )
+    # Linux auto mode uses the qualified wgse-bwa package first (#3058).
+    # Explicit choices and saved compact work retain the MEM3-first order.
+    native = None
+    if (
+        on_linux()
+        and tool == "bwa"
+        and requested_aligner(job) == "auto"
+        and not job.compact_checkpoint
+    ):
+        native = find_native_aligner(tool, job.native_aligners, probe=True)
+    stand_in = None
+    if native is None:
+        stand_in = bwa_mem3_stand_in(
+            job,
+            tool,
+            ref,
+            threads=threads,
+            memory=memory,
+            samblaster=samblaster,
+            reads=reads,
+            read_length=read_length,
+            additional_ram_bytes=additional_ram_bytes,
+        )
     dense = bool(job.dense_suffix_array)
     if stand_in is not None:
         if announce:
@@ -423,7 +433,8 @@ def native_short_read_aligner(
             if not stand_in.staged:
                 stand_in.announce()
         return stand_in, stand_in.sort_memory(memory)
-    native = find_native_aligner(tool, job.native_aligners)
+    if native is None:
+        native = find_native_aligner(tool, job.native_aligners)
     if tool != "bwa":
         if announce:
             aligner_name = native.binary if native else tool
