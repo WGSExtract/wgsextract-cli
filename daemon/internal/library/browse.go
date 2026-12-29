@@ -806,6 +806,8 @@ func (s *Service) resolveGenomeSelectionWith(
 				selErr = errFileOnlineOnly(base)
 			} else if errors.Is(ierr, confined.ErrSymlink) || errors.Is(ierr, confined.ErrNotRegular) {
 				selErr = errPathNotAllowed("This location is not available.")
+			} else if errors.Is(ierr, errInvalidGzipContent) {
+				selErr = errUsage("Choose a supported genome file.")
 			} else {
 				selErr = errFileChanged()
 			}
