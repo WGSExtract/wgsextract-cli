@@ -371,8 +371,9 @@ type Server struct {
 	onBeforeNativeSubmit           func()
 	onResultReaderWait             func(gen uint64)
 	onRestartAdmissionWait         func()
-	onSettingsDiskRead             func(kind, path string)
-	renameForMove                  func(from, to string) error
+	// onSettingsDiskRead observes parsed-cache misses, not content validation reads.
+	onSettingsDiskRead func(kind, path string)
+	renameForMove      func(from, to string) error
 
 	settingsCache settingsFileCache
 

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,17 +12,22 @@ import (
 	"sync"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
 // pathStatStamp is a comparable filesystem stat fingerprint for a file or directory.
 type pathStatStamp struct {
-	Path      string
-	Exists    bool
-	IsDir     bool
-	Size      int64
-	ModTimeNS int64
-	Mode      os.FileMode
+	ID          confined.ObjectID
+	CtimeNS     int64
+	Digest      [sha256.Size]byte
+	ReadFailure uint64
+	Path        string
+	Exists      bool
+	IsDir       bool
+	Size        int64
+	ModTimeNS   int64
+	Mode        os.FileMode
 }
 
 func statPathStamp(path string) pathStatStamp {
@@ -35,7 +39,13 @@ func statPathStamp(path string) pathStatStamp {
 	if err != nil {
 		return pathStatStamp{Path: cleaned, Exists: false}
 	}
+	meta, metaErr := confined.StatPath(cleaned, true)
+	var readFailure uint64
+	if metaErr != nil {
+		readFailure = cacheFileFailure.Add(1)
+	}
 	return pathStatStamp{
+		ID: meta.ObjectID(), CtimeNS: meta.CtimeNs, ReadFailure: readFailure,
 		Path:      cleaned,
 		Exists:    true,
 		IsDir:     info.IsDir(),
@@ -59,6 +69,14 @@ func writeStampToHash(h interface{ Write([]byte) (int, error) }, st pathStatStam
 	binary.LittleEndian.PutUint64(buf[12:20], uint64(st.ModTimeNS))
 	binary.LittleEndian.PutUint32(buf[20:24], uint32(st.Mode))
 	_, _ = h.Write(buf[:24])
+	binary.LittleEndian.PutUint64(buf[:8], st.ID.Dev)
+	binary.LittleEndian.PutUint64(buf[8:16], st.ID.Ino)
+	binary.LittleEndian.PutUint64(buf[16:24], uint64(st.CtimeNS))
+	binary.LittleEndian.PutUint64(buf[24:], st.ReadFailure)
+	_, _ = h.Write(buf[:])
+	_, _ = h.Write([]byte(st.ID.Ino128))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(st.Digest[:])
 }
 
 // --- Reference probe cache (POST /api/next/references) ---
@@ -163,12 +181,11 @@ func normalizeWatchedConfigLayers(layers []string, fallbackSingle string) []stri
 }
 
 func configLayersStamp(layers []string) string {
-	var b strings.Builder
+	h := sha256.New()
 	for _, layer := range layers {
-		st := statPathStamp(layer)
-		fmt.Fprintf(&b, "%s=%t:%d:%d:%d;", layer, st.Exists, st.Size, st.ModTimeNS, st.Mode)
+		writeStampToHash(h, contentPathStamp(layer))
 	}
-	return b.String()
+	return string(h.Sum(nil))
 }
 
 func equalStringSlices(a, b []string) bool {
@@ -531,7 +548,7 @@ func computeToolsCacheKey(wsGen, epoch uint64, diagnostics bool, paths toolsWatc
 		PythonBinDir:   statPathStamp(paths.PythonBinDir),
 		RuntimeDir:     statPathStamp(paths.RuntimeDir),
 		PixiEnvsDir:    statPathStamp(paths.PixiEnvsDir),
-		ActivationFile: statPathStamp(paths.ActivationFile),
+		ActivationFile: contentPathStamp(paths.ActivationFile),
 		PathDirsHash:   hashPathDirs(workerPath),
 	}
 }

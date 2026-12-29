@@ -116,6 +116,7 @@ func ParseByteRange(header string, size int64, bodyless bool, maxImplicitBytes i
 }
 
 type grantedFile struct {
+	revision           fileRevision
 	path               string
 	id                 confined.ObjectID
 	size               int64
@@ -350,13 +351,18 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 		if err != nil {
 			return nil, mapViewerOpenError(err, item.path)
 		}
+		revision, revisionErr := readFileRevision(vf.file, vf.meta)
 		_ = vf.Close()
+		if revisionErr != nil {
+			return nil, mapViewerOpenError(revisionErr, vf.canonical)
+		}
 
 		fileID, rerr := randomBase64URL(24)
 		if rerr != nil {
 			return nil, rerr
 		}
 		entries[fileID] = grantedFile{
+			revision:           revision,
 			path:               item.path,
 			id:                 vf.meta.ObjectID(),
 			size:               vf.meta.Size,
@@ -490,13 +496,18 @@ func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trac
 		if err != nil {
 			return nil, mapViewerOpenError(err, f)
 		}
+		revision, revisionErr := readFileRevision(vf.file, vf.meta)
 		_ = vf.Close()
+		if revisionErr != nil {
+			return nil, mapViewerOpenError(revisionErr, vf.canonical)
+		}
 
 		fileID, rerr := randomBase64URL(24)
 		if rerr != nil {
 			return nil, rerr
 		}
 		entries[fileID] = grantedFile{
+			revision:  revision,
 			path:      f,
 			id:        vf.meta.ObjectID(),
 			size:      vf.meta.Size,
@@ -658,7 +669,7 @@ func (fs *FileStore) ServeCfastaSlice(w http.ResponseWriter, r *http.Request, pa
 		}
 		meta := vf.meta
 		if !meta.IsRegular || !gf.id.Valid() || meta.ObjectID() != gf.id ||
-			meta.Size != gf.size || meta.MtimeNs != gf.mtimeNs || meta.CtimeNs != gf.ctimeNs {
+			meta.Size != gf.size || meta.MtimeNs != gf.mtimeNs || meta.CtimeNs != gf.ctimeNs || !gf.matchesRevision(vf) {
 			_ = vf.Close()
 			return nil, &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file changed. Open it again."}
 		}
@@ -819,7 +830,7 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 	handle := vf.file
 	meta := vf.meta
 	if !meta.IsRegular || !file.id.Valid() || meta.ObjectID() != file.id ||
-		meta.Size != file.size || meta.MtimeNs != file.mtimeNs || meta.CtimeNs != file.ctimeNs {
+		meta.Size != file.size || meta.MtimeNs != file.mtimeNs || meta.CtimeNs != file.ctimeNs || !file.matchesRevision(vf) {
 		return &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file changed. Open it again."}
 	}
 

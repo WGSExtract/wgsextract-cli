@@ -473,14 +473,6 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 	}
 
 	stamp := stampFromMeta(preMeta)
-	if cached, ok := s.settingsCache.getViewerTOML(canonical, stamp); ok {
-		return cached, true, nil
-	}
-
-	if s.onSettingsDiskRead != nil {
-		s.onSettingsDiskRead("viewer_toml", canonical)
-	}
-
 	var raw []byte
 	var handleMeta confined.FileMeta
 	var readErr error
@@ -517,6 +509,15 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 			readErr = confined.ErrTooLarge
 			return nil
 		}
+		after, err := confined.FileHandleMeta(f)
+		if err != nil {
+			readErr = err
+			return nil
+		}
+		if stampFromMeta(after) != stampFromMeta(meta) {
+			readErr = confined.ErrFileBusy
+			return nil
+		}
 		handleMeta = meta
 		raw = buf
 		return nil
@@ -531,6 +532,13 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 		return viewerSettingsTOML{}, false, readErr
 	}
 
+	digest := sha256.Sum256(raw)
+	if cached, ok := s.settingsCache.getViewerTOML(canonical, stampFromMeta(handleMeta), digest); ok {
+		return cached, true, nil
+	}
+	if s.onSettingsDiskRead != nil {
+		s.onSettingsDiskRead("viewer_toml", canonical)
+	}
 	var parsed viewerSettingsTOML
 	if len(raw) > 0 {
 		if uerr := toml.Unmarshal(raw, &parsed); uerr != nil {
@@ -538,7 +546,7 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 		}
 	}
 	if stampFromMeta(handleMeta) == stamp {
-		s.settingsCache.putViewerTOML(canonical, stamp, parsed)
+		s.settingsCache.putViewerTOML(canonical, stamp, digest, parsed)
 	}
 	return parsed, true, nil
 }
@@ -555,16 +563,17 @@ func (s *Server) readViewerBundleSavedConfigPath(ctx context.Context, bundleRoot
 	if online, oerr := s.checkPlatformOnlineOnly(ctx, cacheKey); oerr != nil || online {
 		return ""
 	}
-	stamp := stampFromMeta(meta)
-	if saved, ok := s.settingsCache.getBundleState(cacheKey, stamp); ok {
+	raw, handleMeta, rerr := readCacheFile(canonicalRoot, bundleStateFileName, maxBundleStateBytes)
+	if rerr != nil {
+		return ""
+	}
+	stamp := stampFromMeta(handleMeta)
+	digest := sha256.Sum256(raw)
+	if saved, ok := s.settingsCache.getBundleState(cacheKey, stamp, digest); ok {
 		return saved
 	}
 	if s.onSettingsDiskRead != nil {
 		s.onSettingsDiskRead("bundle_state", cacheKey)
-	}
-	raw, rerr := confined.ReadRegularInRootNoFollow(ctx, canonicalRoot, bundleStateFileName, maxBundleStateBytes, s.cfg.IsOnlineOnlyPath)
-	if rerr != nil {
-		return ""
 	}
 	var st viewerBundleStateDoc
 	if json.Unmarshal(raw, &st) != nil {
@@ -574,7 +583,7 @@ func (s *Server) readViewerBundleSavedConfigPath(ctx context.Context, bundleRoot
 	if after, afterRoot, aerr := confined.StatEntryInRootNoFollow(bundleRoot, bundleStateFileName); aerr == nil &&
 		afterRoot == canonicalRoot &&
 		after.IsRegular && !after.IsSymlink && !after.IsOnlineOnly && stampFromMeta(after) == stamp {
-		s.settingsCache.putBundleState(cacheKey, stamp, saved)
+		s.settingsCache.putBundleState(cacheKey, stamp, digest, saved)
 	}
 	return saved
 }
