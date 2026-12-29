@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"sync"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
@@ -35,13 +36,14 @@ type cachedBundleState struct {
 }
 
 type cachedConfigDoc struct {
-	stamp settingsFileStamp
-	doc   map[string]any
+	stamp  settingsFileStamp
+	digest [sha256.Size]byte
+	doc    map[string]any
 }
 
-// settingsFileCache provides a bounded, stat-validated, thread-safe in-memory
-// cache for parsed settings files read on hot HTTP paths (viewer byte-range
-// requests and remote-session config checks). Zero value is ready for use.
+// settingsFileCache provides a bounded, thread-safe in-memory cache for parsed
+// settings files read on hot HTTP paths. Entries require matching metadata;
+// config documents also require a matching content digest. Zero value is ready for use.
 type settingsFileCache struct {
 	mu          sync.RWMutex
 	viewerTOML  map[string]cachedViewerSettings
@@ -136,17 +138,17 @@ func (c *settingsFileCache) putBundleState(key string, stamp settingsFileStamp, 
 	c.mu.Unlock()
 }
 
-func (c *settingsFileCache) getConfigDoc(canonicalPath string, stamp settingsFileStamp) (map[string]any, bool) {
+func (c *settingsFileCache) getConfigDoc(canonicalPath string, stamp settingsFileStamp, digest [sha256.Size]byte) (map[string]any, bool) {
 	c.mu.RLock()
 	entry, ok := c.configDocs[canonicalPath]
 	c.mu.RUnlock()
-	if !ok || !stamp.id.Valid() || entry.stamp != stamp {
+	if !ok || !stamp.id.Valid() || entry.stamp != stamp || entry.digest != digest {
 		return nil, false
 	}
 	return deepCloneSettingsMap(entry.doc), true
 }
 
-func (c *settingsFileCache) putConfigDoc(canonicalPath string, stamp settingsFileStamp, doc map[string]any) {
+func (c *settingsFileCache) putConfigDoc(canonicalPath string, stamp settingsFileStamp, digest [sha256.Size]byte, doc map[string]any) {
 	cloned := deepCloneSettingsMap(doc)
 	c.mu.Lock()
 	if c.configDocs == nil {
@@ -158,6 +160,6 @@ func (c *settingsFileCache) putConfigDoc(canonicalPath string, stamp settingsFil
 			break
 		}
 	}
-	c.configDocs[canonicalPath] = cachedConfigDoc{stamp: stamp, doc: cloned}
+	c.configDocs[canonicalPath] = cachedConfigDoc{stamp: stamp, digest: digest, doc: cloned}
 	c.mu.Unlock()
 }
