@@ -179,6 +179,7 @@ def _native_args(
     gpu: bool,
     threads: int,
     gvcf: str | None = None,
+    regions_directory: Path | None = None,
 ) -> list[str]:
     """wgse-deepvariant run's options. On Linux call_variants runs on the CPU,
     or with ``gpu`` (--gpu) on an NVIDIA GPU, never silently on the CPU
@@ -206,12 +207,14 @@ def _native_args(
             for chrom in lengths
             for start, end in intervals.get(chrom, ())
         )
-        path = work / _REGIONS / f"{hashlib.sha256(bed.encode()).hexdigest()[:16]}.bed"
+        path = (
+            regions_directory or work / _REGIONS
+        ) / f"{hashlib.sha256(bed.encode()).hexdigest()[:16]}.bed"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(bed, encoding="utf-8", newline="\n")
         bed_path = _native_path(path)
         if native_directory(work):
-            bed_path = f"{_REGIONS}/{path.name}"
+            bed_path = path.relative_to(work).as_posix()
         args.append(f"--regions={bed_path}")
     if batch_size is not None:
         args.append(f"--batch_size={batch_size}")
@@ -475,6 +478,8 @@ def _run_stages(
     evidence: tuple[str, Provenance] | None = None,
     provenance: Provenance | None = None,
     preflight: Callable[[bool], None] | None = None,
+    postprocess_preflight: Callable[[], object] | None = None,
+    regions_directory: Path | None = None,
 ) -> bool:
     """Run DeepVariant stage by stage, skipping the ones an earlier run
     finished. A killed make_examples keeps its finished shards, and runs
@@ -492,9 +497,11 @@ def _run_stages(
         plan = run([run.launcher(), *dv_args, "--dry_run=true"], capture=True)
     finally:
         if journal.dry_run:
-            shutil.rmtree(work / _REGIONS, ignore_errors=True)
             with contextlib.suppress(OSError):
                 work.rmdir()
+    if regions_directory is not None:
+        # Replace only the generated component, not a shell-quoted parent path.
+        plan = plan.replace(regions_directory.name + "/", _REGIONS + "/")
     commands = _stage_commands(plan)
     staged_vcf = work / Path(out_vcf).name
     # The gVCF and its index are outputs too, so a missing one reruns the stage.
@@ -558,6 +565,8 @@ def _run_stages(
                 ensure_vcf_indexed(out_vcf)
             return not journal.dry_run
 
+    if not journal.dry_run and postprocess_preflight is not None:
+        postprocess_preflight()
     decisions: list[Decision] = []
     claimed: set[Path] = set()
     for current in stages:

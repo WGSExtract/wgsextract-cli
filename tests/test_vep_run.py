@@ -1271,3 +1271,16 @@ def test_3161_vep_gap_metadata_is_optional(tmp_path, info):
     (tmp_path / "variations").mkdir()
     (tmp_path / "info.json").write_text(json.dumps(info))
     _warn_about_cache_gaps(tmp_path)
+
+
+def test_forced_vep_retires_obsolete_warning_report(tmp_path, fake_vep):
+    vcf = _vcf(tmp_path / "s.vcf.gz")
+    params = AnnotateVepParams(
+        input=Path(vcf), vep_cache=tmp_path, vep_assembly="GRCh37", force=True
+    )
+    api.annotate.vep(params)
+    stale = tmp_path / "WGSEv6" / "s_vep.vcf_warnings.txt"
+    stale.write_text("warnings from the previous run")
+    result = api.annotate.vep(params)
+    assert not stale.exists()
+    assert "vep_warnings" not in {output.role for output in result.outputs}

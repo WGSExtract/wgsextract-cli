@@ -599,6 +599,8 @@ def _run_vep_on_input(
                 report = Path(work, "report" + suffix)
                 if report.exists():
                     move_file(str(report), output_file + suffix)
+                else:
+                    Path(output_file + suffix).unlink(missing_ok=True)
     except _VepCacheMissingError:
         raise
     except (OSError, subprocess.SubprocessError, WGSExtractError, ValueError) as e:

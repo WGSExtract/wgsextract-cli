@@ -709,3 +709,34 @@ def test_gatk_and_freebayes_task_modules_use_absolute_imports(path: str) -> None
         for node in ast.walk(tree)
         if isinstance(node, ast.ImportFrom) and node.level
     ], path
+
+
+def test_gatk_region_cleaned_when_temp_directory_creation_fails(
+    genome, gatk, tmp_path, capsys, monkeypatch
+):
+    blocked = tmp_path / "not-a-directory"
+    blocked.touch()
+
+    original = tempfile.mkdtemp
+
+    def create_temp(*args, **kwargs):
+        if kwargs.get("prefix") == "wgse-gatk-":
+            kwargs["dir"] = blocked
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", create_temp)
+    ref = _reference_copy(genome, tmp_path / "ref")
+    outdir = tmp_path / "out"
+    result, _ = _gatk(
+        capsys,
+        genome,
+        genome.bam,
+        ref,
+        outdir,
+        None,
+        "-r",
+        f"chr1:{SNP - 100}-{SNP + 100}",
+    )
+    assert result["status"] == "failed"
+    assert not list((tmp_path / "systemp").glob(".gatk_region_*"))
+    assert not list(outdir.glob(".gatk_region_*"))

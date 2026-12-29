@@ -883,3 +883,32 @@ def test_1285_pms2_names_specialist_but_remains_unreadable(tmp_path: Path) -> No
     assert gene["specialist"] == exon["specialist"]
     assert gene["state"] == "not_readable"
     assert 15 in gene["not_callable"]["specialist_required"]
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "damage",
+    ["missing_file", "gene_list", "evidence", "genes", "exon_model", "thresholds"],
+)
+def test_report_marks_incomplete_callability_unavailable(
+    _called_sample, tmp_path, damage
+):
+    folder = _copy_with_callability(_called_sample, tmp_path)
+    path = folder / "exon_callability.json"
+    if damage == "missing_file":
+        path.unlink()
+        for manifest in folder.rglob("*.manifest.json"):
+            contents = json.loads(manifest.read_text())
+            for output in contents.get("outputs", []):
+                if output.get("role") == "exon_callability":
+                    output["path"] = str(folder / "missing-callability.json")
+            manifest.write_text(json.dumps(contents))
+    else:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        del document[damage]
+        path.write_text(json.dumps(document), encoding="utf-8")
+    code, _, report = _report(folder, tmp_path / "report")
+    assert code == 0
+    section = report["sections"]["exon_callability"]
+    assert section["status"] == "not_run"
+    assert "callability_unreadable" in {w["code"] for w in section["warnings"]}

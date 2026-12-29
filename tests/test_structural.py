@@ -1589,3 +1589,17 @@ def test_call_all_routes_cnv_caller(tmp_path: Path, request: pytest.FixtureReque
     (out_file,) = [o for o in result.outputs if o.role == "copy_number_variants"]
     assert Path(out_file.path).name.endswith("_cnv.cnvpytor.vcf.gz")
     assert any(c["tool"] == "cnvpytor" for c in _read_cnv_log(log_path))
+
+
+def test_delly_safe_paths_resolves_relative_symlink_targets(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    folder = Path("data set")
+    folder.mkdir()
+    for name in ("ref.fa", "ref.fa.fai", "sample.bam", "sample.bam.bai"):
+        (folder / name).write_text(name)
+    with structural._delly_safe_paths(
+        str(folder / "ref.fa"), str(folder / "sample.bam"), "calls.bcf"
+    ) as (ref, bam, _):
+        assert Path(ref).read_text(encoding="utf-8") == "ref.fa"
+        assert Path(bam).read_text(encoding="utf-8") == "sample.bam"
+        assert Path(bam + ".bai").read_text(encoding="utf-8") == "sample.bam.bai"

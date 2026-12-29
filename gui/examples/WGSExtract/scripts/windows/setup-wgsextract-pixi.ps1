@@ -177,8 +177,9 @@ function Request-Once([hashtable]$Options) {
         if ($current.Scheme -notin @('https', 'http')) { throw 'Source downloads require HTTP or HTTPS.' }
         $webRequest = [Net.WebRequest]::CreateHttp($current)
         $webRequest.AllowAutoRedirect = $false
-        $webRequest.Timeout = 60000
-        $webRequest.ReadWriteTimeout = 60000
+        $timeoutMs = if ($Options.TimeoutSec) { [int]$Options.TimeoutSec * 1000 } else { 60000 }
+        $webRequest.Timeout = $timeoutMs
+        $webRequest.ReadWriteTimeout = $timeoutMs
         $webRequest.UserAgent = 'wgsextract-cli-installer'
         if ($Options.Method) { $webRequest.Method = $Options.Method }
         $response = $null
@@ -200,7 +201,12 @@ function Request-Once([hashtable]$Options) {
                 return $response.ResponseUri
             } elseif ($Options.OutFile) {
                 $file = [IO.File]::Create($Options.OutFile)
-                try { $response.GetResponseStream().CopyTo($file) } finally { $file.Dispose() }
+                try {
+                    $response.GetResponseStream().CopyTo($file)
+                    if ($response.ContentLength -ge 0 -and $file.Length -ne $response.ContentLength) {
+                        throw "Incomplete source download: expected $($response.ContentLength) bytes, received $($file.Length)."
+                    }
+                } finally { $file.Dispose() }
                 return
             } elseif ($Options.Json) {
                 $reader = [IO.StreamReader]::new($response.GetResponseStream())
@@ -315,7 +321,7 @@ try {
                 if ([IO.File]::Exists($currentUrl)) {
                     Copy-Item -LiteralPath $currentUrl -Destination $archive
                 } else {
-                    Invoke-WebRequest -UseBasicParsing -Uri $currentUrl -OutFile $archive -TimeoutSec 120
+                    Request-Once @{ Uri = $currentUrl; OutFile = $archive; TimeoutSec = 120 }
                 }
                 $downloaded = $true
                 break

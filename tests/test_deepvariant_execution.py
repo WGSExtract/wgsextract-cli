@@ -418,3 +418,26 @@ def test_dry_run_and_forced_steps(dv, capsys):
 
     rerun(dv, "--force")
     assert dv.deepvariant.stages() == STAGES
+
+
+@pytest.mark.parametrize("options", [(), ("--dry-run",), ("--no-preflight",)])
+def test_completed_deepvariant_dry_run_does_not_refuse_low_ram(
+    dv, genome_fai, monkeypatch, options
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+    call(dv)
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: GIB)
+    rerun(dv, *options)
+    assert dv.deepvariant.stages() == []
+
+
+@pytest.mark.parametrize("options", [("--force",), ("--force-step", "make_examples")])
+def test_forced_deepvariant_low_ram_refuses_before_any_stage(
+    dv, genome_fai, monkeypatch, options
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+    call(dv)
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: GIB)
+    with pytest.raises(WGSExtractError, match="Not enough memory"):
+        rerun(dv, *options)
+    assert dv.deepvariant.stages() == []
