@@ -67,9 +67,7 @@ def checks_ready(
         check
         for check in checks
         if not (
-            not check.get("workflow")
-            and not check.get("link")
-            and check.get("name") in CONTEXTS | BUILD_CONTEXTS
+            not check.get("workflow") and check.get("name") in CONTEXTS | BUILD_CONTEXTS
         )
     ]
     if runs is not None:
