@@ -42,31 +42,43 @@ Windows builds record usage events by default; switch them off.
  std::string ShellQuote(const std::string& s) {
 --- a/deepvariant/native/onnx_inference.cc
 +++ b/deepvariant/native/onnx_inference.cc
-@@ -1,5 +1,9 @@
+@@ -1,4 +1,8 @@
  #include "deepvariant/native/onnx_inference.h"
-
++
 +#if defined(_WIN32)
 +#include <windows.h>
 +#endif
-+
+
  #include <algorithm>
  #include <cmath>
- #include <cstdlib>
-@@ -224,7 +228,18 @@
- Ort::Env& Environment() {
-   // Fatal only: cuDNN's exhaustive algorithm search logs every convolution
-   // plan it can't use as an error. Real failures reach us as exceptions.
-+#if defined(_WIN32)
-+  // Microsoft's Windows builds record usage events unless told not to. The
-+  // variable covers builds that upload them; the API, Windows' trace events.
-+  static Ort::Env env = [] {
-+    _putenv_s("ORT_DISABLE_TELEMETRY", "1");
-+    Ort::Env quiet(ORT_LOGGING_LEVEL_FATAL, "wgse-deepvariant");
-+    quiet.DisableTelemetryEvents();
-+    return quiet;
-+  }();
-+#else
-   static Ort::Env env(ORT_LOGGING_LEVEL_FATAL, "wgse-deepvariant");
-+#endif
-   return env;
+@@ -221,6 +225,18 @@
+                    "CUDAExecutionProvider") != providers.end();
  }
+
++#if defined(_WIN32)
++Ort::Env CreateWindowsEnvironment() {
++  // Microsoft's Windows builds record usage events unless told not to. Set
++  // the upload control before construction, then disable Windows trace events
++  // before this environment can be used to create a session.
++  _putenv_s("ORT_DISABLE_TELEMETRY", "1");
++  Ort::Env env(ORT_LOGGING_LEVEL_FATAL, "wgse-deepvariant");
++  env.DisableTelemetryEvents();
++  return env;
++}
++#endif
++
+ }  // namespace
+
+ struct OnnxInception::Impl {
+@@ -231,7 +247,11 @@
+   // underlying Env, so overlapping models share it until the last owner exits.
+   // Fatal only: cuDNN's exhaustive search logs unusable plans as errors;
+   // real failures reach us as exceptions.
++#if defined(_WIN32)
++  Ort::Env env{CreateWindowsEnvironment()};
++#else
+   Ort::Env env{ORT_LOGGING_LEVEL_FATAL, "wgse-deepvariant"};
++#endif
+   Ort::MemoryInfo cpu_memory{nullptr};
+   Ort::Session session{nullptr};
+ };
