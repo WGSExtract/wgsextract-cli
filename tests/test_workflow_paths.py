@@ -133,11 +133,18 @@ def test_docs_fast_path_909_generated_markdown_never_starts_heavy_suites(
 
 
 @pytest.mark.parametrize(
-    "code", ["src/wgsextract_cli/main.py", ".github/workflows/pr_ci.yml", "pixi.toml"]
+    ("code", "warmers"),
+    [
+        ("src/wgsextract_cli/main.py", set()),
+        (".github/workflows/pr_ci.yml", set()),
+        ("pixi.toml", {"warm_daemon_cache.yml"}),
+    ],
 )
-def test_docs_fast_path_909_does_not_hide_mixed_code_pushes(code: str) -> None:
+def test_docs_fast_path_909_does_not_hide_mixed_code_pushes(
+    code: str, warmers: set[str]
+) -> None:
     triggered = triggered_workflows(["README.md", code])
-    assert triggered == EVERY_MAIN_PUSH | {"codeql.yml", "pages.yml"}
+    assert triggered == EVERY_MAIN_PUSH | {"codeql.yml", "pages.yml"} | warmers
 
 
 def test_github_path_filters_reinclude_only_matching_files_in_order() -> None:

@@ -117,7 +117,9 @@ jobs:
       - name: Restore Rust dependencies
         uses: ./.github/actions/rust-cache
         with:
-          writer: "false"
+          shared-key: tauri-check
+          # A main dispatch seeds check dependencies without replacing installer caches.
+          writer: ${{ github.ref == 'refs/heads/main' }}
       - name: Test and lint the Tauri shell
         run: python gui/tools/tasks.py tauri-check
 

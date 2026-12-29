@@ -26,7 +26,7 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _CHECKOUT_KEY = hashlib.sha256(str(Path(__file__).resolve()).encode()).hexdigest()[:12]
 _KNOWN_SELECT_PATHS: tuple[tuple[str, ...], ...] = (
     (".github/workflows/ubuntu_ci.yml",),
-    ("tests/test_table_writer.py",),
+    ("tests/test_mimalloc.py",),
     ("packaging/fastvep/recipe.yaml",),
     ("packaging/vep-rs/recipe.yaml",),
 )
@@ -482,7 +482,7 @@ def mac_jobs(*states: str) -> list[dict[str, Any]]:
 
 
 def mac_route(
-    certificate: str, *, path: str = "tests/test_table_writer.py"
+    certificate: str, *, path: str = "tests/test_mimalloc.py"
 ) -> dict[str, Any]:
     repo = f"repos/{REPO}"
     verifier = f"{repo}/contents/scripts/ci_certifications.py"
@@ -914,7 +914,9 @@ def test_3112_fan_out_reads_all_ready_prs_in_one_query(
             "head": {"sha": head, "repo": {"full_name": REPO}},
         }
         endpoints[f"repos/{REPO}/compare/{base}...{head}?per_page=1"] = {
-            "files": [{"filename": path, "status": "modified"}]
+            "files": [
+                {"filename": path, "status": "modified", "patch": "+portable change"}
+            ]
         }
         if batched:
             endpoints[f"graphql:{number}"] = {
@@ -942,9 +944,9 @@ def test_3112_fan_out_reads_all_ready_prs_in_one_query(
         )
     )
     code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
-    assert code == ci_capacity.HOLD
-    # Only the PR that changes tests needs Macs; an unreadable PR would add two.
-    assert report["macos"]["fan_out_pending"] == ci_capacity_macos.AREA_SHARDS
+    assert code == ci_capacity.OK
+    # Portable test and documentation edits no longer reserve a Mac.
+    assert report["macos"]["fan_out_pending"] == 0
     single = [path for path in check.calls if "/pulls/" in path]
     assert (check.pull_queries, len(single)) == (1, 0 if batched else 2)
 
@@ -1133,3 +1135,76 @@ def test_zero_wait_allows_one_repository_lookup(monkeypatch, tmp_path):
         == 0
     )
     assert measured == [True]
+
+
+@pytest.mark.parametrize("workflow", ["warm_daemon_cache.yml"])
+def test_main_cache_warmers_reserve_pending_macos_slot(
+    workflow: str, capsys: Any
+) -> None:
+    warmer = run(3, "push", path=f".github/workflows/{workflow}")
+    fake = FakeActions(snapshot((warmer, "queued", [])))
+    code, report, _ = invoke(fake, "--dispatch-macos", capsys=capsys)
+    assert code == ci_capacity.HOLD
+    assert report["macos"]["fan_out_pending"] == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "patch", "expected"),
+    [
+        ("tests/test_table_writer.py", None, True),
+        ("tests/test_table_writer.py", "+portable change", False),
+        ("tests/test_table_writer.py", '+if sys.platform == "darwin":', True),
+        ("docs/usage.md", None, False),
+        ("docs/usage.md", "+darwin macos", False),
+    ],
+)
+def test_mac_forecast_missing_patch_fails_open_except_markdown(
+    path: str, patch: str | None, expected: bool
+) -> None:
+    endpoints = mac_route("pending", path=path)
+    file = endpoints[f"repos/{REPO}/compare/{PR_BASE}...{PR_HEAD}?per_page=1"]["files"][
+        0
+    ]
+    if patch is not None:
+        file["patch"] = patch
+    if path.endswith(".md"):
+        endpoints[f"repos/{REPO}/compare/{PR_BASE}...{PR_HEAD}?per_page=1"][
+            "files"
+        ].append(
+            {
+                "filename": "tests/test_table_writer.py",
+                "status": "modified",
+                "patch": "+portable change",
+            }
+        )
+    pull = {"base": {"sha": PR_BASE, "ref": "main"}, "head": {"sha": PR_HEAD}}
+    result = ci_capacity_macos.forecast(
+        REPO, pull, endpoints.__getitem__, check_certificate=False
+    )
+    assert bool(result.get(ci_capacity_macos.AREA)) is expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [("tests/test_table_writer.py", True), ("docs/usage.md", False)],
+)
+def test_mac_forecast_removed_file_retains_demand_from_operator_checkout(
+    path: str, expected: bool
+) -> None:
+    assert Path(path).is_file()
+    endpoints = mac_route("pending", path=path)
+    files = [{"filename": path, "status": "removed", "patch": "-portable content"}]
+    if path.endswith(".md"):
+        files.append(
+            {
+                "filename": "tests/test_table_writer.py",
+                "status": "modified",
+                "patch": "+portable change",
+            }
+        )
+    endpoints[f"repos/{REPO}/compare/{PR_BASE}...{PR_HEAD}?per_page=1"]["files"] = files
+    pull = {"base": {"sha": PR_BASE, "ref": "main"}, "head": {"sha": PR_HEAD}}
+    result = ci_capacity_macos.forecast(
+        REPO, pull, endpoints.__getitem__, check_certificate=False
+    )
+    assert bool(result.get(ci_capacity_macos.AREA)) is expected

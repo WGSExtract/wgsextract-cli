@@ -142,6 +142,7 @@ def _run_router_in_process(root: Path, base: str, *args: str) -> str:
             "docs_test_targets",
             "documentation_targets",
             "os_selection",
+            "macos_test_required",
             "package_smoke_required",
             "queue_test_targets",
             "ready_optional_tests",
@@ -595,7 +596,7 @@ def test_1778_shared_helper_edits_run_subprocess_test_consumers(
 ) -> None:
     paths = [helper]
     lanes = os_selection(paths, select_tests(paths), cli=routes(paths)["cli"])
-    for platform in ("ubuntu", "macos", "windows"):
+    for platform in ("ubuntu", "windows"):
         selected = lanes[platform]
         assert selected != "all" and tests <= set(selected)
     # Pure-Python maintainer scripts are not Linux ARM64 platform-relevant (#2292).
@@ -1939,7 +1940,7 @@ def test_2292_arm64_pr_lane_routes_only_platform_relevant_changes(
 ) -> None:
     assert arm64_platform_relevant([path]) is relevant
     lanes = os_selection([path], ["tests/test_table_writer.py"], cli=True)
-    for platform in ("ubuntu", "macos", "windows"):
+    for platform in ("ubuntu", "windows"):
         assert lanes[platform] == ["tests/test_table_writer.py"]
     assert lanes["arm64"] == (["tests/test_table_writer.py"] if relevant else [])
 
@@ -4987,3 +4988,81 @@ def test_dispatch_import_verifier_constants_are_not_runtime_imports() -> None:
     package = "wgsextract_cli"
     assert f"{package}.cli.parser" not in edges
     assert f"{package}.cli.dispatch" not in edges
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa/metal_device.mm",
+        "native/bwa/extend.metal",
+        "native/bench/metal_info.swift",
+    ],
+)
+def test_real_native_apple_paths_keep_macos_in_mixed_pr(path: str) -> None:
+    from scripts.ci_test_dependencies import ROOT
+
+    lanes = os_selection(
+        [path, "tests/test_table_writer.py"], "all", cli=True, repository=ROOT
+    )
+    assert lanes["macos"] == "all"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa/CMakeLists.txt",
+        "native/metal-common/CMakeLists.txt",
+        "native/bwa/seeding_source.h.in",
+        "native/bwa-mem2/kernel_source.h.in",
+        "native/bwa-mem3/extension_source.h.in",
+    ],
+)
+def test_real_cmake_and_metal_templates_keep_macos(path: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    assert (ROOT / path).is_file()
+    assert macos_platform_relevant([path], [], repository=ROOT)
+    assert os_selection([path], "all", cli=True, repository=ROOT)["macos"] == "all"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa-mem2/CMakeLists.txt",
+        "native/bwa/upstream_seams.cmake",
+        "native/bwa/seeding_engine.h",
+        "native/bwa/extend_engine.h",
+        "native/bwa/rescue_engine.h",
+        "native/metal-common/splitter.h",
+    ],
+)
+def test_real_native_metal_and_objc_sources_require_macos(path: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    assert macos_platform_relevant([path], [], repository=ROOT)
+
+
+@pytest.mark.parametrize("source", ["metal_backend.mm", "-fobjc-arc"])
+def test_native_metal_and_objc_tokens_are_scoped(tmp_path: Path, source: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    (tmp_path / "native").mkdir()
+    (tmp_path / "native/device.h").write_text(source, encoding="utf-8")
+    (tmp_path / "portable.h").write_text(source, encoding="utf-8")
+    assert macos_platform_relevant(["native/device.h"], [], repository=tmp_path)
+    assert not macos_platform_relevant(["portable.h"], [], repository=tmp_path)
+
+
+@pytest.mark.parametrize("native_patch", ["", "-metal_backend.mm"])
+def test_removed_native_signal_is_scanned_only_in_native_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native_patch: str
+) -> None:
+    from scripts import ci_macos_routes
+
+    def diff(command: list[str], **_kwargs: object) -> str:
+        return native_patch if "native/" in command else "+metal is a portable label"
+
+    monkeypatch.setattr(ci_macos_routes.subprocess, "check_output", diff)
+    assert ci_macos_routes.macos_diff_relevant(
+        "base", "head", repository=tmp_path
+    ) is bool(native_patch)

@@ -24,6 +24,8 @@ import os, pathlib, platform, shutil
 system = {{"Linux": "linux", "Darwin": "macos", "Windows": "windows"}}.get(platform.system())
 arch = {{"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}}.get(platform.machine().lower())
 root = {REMOTE_ROOT}
+if root.resolve() != pathlib.Path.home().resolve() / root.relative_to(pathlib.Path.home()):
+    raise ValueError("Certification checkout must not contain symlinked directories")
 if not (root / ".git").exists():
     raise ValueError(f"Prepare the isolated certification checkout at {{root}}")
 os.environ["PATH"] = str(pathlib.Path.home() / ".pixi/bin") + os.pathsep + os.environ["PATH"]
@@ -277,7 +279,7 @@ import pathlib, re, sys, time
 run_id = sys.stdin.readline().strip()
 if not re.fullmatch(r"[a-f0-9]{32}", run_id):
     raise ValueError("Invalid run ID")
-control = pathlib.Path.home() / "src/wgsextract-cli/out/certify/remote-control"
+control = pathlib.Path.home() / "src/wgsextract-cli" / "out/certify/remote-control"
 control.mkdir(parents=True, exist_ok=True)
 (control / (run_id + ".cancel")).touch()
 deadline = time.monotonic() + 45
@@ -301,9 +303,9 @@ def ssh_command(host: RemoteHost) -> list[str]:
         # Windows needs only the Python from the prepared controller checkout.
         command = (
             "$ProgressPreference = 'SilentlyContinue'; "
-            "$root = Join-Path $HOME 'src/wgsextract-cli'; "
+            f"$root = Join-Path $HOME '{host.checkout}'; "
             "if (!(Test-Path -LiteralPath (Join-Path $root '.pixi/envs/dev/python.exe'))) { "
-            'throw "Prepare the locked dev environment in ~/src/wgsextract-cli" }; '
+            f'throw "Prepare the locked dev environment in ~/{host.checkout}" }}; '
             "Set-Location -LiteralPath $root; "
             f'& pixi run --no-install -e dev python -I -X utf8 -u -c "{LOADER}"; exit $LASTEXITCODE'
         )
@@ -337,6 +339,13 @@ def ssh_command(host: RemoteHost) -> list[str]:
         host.alias,
         launcher,
     ]
+
+
+def host_program(program: str, host: RemoteHost) -> str:
+    """Bind all transport phases to the same validated home-relative checkout."""
+    if host.checkout == "src/wgsextract-cli":
+        return program
+    return program.replace(REMOTE_ROOT, f"pathlib.Path.home() / {host.checkout!r}")
 
 
 def program_line(program: str) -> str:
@@ -380,7 +389,7 @@ def probe_remote(host: RemoteHost) -> None:
     result = subprocess.run(
         command,
         env=environment,
-        input=program_line(PROBE),
+        input=program_line(host_program(PROBE, host)),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -422,8 +431,8 @@ def stream_remote(host: RemoteHost, script: str, log: Path) -> tuple[int, str]:
             # A failed write or flush may still have delivered the full request.
             request_attempted = True
             process.stdin.write(
-                program_line(SUPERVISOR)
-                + json.dumps({"id": run_id, "script": script})
+                program_line(host_program(SUPERVISOR, host))
+                + json.dumps({"id": run_id, "script": host_program(script, host)})
                 + "\n"
             )
             process.stdin.flush()
@@ -474,7 +483,7 @@ def stream_remote(host: RemoteHost, script: str, log: Path) -> tuple[int, str]:
                 acknowledgement = subprocess.check_output(
                     ssh_command(host),
                     env=ssh_environment(),
-                    input=program_line(CANCEL) + run_id + "\n",
+                    input=program_line(host_program(CANCEL, host)) + run_id + "\n",
                     text=True,
                     encoding="utf-8",
                     timeout=60,

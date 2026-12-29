@@ -519,3 +519,71 @@ def test_2977_hosted_counts_remain_explicit_when_free_memory_varies() -> None:
     assert "--test-concurrency ${{ matrix.workers }}" in next(
         s["run"] for s in cross["steps"] if s.get("name") == "Run tests"
     )
+
+
+def test_go_input_cache_rebuilds_sources_and_only_main_saves() -> None:
+    import yaml
+
+    setup = yaml.safe_load(
+        (ACTIONS / "setup-gui/action.yml").read_text(encoding="utf-8")
+    )
+    steps = setup["runs"]["steps"]
+    plan = next(step for step in steps if step.get("id") == "go-cache-plan")
+    restore = next(step for step in steps if step.get("id") == "go-cache")
+    assert "go env GOVERSION" in plan["run"]
+    assert "${RUNNER_OS}-${RUNNER_ARCH}-${version}-${MODULE_HASH}" in plan["run"]
+    assert "go env GOCACHE" in plan["run"]
+    assert "go env GOPATH" in plan["run"]
+    assert (
+        plan["env"]["MODULE_HASH"]
+        == "${{ hashFiles('daemon/go.mod', 'daemon/go.sum') }}"
+    )
+    assert restore["uses"].startswith("actions/cache/restore@")
+    assert not any(
+        step.get("uses", "").startswith("actions/cache/save@")
+        and "go" in step.get("name", "").lower()
+        for step in steps
+    )
+    daemon = yaml.safe_load(
+        (ACTIONS / "setup-wgsextractd/action.yml").read_text(encoding="utf-8")
+    )["runs"]["steps"]
+    build = next(step for step in daemon if step.get("name") == "Build wgsextractd")
+    save = next(
+        step
+        for step in daemon
+        if step.get("name") == "Save Go inputs after a trusted main build"
+    )
+    assert build["if"] == "steps.restore.outputs.cache-hit != 'true'"
+    assert "CGO_ENABLED=0 go build -trimpath" in build["run"]
+    assert daemon.index(build) < daemon.index(save)
+    assert "steps.plan.outputs.trusted_writer == 'true'" in save["if"]
+    assert "steps.restore.outputs.cache-hit != 'true'" in save["if"]
+    assert save["with"] == {
+        "path": "${{ steps.go.outputs.go-cache-paths }}",
+        "key": "${{ steps.go.outputs.go-cache-key }}",
+    }
+
+
+def test_go_cache_is_opt_in_only_for_cli_daemon_setup() -> None:
+    import yaml
+
+    setup = yaml.safe_load((ACTIONS / "setup-gui/action.yml").read_text())
+    assert setup["inputs"]["go-cache"]["default"] == "false"
+    for step in setup["runs"]["steps"]:
+        if step.get("id") in {"go-cache-plan", "go-cache"}:
+            assert step["if"].startswith("inputs.go-cache == 'true' &&")
+    callers = []
+    for path in [*WORKFLOWS.glob("*.yml"), *ACTIONS.glob("*/action.yml")]:
+        source = yaml.safe_load(path.read_text())
+        steps = source.get("runs", {}).get("steps", []) + [
+            step
+            for job in source.get("jobs", {}).values()
+            for step in job.get("steps", [])
+        ]
+        for step in steps:
+            if (
+                step.get("uses") == "./.github/actions/setup-gui"
+                and step.get("with", {}).get("go-cache") == "true"
+            ):
+                callers.append(path.relative_to(ROOT).as_posix())
+    assert callers == [".github/actions/setup-wgsextractd/action.yml"]
