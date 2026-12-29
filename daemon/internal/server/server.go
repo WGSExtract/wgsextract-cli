@@ -1114,7 +1114,7 @@ func (s *Server) UpdateNativeLibrary(newLib *library.Service) uint64 {
 	return gen
 }
 
-// Clear all bindings together so no request sees an old manager during a move.
+// Detach the job manager in the same generation change as the library and upstream.
 func (s *Server) detachWorkspaceForMove() uint64 {
 	s.workspaceMu.Lock()
 	gen, prevCancel := s.publishWorkspaceLocked(workspaceSnapshot{}, true)

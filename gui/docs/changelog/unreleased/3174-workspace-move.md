@@ -1,3 +1,3 @@
 ## Fixed
 
-- Fixed a bug that could send requests to the old job manager while moving a workspace.
+- Fixed a bug that briefly let requests reach the old job manager after a workspace move disconnected the library.
