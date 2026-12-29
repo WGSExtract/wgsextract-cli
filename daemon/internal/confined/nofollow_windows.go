@@ -444,6 +444,15 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 	dev, ino, ino128, ino128Unavailable := idInfo.identity(dev, ino, r2 != 0, queryErr)
 
 	isReg, isDir, isSymlink, isOnlineOnly := classifyWindowsFileMeta(isDisk, attrs, reparseTag)
+	// Match os.Stat's permission bits: Windows exposes writability through
+	// FILE_ATTRIBUTE_READONLY. A zero mode would make preserved-mode writes read-only.
+	mode := os.FileMode(0o666)
+	if attrs&syscall.FILE_ATTRIBUTE_READONLY != 0 {
+		mode = 0o444
+	}
+	if isDir {
+		mode |= 0o111
+	}
 	return FileMeta{
 		Dev:                dev,
 		Ino:                ino,
@@ -454,6 +463,7 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 		MtimeNs:            mtimeNs,
 		CtimeNs:            ctimeNs,
 		BirthTimeNs:        birthNs,
+		Mode:               mode,
 		IsRegular:          isReg,
 		IsDir:              isDir,
 		IsSymlink:          isSymlink,
