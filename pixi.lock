@@ -8295,7 +8295,6 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-4.1.2-pyh5ded981_0.conda
       linux-aarch64:
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/htslib-1.25-h190289e_0.conda
-      - conda: https://conda.anaconda.org/bioconda/linux-aarch64/longphase-2.1.1-h02b7777_0.conda
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/pysam-0.24.1-py312hfd8969c_0.conda
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/pyvcf3-1.0.4-py312h187bc89_0.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/whatshap-2.8-py312hf469f84_1.conda
@@ -8317,7 +8316,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/ld_impl_linux-aarch64-2.46.1-bootstrap_h5389653_3.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libblas-3.11.0-12_haddc8a3_openblas.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libcblas-3.11.0-12_hd72aa62_openblas.conda
-      - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libcurl-8.23.0-h89b859c_1.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libcurl-8.24.0-h89b859c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libdeflate-1.25-hfa851ae_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libedit-3.1.20260512-pl5321hc48eb74_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libev-4.33-h80f16a2_3.conda
@@ -8370,6 +8369,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/xopen-2.1.0-pyh707e725_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-4.1.2-pyh5ded981_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-longphase-1/longphase-2.1.1-linuxaarch64_wgse_2.conda
       osx-64:
       - conda: https://conda.anaconda.org/bioconda/noarch/pyfaidx-0.9.4-pyhdfd78af_0.conda
       - conda: https://conda.anaconda.org/bioconda/osx-64/htslib-1.25-h73339c1_0.conda
@@ -27377,6 +27377,25 @@ packages:
     - libcurl >=8.23.0,<9.0a0
   size: 530051
   timestamp: 1795653429977
+- conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libcurl-8.24.0-h89b859c_0.conda
+  sha256: eea06560d2902842efe697f3d8902c658af3a7d701627f72701b64fc530b4778
+  md5: 116048eb84420a47a09a8460e46ca09a
+  depends:
+  - krb5 >=1.22.3,<1.23.0a0
+  - libgcc >=15
+  - libnghttp2 >=1.71.0,<2.0a0
+  - libpsl >=0.23.1,<0.24.0a0
+  - libssh2 >=1.11.1,<2.0a0
+  - libzlib >=1.3.2,<2.0a0
+  - openssl >=3.5.10,<4.0a0
+  - zstd >=1.6.0,<1.7.0a0
+  license: curl
+  license_family: MIT
+  run_exports:
+    weak:
+    - libcurl >=8.24.0,<9.0a0
+  size: 542794
+  timestamp: 1796814051269
 - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/libdb-6.2.32-h01db608_0.tar.bz2
   sha256: 1f74d30c72d95c39315c6b5c3f1b328d00c4d5a2feff1e871fe5b71b4cb26811
   md5: 7cbfba14d5adfa65db945d5112909394
@@ -44597,6 +44616,19 @@ packages:
   - htslib >=1.25,<1.26.0a0
   license: BSD-3-Clause AND GPL-3.0-or-later
   timestamp: 1795083572634
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-longphase-1/longphase-2.1.1-linuxaarch64_wgse_2.conda
+  subdir: linux-aarch64
+  sha256: 266f2e9f812cad52951c1a5b0f7afd7f5d75bb924d3956840e099199a6f66c85
+  depends:
+  - libstdcxx >=14
+  - libgcc >=14
+  - libzlib >=1.3.2,<2.0a0
+  - libcurl >=8.24.0,<9.0a0
+  - bzip2 >=1.0.8,<2.0a0
+  - liblzma >=5.8.5,<6.0a0
+  channel: null
+  license: GPL-3.0-only
+  timestamp: 1798521442937
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/macos-clair3-2/wgse-clair3-0.1.0-py311_osxarm64_wgse_2.conda
   subdir: osx-arm64
   sha256: c7235628d6f74acf547df475f7996211c8bb9cec8f9d015a61df9b2f39ced674
