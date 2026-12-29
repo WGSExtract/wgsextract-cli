@@ -201,7 +201,7 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
         parser.error(
             "a wait needs a target and --then, e.g. "
             '`python scripts/agent_handoff_wait.py run 123 --issue 45 --then "fix failures"` '
-            "or `systemd job.service --host HOST --issue 45 --then \"...\"`"
+            'or `systemd job.service --host HOST --issue 45 --then "..."`'
         )
     try:
         command = watch_command(
