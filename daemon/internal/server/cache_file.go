@@ -79,7 +79,7 @@ func readProbeConfig(path string) ([]byte, bool, error) {
 		if info.Size() > maxBundleStateBytes {
 			return confined.ErrTooLarge
 		}
-		f, err := os.Open(resolved)
+		f, err := openConfigFile(resolved)
 		if err != nil {
 			return err
 		}
