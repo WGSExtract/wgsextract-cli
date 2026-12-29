@@ -1605,6 +1605,7 @@ type PythonPreflightEvaluator struct {
 	capsCache              staticPreflightCache[*Capabilities]
 	openapiCache           staticPreflightCache[map[string]any]
 	pool                   preflightWorkerPool
+	stderrRate             preflightStderrRate
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
@@ -2356,6 +2357,7 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 	}
 
 	if !resp.OK {
+		e.drainPreflightStderr(bytes.NewReader(stderrBuf), "one-shot")
 		if resp.Error == nil {
 			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight refused the request."}
 		}
