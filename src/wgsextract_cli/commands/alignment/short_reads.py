@@ -54,6 +54,7 @@ from wgsextract_cli.core.native_aligners import (
     installed_build,
     native_gpu_preference,
     native_setting,
+    on_linux,
     on_windows_x64,
     platform_binaries,
     windows_mem3,
@@ -395,16 +396,13 @@ def native_short_read_aligner(
     (AlignerCommand.memory_model).
     bwa-mem3 (wgse-bwa-mem3 on Apple Silicon, Bioconda's on Linux) writes
     either's exact records faster, so it runs in their place when it fits
-    (bwa_mem3_stand_in), ahead of a GPU build.
+    (bwa_mem3_stand_in). Linux auto falls back to wgse-bwa when MEM3 cannot fit.
+    Saved compact MEM3 work keeps its original aligner.
     wgse-bwa reads the reference's dense suffix-array file only when the run
     asks (job.dense_suffix_array, dense_suffix_array.for_alignment); it
     counts as index memory.
     """
 
-    # bwa-mem3 goes first, then the build (on its GPU when it fits), then
-    # upstream. Even on Linux with an NVIDIA GPU: on an RTX 3090 and a Ryzen 5
-    # 5600X, bwa-mem3 --compat=bwa-mem on the CPU aligned 5M pairs in 98 s
-    # against wgse-bwa --cuda's 131 s, with the same records (#736).
     stand_in = bwa_mem3_stand_in(
         job,
         tool,
@@ -415,6 +413,7 @@ def native_short_read_aligner(
         reads=reads,
         read_length=read_length,
         additional_ram_bytes=additional_ram_bytes,
+        announce=announce,
     )
     dense = bool(job.dense_suffix_array)
     if stand_in is not None:
@@ -736,7 +735,15 @@ def bwa_mem3_build(job: AlignJob, tool: str, ref: str) -> NativeAligner | None:
             "wgse-bwa-mem3 0.4.2 fixes this."
         )
         return None
-    if native is None and tool == "bwa":
+    if (
+        native is None
+        and tool == "bwa"
+        and not (
+            on_linux()
+            and requested_aligner(job) == "auto"
+            and not job.compact_checkpoint
+        )
+    ):
         return find_compact_mem3(job.native_aligners)
     return native
 
@@ -752,6 +759,7 @@ def bwa_mem3_stand_in(
     reads: int | None,
     read_length: float | None,
     additional_ram_bytes: int = 0,
+    announce: bool = True,
 ) -> AlignerCommand | None:
     """bwa-mem3 writing bwa's or bwa-mem2's exact records (--compat) in
     place of ``tool`` (bwa_mem3_build), or None when its pipeline won't fit.
@@ -784,6 +792,7 @@ def bwa_mem3_stand_in(
         reads=reads,
         read_length=read_length,
         additional_ram_bytes=additional_ram_bytes,
+        announce=announce,
     )
 
 
@@ -798,6 +807,7 @@ def fit_mem3(
     reads: int | None,
     read_length: float | None,
     additional_ram_bytes: int,
+    announce: bool = True,
 ) -> AlignerCommand | None:
     """Keep stock when it fits; compact only implements BWA-compatible output."""
     tool = aligner.tool
@@ -861,6 +871,33 @@ def fit_mem3(
             sort = job.compact_checkpoint
             size = needed("bwa-mem3-compact", sort=sort, staged=True)
             return staged_plan(saved, sort, size)
+    if on_linux() and requested_aligner(job) == "auto" and not job.compact_checkpoint:
+        # A new automatic run uses BWA rather than compact MEM3 under memory
+        # pressure. Saved compact work above retains its original execution plan.
+        if not compact_only:
+            if stand_in <= limit:
+                return aligner
+            cpu_needed = needed("bwa-mem3")
+            if aligner.gpu and cpu_needed <= limit:
+                return replace(aligner, gpu=False)
+            stand_in = cpu_needed
+        if announce:
+            fallback = find_native_aligner(tool, job.native_aligners, probe=True)
+            name = fallback.binary if fallback else tool
+            message = (
+                f"Aligning with {name} instead of bwa-mem3: bwa-mem3 needs about "
+                f"{stand_in / 1024**3:.2f} GiB of memory, but "
+                f"{limit / 1024**3:.2f} GiB is available."
+            )
+            logging.info(message)
+            current_result().warn(
+                "bwa_mem3_memory",
+                message,
+                aligner=name,
+                required_bytes=stand_in,
+                available_bytes=limit,
+            )
+        return None
     if compact_only and stand_in <= limit:
         if explicit:
             raise UsageError(

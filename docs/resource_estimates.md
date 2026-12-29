@@ -397,13 +397,18 @@ under-200-GiB gate, so it does not justify reducing the working-set estimate
 or making an over-budget GPU plan the default. Its native footprint/wired
 peaks were 10.409/5.551 GiB despite only 8.633 GiB largest-child RSS.
 
-The memory estimate is the selected aligner's. On Linux, bwa-mem3 standing in
-for bwa (`--compat=bwa-mem`, chosen first since #736) needs about twice bwa's
-RAM (5M pairs on hs38: 14.7 GiB peak at 16 threads against bwa's 6.6 GiB;
-`wgse-bwa --cuda` peaked at 6.3 GiB at 8 threads), so it is taken only when its
-pipeline fits the RAM available; otherwise `wgse-bwa` (on its GPU when that
-fits) or bwa runs, and the preflight reports that aligner's estimate
-([hardware guide](hardware.md#bwa-mem3-on-linux)).
+The memory estimate is the selected aligner's. On Linux, auto prefers usable
+bwa-mem3 when it fits, then wgse-bwa (included in the default environment), then
+stock bwa when BWA is selected. Automatic bwa-mem2 handling stays unchanged.
+The estimate includes the existing sort memory setting, duplicate marking and
+concurrent realignment collation. A result note names the fallback and memory
+budget when bwa-mem3 does not fit. New Linux auto runs do not switch to compact
+bwa-mem3 under memory pressure; saved compact checkpoints retain bwa-mem3. When bwa-mem3 stands in for bwa
+(`--compat=bwa-mem`), it needs about twice bwa's RAM (5M pairs on hs38:
+14.7 GiB peak at 16 threads against bwa's 6.6 GiB; `wgse-bwa --cuda` peaked at
+6.3 GiB at 8 threads), so its pipeline must fit the RAM available. Fallbacks
+retain their own memory checks, and preflight reports the selected aligner's
+estimate ([hardware guide](hardware.md#bwa-mem3-on-linux)).
 
 Eligible paired BWA and minimap2 `sr` realignment without `--keep-fastq` streams newly
 extracted reads (forced refresh of cached FASTQs at the exact output paths
@@ -1153,7 +1158,7 @@ Swap/pagefile does not count as available RAM.
 Component and per-read spill estimates are logged. Low spill space warns
 for align; realign retains its refusal. Auto falls back to BWA if MEM2
 cannot fit; explicit MEM2 fails before alignment/extraction, including when
-its proposed native MEM3 stand-in does not fit. BWA warns and continues.
+its proposed native bwa-mem3 stand-in does not fit. BWA warns and continues.
 Free RAM, lower `--memory`/`--threads`, or choose `--aligner bwa`.
 In a 339.8-million-pair genome, BWA's working set was 17–17.5 GiB including
 paged-out memory: the resident peak alone is not the requirement.

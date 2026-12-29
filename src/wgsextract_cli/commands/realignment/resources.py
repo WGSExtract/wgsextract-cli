@@ -336,6 +336,7 @@ def _short_read_plan(
             reads=reads,
             read_length=read_length,
             additional_ram_bytes=additional_ram_bytes,
+            announce=False,
         )
         command = command or mem3
         return command, command.sort_memory(memory)
