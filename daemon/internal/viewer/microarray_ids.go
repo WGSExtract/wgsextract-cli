@@ -3,13 +3,18 @@ package viewer
 import (
 	"bufio"
 	"compress/gzip"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 var (
@@ -24,9 +29,7 @@ type microarrayHit struct {
 }
 
 type cachedVendorIndex struct {
-	path  string
-	size  int64
-	mtime int64
+	digest [sha256.Size]byte
 	// Non-rsID vendor markers (~126k entries, < 8 MB RAM) cached for O(1) lookup.
 	nonRs map[string]microarrayHit
 }
@@ -67,31 +70,84 @@ func findMicroarrayAllSitesPath(build string, referenceRoots []string) string {
 }
 
 func loadVendorNonRsCache(path string) (*cachedVendorIndex, error) {
-	st, err := os.Stat(path)
+	var entry *cachedVendorIndex
+	err := dataless.WithoutMaterialization(func() error {
+		// Resolve the installed table's aliases once, then confine every open to
+		// that canonical path. Metadata and hashes describe this same handle.
+		canonical, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		canonical, err = filepath.Abs(canonical)
+		if err != nil {
+			return err
+		}
+		f, meta, err := confined.OpenRegularInDirNoFollow(filepath.Dir(canonical), filepath.Base(canonical), true)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		entry, err = loadVendorNonRsHandle(path, f, meta)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	size := st.Size()
-	mtime := st.ModTime().UnixNano()
+	return entry, nil
+}
 
+// loadVendorNonRsHandle only reads an already verified, resident table handle.
+func loadVendorNonRsHandle(path string, f *os.File, meta confined.FileMeta) (*cachedVendorIndex, error) {
+	var entry *cachedVendorIndex
+	h := sha256.New()
+	if _, err := io.CopyN(h, f, meta.Size); err != nil {
+		return nil, err
+	}
+	var digest [sha256.Size]byte
+	copy(digest[:], h.Sum(nil))
 	vendorCacheMu.Lock()
-	if cur := vendorCache[path]; cur != nil && cur.size == size && cur.mtime == mtime {
-		vendorCacheMu.Unlock()
-		return cur, nil
-	}
+	cur := vendorCache[path]
 	vendorCacheMu.Unlock()
-
-	f, err := os.Open(path)
+	if cur != nil && cur.digest == digest {
+		entry = cur
+	} else {
+		// Hash the compressed bytes consumed by the parser too: a same-stamp
+		// edit between these passes must not publish a map under the first hash.
+		h.Reset()
+		raw := io.TeeReader(io.NewSectionReader(f, 0, meta.Size), h)
+		nonRs, err := readVendorNonRsIndex(raw)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.Copy(io.Discard, raw); err != nil {
+			return nil, err
+		}
+		var parsedDigest [sha256.Size]byte
+		copy(parsedDigest[:], h.Sum(nil))
+		if parsedDigest != digest {
+			return nil, confined.ErrFileBusy
+		}
+		entry = &cachedVendorIndex{digest: digest, nonRs: nonRs}
+	}
+	after, err := confined.FileHandleMeta(f)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	gz, err := gzip.NewReader(f)
+	if !meta.SameObject(after) || meta.Size != after.Size || meta.MtimeNs != after.MtimeNs || meta.CtimeNs != after.CtimeNs || after.IsOnlineOnly {
+		return nil, confined.ErrFileBusy
+	}
+	vendorCacheMu.Lock()
+	vendorCache[path] = entry
+	vendorCacheMu.Unlock()
+	return entry, nil
+}
+
+func readVendorNonRsIndex(raw io.Reader) (map[string]microarrayHit, error) {
+	gz, err := gzip.NewReader(raw)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = gz.Close() }()
-
+	defer gz.Close()
 	nonRs := make(map[string]microarrayHit, 140000)
 	scanner := bufio.NewScanner(gz)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -124,11 +180,7 @@ func loadVendorNonRsCache(path string) (*cachedVendorIndex, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	entry := &cachedVendorIndex{path: path, size: size, mtime: mtime, nonRs: nonRs}
-	vendorCacheMu.Lock()
-	vendorCache[path] = entry
-	vendorCacheMu.Unlock()
-	return entry, nil
+	return nonRs, nil
 }
 
 func scanMicroarrayRsID(path, targetLower string) (microarrayHit, bool) {
