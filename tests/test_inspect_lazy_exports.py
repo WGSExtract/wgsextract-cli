@@ -46,7 +46,7 @@ def test_lineage_ancestry_runs_without_inspection_formats(
 ) -> None:
     """A clean process catches even collection-time and function-local imports.
 
-    These eleven small-input tests used to be selected for inspection-only edits
+    These small-input tests used to be selected for inspection-only edits
     through the package initializer, not because they use inspection formats.
     """
     script = """
@@ -86,7 +86,7 @@ raise SystemExit(pytest.main([
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert re.search(r"\b11 passed\b", result.stdout), result.stdout
+    assert re.search(r"\b13 passed\b", result.stdout), result.stdout
     assert "skipped" not in result.stdout, result.stdout
 
 
