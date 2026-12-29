@@ -17,7 +17,7 @@ func TestProcessManagerConfirmedTerminationUntracksBeforePipeDrain(t *testing.T)
 			name = "TerminateAll"
 		}
 		t.Run(name, func(t *testing.T) {
-			pm := NewProcessManager(ProcessManagerOptions{})
+			pm := NewProcessManager(ProcessManagerOptions{ExitDrain: 10 * time.Second})
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			stdoutReady := make(chan struct{})
