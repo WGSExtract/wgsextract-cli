@@ -62,6 +62,7 @@ from wgsextract_cli.core.native_aligners import (
 from wgsextract_cli.core.pixi_tools import pixi_install_command
 from wgsextract_cli.core.resource_estimates import PreflightEstimate
 from wgsextract_cli.core.resource_policy import stage_thread_plan
+from wgsextract_cli.core.result_warnings import ResultWarning
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import (
     UsageError,
@@ -201,6 +202,7 @@ def short_read_command(
     read_length: float | None,
     additional_ram_bytes: int = 0,
     announce: bool = True,
+    deferred_mem3_notes: list[ResultWarning] | None = None,
 ) -> tuple[AlignerCommand, str]:
     """How to run --aligner bwa, bwa-mem2 or auto (short_read_aligner's choice,
     or an Apple Silicon build in its place; native_short_read_aligner), and
@@ -232,6 +234,7 @@ def short_read_command(
         read_length=read_length,
         additional_ram_bytes=additional_ram_bytes,
         announce=announce,
+        deferred_mem3_notes=deferred_mem3_notes,
     )
     # Only change the downstream sort. Realignment's collate budget determines
     # the order of the pairs that reach BWA, and hence their alignments.
@@ -378,6 +381,7 @@ def native_short_read_aligner(
     read_length: float | None,
     additional_ram_bytes: int = 0,
     announce: bool = True,
+    deferred_mem3_notes: list[ResultWarning] | None = None,
 ) -> tuple[AlignerCommand, str]:
     """How to run bwa or bwa-mem2, and the sort memory per thread to use.
 
@@ -414,6 +418,7 @@ def native_short_read_aligner(
         read_length=read_length,
         additional_ram_bytes=additional_ram_bytes,
         announce=announce,
+        deferred_mem3_notes=deferred_mem3_notes,
     )
     dense = bool(job.dense_suffix_array)
     if stand_in is not None:
@@ -760,6 +765,7 @@ def bwa_mem3_stand_in(
     read_length: float | None,
     additional_ram_bytes: int = 0,
     announce: bool = True,
+    deferred_mem3_notes: list[ResultWarning] | None = None,
 ) -> AlignerCommand | None:
     """bwa-mem3 writing bwa's or bwa-mem2's exact records (--compat) in
     place of ``tool`` (bwa_mem3_build), or None when its pipeline won't fit.
@@ -793,7 +799,13 @@ def bwa_mem3_stand_in(
         read_length=read_length,
         additional_ram_bytes=additional_ram_bytes,
         announce=announce,
+        deferred_mem3_notes=deferred_mem3_notes,
     )
+
+
+def report_mem3_memory_note(note: ResultWarning) -> None:
+    logging.info(note.message)
+    current_result().warn(note.code, note.message, **note.details)
 
 
 def fit_mem3(
@@ -808,6 +820,7 @@ def fit_mem3(
     read_length: float | None,
     additional_ram_bytes: int,
     announce: bool = True,
+    deferred_mem3_notes: list[ResultWarning] | None = None,
 ) -> AlignerCommand | None:
     """Keep stock when it fits; compact only implements BWA-compatible output."""
     tool = aligner.tool
@@ -889,14 +902,15 @@ def fit_mem3(
                 f"{stand_in / 1024**3:.2f} GiB of memory, but "
                 f"{limit / 1024**3:.2f} GiB is available."
             )
-            logging.info(message)
-            current_result().warn(
+            note = ResultWarning(
                 "bwa_mem3_memory",
                 message,
-                aligner=name,
-                required_bytes=stand_in,
-                available_bytes=limit,
+                {"aligner": name, "required_bytes": stand_in, "available_bytes": limit},
             )
+            if deferred_mem3_notes is None:
+                report_mem3_memory_note(note)
+            else:
+                deferred_mem3_notes.append(note)
         return None
     if compact_only and stand_in <= limit:
         if explicit:
