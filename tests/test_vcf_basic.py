@@ -22,6 +22,7 @@ from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import (
     needs_htslib,
+    needs_tools,
     sam_to_bam,
     vcf_body,
     write_fasta,
@@ -1534,7 +1535,9 @@ def test_2969_baq_gate_explains_unreported_version(sample, tmp_path, monkeypatch
     )
 
 
-@pytest.mark.parametrize("suffix", [".TAB.GZ", ".vcf.bgz"])
+@pytest.mark.parametrize(
+    "suffix", [".TAB.GZ", pytest.param(".vcf.bgz", marks=needs_tools("bcftools"))]
+)
 def test_3161_custom_columns_compressed_suffixes(tmp_path, suffix):
     from wgsextract_cli.commands.annotate.custom import _annotation_columns
 
