@@ -3018,7 +3018,7 @@ func TestWorkspaceMoveRouteReportsLocationAndSuccessfulPersistenceRetry(t *testi
 }
 
 func TestSourceRemovalDuringLibraryImportAllowsWorkspacePublication(t *testing.T) {
-	srv, _, mgr, verificationID := startVerifiedSourceRemoval(t)
+	srv, ts, mgr, verificationID := startVerifiedSourceRemoval(t)
 	ws := srv.snapshotWorkspace()
 	body, err := json.Marshal(map[string]any{"verification_job_id": verificationID, "confirmed": true})
 	if err != nil {
@@ -3094,5 +3094,16 @@ func TestSourceRemovalDuringLibraryImportAllowsWorkspacePublication(t *testing.T
 	}
 	if got := len(mgr.Summaries("")); got != 2 {
 		t.Fatalf("want only conversion and verification jobs, got %d", got)
+	}
+	if mgr.HasActiveJobs() {
+		t.Fatal("stale removal left an active job")
+	}
+	// Retry against the current workspace with the same verification. A
+	// leaked removal reservation would block this submission.
+	status, retry := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/remove-source?wait=5",
+		map[string]any{"verification_job_id": verificationID, "confirmed": true},
+		map[string]string{auth.APITokenHeader: testDesktopToken})
+	if status != http.StatusOK || retry["status"] != "succeeded" {
+		t.Fatalf("retry after workspace change: got %d %v", status, retry)
 	}
 }

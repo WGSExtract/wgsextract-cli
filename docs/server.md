@@ -127,7 +127,7 @@ Responses are compact JSON, except viewer file bytes. Errors are
 | 401 | Missing or wrong token |
 | 403 | A path outside the allowed folders (`path_not_allowed`), a request that deletes data (`destructive`), or a bad Host or Origin |
 | 404 | Unknown operation or job |
-| 409 | Cancelling a finished job, rerunning active work, unsupported resume, unavailable conversion or verification receipt, `in_use` during guarded removal, or a stale library edit (`library_changed`) |
+| 409 | Cancelling a finished job, rerunning active work, unsupported resume, unavailable conversion or verification receipt, `in_use` during guarded removal, a stale library edit (`library_changed`), or a change of job server before the job was accepted (`workspace_changed`; refresh and try again) |
 | 411 | Missing `Content-Length` on an operation submission |
 
 A failed analysis is not an HTTP error. Its job finishes with status
