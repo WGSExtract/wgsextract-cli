@@ -1636,7 +1636,8 @@ including docs: routing must not hide a secret in prose.
 A push to `main` starts gitleaks and the auto-merge conflict watch. CodeQL
 retains its Markdown exclusion; Release, Pages and Copilot setup retain
 their path filters. Daemon, Pixi lock/manifest and setup-action changes also start the CLI cache
-warmer. It reads current main and installs Pixi then builds the daemon on each
+warmer. Its matrix lists Windows first; each job reads current main and builds
+and caches the daemon before installing the Pixi environments on that
 OS, with only one runner active at a time. Replaced pending runs therefore
 cover both cache families rather than dropping one. Admission reserves its
 pending macOS slot.
