@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 
 	toml "github.com/pelletier/go-toml/v2"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/atomicfile"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
@@ -1715,6 +1717,11 @@ func readConfigTOMLDoc(filePath string) (map[string]any, error) {
 		}
 		return nil, err
 	}
+	return parseConfigTOMLDoc(raw)
+}
+
+func parseConfigTOMLDoc(raw []byte) (map[string]any, error) {
+	doc := make(map[string]any)
 	if strings.TrimSpace(string(raw)) == "" {
 		return doc, nil
 	}
@@ -2146,19 +2153,39 @@ func (s *Server) readCachedConfigTOMLDoc(resolved string) (map[string]any, error
 		return readConfigTOMLDoc(clean)
 	}
 	stamp := stampFromMeta(meta)
-	if doc, ok := s.settingsCache.getConfigDoc(clean, stamp); ok {
-		return doc, nil
+	f, openedMeta, err := confined.OpenRegularInDirNoFollow(parent, base, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{}, nil
 	}
+	if err != nil {
+		if s.onSettingsDiskRead != nil {
+			s.onSettingsDiskRead("config_toml", clean)
+		}
+		return readConfigTOMLDoc(clean)
+	}
+	defer f.Close()
 	if s.onSettingsDiskRead != nil {
 		s.onSettingsDiskRead("config_toml", clean)
 	}
-	doc, err := readConfigTOMLDoc(clean)
+	// ReFS can retain the entire metadata stamp across an in-place edit.
+	// Validate bytes on every read, but reuse the parsed document when unchanged.
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return nil, err
 	}
-	if after, aerr := confined.StatInDirNoFollow(parent, base); aerr == nil &&
-		after.IsRegular && !after.IsSymlink && !after.IsOnlineOnly && stampFromMeta(after) == stamp {
-		s.settingsCache.putConfigDoc(clean, stamp, doc)
+	digest := sha256.Sum256(raw)
+	if stampFromMeta(openedMeta) == stamp {
+		if doc, ok := s.settingsCache.getConfigDoc(clean, stamp, digest); ok {
+			return doc, nil
+		}
+	}
+	doc, err := parseConfigTOMLDoc(raw)
+	if err != nil {
+		return nil, err
+	}
+	if after, aerr := confined.FileHandleMeta(f); aerr == nil &&
+		stampFromMeta(openedMeta) == stamp && stampFromMeta(after) == stamp {
+		s.settingsCache.putConfigDoc(clean, stamp, digest, doc)
 	}
 	return doc, nil
 }
@@ -2462,7 +2489,7 @@ func writeFileAtomic(target string, data []byte, mode os.FileMode) error {
 		_ = os.Remove(tmp)
 		return writeErr
 	}
-	if err := os.Rename(tmp, target); err != nil {
+	if err := atomicfile.Replace(tmp, target); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

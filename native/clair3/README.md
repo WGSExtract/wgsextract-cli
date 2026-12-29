@@ -109,6 +109,38 @@ or make a normal invocation fetch the package. Upload only the `.conda` file,
 not the build output directory: that contains upstream source and
 dependency/test-environment metadata.
 
+### Remaining steps for 0.2.0
+
+The 0.2.0 build 1 recipe and the cache qualification above are already in
+main. Do not reapply the old 0.1.1 backport: upstream 2.0.6 supplies the
+cache. The remaining work is release and integration, not another cache patch:
+
+1. Build and test the reviewed source on Apple Silicon with
+   `bash scripts/macos-build/clair3.sh "$PWD/out/clair3-release" 4`.
+   Retain the build log, source commit and SHA-256 of
+   `wgse-clair3-0.2.0-py311_osxarm64_wgse_1.conda`. The recipe tests check
+   likelihood equivalence through depth 100 and cache eviction, plus
+   synthetic streaming and haploid gVCF finalization.
+2. Obtain owner approval to publish. Publish only the verified `.conda`
+   under a new `macos-clair3-*` prerelease, naming its source commit and
+   checksum. Qualification does not itself publish or change the CLI pin.
+3. Download the release asset and verify its checksum. Update only the
+   `clair3-mps` URL/SHA-256 pin in `pixi.toml`, regenerate `pixi.lock`, and
+   inspect the lock diff for unrelated environment changes. Install from
+   that lock on Apple Silicon; rerun the package and CLI MPS tests before
+   landing the pin. CPU, CUDA and ONNX are outside this release's scope.
+4. Update the current-build descriptions here, in [ONT calling](../../docs/ont.md#clair3-optional)
+   and in [resource estimates](../../docs/resource_estimates.md#clair3-on-the-gpu),
+   and add a CLI release-note fragment. Preserve version labels on historical
+   measurements. Explain the 2.0.6 allele-count change as well as the cache;
+   the candidate is not byte-identical to the published 2.0.5 build.
+
+The CLI still uses the CPU-derived 2.4× gVCF time warning for MPS. The cache
+qualification does not measure gVCF versus VCF-only overhead, so it does not
+justify a new multiplier. Recalibration needs paired MPS runs with and
+without gVCF on the same input, model, threads and package; it is not a
+reason to change CPU or CUDA estimates in this release.
+
 Clair3 code is BSD-3-Clause; `LICENSE.md` is retained in the package and
 its conda license metadata. WGSE integration is GPL-3.0-or-later, with the
 repository licence retained as `WGSE-LICENSE`.

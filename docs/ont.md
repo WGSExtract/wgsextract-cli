@@ -440,7 +440,13 @@ refuses missing/unpatched packages or unavailable PyTorch MPS, even with
 `--no-preflight`, rather than falling back or installing anything. On Apple
 Silicon, run `pixi install -e clair3-mps` to install the pinned 2.0.5 MPS package
 ([release and pin](../native/clair3/README.md#packaging-and-release)).
-The released MPS package does not include Clair3 2.0.6's fixes.
+The released MPS package does not include Clair3 2.0.6's fixes. The
+[qualified 0.2.0 candidate](../native/clair3/README.md#gvcf-likelihood-cache)
+uses 2.0.6, including its bounded gVCF likelihood cache. It is not installed
+by the current pin; publication and a pin/lockfile update are still required.
+The cache comparison preserved every VCF and gVCF record. Compared with the
+published 2.0.5 build, the candidate also includes upstream's allele-count
+fix, so some DP, AD and AF values differ; it is not a cache-only backport.
 Models are resolved and checked the same way as on the CPU; the MPS package
 redistributes **no weights** (ONT Rerio's licence is research-only).
 This is the WGSE-patched build; [upstream MPS support](https://github.com/WGSExtract/wgsextract-cli/issues/985)

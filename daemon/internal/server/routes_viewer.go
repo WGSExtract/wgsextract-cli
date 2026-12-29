@@ -473,16 +473,9 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 	}
 
 	stamp := stampFromMeta(preMeta)
-	if cached, ok := s.settingsCache.getViewerTOML(canonical, stamp); ok {
-		return cached, true, nil
-	}
-
-	if s.onSettingsDiskRead != nil {
-		s.onSettingsDiskRead("viewer_toml", canonical)
-	}
-
 	var raw []byte
 	var handleMeta confined.FileMeta
+	var stable bool
 	var readErr error
 	scopeErr = dataless.WithoutRecall(func() error {
 		f, err := confined.OpenChildFileNoFollow(parentFD, base, false)
@@ -517,6 +510,11 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 			readErr = confined.ErrTooLarge
 			return nil
 		}
+		if s.onSettingsReadComplete != nil {
+			s.onSettingsReadComplete("viewer_toml", canonical)
+		}
+		after, err := confined.FileHandleMeta(f)
+		stable = err == nil && stampFromMeta(after) == stampFromMeta(meta) && !after.IsOnlineOnly
 		handleMeta = meta
 		raw = buf
 		return nil
@@ -531,14 +529,21 @@ func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile st
 		return viewerSettingsTOML{}, false, readErr
 	}
 
+	digest := sha256.Sum256(raw)
+	if cached, ok := s.settingsCache.getViewerTOML(canonical, stampFromMeta(handleMeta), digest); stable && ok {
+		return cached, true, nil
+	}
+	if s.onSettingsDiskRead != nil {
+		s.onSettingsDiskRead("viewer_toml", canonical)
+	}
 	var parsed viewerSettingsTOML
 	if len(raw) > 0 {
 		if uerr := toml.Unmarshal(raw, &parsed); uerr != nil {
 			return viewerSettingsTOML{}, false, uerr
 		}
 	}
-	if stampFromMeta(handleMeta) == stamp {
-		s.settingsCache.putViewerTOML(canonical, stamp, parsed)
+	if stable && stampFromMeta(handleMeta) == stamp {
+		s.settingsCache.putViewerTOML(canonical, stamp, digest, parsed)
 	}
 	return parsed, true, nil
 }
@@ -555,26 +560,31 @@ func (s *Server) readViewerBundleSavedConfigPath(ctx context.Context, bundleRoot
 	if online, oerr := s.checkPlatformOnlineOnly(ctx, cacheKey); oerr != nil || online {
 		return ""
 	}
-	stamp := stampFromMeta(meta)
-	if saved, ok := s.settingsCache.getBundleState(cacheKey, stamp); ok {
+	raw, handleMeta, stable, rerr := readCacheFile(canonicalRoot, bundleStateFileName, maxBundleStateBytes, func() {
+		if s.onSettingsReadComplete != nil {
+			s.onSettingsReadComplete("bundle_state", cacheKey)
+		}
+	})
+	if rerr != nil {
+		return ""
+	}
+	stamp := stampFromMeta(handleMeta)
+	digest := sha256.Sum256(raw)
+	if saved, ok := s.settingsCache.getBundleState(cacheKey, stamp, digest); stable && ok {
 		return saved
 	}
 	if s.onSettingsDiskRead != nil {
 		s.onSettingsDiskRead("bundle_state", cacheKey)
-	}
-	raw, rerr := confined.ReadRegularInRootNoFollow(ctx, canonicalRoot, bundleStateFileName, maxBundleStateBytes, s.cfg.IsOnlineOnlyPath)
-	if rerr != nil {
-		return ""
 	}
 	var st viewerBundleStateDoc
 	if json.Unmarshal(raw, &st) != nil {
 		return ""
 	}
 	saved := strings.TrimSpace(st.ConfigFilePaths.WGSSettings)
-	if after, afterRoot, aerr := confined.StatEntryInRootNoFollow(bundleRoot, bundleStateFileName); aerr == nil &&
+	if after, afterRoot, aerr := confined.StatEntryInRootNoFollow(bundleRoot, bundleStateFileName); stable && aerr == nil &&
 		afterRoot == canonicalRoot &&
 		after.IsRegular && !after.IsSymlink && !after.IsOnlineOnly && stampFromMeta(after) == stamp {
-		s.settingsCache.putBundleState(cacheKey, stamp, saved)
+		s.settingsCache.putBundleState(cacheKey, stamp, digest, saved)
 	}
 	return saved
 }
@@ -1410,6 +1420,8 @@ func viewerTrackKindForName(name string) string {
 	}
 }
 
+var statViewerTrack = confined.StatPath
+
 // Case-folded collisions are aliases only when the filesystem identifies the same file.
 // This preserves distinct names on case-sensitive volumes without duplicating aliases.
 func viewerTrackAlreadySeen(seen map[string][]string, path string) bool {
@@ -1418,9 +1430,9 @@ func viewerTrackAlreadySeen(seen map[string][]string, path string) bool {
 		if previous == path {
 			return true
 		}
-		currentInfo, currentErr := os.Stat(path)
-		previousInfo, previousErr := os.Stat(previous)
-		if currentErr == nil && previousErr == nil && os.SameFile(currentInfo, previousInfo) {
+		currentInfo, currentErr := statViewerTrack(path, true)
+		previousInfo, previousErr := statViewerTrack(previous, true)
+		if currentErr == nil && previousErr == nil && currentInfo.SameObject(previousInfo) {
 			return true
 		}
 	}

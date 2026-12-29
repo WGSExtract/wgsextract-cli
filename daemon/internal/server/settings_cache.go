@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"sync"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
@@ -25,23 +26,26 @@ func stampFromMeta(m confined.FileMeta) settingsFileStamp {
 }
 
 type cachedViewerSettings struct {
-	stamp settingsFileStamp
-	value viewerSettingsTOML
+	digest [sha256.Size]byte
+	stamp  settingsFileStamp
+	value  viewerSettingsTOML
 }
 
 type cachedBundleState struct {
+	digest          [sha256.Size]byte
 	stamp           settingsFileStamp
 	savedConfigPath string
 }
 
 type cachedConfigDoc struct {
-	stamp settingsFileStamp
-	doc   map[string]any
+	stamp  settingsFileStamp
+	digest [sha256.Size]byte
+	doc    map[string]any
 }
 
-// settingsFileCache provides a bounded, stat-validated, thread-safe in-memory
-// cache for parsed settings files read on hot HTTP paths (viewer byte-range
-// requests and remote-session config checks). Zero value is ready for use.
+// settingsFileCache provides a bounded, thread-safe in-memory cache for parsed
+// settings files read on hot HTTP paths. Entries require matching metadata;
+// all parsed values also require a matching content digest. Zero value is ready for use.
 type settingsFileCache struct {
 	mu          sync.RWMutex
 	viewerTOML  map[string]cachedViewerSettings
@@ -85,17 +89,17 @@ func deepCloneSettingsMap(in map[string]any) map[string]any {
 	return out
 }
 
-func (c *settingsFileCache) getViewerTOML(canonicalPath string, stamp settingsFileStamp) (viewerSettingsTOML, bool) {
+func (c *settingsFileCache) getViewerTOML(canonicalPath string, stamp settingsFileStamp, digest [sha256.Size]byte) (viewerSettingsTOML, bool) {
 	c.mu.RLock()
 	entry, ok := c.viewerTOML[canonicalPath]
 	c.mu.RUnlock()
-	if !ok || !stamp.id.Valid() || entry.stamp != stamp {
+	if !ok || !stamp.id.Valid() || entry.stamp != stamp || entry.digest != digest {
 		return viewerSettingsTOML{}, false
 	}
 	return cloneViewerSettingsTOML(entry.value), true
 }
 
-func (c *settingsFileCache) putViewerTOML(canonicalPath string, stamp settingsFileStamp, value viewerSettingsTOML) {
+func (c *settingsFileCache) putViewerTOML(canonicalPath string, stamp settingsFileStamp, digest [sha256.Size]byte, value viewerSettingsTOML) {
 	cloned := cloneViewerSettingsTOML(value)
 	c.mu.Lock()
 	if c.viewerTOML == nil {
@@ -107,21 +111,21 @@ func (c *settingsFileCache) putViewerTOML(canonicalPath string, stamp settingsFi
 			break
 		}
 	}
-	c.viewerTOML[canonicalPath] = cachedViewerSettings{stamp: stamp, value: cloned}
+	c.viewerTOML[canonicalPath] = cachedViewerSettings{stamp: stamp, digest: digest, value: cloned}
 	c.mu.Unlock()
 }
 
-func (c *settingsFileCache) getBundleState(key string, stamp settingsFileStamp) (string, bool) {
+func (c *settingsFileCache) getBundleState(key string, stamp settingsFileStamp, digest [sha256.Size]byte) (string, bool) {
 	c.mu.RLock()
 	entry, ok := c.bundleState[key]
 	c.mu.RUnlock()
-	if !ok || !stamp.id.Valid() || entry.stamp != stamp {
+	if !ok || !stamp.id.Valid() || entry.stamp != stamp || entry.digest != digest {
 		return "", false
 	}
 	return entry.savedConfigPath, true
 }
 
-func (c *settingsFileCache) putBundleState(key string, stamp settingsFileStamp, savedConfigPath string) {
+func (c *settingsFileCache) putBundleState(key string, stamp settingsFileStamp, digest [sha256.Size]byte, savedConfigPath string) {
 	c.mu.Lock()
 	if c.bundleState == nil {
 		c.bundleState = make(map[string]cachedBundleState)
@@ -132,21 +136,21 @@ func (c *settingsFileCache) putBundleState(key string, stamp settingsFileStamp, 
 			break
 		}
 	}
-	c.bundleState[key] = cachedBundleState{stamp: stamp, savedConfigPath: savedConfigPath}
+	c.bundleState[key] = cachedBundleState{stamp: stamp, digest: digest, savedConfigPath: savedConfigPath}
 	c.mu.Unlock()
 }
 
-func (c *settingsFileCache) getConfigDoc(canonicalPath string, stamp settingsFileStamp) (map[string]any, bool) {
+func (c *settingsFileCache) getConfigDoc(canonicalPath string, stamp settingsFileStamp, digest [sha256.Size]byte) (map[string]any, bool) {
 	c.mu.RLock()
 	entry, ok := c.configDocs[canonicalPath]
 	c.mu.RUnlock()
-	if !ok || !stamp.id.Valid() || entry.stamp != stamp {
+	if !ok || !stamp.id.Valid() || entry.stamp != stamp || entry.digest != digest {
 		return nil, false
 	}
 	return deepCloneSettingsMap(entry.doc), true
 }
 
-func (c *settingsFileCache) putConfigDoc(canonicalPath string, stamp settingsFileStamp, doc map[string]any) {
+func (c *settingsFileCache) putConfigDoc(canonicalPath string, stamp settingsFileStamp, digest [sha256.Size]byte, doc map[string]any) {
 	cloned := deepCloneSettingsMap(doc)
 	c.mu.Lock()
 	if c.configDocs == nil {
@@ -158,6 +162,6 @@ func (c *settingsFileCache) putConfigDoc(canonicalPath string, stamp settingsFil
 			break
 		}
 	}
-	c.configDocs[canonicalPath] = cachedConfigDoc{stamp: stamp, doc: cloned}
+	c.configDocs[canonicalPath] = cachedConfigDoc{stamp: stamp, digest: digest, doc: cloned}
 	c.mu.Unlock()
 }

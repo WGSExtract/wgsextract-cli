@@ -29,7 +29,7 @@ func TestViewerSettingsCacheHitsAndInvalidatesImmediately(t *testing.T) {
 
 	ctx := context.Background()
 
-	// 1. First read misses cache and reads disk once.
+	// 1. First read parses once.
 	s1, exists, err := srv.readViewerSettingsTOMLCached(ctx, cfgPath)
 	if err != nil || !exists {
 		t.Fatalf("cold readViewerSettingsTOMLCached: exists=%v err=%v", exists, err)
@@ -44,8 +44,8 @@ func TestViewerSettingsCacheHitsAndInvalidatesImmediately(t *testing.T) {
 	// Mutate caller slice to verify cached copy is isolated.
 	s1.ServerAllowedPaths[0] = "/mutated"
 
-	// 2. Repeated reads (simulating hot IGV byte-range streams) hit cache with 0 disk reads.
-	for i := 0; i < 2; i++ {
+	// 2. Repeated reads (simulating hot IGV byte-range streams) reuse the parsed value after content validation.
+	for i := 0; i < 10; i++ {
 		s2, exists2, err2 := srv.readViewerSettingsTOMLCached(ctx, cfgPath)
 		if err2 != nil || !exists2 {
 			t.Fatalf("cached read %d: exists=%v err=%v", i, exists2, err2)
@@ -55,7 +55,7 @@ func TestViewerSettingsCacheHitsAndInvalidatesImmediately(t *testing.T) {
 		}
 	}
 	if got := diskReads.Load(); got != 1 {
-		t.Fatalf("diskReads after 2 cached reads = %d, want 1", got)
+		t.Fatalf("diskReads after 10 cached reads = %d, want 1", got)
 	}
 
 	// 3. Same-size edit with shifted mtime immediately invalidates cache.
@@ -200,8 +200,8 @@ func TestBundleStateAndEffectiveConfigCacheRaceSafety(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if got := docReads.Load(); got != 1 {
-		t.Fatalf("effective config docReads across 80 cached reads = %d, want 1", got)
+	if got := docReads.Load(); got != 81 {
+		t.Fatalf("effective config content reads (cold + 80 warm) = %d, want 81", got)
 	}
 
 	// Updating config.toml immediately reflects new setting.
@@ -216,8 +216,8 @@ func TestBundleStateAndEffectiveConfigCacheRaceSafety(t *testing.T) {
 	if ra2["enabled"] != false || ra2["password_hash"] != "h2-new" {
 		t.Fatalf("after update got %+v", ra2)
 	}
-	if got := docReads.Load(); got != 2 {
-		t.Fatalf("effective config docReads after update = %d, want 2", got)
+	if got := docReads.Load(); got != 82 {
+		t.Fatalf("effective config content reads after update = %d, want 82", got)
 	}
 }
 

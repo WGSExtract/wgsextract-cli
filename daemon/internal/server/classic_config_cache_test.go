@@ -13,7 +13,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 )
 
-// Classic reads share the stat-validated config document, but saves and external
+// Classic reads share the content-validated config document, but saves and external
 // edits must be visible immediately through every reader.
 func TestClassicConfigDocumentCache(t *testing.T) {
 	dir := realServerTempDir(t)
@@ -80,7 +80,7 @@ func TestClassicConfigDocumentCache(t *testing.T) {
 	}
 	load("first")
 	if reads.Load() != 1 {
-		t.Fatalf("Classic load did not populate shared document cache: reads=%d, want 1", reads.Load())
+		t.Fatalf("initial Classic load: content reads=%d, want 1", reads.Load())
 	}
 	load("first")
 	output, _ := srv.loadConfiguredOutputDir(srv.manifest, dir)
@@ -90,8 +90,8 @@ func TestClassicConfigDocumentCache(t *testing.T) {
 	if got := srv.resolveMovableFolders()["output_directory"]; got == "" {
 		t.Fatal("movable folder missing")
 	}
-	if reads.Load() != 1 {
-		t.Fatalf("warm Classic readers: reads=%d, want 1", reads.Load())
+	if reads.Load() != 8 {
+		t.Fatalf("content validation across eight Classic readers: reads=%d, want 8", reads.Load())
 	}
 	// Mutating another caller's document cannot poison Classic values.
 	doc, err := srv.readCachedConfigTOMLDoc(configPath)
