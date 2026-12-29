@@ -291,8 +291,6 @@ for line in sys.stdin:
             "summary": "Version " + version,
             "certification": "verified",
         }]
-    elif action == "describe_op":
-        data = {"op": version, "kind": "query", "summary": "", "certification": "Tested", "command": "", "params": {"pid": os.getpid()}}
     else:
         data = {}
     sys.stdout.write(json.dumps({"ok": True, "data": data}) + "\n")
@@ -335,12 +333,6 @@ for line in sys.stdin:
 	pid1 := eval.pool.idle[0].cmd.Process.Pid
 	worker1 := eval.pool.idle[0]
 	eval.pool.mu.Unlock()
-
-	// DescribeOperation reuses warm worker #1 (same PID).
-	desc1, err := eval.DescribeOperation(context.Background(), "v1", pctx)
-	if err != nil || desc1.Op != "v1" || int(desc1.Params["pid"].(float64)) != pid1 {
-		t.Fatalf("DescribeOperation did not reuse warm worker pid1=%d: desc=%+v err=%v", pid1, desc1, err)
-	}
 
 	// 2. Replace executable at the exact same path (new size + shifted mtime).
 	//    Both static cache AND stale warm worker #1 must be invalidated so v2

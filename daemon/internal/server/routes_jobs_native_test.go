@@ -1102,18 +1102,12 @@ func TestNativeNextLogAbortsTruncatedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(3 * time.Second); ; {
-		got, err := mgr.Get(snap.ID())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.Done() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("job did not finish")
-		}
-		time.Sleep(time.Millisecond)
+	got, err := mgr.Wait(t.Context(), snap.ID(), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || !got.Done() {
+		t.Fatal("job did not finish")
 	}
 	path := filepath.Join(stateDir, "jobs", snap.ID()+".log")
 	for _, query := range []string{"", "bytes=0-", "v1", "download"} {

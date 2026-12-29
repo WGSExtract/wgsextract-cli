@@ -695,6 +695,7 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 			"wrapper-sched.ps1": schedWrapper,
 			"wrapper-uac.ps1":   wrapper,
 		}
+		checks := make([]string, 0, len(files))
 		for name, content := range files {
 			p := filepath.Join(dir, name)
 			if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
@@ -702,10 +703,12 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 			}
 			check := "$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseFile(" +
 				PowerShellSingleQuotedString(p) +
-				", [ref]$tokens, [ref]$errors); if ($errors.Count -gt 0) { throw ($errors | Out-String) }"
-			if out, err := exec.Command(pwsh, "-NoProfile", "-Command", check).CombinedOutput(); err != nil {
-				t.Fatalf("PowerShell syntax error in %s: %v\n%s", name, err, string(out))
-			}
+				", [ref]$tokens, [ref]$errors); if ($errors.Count -gt 0) { throw (" +
+				PowerShellSingleQuotedString(name+": ") + " + ($errors | Out-String)) }"
+			checks = append(checks, check)
+		}
+		if out, err := exec.Command(pwsh, "-NoProfile", "-Command", strings.Join(checks, ";\n")).CombinedOutput(); err != nil {
+			t.Fatalf("PowerShell syntax error: %v\n%s", err, string(out))
 		}
 	})
 

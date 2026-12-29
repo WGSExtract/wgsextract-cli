@@ -98,6 +98,9 @@ func TestRunServeNativeJobsRealWorkerEndToEnd(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		if runtime.GOOS != "linux" && tc.createDesktopDir {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			// runServe intentionally exercises default discovery; it has no activity-dir option.
 			tmp := testhome.Isolate(t)

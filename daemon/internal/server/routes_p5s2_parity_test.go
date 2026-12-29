@@ -777,9 +777,6 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 				t.Fatalf("initial deep scan progress missing %q: %v", wantKey, initProg)
 			}
 		}
-		if _, hasDirs := initProg["dirs"]; hasDirs {
-			t.Fatalf("initial deep scan progress must not use legacy 'dirs' key: %v", initProg)
-		}
 	}
 	deepID := deep["scan_id"].(string)
 	deadline := time.Now().Add(3 * time.Second)

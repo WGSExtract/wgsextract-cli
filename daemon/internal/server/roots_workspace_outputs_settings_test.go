@@ -1269,6 +1269,9 @@ func TestFullLogLinkWorksInOrdinaryBrowserNavigation(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || string(body) != "full-log-body\n" {
 		t.Fatalf("ordinary browser GET %s failed: %d %q", fullLogPath, resp.StatusCode, string(body))
 	}
+	if !strings.Contains(resp.Header.Get("Content-Disposition"), "job-nav.log") {
+		t.Fatalf("full log disposition = %q", resp.Header.Get("Content-Disposition"))
+	}
 
 	// Forwarded/remote request with valid ticket -> 403!
 	resp, _ = doRawJSON(t, client, http.MethodGet, ts.URL+fullLogPath, nil, map[string]string{"X-Forwarded-For": "10.0.0.8"})
