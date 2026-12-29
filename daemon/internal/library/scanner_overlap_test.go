@@ -251,7 +251,7 @@ func TestCacheDirConfigOverlapPolicyFailure(t *testing.T) {
 				return fn()
 			})()
 			svc := &Service{opts: Options{CacheDir: cache, MyGenomesRoot: genomes}}
-			if _, _, ok := svc.cacheDirConfig(); ok {
+			if _, _, ok, _ := svc.cacheDirConfig(); ok {
 				t.Error("refused overlap lookup admitted disk cache")
 			}
 			if scopes != failScope {

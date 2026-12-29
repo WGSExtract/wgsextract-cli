@@ -266,8 +266,8 @@ func NewService(opts Options) *Service {
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
-		if cacheDir, protected, ok := svc.cacheDirConfig(); ok {
-			if payload := loadDiskCache(cacheDir, protected); payload != nil {
+		if cacheDir, protected, ok, _ := svc.cacheDirConfig(); ok {
+			if payload := svc.loadDiskCache(cacheDir, protected); payload != nil {
 				svc.applyDiskCachePayload(payload)
 			}
 		}
@@ -470,11 +470,18 @@ func (s *Service) StateDirInAllowedRoots() bool {
 	protected := append(effectiveScanRoots(normRoots, normMG), normalizeConfiguredRoots(browseRoots)...)
 	overlap, err := stateDirOverlap(regPath, protected)
 	if err != nil {
-		s.overlapLookupWarning.Do(func() {
-			log.Print("wgsextractd: library work deferred: state-directory overlap could not be verified")
-		})
+		_ = s.unverifiableOverlap()
 	}
 	return overlap || err != nil
+}
+
+var errUnverifiableOverlap = errors.New("state-directory overlap could not be verified")
+
+func (s *Service) unverifiableOverlap() error {
+	s.overlapLookupWarning.Do(func() {
+		log.Print("wgsextractd: library and cache work deferred: state-directory overlap could not be verified")
+	})
+	return errUnverifiableOverlap
 }
 
 func (s *Service) maxEntriesBudget() int {

@@ -443,7 +443,7 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 			AllowedRoots: []string{root, subLink + "/../future"},
 			CacheDir:     cacheInsideDotDot,
 		})
-		if _, _, ok := svcDotDot.cacheDirConfig(); ok {
+		if _, _, ok, _ := svcDotDot.cacheDirConfig(); ok {
 			t.Fatal("cacheDirConfig must fail closed (ok=false) when raw configured protected root contains '..'")
 		}
 		_ = svcDotDot.Close()
