@@ -500,7 +500,7 @@ func TestNativeJobReceiptExactNsClosesSameSecondInvalidationHole(t *testing.T) {
 	verifyWithManager := func(label string, activeMgr *jobs.Manager) {
 		t.Helper()
 		srv := &Server{configFilePath: cfgPath}
-		ws := workspaceSnapshot{nativeJobs: activeMgr}
+		ws := testWorkspaceView(t, workspaceSnapshot{nativeJobs: activeMgr})
 		snap, herr := srv.readJobSnapshotWithSnapshot(context.Background(), ws, sub.ID(), true)
 		if herr != nil {
 			t.Fatalf("%s: readJobSnapshotWithSnapshot: %v", label, herr)

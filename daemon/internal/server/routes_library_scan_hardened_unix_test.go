@@ -253,7 +253,7 @@ time.sleep(30)
 		ListenPort:       48202,
 	})
 
-	probeCtx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	probeCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	doneCh := make(chan bool, 1)
@@ -266,10 +266,20 @@ time.sleep(30)
 		t.Errorf("expected probe child isolated in its own process group (pgid==pid), got pid=%d pgid=%d", info.ChildPID, info.ChildPGID)
 	}
 
+	// Arm the timeout only after the tree exists: slow Python startup must not
+	// consume the interval meant to exercise grandchild termination.
+	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer timeoutCancel()
+	stopTimeout := context.AfterFunc(timeoutCtx, cancel)
+	defer stopTimeout()
+
 	select {
 	case ok := <-doneCh:
 		if ok {
 			t.Fatalf("expected timed-out import probe to return false")
+		}
+		if !errors.Is(timeoutCtx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("probe returned before the post-readiness timeout: %v", timeoutCtx.Err())
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatalf("probePythonImportsWgsextract hung after timeout (grandchild %d still alive)", info.GrandchildPID)

@@ -990,7 +990,12 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 		approvedSet[p] = struct{}{}
 	}
 
-	ws := s.snapshotWorkspace()
+	lease := s.acquireRequestWorkspace(w, false)
+	if lease == nil {
+		return
+	}
+	defer lease.Release()
+	ws := lease.mustSnapshot()
 	if ws.upstream == nil && ws.nativeJobs == nil && ws.nativeLibrary == nil {
 		writeJSON(w, http.StatusOK, viewer.ProblemResult{Problem: "libraryUnavailable"})
 		return
@@ -1495,7 +1500,12 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ws := s.snapshotWorkspace()
+	lease := s.acquireRequestWorkspace(w, false)
+	if lease == nil {
+		return
+	}
+	defer lease.Release()
+	ws := lease.mustSnapshot()
 	groups := make([]viewerLibraryTrackGroup, 0)
 	truncated := false
 	seen := make(map[string][]string)
@@ -1690,7 +1700,12 @@ func (s *Server) handleViewerAddTrack(w http.ResponseWriter, r *http.Request, in
 		writeHTTPError(w, herr, false)
 		return
 	}
-	ws := s.snapshotWorkspace()
+	lease := s.acquireRequestWorkspace(w, false)
+	if lease == nil {
+		return
+	}
+	defer lease.Release()
+	ws := lease.mustSnapshot()
 	var trackAuth viewer.PathAuthorizer
 	if allowedRoots, aerr := s.allowedPathsWithSnapshot(r.Context(), ws); aerr == nil && len(allowedRoots) > 0 {
 		combined := make([]string, 0, len(allowedRoots)+len(lib.GenomeRoots))
@@ -1910,7 +1925,12 @@ func (s *Server) handleViewerRemoteImport(w http.ResponseWriter, r *http.Request
 
 	trimmedSelection := strings.TrimSpace(string(body.Selection))
 	hasSelection := len(trimmedSelection) > 0 && trimmedSelection != "null"
-	ws := s.snapshotWorkspace()
+	lease := s.acquireRequestWorkspace(w, false)
+	if lease == nil {
+		return
+	}
+	defer lease.Release()
+	ws := lease.mustSnapshot()
 	hasJobServer := ws.upstream != nil || ws.nativeLibrary != nil || ws.nativeJobs != nil
 	var pickerMode string
 	if s.cfg.NativePickerPort <= 0 {

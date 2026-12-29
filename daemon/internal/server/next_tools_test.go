@@ -123,14 +123,14 @@ func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
 	// Events have completed and the idle listing is empty, but the terminal
 	// tools result is still being read. Restart must retain that old listener.
 	<-readingResult
-	ws := srv.snapshotWorkspace()
+	generation := srv.currentWorkspaceGen()
 	waitingOnReader := make(chan uint64, 1)
 	srv.onResultReaderWait = func(gen uint64) { waitingOnReader <- gen }
 	restartDone := make(chan string, 1)
 	restartJoined := make(chan struct{})
 	go func() {
 		defer close(restartJoined)
-		restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
+		restartDone <- srv.applyAllowedRoots(context.Background(), generation, cfgPath)
 	}()
 	defer func() {
 		release()
@@ -138,8 +138,8 @@ func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
 	}()
 	select {
 	case gen := <-waitingOnReader:
-		if gen != ws.generation || stopCalled.Load() {
-			t.Fatalf("restart did not retain tools reader generation %d (wait=%d stop=%v)", ws.generation, gen, stopCalled.Load())
+		if gen != generation || stopCalled.Load() {
+			t.Fatalf("restart did not retain tools reader generation %d (wait=%d stop=%v)", generation, gen, stopCalled.Load())
 		}
 	case outcome := <-restartDone:
 		t.Fatalf("restart returned %q before the pending tools result read completed", outcome)
@@ -148,7 +148,7 @@ func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(resp.Body)
 	outcome := <-restartDone
-	if outcome != "applied" || !stopCalled.Load() || srv.snapshotWorkspace().generation <= ws.generation {
+	if outcome != "applied" || !stopCalled.Load() || srv.currentWorkspaceGen() <= generation {
 		t.Fatalf("restart after tools read = %q, stop=%v", outcome, stopCalled.Load())
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")

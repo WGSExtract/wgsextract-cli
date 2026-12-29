@@ -178,7 +178,7 @@ func TestHeaderlessEstimatePreGeneratesUUIDv4ForIsolatedOps(t *testing.T) {
 		cfg:       Config{CLIOnly: true, MaxBodyBytes: defaultMaxJSONBodyBytes},
 		preflight: stub,
 	}
-	ws := workspaceSnapshot{generation: 1}
+	ws := buildTestWorkspaceLease(t).mustSnapshot()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/estimate", strings.NewReader(`{"op":"lineage/y","params":{"input":"/in/byron.vcf.gz"}}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -236,12 +236,12 @@ func TestLaunchPublicDownloadPassesJobIDToPreparePublicDownload(t *testing.T) {
 		cfg:       Config{MaxBodyBytes: defaultMaxJSONBodyBytes},
 		preflight: stub,
 	}
-	ws := workspaceSnapshot{
+	srv.workspace = newWorkspaceGeneration(t.Context(), workspaceSnapshot{
 		generation:    1,
 		nativeJobs:    mgr,
 		admissionGate: make(chan struct{}, 1),
-	}
-	srv.workspace = ws
+	})
+	ws := testWorkspaceLease(t, srv.workspace).mustSnapshot()
 
 	launchID1 := "11111111-1111-4111-8111-111111111111"
 	launchID2 := "22222222-2222-4222-8222-222222222222"
@@ -336,12 +336,12 @@ func TestDispatchNativeRerunAllocatesFreshUUIDv4UnlessResuming(t *testing.T) {
 		cfg:       Config{MaxBodyBytes: defaultMaxJSONBodyBytes},
 		preflight: stub,
 	}
-	ws := workspaceSnapshot{
+	srv.workspace = newWorkspaceGeneration(t.Context(), workspaceSnapshot{
 		generation:    1,
 		nativeJobs:    mgr,
 		admissionGate: make(chan struct{}, 1),
-	}
-	srv.workspace = ws
+	})
+	ws := testWorkspaceLease(t, srv.workspace).mustSnapshot()
 
 	// 1. Fresh rerun (Resume: false) pre-generates a fresh UUIDv4, submits with that exact ID,
 	//    and persists IsolatedOutdir=true on the rerun record.
@@ -466,13 +466,12 @@ func TestV1DownloadsRoutePassesEmptyIDOnReviewAndRequestUUIDOnLaunch(t *testing.
 		},
 		preflight: stub,
 	}
-	ws := workspaceSnapshot{
+	srv.workspace = newWorkspaceGeneration(t.Context(), workspaceSnapshot{
 		generation:    1,
-		ctx:           context.Background(),
 		nativeJobs:    mgr,
 		admissionGate: make(chan struct{}, 1),
-	}
-	srv.workspace = ws
+	})
+	ws := testWorkspaceLease(t, srv.workspace).mustSnapshot()
 
 	// 1. Review via POST /v1/data/downloads passes empty jobID ("") to PreparePublicDownload.
 	reviewPayload, err := json.Marshal(map[string]any{

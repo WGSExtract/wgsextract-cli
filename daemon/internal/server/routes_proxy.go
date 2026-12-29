@@ -245,11 +245,17 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 			return
 		}
 		if method == http.MethodGet {
-			ws := s.snapshotWorkspace()
+			rerunOwner := s.acquireRequestWorkspace(w, true)
+			if rerunOwner == nil {
+				return
+			}
+			ws := rerunOwner.mustSnapshot()
 			if ws.upstream == nil && ws.nativeJobs != nil && s.preflight != nil {
+				defer rerunOwner.Release()
 				s.handleV1JobRerunGet(w, r, info, ws)
 				return
 			}
+			rerunOwner.Release()
 		}
 	}
 	if !s.cfg.CLIOnly && method == http.MethodGet && pathname == "/v1/browse" && r.URL.Query().Has("picker") {
@@ -515,23 +521,27 @@ type upstreamForwardSpec struct {
 	allowLogTruncated   bool
 	useAdmissionGate    bool
 	attachmentFilename  string
-	workspace           *workspaceSnapshot
+	workspace           *workspaceLease // borrowed through response body close; caller releases
 	rememberResultPaths bool
 }
 
 func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec upstreamForwardSpec) {
-	// Snapshot workspace state under RLock and RELEASE IMMEDIATELY before proxying.
-	// This prevents long-lived SSE streams (/v1/jobs/{id}/events or /api/next/jobs/{id}/events)
-	// from ever holding the workspace lock (#2648).
+	// Drop workspaceMu before proxying so long-lived streams don't block workspace changes (#2648).
+	// Keep the workspace lease until the upstream response body closes.
 	var ws workspaceSnapshot
 	if spec.workspace != nil {
-		ws = *spec.workspace
+		ws = spec.workspace.mustSnapshot()
 		if !s.isCurrentWorkspace(ws.generation) {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, spec.jobServerErrorShape)
 			return
 		}
 	} else {
-		ws = s.snapshotWorkspace()
+		owner := s.acquireRequestWorkspace(w, spec.jobServerErrorShape)
+		if owner == nil {
+			return
+		}
+		defer owner.Release()
+		ws = owner.mustSnapshot()
 	}
 	if ws.upstream == nil || ws.upstreamToken == "" {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Upstream job server unavailable.", Code: "upstream_unavailable"}, spec.jobServerErrorShape)
@@ -758,7 +768,12 @@ func (s *Server) handleBrowserPathPickSelection(
 
 	var allowedRoots []string
 	if !reqBody.ManualOnly && !(reqBody.NewRoot && kind == "directory") {
-		ws := s.snapshotWorkspace()
+		owner := s.acquireRequestWorkspace(w, false)
+		if owner == nil {
+			return
+		}
+		defer owner.Release()
+		ws := owner.mustSnapshot()
 		if ws.nativeLibrary != nil {
 			for _, raw := range ws.nativeLibrary.BrowseRoots() {
 				if raw == "" {

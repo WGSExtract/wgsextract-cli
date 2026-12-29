@@ -44,7 +44,12 @@ func validateAllowedQueryParams(rawQuery string, allowed map[string]struct{}) (u
 }
 
 func (s *Server) readUpstreamJSON(ctx context.Context, upstreamPath, upstreamQuery string, dst any) *auth.HTTPError {
-	ws := s.snapshotWorkspace()
+	owner, leaseErr := s.acquireWorkspace()
+	if leaseErr != nil {
+		return workspaceUnavailable()
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	return s.readUpstreamJSONWithSnapshot(ctx, ws, upstreamPath, upstreamQuery, dst)
 }
 
@@ -99,7 +104,12 @@ func (s *Server) readUpstreamJSONWithSnapshot(ctx context.Context, ws workspaceS
 }
 
 func (s *Server) fetchUpstreamAllowedPaths(ctx context.Context) ([]string, *auth.HTTPError) {
-	ws := s.snapshotWorkspace()
+	owner, leaseErr := s.acquireWorkspace()
+	if leaseErr != nil {
+		return nil, workspaceUnavailable()
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	return s.fetchUpstreamAllowedPathsWithSnapshot(ctx, ws)
 }
 
@@ -316,7 +326,12 @@ func (s *Server) handleV1BrowsePicker(w http.ResponseWriter, r *http.Request, in
 		browseQ.Set("files", "all")
 	}
 
-	ws := s.snapshotWorkspace()
+	owner := s.acquireRequestWorkspace(w, true)
+	if owner == nil {
+		return
+	}
+	defer owner.Release()
+	ws := owner.mustSnapshot()
 	var (
 		entries      []browseEntry
 		truncated    bool

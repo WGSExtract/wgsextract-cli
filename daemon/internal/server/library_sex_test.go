@@ -740,7 +740,7 @@ func TestPersistedRecordUseNumberPreservesOutputSizesAndRemoteProjections(t *tes
 	// Lineage lookup must preserve OutputSize from reloaded json.Number so a
 	// different-sized replacement file does NOT inherit stale job/source links.
 	srv := &Server{cfg: Config{NativeJobManager: mgr}}
-	lookup := srv.libraryLineageLookup(workspaceSnapshot{nativeJobs: mgr})
+	lookup := srv.libraryLineageLookup(testWorkspaceView(t, workspaceSnapshot{nativeJobs: mgr}))
 	entries := lookup(context.Background())
 	if len(entries) != 1 || entries[0].OutputSize == nil || *entries[0].OutputSize != st.Size() {
 		t.Fatalf("libraryLineageLookup lost OutputSize on UseNumber reload: %+v", entries)
