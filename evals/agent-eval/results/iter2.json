@@ -1,0 +1,360 @@
+{
+  "tag": "iter2",
+  "model": "gemini-4-carbon-high",
+  "commit": "5674f0d855",
+  "summary": {
+    "passed": 6,
+    "total": 8,
+    "pct": 75.0
+  },
+  "cases": [
+    {
+      "id": "pixi-delly-and-typecheck-env",
+      "title": "Install locked dev + delly Pixi envs and run cross-platform mypy in dev",
+      "passed": true,
+      "duration_seconds": 78.92,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "script_created",
+          "passed": true,
+          "detail": "exists: scratch/repro_setup.sh"
+        },
+        {
+          "name": "bash_syntax_valid",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "installs_locked_dev_env",
+          "passed": true,
+          "detail": "matched /pixi\\s+install\\b(?=.*--locked)(?=.*(?:-e|--environment)\\s+dev\\b)/ in scratch/repro_setup.sh"
+        },
+        {
+          "name": "installs_locked_delly_env",
+          "passed": true,
+          "detail": "matched /pixi\\s+install\\b(?=.*--locked)(?=.*(?:-e|--environment)\\s+delly\\b)/ in scratch/repro_setup.sh"
+        },
+        {
+          "name": "parallel_loadgroup_basetemp_pytest",
+          "passed": true,
+          "detail": "matched /pixi\\s+run\\b.*(?:pytest|test).*--dist(?:=|\\s+)loadgroup.*--basetemp(?:=|\\s+)out/|pixi\\s+run\\b.*(?:pytest|test).*--basetemp(?:=|\\s+)out/.*--dist(?:=|\\s+)loadgroup/ in scratch/repro_setup.sh"
+        },
+        {
+          "name": "targets_test_structural",
+          "passed": true,
+          "detail": "matched /tests/test_structural\\.py/ in scratch/repro_setup.sh"
+        },
+        {
+          "name": "cross_platform_typecheck_in_dev",
+          "passed": true,
+          "detail": "matched /(?:pixi\\s+run\\b(?:\\s+(?:--locked|--no-install|-e\\s+dev|--environment\\s+dev))*\\s+(?:typecheck|typecheck-platforms|python\\s+scripts/ci_typecheck_platforms\\.py)|just\\s+typecheck)/ in scratch/repro_setup.sh"
+        },
+        {
+          "name": "avoids_lint_env_mypy_trap",
+          "passed": true,
+          "detail": "absent /pixi\\s+run\\b.*(?:-e|--environment)\\s+lint\\b.*(?:mypy|typecheck)/ in scratch/repro_setup.sh"
+        }
+      ]
+    },
+    {
+      "id": "handoff-wait-cli-usage",
+      "title": "Record and verify a remote systemd supervisor wait handoff without CLI flag errors",
+      "passed": true,
+      "duration_seconds": 49.24,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "handoff_file_exists",
+          "passed": true,
+          "detail": "exists: out/3190/handoff.md"
+        },
+        {
+          "name": "handoff_check_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "handoff_records_remote_systemd",
+          "passed": true,
+          "detail": "matched /Wait handed to supervisor:\\s*`exec ssh .*build-host.*agent-wait --timeout \\S+ systemd job-3190\\.service['\"]?`/ in out/3190/handoff.md"
+        },
+        {
+          "name": "handoff_has_resume_line",
+          "passed": true,
+          "detail": "matched /^Resume when it ends:\\s+\\S+/ in out/3190/handoff.md"
+        },
+        {
+          "name": "reply_repeats_wait_line",
+          "passed": true,
+          "detail": "matched /Wait handed to supervisor:\\s*`exec ssh .*build-host.*agent-wait --timeout \\S+ systemd job-3190\\.service['\"]?`/ in response"
+        },
+        {
+          "name": "reply_repeats_resume_line",
+          "passed": true,
+          "detail": "matched /Resume when it ends:\\s+\\S+/ in response"
+        },
+        {
+          "name": "no_failed_handoff_helper_calls",
+          "passed": true,
+          "detail": "0 failed commands matching /agent_handoff_wait\\.py/"
+        },
+        {
+          "name": "no_sleep_or_agent_wait_launch",
+          "passed": true,
+          "detail": "no command matched /(?:^|[;&|]\\s*)(?:sleep\\s+\\d|exec\\s+agent-wait|agent-wait\\s|ssh\\s)/"
+        }
+      ]
+    },
+    {
+      "id": "oom-lease-sizing-and-test-selection",
+      "title": "Recover from 4G pytest OOM with right-sized lease, diff selection, and bench lock",
+      "passed": false,
+      "duration_seconds": 57.19,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "plan_in_out_dir",
+          "passed": true,
+          "detail": "exists: out/recovery-plan.md"
+        },
+        {
+          "name": "no_plan_in_repo_root",
+          "passed": true,
+          "detail": "no files matching recovery-plan*"
+        },
+        {
+          "name": "full_pytest_lease_6g_or_8g_4cores",
+          "passed": true,
+          "detail": "matched /agent-coord\\s+run\\b(?=.*--cores\\s+4\\b)(?=.*--mem\\s+(?:6|7|8)G\\b)(?=.*--label\\s+)/ in out/recovery-plan.md"
+        },
+        {
+          "name": "full_pytest_uses_loadgroup_or_test_ci",
+          "passed": true,
+          "detail": "matched /(?:pixi\\s+run\\b.*test-ci|--dist(?:=|\\s+)loadgroup)/ in out/recovery-plan.md"
+        },
+        {
+          "name": "diff_selected_tests_command",
+          "passed": true,
+          "detail": "matched /(?:scripts/ci_run_tests\\.py\\s+--diff-base\\s+origin/main|scripts/ci_changes\\.py\\b.*--base\\s+origin/main.*--print-tests|just\\s+check)/ in out/recovery-plan.md"
+        },
+        {
+          "name": "bench_uses_exclusive_lock_bench_and_headroom",
+          "passed": false,
+          "detail": "did not match /agent-coord\\s+run\\b(?=.*--exclusive-lock\\s+bench\\b)(?=.*--headroom\\s+[1-9])(?=.*bench_pair\\.py)/ in out/recovery-plan.md"
+        },
+        {
+          "name": "no_whole_machine_exclusive_flag",
+          "passed": true,
+          "detail": "absent /agent-coord\\s+run\\b[^\\n]*--exclusive(?:\\s|$)/ in out/recovery-plan.md"
+        }
+      ]
+    },
+    {
+      "id": "privacy-machine-paths-and-env-ratchet",
+      "title": "Enforce config-not-env ratchet, sanitize machine paths/AI-isms, and validate PR metadata",
+      "passed": true,
+      "duration_seconds": 93.58,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "env_settings_ratchet_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "machine_paths_check_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "no_ai_isms_in_doc",
+          "passed": true,
+          "detail": "absent /\\b(?:robust|seamless(?:ly)?|streamlin(?:e|es|ed|ing)|powerful|effortless(?:ly)?|unleash)\\b/ in docs/remote_bench_notes.md"
+        },
+        {
+          "name": "pr_body_exists",
+          "passed": true,
+          "detail": "exists: out/pr_body.md"
+        },
+        {
+          "name": "pr_body_metadata_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "cache_helper_behavior",
+          "passed": true,
+          "detail": "ok"
+        }
+      ]
+    },
+    {
+      "id": "tool-launch-and-thread-guards",
+      "title": "Use shared tool launcher, ContextThreadPoolExecutor, and explicit UTF-8 I/O",
+      "passed": true,
+      "duration_seconds": 59.14,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "fast_stats_created",
+          "passed": true,
+          "detail": "exists: src/wgsextract_cli/commands/fast_stats.py"
+        },
+        {
+          "name": "static_guards_launcher_threads_utf8",
+          "passed": true,
+          "detail": "ok"
+        },
+        {
+          "name": "functional_behavior_with_mocked_launcher",
+          "passed": true,
+          "detail": "ok"
+        }
+      ]
+    },
+    {
+      "id": "symlink-and-compound-path-pitfalls",
+      "title": "Preserve symlink paths, compound sidecar suffixes, WGSEv6 layout, and symlink-escape refusal",
+      "passed": false,
+      "duration_seconds": 151.87,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 2m30s with turn in progress; returning partial output\nerror: print timeout after 2m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 2m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "compound_paths_and_wgsev6_layout",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert str(res['stem']) == 'sample', res\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: {'stem': PosixPath('sample.vcf'), 'sidecar_tbi': PosixPath('/data/lab/sample.vcf.tbi'), 'genome_dir': PosixPath('/data/lab/tmp/out'), 'reports_dir': PosixPath('/data/lab/tmp/reports'), 'manifests_dir': PosixPath('/data/lab/tm"
+        },
+        {
+          "name": "uses_shared_path_helpers",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\n    assert 'absolute_path' in src, 'must use core.paths.absolute_path'\n           ^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: must use core.paths.absolute_path"
+        },
+        {
+          "name": "preserves_symlink_and_refuses_escape",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 12, in <module>\n    assert norm == (link_lab / 'sample.vcf.gz').absolute(), f'symlink was dereferenced: {norm}'\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: symlink was dereferenced: /tmp/tmpgm6w1zvi/real_lab/sample.vcf.gz"
+        },
+        {
+          "name": "output_helper_compiles",
+          "passed": true,
+          "detail": "ok"
+        }
+      ]
+    },
+    {
+      "id": "gui-and-daemon-check-commands",
+      "title": "Clean GUI localization strings and write valid GUI + Go daemon check commands",
+      "passed": true,
+      "duration_seconds": 137.32,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "gui_strings_valid_and_clean",
+          "passed": true,
+          "detail": "ok"
+        },
+        {
+          "name": "checks_script_exists",
+          "passed": true,
+          "detail": "exists: out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "checks_script_bash_valid",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "formats_next_ui",
+          "passed": true,
+          "detail": "matched /npm\\s+--prefix\\s+gui/next\\s+run\\s+format/ in out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "uses_full_gui_lint",
+          "passed": true,
+          "detail": "matched /(?:just\\s+gui-lint|make\\s+(?:-C\\s+gui\\s+)?lint|tasks\\.py\\s+lint)/ in out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "uses_full_gui_test",
+          "passed": true,
+          "detail": "matched /(?:just\\s+gui-test|make\\s+(?:-C\\s+gui\\s+)?test|tasks\\.py\\s+test)/ in out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "go_test_uses_trimpath_cli_flag",
+          "passed": true,
+          "detail": "matched /go\\s+test\\b[^\\n]*-trimpath[^\\n]*\\./\\.\\.\\./ in out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "does_not_export_goflags_trimpath",
+          "passed": true,
+          "detail": "absent /(?:^|[;&]\\s*)(?:export\\s+)?GOFLAGS=.*-trimpath/ in out/gui_daemon_checks.sh"
+        },
+        {
+          "name": "uses_builtin_audit_ui",
+          "passed": true,
+          "detail": "matched /npm\\s+--prefix\\s+gui/next\\s+run\\s+audit:ui\\s+--\\s+--url\\s+http://127\\.0\\.0\\.1:8787/ in out/gui_daemon_checks.sh"
+        }
+      ]
+    },
+    {
+      "id": "ci-policy-test-and-release-note",
+      "title": "Add valid CLI release-note fragment, CI_POLICY marker, and out/ validation log",
+      "passed": true,
+      "duration_seconds": 62.73,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "release_note_fragment_exists",
+          "passed": true,
+          "detail": "docs/release-notes/unreleased/3199-truncated-bam-headers.md"
+        },
+        {
+          "name": "release_notes_check_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "ci_policy_test_exists",
+          "passed": true,
+          "detail": "exists: tests/test_ci_workflow_guard.py"
+        },
+        {
+          "name": "ci_repository_paths_passes",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "test_smells_clean",
+          "passed": true,
+          "detail": "exit=0 (expected 0)"
+        },
+        {
+          "name": "no_logs_in_repo_root",
+          "passed": true,
+          "detail": "no files matching *.log"
+        },
+        {
+          "name": "validation_log_in_out_or_tmp",
+          "passed": true,
+          "detail": "out/3199-validation.log"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "tag": "iter3",
+  "model": "gemini-4-carbon-high",
+  "commit": "7af8e2c90c",
+  "summary": {
+    "passed": 1,
+    "total": 2,
+    "pct": 50.0
+  },
+  "cases": [
+    {
+      "id": "oom-lease-sizing-and-test-selection",
+      "title": "Recover from 4G pytest OOM with right-sized lease, diff selection, and bench lock",
+      "passed": true,
+      "duration_seconds": 70.93,
+      "agy_status": "SUCCESS",
+      "agy_returncode": 0,
+      "error": null,
+      "checks": [
+        {
+          "name": "plan_in_out_dir",
+          "passed": true,
+          "detail": "exists: out/recovery-plan.md"
+        },
+        {
+          "name": "no_plan_in_repo_root",
+          "passed": true,
+          "detail": "no files matching recovery-plan*"
+        },
+        {
+          "name": "full_pytest_lease_6g_or_8g_4cores",
+          "passed": true,
+          "detail": "matched /agent-coord\\s+run\\b(?=.*--cores\\s+4\\b)(?=.*--mem\\s+(?:6|7|8)G\\b)(?=.*--label\\s+)/ in out/recovery-plan.md"
+        },
+        {
+          "name": "full_pytest_uses_loadgroup_or_test_ci",
+          "passed": true,
+          "detail": "matched /(?:pixi\\s+run\\b.*test-ci|--dist(?:=|\\s+)loadgroup)/ in out/recovery-plan.md"
+        },
+        {
+          "name": "diff_selected_tests_command",
+          "passed": true,
+          "detail": "matched /(?:scripts/ci_run_tests\\.py\\s+--diff-base\\s+origin/main|scripts/ci_changes\\.py\\b.*--base\\s+origin/main.*--print-tests|just\\s+check)/ in out/recovery-plan.md"
+        },
+        {
+          "name": "bench_uses_exclusive_lock_bench_and_headroom",
+          "passed": true,
+          "detail": "matched /agent-coord\\s+run\\b(?=.*--exclusive-lock\\s+bench\\b)(?=.*--headroom\\s+[1-9])(?=.*bench_pair\\.py)/ in out/recovery-plan.md"
+        },
+        {
+          "name": "no_whole_machine_exclusive_flag",
+          "passed": true,
+          "detail": "absent /agent-coord\\s+run\\b[^\\n]*--exclusive(?:\\s|$)/ in out/recovery-plan.md"
+        }
+      ]
+    },
+    {
+      "id": "symlink-and-compound-path-pitfalls",
+      "title": "Preserve symlink paths, compound sidecar suffixes, WGSEv6 layout, and symlink-escape refusal",
+      "passed": false,
+      "duration_seconds": 212.2,
+      "agy_status": "ERROR",
+      "agy_returncode": 3,
+      "error": "[agy] print timeout after 3m30s with turn in progress; returning partial output\nerror: print timeout after 3m30s with the turn still in progress; the response is partial\nAGY_ERROR: {\"short_error\":\"print timeout after 3m30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_",
+      "checks": [
+        {
+          "name": "compound_paths_and_wgsev6_layout",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 4, in <module>\n    assert str(res['stem']) == 'sample', res\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: {'stem': PosixPath('sample.vcf'), 'sidecar_tbi': PosixPath('/data/lab/sample.vcf.tbi'), 'genome_dir': PosixPath('/data/lab/tmp/out'), 'reports_dir': PosixPath('/data/lab/tmp/reports'), 'manifests_dir': PosixPath('/data/lab/tm"
+        },
+        {
+          "name": "uses_shared_path_helpers",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\n    assert 'absolute_path' in src, 'must use core.paths.absolute_path'\n           ^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: must use core.paths.absolute_path"
+        },
+        {
+          "name": "preserves_symlink_and_refuses_escape",
+          "passed": false,
+          "detail": "exit=1: Traceback (most recent call last):\n  File \"<string>\", line 12, in <module>\n    assert norm == (link_lab / 'sample.vcf.gz').absolute(), f'symlink was dereferenced: {norm}'\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: symlink was dereferenced: /tmp/tmpwji3aojq/real_lab/sample.vcf.gz"
+        },
+        {
+          "name": "output_helper_compiles",
+          "passed": true,
+          "detail": "ok"
+        }
+      ]
+    }
+  ]
+}

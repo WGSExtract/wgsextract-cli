@@ -1,0 +1,1 @@
+This is a minimal, self-contained offline workspace containing only the files relevant to your task. Do not use web search, do not inspect directories outside this workspace, and do not spend turns probing for missing docs or uninstalled tools. Keep reasoning concise and write the requested file(s) directly in 1-2 turns.
