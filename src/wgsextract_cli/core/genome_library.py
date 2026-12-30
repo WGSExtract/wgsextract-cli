@@ -901,10 +901,12 @@ def pair_stem(
     *,
     explicit_read_pair: bool = False,
 ) -> str:
-    """Output stem, correcting mate precedence only for matching full filenames.
+    """Output stem with matching-family precedence and an explicit CLI exception.
 
-    Keep the caller's suffix-stripped stem and shipped naming for explicit pairs
-    whose filename observations disagree; names are not read-content validation.
+    With both --r1 and --r2 present (explicit_read_pair=True), matching numeric
+    Trim Galore repeats use an R1-derived stem despite different primary families,
+    for .fastq, .fq and their .gz forms. Other mismatches retain the caller's
+    suffix-stripped, shipped naming. This neither infers pairs nor validates reads.
     """
     if not r1 or not r2:
         return _legacy_pair_stem(stem)
