@@ -811,7 +811,7 @@
 "next.batch.people" = "Escolher pessoas"  # i18n-source-hash:a23c1367
 "next.batch.progress" = "%{activity} %{current} de %{total}"  # i18n-source-hash:524521f0
 "next.batch.review" = "Revisar lote"  # i18n-source-hash:63ad7084
-"next.batch.runAgain" = "Executar mesmo assim"  # i18n-source-hash:3e374c0d
+"next.batch.runAgain" = "Executar novamente mesmo assim"  # i18n-source-hash:3e374c0d
 "next.batch.savedUnavailable" = "Alguns resultados salvos não puderam ser verificados e não serão pulados."  # i18n-source-hash:c5b36b18
 "next.batch.sizeUnknown" = "tamanho desconhecido"  # i18n-source-hash:fa285893
 "next.batch.skipped" = "Pulados · %{count} com resultados atuais"  # i18n-source-hash:b213cdbf
@@ -1734,7 +1734,7 @@
 "next.data.recipe.choose-files-or-folders-files-inside" = "Escolha arquivos ou pastas. Os arquivos dentro das pastas escolhidas são incluídos."  # i18n-source-hash:10073b88
 "next.data.recipe.choose-how-to-handle-markers-with" = "Escolha como tratar marcadores com chamadas conflitantes."  # i18n-source-hash:5fe5ad5c
 "next.data.recipe.choose-how-to-read-a-bed" = "Escolha como ler um catálogo BED de repetições com formato ambíguo."  # i18n-source-hash:8cc584f2
-"next.data.recipe.choose-how-to-show-missing-calls" = "Escolha como mostrar chamadas em falta. Grava automaticamente N para entrada gVCF e a base de referência para entrada VCF apenas para variantes."  # i18n-source-hash:31073b90
+"next.data.recipe.choose-how-to-show-missing-calls" = "Escolha como mostrar posições não lidas ou indeterminadas. O padrão é Gravar N, para nunca presumir bases da referência."  # i18n-source-hash:31073b90
 "next.data.recipe.choose-one-fastq-matching-files-are" = "Escolha um FASTQ. Os arquivos correspondentes na mesma pasta são encontrados pelo nome."  # i18n-source-hash:b1d95900
 "next.data.recipe.choose-one-or-more-types-of" = "Escolha um ou mais tipos de alteração a procurar."  # i18n-source-hash:aaa48352
 "next.data.recipe.choose-the-build-to-write-the" = "Escolha a versão a gravar. O arquivo de cadeia liftOver correspondente precisa estar instalado."  # i18n-source-hash:2c3cc615
@@ -2116,7 +2116,7 @@
 "next.data.recipe.skip-calls-near-reference-gaps" = "Pular chamadas perto de lacunas da referência"  # i18n-source-hash:68c4ecda
 "next.data.recipe.skip-sample-confidence-outputs" = "Pular saídas de confiança da amostra"  # i18n-source-hash:4b493e31
 "next.data.recipe.skip-variant-calling" = "Pular a chamada de variantes"  # i18n-source-hash:761a2f35
-"next.data.recipe.skip-variants-in-or-near-gaps" = "Ignorar variantes em lacunas da referência ou próximas a elas. Requer primeiro a saída Count Ns da referência; sem ela, a execução avisa e mantém todas as variantes."  # i18n-source-hash:af93e3dd
+"next.data.recipe.skip-variants-in-or-near-gaps" = "Ignorar variantes em lacunas da referência ou próximas a elas. Requer primeiro a saída de “Contar bases N” da referência; sem ela, a execução avisa e mantém todas as variantes."  # i18n-source-hash:af93e3dd
 "next.data.recipe.small-insertions-and-deletions" = "Pequenas inserções e deleções."  # i18n-source-hash:c116c760
 "next.data.recipe.small-variant-calls-vcf" = "Chamadas de pequenas variantes (VCF)"  # i18n-source-hash:027cbf27
 "next.data.recipe.small-variant-output" = "Saída de pequenas variantes"  # i18n-source-hash:eb8b258a
@@ -4251,7 +4251,7 @@
 "next.personTasks.cfastaCompare" = "Comparar cFASTA"  # i18n-source-hash:67260232
 "next.personTasks.cfastaCompareNote" = "Comparar com outro cFASTA ou arquivo de microarray"  # i18n-source-hash:42ec147e
 "next.personTasks.cfastaInfo" = "Inspecionar cFASTA"  # i18n-source-hash:6feb1647
-"next.personTasks.cfastaInfoNote" = "Origem, chamabilidade, indels e sexo"  # i18n-source-hash:0d4b7d26
+"next.personTasks.cfastaInfoNote" = "Origem, avaliabilidade, indels e sexo"  # i18n-source-hash:0d4b7d26
 "next.personTasks.cfastaPgs" = "Escores poligênicos"  # i18n-source-hash:96d0e767
 "next.personTasks.cfastaPgsNote" = "Calcular escores de características do PGS Catalog"  # i18n-source-hash:6b4f8c5f
 "next.personTasks.cfastaPhase" = "Fasear cFASTA em trio"  # i18n-source-hash:e1642644

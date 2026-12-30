@@ -196,7 +196,7 @@
 "controls.vcf.variant-calling.vcf_gene.placeholder" = "BRCA1"  # i18n-ignore i18n-source-hash:1778d810
 "controls.vcf.variant-calling.vcf_gene.tooltip" = "Nome do gene-alvo, por exemplo BRCA1."  # i18n-source-hash:a0572894
 "controls.vcf.variant-calling.vcf_exclude_gaps.label" = "Filtragem sensível a lacunas"  # i18n-source-hash:40922018
-"controls.vcf.variant-calling.vcf_exclude_gaps.tooltip" = "Exclua variantes em lacunas genômicas ou próximas a elas. Isto requer a saída Count-Ns para a referência selecionada."  # i18n-source-hash:ed36abdc
+"controls.vcf.variant-calling.vcf_exclude_gaps.tooltip" = "Excluir variantes em lacunas genômicas ou próximas a elas. Requer a saída de “Contar Ns” da referência selecionada."  # i18n-source-hash:ed36abdc
 "controls.vcf.variant-calling.vcf_filter_expr.label" = "Expr de filtro"  # i18n-source-hash:8ae3a3de
 "controls.vcf.variant-calling.vcf_filter_expr.placeholder" = "QUAL>30 && DP>10"  # i18n-ignore i18n-source-hash:bea4418a
 "controls.vcf.variant-calling.vcf_filter_expr.tooltip" = "Expressão de filtro do BCFtools, por exemplo QUAL>30 && DP>10."  # i18n-source-hash:b9d8fb93
@@ -478,7 +478,7 @@
 "actions.library.genome-management.ref-index.tooltip" = "Criar o índice de alinhamento para o alinhador selecionado (BWA ou BWA-MEM2) para que esta referência possa ser usada para alinhamento."  # i18n-source-hash:864c52fb
 "actions.library.genome-management.ref-verify.title" = "Verificar"  # i18n-source-hash:dda6ac27
 "actions.library.genome-management.ref-verify.tooltip" = "Verifique um genoma de referência e seus arquivos complementares quanto a corrupção ou índices ausentes."  # i18n-source-hash:6695c9b4
-"actions.library.genome-management.ref-count-ns.title" = "Count-Ns"  # i18n-ignore i18n-source-hash:e3d42142
+"actions.library.genome-management.ref-count-ns.title" = "Contar Ns"  # i18n-source-hash:e3d42142
 "actions.library.genome-management.ref-count-ns.tooltip" = "Conte bases N desconhecidas em um genoma para avaliar a mapeabilidade e dar suporte à filtragem sensível a lacunas."  # i18n-source-hash:cf2d95b8
 "actions.library.genome-management.ref-delete.title" = "Excluir"  # i18n-source-hash:f6fdbe48
 "actions.library.genome-management.ref-delete.tooltip" = "Exclua um genoma de referência selecionado da biblioteca local."  # i18n-source-hash:c37e9934
@@ -1152,9 +1152,9 @@
 "actions.cli.vcf-gnomad.title" = "Anotar com gnomAD"  # i18n-source-hash:b747e019
 "actions.cli.vcf-gnomad.tooltip" = "Anotar o VCF com frequências alélicas populacionais do gnomAD."  # i18n-source-hash:175d4bae
 "actions.cli.vcf-revel.title" = "Anotar com REVEL"  # i18n-source-hash:293339ff
-"actions.cli.vcf-revel.tooltip" = "Anotar o VCF com pontuações de deleção missense do REVEL."  # i18n-source-hash:a70bc9e2
+"actions.cli.vcf-revel.tooltip" = "Anotar o VCF com as pontuações de nocividade de variantes missense do REVEL."  # i18n-source-hash:a70bc9e2
 "actions.cli.vcf-cadd.title" = "Anotar com CADD"  # i18n-source-hash:98b606c8
-"actions.cli.vcf-cadd.tooltip" = "Anotar o VCF com pontuações de deleção genômicas do CADD."  # i18n-source-hash:3ea4da3f
+"actions.cli.vcf-cadd.tooltip" = "Anotar o VCF com as pontuações de nocividade do CADD para todo o genoma."  # i18n-source-hash:3ea4da3f
 "actions.cli.vcf-gerp.title" = "Anotar com GERP++"  # i18n-source-hash:2767cf33
 "actions.cli.vcf-gerp.tooltip" = "Anotar o VCF com pontuações de conservação evolutiva do GERP++."  # i18n-source-hash:6e44c665
 "actions.cli.vcf-phylop.title" = "Anotar com PhyloP"  # i18n-source-hash:be13d112
@@ -1642,7 +1642,7 @@
 "actions.cli.raw-info.title" = "Info rápida de cFASTA"  # i18n-source-hash:993e7d76
 "actions.cli.raw-info.tooltip" = "Ler origem do cabeçalho, montagem de referência inferida, ID da amostra e estado do índice sem percorrer as bases."  # i18n-source-hash:d18d7d6b
 "actions.cli.raw-info-detailed.title" = "Info detalhada de cFASTA"  # i18n-source-hash:41edc904
-"actions.cli.raw-info-detailed.tooltip" = "Analisar todos os contigs quanto à chamabilidade, heterozigosidade, indels, inferência de sexo, verificações de integridade e gerar um relatório HTML."  # i18n-source-hash:f061b8df
+"actions.cli.raw-info-detailed.tooltip" = "Analisar todos os contigs quanto à avaliabilidade, heterozigosidade, indels, inferência de sexo, verificações de integridade e gerar um relatório HTML."  # i18n-source-hash:f061b8df
 "sections.cli.compare-files.title" = "Comparar dois arquivos"  # i18n-source-hash:4f14e19b
 "controls.cli.compare_file1.label" = "Primeiro arquivo (RAW ou cFASTA)"  # i18n-source-hash:79af696c
 "controls.cli.compare_file1.tooltip" = "Primeiro arquivo RAW de microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) para comparar."  # i18n-source-hash:5d019f2a
@@ -1736,7 +1736,7 @@
 "options.vcf.annotation_tab.alphamissense.tooltip" = "Pontuações de IA prevendo como alterações de aminoácidos afetam proteínas."  # i18n-source-hash:1a57aba5
 "options.vcf.annotation_tab.cadd.description" = "Adiciona pontuações PHRED CADD (Combined Annotation Dependent Depletion) medindo o quanto uma variante é deletéria em todo o genoma (codificante e não codificante). Pontuação 20 coloca a variante entre o 1% mais deletério; 30 entre 0,1%. Instale o CADD na página Dados de Referência ou escolha arquivos SNV/indel locais abaixo."  # i18n-source-hash:791019e5
 "options.vcf.annotation_tab.cadd.title" = "CADD"  # i18n-ignore
-"options.vcf.annotation_tab.cadd.tooltip" = "Pontuações de deleção em todo o genoma (PHRED) para SNVs e indels."  # i18n-source-hash:9e32d35e
+"options.vcf.annotation_tab.cadd.tooltip" = "Pontuações de nocividade em todo o genoma (PHRED) para SNVs e indels."  # i18n-source-hash:9e32d35e
 "options.vcf.annotation_tab.chain.description" = "Aplica várias anotações ao seu VCF uma após a outra em uma única execução, levando a saída anotada de cada etapa para a seguinte. A cadeia usa os arquivos da biblioteca Dados de Referência e padrões padrão (não os arquivos ou limites personalizados das outras abas). Preenchido com a ordem padrão: clinvar,revel,phylop,gnomad,vep."  # i18n-source-hash:79643a0d
 "options.vcf.annotation_tab.chain.title" = "Encadear"  # i18n-source-hash:d81f3692
 "options.vcf.annotation_tab.chain.tooltip" = "Executar várias etapas de anotação em sequência em uma única tarefa."  # i18n-source-hash:662e4c00
@@ -1763,7 +1763,7 @@
 "options.vcf.annotation_tab.phylop.tooltip" = "Pontuações de conservação e aceleração por base em vertebrados."  # i18n-source-hash:1fedf5d1
 "options.vcf.annotation_tab.revel.description" = "Adiciona pontuações REVEL (0–1) combinando 13 preditores de patogenicidade para estimar a chance de uma variante missense rara causar doença. Pontuações mais altas indicam maior impacto previsto. Instale o REVEL na página Dados de Referência ou escolha um arquivo local abaixo."  # i18n-source-hash:be2ce67a
 "options.vcf.annotation_tab.revel.title" = "REVEL"  # i18n-ignore
-"options.vcf.annotation_tab.revel.tooltip" = "Pontuações combinadas de deleção para variantes missense raras."  # i18n-source-hash:bac80d5b
+"options.vcf.annotation_tab.revel.tooltip" = "Pontuações combinadas de nocividade para variantes missense raras."  # i18n-source-hash:bac80d5b
 "options.vcf.annotation_tab.spliceai.description" = "Adiciona pontuações delta Illumina SpliceAI prevendo se uma variante cria ou interrompe um sítio de splicing durante o processamento de RNA. Instale o SpliceAI na página Dados de Referência para habilitar esta anotação."  # i18n-source-hash:a540c325
 "options.vcf.annotation_tab.spliceai.title" = "SpliceAI"  # i18n-ignore
 "options.vcf.annotation_tab.spliceai.tooltip" = "Pontuações de aprendizado profundo prevendo alterações no splicing de RNA."  # i18n-source-hash:dab6ec87

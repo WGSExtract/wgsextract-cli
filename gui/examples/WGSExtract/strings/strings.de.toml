@@ -181,7 +181,7 @@
 "pages.vcf.title" = "Analyse & Bericht"  # i18n-source-hash:69aaefca
 "pages.vcf.summary" = "VCF-Dateien listen Positionen auf, an denen die DNA vom Referenzgenom abweicht. Verwenden Sie diese Seite, um Ihre VCF-Dateien zu analysieren und Berichte zu erstellen."  # i18n-source-hash:56fbf478
 "controls.vcf.vcf-inputs.bam_path.label" = "BAM/CRAM-Eingabe"  # i18n-source-hash:d5294c18
-"controls.vcf.vcf-inputs.bam_path.tooltip" = "Ausgerichtete BAM- oder CRAM-Eingabe für SNP-, Indel-, SV-, CNV-, FreeBayes-, GATK- und DeepVariant-Calling."  # i18n-source-hash:3f52a0a4
+"controls.vcf.vcf-inputs.bam_path.tooltip" = "Alignierte BAM- oder CRAM-Eingabe für SNP-, Indel-, SV-, CNV-, FreeBayes-, GATK- und DeepVariant-Calling."  # i18n-source-hash:3f52a0a4
 "controls.vcf.vcf-inputs.vcf_path.label" = "VCF-Eingabe"  # i18n-source-hash:df5a158f
 "controls.vcf.vcf-inputs.vcf_path.tooltip" = "Eine oder mehrere Eingabe-VCF-Dateien. Multi-VCF-Werkzeuge (wie VariantQC) verarbeiten alle ausgewählten Dateien gemeinsam; Einzel-VCF-Werkzeuge verwenden die zuerst ausgewählte Datei."  # i18n-source-hash:adcab4a2
 "controls.vcf.vcf-inputs.out_dir.label" = "Ausgabeverzeichnis"  # i18n-source-hash:5006317a
@@ -196,7 +196,7 @@
 "controls.vcf.variant-calling.vcf_gene.placeholder" = "BRCA1"  # i18n-ignore i18n-source-hash:1778d810
 "controls.vcf.variant-calling.vcf_gene.tooltip" = "Ziel-Genname, zum Beispiel BRCA1."  # i18n-source-hash:a0572894
 "controls.vcf.variant-calling.vcf_exclude_gaps.label" = "Gap-bewusste Filterung"  # i18n-source-hash:40922018
-"controls.vcf.variant-calling.vcf_exclude_gaps.tooltip" = "Schließen Sie Varianten in oder nahe genomischen Lücken aus. Dies erfordert Count-Ns-Ausgabe für die ausgewählte Referenz."  # i18n-source-hash:ed36abdc
+"controls.vcf.variant-calling.vcf_exclude_gaps.tooltip" = "Varianten in oder nahe genomischen Lücken ausschließen. Erfordert die Ausgabe von „Ns zählen“ für die ausgewählte Referenz."  # i18n-source-hash:ed36abdc
 "controls.vcf.variant-calling.vcf_filter_expr.label" = "Filterausdruck"  # i18n-source-hash:8ae3a3de
 "controls.vcf.variant-calling.vcf_filter_expr.placeholder" = "QUAL>30 && DP>10"  # i18n-ignore i18n-source-hash:bea4418a
 "controls.vcf.variant-calling.vcf_filter_expr.tooltip" = "BCFtools-Filterausdruck, zum Beispiel QUAL>30 && DP>10."  # i18n-source-hash:b9d8fb93
@@ -1642,7 +1642,7 @@
 "actions.cli.raw-info.title" = "Schnelle cFASTA-Info"  # i18n-source-hash:993e7d76
 "actions.cli.raw-info.tooltip" = "Kopfzeilen-Herkunft, abgeleiteten Referenz-Build, Proben-ID und Indexstatus lesen, ohne Sequenzbasen zu scannen."  # i18n-source-hash:d18d7d6b
 "actions.cli.raw-info-detailed.title" = "Ausführliche cFASTA-Info"  # i18n-source-hash:41edc904
-"actions.cli.raw-info-detailed.tooltip" = "Alle Contigs auf Abrufbarkeit, Heterozygotie, Indels, Geschlechtsbestimmung und Integrität prüfen und einen HTML-Bericht erzeugen."  # i18n-source-hash:f061b8df
+"actions.cli.raw-info-detailed.tooltip" = "Alle Contigs auf Auswertbarkeit, Heterozygotie, Indels, Geschlechtsbestimmung und Integrität prüfen und einen HTML-Bericht erzeugen."  # i18n-source-hash:f061b8df
 "sections.cli.compare-files.title" = "Zwei Dateien vergleichen"  # i18n-source-hash:4f14e19b
 "controls.cli.compare_file1.label" = "Erste Datei (RAW oder cFASTA)"  # i18n-source-hash:79af696c
 "controls.cli.compare_file1.tooltip" = "Erste Mikroarray-RAW-Datei oder Consensus-FASTA-Datei (.cfa, .cfa.gz, .bfa) zum Vergleichen."  # i18n-source-hash:5d019f2a

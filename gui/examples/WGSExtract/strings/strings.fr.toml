@@ -196,7 +196,7 @@
 "controls.vcf.variant-calling.vcf_gene.placeholder" = "BRCA1"  # i18n-ignore i18n-source-hash:1778d810
 "controls.vcf.variant-calling.vcf_gene.tooltip" = "Nom du gène cible, par exemple BRCA1."  # i18n-source-hash:a0572894
 "controls.vcf.variant-calling.vcf_exclude_gaps.label" = "Filtrage tenant compte des gaps"  # i18n-source-hash:40922018
-"controls.vcf.variant-calling.vcf_exclude_gaps.tooltip" = "Exclure les variants dans ou près des gaps génomiques. Cela nécessite la sortie Count-Ns pour la référence sélectionnée."  # i18n-source-hash:ed36abdc
+"controls.vcf.variant-calling.vcf_exclude_gaps.tooltip" = "Exclure les variants dans ou près des lacunes génomiques. Nécessite le résultat de « Compter les N » pour la référence sélectionnée."  # i18n-source-hash:ed36abdc
 "controls.vcf.variant-calling.vcf_filter_expr.label" = "Expression de filtre"  # i18n-source-hash:8ae3a3de
 "controls.vcf.variant-calling.vcf_filter_expr.placeholder" = "QUAL>30 && DP>10"  # i18n-ignore i18n-source-hash:bea4418a
 "controls.vcf.variant-calling.vcf_filter_expr.tooltip" = "Expression de filtre BCFtools, par exemple QUAL>30 && DP>10."  # i18n-source-hash:b9d8fb93
@@ -478,7 +478,7 @@
 "actions.library.genome-management.ref-index.tooltip" = "Construire l’index d’alignement pour l’aligneur sélectionné (BWA ou BWA-MEM2) afin que cette référence puisse être utilisée pour l’alignement."  # i18n-source-hash:864c52fb
 "actions.library.genome-management.ref-verify.title" = "Vérifier"  # i18n-source-hash:dda6ac27
 "actions.library.genome-management.ref-verify.tooltip" = "Vérifier un génome de référence et ses fichiers compagnons pour détecter la corruption ou les index manquants."  # i18n-source-hash:6695c9b4
-"actions.library.genome-management.ref-count-ns.title" = "Count-Ns"  # i18n-ignore i18n-source-hash:e3d42142
+"actions.library.genome-management.ref-count-ns.title" = "Compter les N"  # i18n-source-hash:e3d42142
 "actions.library.genome-management.ref-count-ns.tooltip" = "Compter les bases N inconnues dans un génome pour évaluer la mappabilité et prendre en charge le filtrage tenant compte des gaps."  # i18n-source-hash:cf2d95b8
 "actions.library.genome-management.ref-delete.title" = "Supprimer"  # i18n-source-hash:f6fdbe48
 "actions.library.genome-management.ref-delete.tooltip" = "Supprimer un génome de référence sélectionné de la bibliothèque locale."  # i18n-source-hash:c37e9934
@@ -1642,7 +1642,7 @@
 "actions.cli.raw-info.title" = "Infos cFASTA rapides"  # i18n-source-hash:993e7d76
 "actions.cli.raw-info.tooltip" = "Lire la provenance de l'en-tête, l'assemblage de référence inféré, l'identifiant d'échantillon et l'état de l'index sans parcourir les bases."  # i18n-source-hash:d18d7d6b
 "actions.cli.raw-info-detailed.title" = "Infos cFASTA détaillées"  # i18n-source-hash:41edc904
-"actions.cli.raw-info-detailed.tooltip" = "Analyser tous les contigs pour l'appelabilité, l'hétérozygotie, les indels, l'inférence du sexe, les contrôles d'intégrité et générer un rapport HTML."  # i18n-source-hash:f061b8df
+"actions.cli.raw-info-detailed.tooltip" = "Analyser tous les contigs pour l’évaluabilité, l'hétérozygotie, les indels, l'inférence du sexe, les contrôles d'intégrité et générer un rapport HTML."  # i18n-source-hash:f061b8df
 "sections.cli.compare-files.title" = "Comparer deux fichiers"  # i18n-source-hash:4f14e19b
 "controls.cli.compare_file1.label" = "Premier fichier (RAW ou cFASTA)"  # i18n-source-hash:79af696c
 "controls.cli.compare_file1.tooltip" = "Premier fichier RAW microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) a comparer."  # i18n-source-hash:5d019f2a
@@ -1763,7 +1763,7 @@
 "options.vcf.annotation_tab.phylop.tooltip" = "Scores de conservation et d'accélération par base chez les vertébrés."  # i18n-source-hash:1fedf5d1
 "options.vcf.annotation_tab.revel.description" = "Ajoute les scores REVEL (0–1) combinant 13 prédicteurs de pathogénicité pour estimer la probabilité qu'un variant faux-sens rare soit pathogène. Des scores plus élevés indiquent un impact prédit plus fort. Installez REVEL depuis la page Données de référence ou choisissez un fichier local ci-dessous."  # i18n-source-hash:be2ce67a
 "options.vcf.annotation_tab.revel.title" = "REVEL"  # i18n-ignore
-"options.vcf.annotation_tab.revel.tooltip" = "Scores d'ensemble pour les variants faux-sens rares."  # i18n-source-hash:bac80d5b
+"options.vcf.annotation_tab.revel.tooltip" = "Scores de délétérité d’ensemble pour les variants faux-sens rares."  # i18n-source-hash:bac80d5b
 "options.vcf.annotation_tab.spliceai.description" = "Ajoute les scores delta Illumina SpliceAI prédisant si un variant crée ou perturbe un site d'épissage lors de la maturation de l'ARN. Installez SpliceAI depuis la page Données de référence pour activer cette annotation."  # i18n-source-hash:a540c325
 "options.vcf.annotation_tab.spliceai.title" = "SpliceAI"  # i18n-ignore
 "options.vcf.annotation_tab.spliceai.tooltip" = "Scores d'apprentissage profond prédisant les perturbations d'épissage ARN."  # i18n-source-hash:dab6ec87
