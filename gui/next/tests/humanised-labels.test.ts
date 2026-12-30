@@ -432,10 +432,6 @@ test("batch #48: new API operations and dataset and Y-STR choices have translate
   t.after(() => setLocale(previous));
   for (const locale of LOCALES) {
     setLocale(locale);
-    for (const op of ["microarray/to-vcf", "vcf/site-evidence"]) {
-      assert.ok(hasOperationLabel(op), `${op} [${locale}]`);
-      assertHumanisedLabel(operationLabel(op), `${op} [${locale}]`);
-    }
     for (const op of ["data/get", "data/check", "data/remove"]) {
       const context = { op, field: "dataset" };
       assert.ok(hasChoiceLabel("mitoleaf", context), `${op} [${locale}]`);

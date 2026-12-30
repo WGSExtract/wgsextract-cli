@@ -1558,8 +1558,6 @@ def test_2758_ploidy_write_failure_leaves_no_empty_or_temp_file(
     )
 
     assert not rp.install_ploidy_files(str(tmp_path))
-    assert not (tmp_path / "ploidy_hg19.txt").exists()
-    assert not (tmp_path / "ploidy_hg38.txt").exists()
     assert list(tmp_path.iterdir()) == []
 
 

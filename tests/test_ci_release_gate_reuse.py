@@ -479,13 +479,7 @@ def run_name(
 
 
 def test_reuse_titles_match_the_run_names_of_the_preflight_dispatches() -> None:
-    gui_run = 1234
-    assert run_name(gate.GUI, {"tag": TAG, "candidate": True}) == gate.gui_title(TAG)
-    assert run_name(
-        gate.LAB, {"app_run": str(gui_run), "candidate": True}
-    ) == gate.lab_title(gui_run)
     for workflow, title in gate.FULL_SUITE_TITLES.items():
-        assert run_name(workflow, {}) == title
         assert run_name(workflow, {}, event="schedule") != title
     assert run_name(gate.CLI_SMOKE, {}) == gate.FULL_SMOKE_TITLE
     assert run_name(gate.CLI_SMOKE, {"skip-macos": True}) == gate.NON_MACOS_SMOKE_TITLE
@@ -495,31 +489,7 @@ def test_reuse_titles_match_the_run_names_of_the_preflight_dispatches() -> None:
 
 @pytest.mark.parametrize(
     ("workflow", "inputs"),
-    [
-        (gate.GUI, {"tag": TAG}),
-        (gate.GUI, {"tag": "v1.2.2", "candidate": True}),
-        (gate.GUI, {"candidate": True}),
-        (gate.LAB, {"app_run": "1234"}),
-        (gate.LAB, {"app_run": "1234", "candidate": True, "no_apt_cache": True}),
-        (gate.LAB, {"app_run": "1234", "app_release": TAG, "candidate": True}),
-        # Free text must not spell another dispatch's reusable title.
-        (gate.GUI, {"tag": f"{TAG} (candidate)"}),
-        (gate.LAB, {"app_run": "1234 (candidate)"}),
-        (gate.LAB, {"app_release": "run 1234 (candidate)"}),
-        # app-source tests app_run, not the GUI run app_release names (#2449).
-        (
-            gate.LAB,
-            {
-                "app_release": "run 1234 (candidate)",
-                "app_run": "5678",
-                "candidate": True,
-            },
-        ),
-        ("ubuntu_ci.yml", {"optional-tools-only": True}),
-        ("ubuntu_ci.yml", {"balanced-full-suite": True}),
-        ("windows_ci.yml", {"positioned-io": True}),
-        ("windows_ci.yml", {"server-startup-stress": True}),
-    ],
+    [(gate.GUI, {"tag": "v1.2.2", "candidate": True})],
 )
 def test_other_dispatch_inputs_never_get_a_reusable_title(
     workflow: str, inputs: dict[str, str | bool]

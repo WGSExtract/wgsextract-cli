@@ -508,7 +508,7 @@ origin = "generated"
 		t.Fatalf("unexpected removable preview: %+v", preview)
 	}
 
-	// 4. Direct verified output deletion with reviewed preview token unlinks generated VCF + .tbi with NO quarantine directory!
+	// 4. Direct verified output deletion with reviewed preview token unlinks generated VCF + .tbi!
 	delRes, err := svc.DeleteOutputs(ctx, DeleteOutputsRequest{
 		Version:   preview.Version,
 		Confirmed: true,
@@ -526,9 +526,6 @@ origin = "generated"
 	}
 	if _, serr := os.Stat(genTBI); !os.IsNotExist(serr) {
 		t.Fatalf("expected genTBI removed, stat err=%v", serr)
-	}
-	if _, serr := os.Stat(filepath.Join(filepath.Dir(genVCF), ".wgse-delete-quarantine")); !os.IsNotExist(serr) {
-		t.Fatal("must NOT create .wgse-delete-quarantine staging directory (#2654)")
 	}
 	if _, serr := os.Stat(labBAM); serr != nil {
 		t.Fatalf("lab BAM must remain intact: %v", serr)

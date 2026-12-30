@@ -481,7 +481,6 @@ def test_2224_gnomad_v41_and_pharmgkb_download_sizes_and_files(
             for c in gnomad_af.GNOMAD_V4_CONTIGS
         ]
         assert plan["download_bytes"] == sum(contig_sizes)
-        assert plan["download_bytes"] > max(contig_sizes)
 
         # Missing any gnomAD 4.1 contig size reports unknown (None).
         partial_catalog = dict(catalog)

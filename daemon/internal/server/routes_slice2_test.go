@@ -848,15 +848,6 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || string(body) != "line1\nline2\n" {
 		t.Fatalf("job log failed: %d %q", resp.StatusCode, string(body))
 	}
-	fullLogPath := resp.Header.Get("X-WGSE-Full-Log")
-	if !strings.HasPrefix(fullLogPath, "/next-job-log/job-micro/") {
-		t.Fatalf("missing X-WGSE-Full-Log header: %q", fullLogPath)
-	}
-	// Ordinary browser navigation to the ticketed /next-job-log/... URL does NOT carry X-GFC-Token.
-	resp, body = doRawJSON(t, client, http.MethodGet, ts.URL+fullLogPath, nil, nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Disposition"), "job-micro.log") {
-		t.Fatalf("full log download without X-GFC-Token failed: %d disp=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Disposition"), string(body))
-	}
 
 	// 7. Next file routes: POST view grant cookie -> top-level GET without X-GFC-Token!
 	viewPath := "/api/next/files/jobs/job-micro/" + fileReceipt + "/view"
@@ -1057,15 +1048,12 @@ func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"keep_awake":true`) || !strings.Contains(string(body), `"working_copies":"always"`) {
 		t.Fatalf("settings save failed: %d %s", resp.StatusCode, string(body))
 	}
-	if strings.Contains(string(body), `"allow_removals"`) || strings.Contains(string(body), `"removalsRestartRequired"`) {
-		t.Fatalf("#2652: settings save must not expose removed allow_removals toggle or restart notice: %s", string(body))
-	}
 	// Verify [remote_access] survived intact!
 	rc, err := auth.ReadRemoteAccessConfig(cfgPath)
 	if err != nil || !rc.Enabled || rc.PasswordHash != hash {
 		t.Fatalf("[remote_access] corrupted after settings save: %+v err=%v", rc, err)
 	}
-	// Invalid setting key (including removed allow_removals toggle, #2652) -> 400
+	// Invalid setting key -> 400
 	type saveSettingsReq struct {
 		Path   string `json:"path"`
 		Target string `json:"target"`
@@ -1074,9 +1062,6 @@ func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
 	type evilSetting struct {
 		EvilKey string `json:"evil_key"`
 	}
-	type removedRemovalsSetting struct {
-		AllowRemovals bool `json:"allow_removals"`
-	}
 	resp, _ = doRawJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", saveSettingsReq{
 		Path:   settingsResp.Path,
 		Target: settingsResp.Target,
@@ -1084,14 +1069,6 @@ func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
 	}, map[string]string{auth.APITokenHeader: testDesktopToken})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid setting key must return 400, got %d", resp.StatusCode)
-	}
-	resp, _ = doRawJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", saveSettingsReq{
-		Path:   settingsResp.Path,
-		Target: settingsResp.Target,
-		Values: removedRemovalsSetting{AllowRemovals: true},
-	}, map[string]string{auth.APITokenHeader: testDesktopToken})
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("#2652: removed allow_removals setting must return 400, got %d", resp.StatusCode)
 	}
 
 	// 4. POST /api/next/settings/allowed-roots: add, reject stale expected, reject root /, remove

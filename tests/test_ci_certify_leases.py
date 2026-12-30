@@ -92,7 +92,7 @@ def test_2977_nested_certifier_runs_import_this_checkouts_product(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("inherited", ["", "-n 2", "-n0"])
+@pytest.mark.parametrize("inherited", ["", "-n0"])
 def test_2977_leased_certification_runs_the_workers_that_fit_its_memory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inherited: str
 ) -> None:

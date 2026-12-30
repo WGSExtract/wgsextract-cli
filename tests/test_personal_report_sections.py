@@ -871,8 +871,20 @@ def test_1023_contaminated_sample_caps_acmg_findings_at_moderate(sample):
     assert "sample_contaminated" in finding["confidence_reasons"]
 
 
-@pytest.mark.parametrize("tree_id", ["yfull", "ftdna", "isogg", "theytree"])
-@pytest.mark.parametrize("status", ["called", "tie", "no_positive_evidence"])
+@pytest.mark.parametrize(
+    ("tree_id", "status"),
+    [
+        ("yfull", "called"),
+        ("yfull", "tie"),
+        ("yfull", "no_positive_evidence"),
+        ("ftdna", "called"),
+        ("ftdna", "tie"),
+        ("isogg", "called"),
+        ("isogg", "tie"),
+        ("theytree", "called"),
+        ("theytree", "tie"),
+    ],
+)
 def test_clade_finder_lineage_primary_candidate_links_match_result_card(
     sample, tree_id, status
 ):

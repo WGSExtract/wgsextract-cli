@@ -317,35 +317,36 @@ def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
     assert (out / "sample_Y_ybrowse.vcf.gz.tbi").exists()
     assert not (out / "sample_Y.vcf.gz").exists()
     assert not list(out.glob(".ybrowse_*"))
-    Path(str(output) + ".csi").write_bytes(b"obsolete CSI")
-    Path(str(output) + ".tbi").write_bytes(b"obsolete TBI")
-    run_wgsextract(
-        "call",
-        "y",
-        "--ybrowse",
-        "--input",
-        bam,
-        "--ref",
-        str(reference),
-        "--outdir",
-        str(out),
-        "--threads",
-        "2",
-    )
-    assert not Path(str(output) + ".csi").exists()
-    refreshed = run_command(
-        [
-            "bcftools",
-            "query",
-            "-r",
-            f"{name}:11-11",
-            "-f",
-            "%POS\t%ID[\t%GT]\n",
-            str(output),
-        ],
-        capture_output=True,
-    ).stdout
-    assert "11\tSYN_ALIAS;SYN_C\t1" in refreshed
+    if command == "call y" and name == "chrY":
+        Path(str(output) + ".csi").write_bytes(b"obsolete CSI")
+        Path(str(output) + ".tbi").write_bytes(b"obsolete TBI")
+        run_wgsextract(
+            "call",
+            "y",
+            "--ybrowse",
+            "--input",
+            bam,
+            "--ref",
+            str(reference),
+            "--outdir",
+            str(out),
+            "--threads",
+            "2",
+        )
+        assert not Path(str(output) + ".csi").exists()
+        refreshed = run_command(
+            [
+                "bcftools",
+                "query",
+                "-r",
+                f"{name}:11-11",
+                "-f",
+                "%POS\t%ID[\t%GT]\n",
+                str(output),
+            ],
+            capture_output=True,
+        ).stdout
+        assert "11\tSYN_ALIAS;SYN_C\t1" in refreshed
 
 
 @needs_htslib

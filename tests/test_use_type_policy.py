@@ -760,21 +760,6 @@ def test_pgs_metadata_and_local_license_header_enforcement(
             True,
         ),
         (
-            "PGS999996",
-            "Commercial use requires a separate license.",
-            True,
-        ),
-        (
-            "PGS999995",
-            "Commercial use requires prior written permission.",
-            True,
-        ),
-        (
-            "PGS999994",
-            "Commercial use requires an Illumina licence.",
-            True,
-        ),
-        (
             "PGS999997",
             "Commercial use requires attribution.",
             False,

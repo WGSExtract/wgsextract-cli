@@ -1475,11 +1475,22 @@ def test_2639_split_batches_streams_compressed_parts_without_buffering(
     assert peak_bytes < 1_000_000
 
     def _count(part: str) -> int:
-        return len(
-            run_command(
-                ["bcftools", "view", "-H", part], capture_output=True
-            ).stdout.splitlines()
-        )
+        import subprocess
+        import tempfile
+
+        from wgsextract_cli.core.utils import popen
+
+        with tempfile.TemporaryFile() as errors:
+            with popen(
+                ["bcftools", "view", "-H", part], stdout=subprocess.PIPE, stderr=errors
+            ) as process:
+                assert process.stdout is not None
+                count = sum(1 for _line in process.stdout)
+                process.stdout.close()
+                status = process.wait()
+                errors.seek(0)
+                assert status == 0, errors.read().decode("utf-8", errors="replace")
+                return count
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         counts = list(pool.map(_count, parts))

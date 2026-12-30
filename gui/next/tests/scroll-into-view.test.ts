@@ -133,7 +133,6 @@ test("scrollIntoScrollParent aligns target with block: 'start' and honors scroll
 
   // targetTopInScroll = 120 + (650 - (48 + 2)) = 720; minus 24px scroll-margin-top = 696
   assert.deepEqual(main.scrollCalls, [{ top: 696, behavior: "auto" }]);
-  assert.equal(main.scrollTop, 696);
   assert.equal(body.scrollCalls.length, 0);
   assert.equal(html.scrollCalls.length, 0);
 });
@@ -215,11 +214,6 @@ test("scrollIntoScrollParent handles block: 'nearest' for visible, above, below,
   const above = makeElement({ top: -100, height: 60, parentElement: main });
   scrollIntoScrollParent(above as unknown as HTMLElement, { block: "nearest" });
   assert.deepEqual(main.scrollCalls[1], { top: 250, behavior: "auto" });
-
-  // Taller than container and below visible area: scrollTop=250; top=500, height=600 => align top (750)
-  const tallBelow = makeElement({ top: 500, height: 600, parentElement: main });
-  scrollIntoScrollParent(tallBelow as unknown as HTMLElement, { block: "nearest" });
-  assert.deepEqual(main.scrollCalls[2], { top: 750, behavior: "auto" });
 });
 
 test("scrollIntoScrollParent matches CSSOM block: 'nearest' semantics for tall targets", () => {

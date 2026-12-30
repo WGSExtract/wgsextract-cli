@@ -369,11 +369,14 @@ func TestProcessManagerExitDrainDoesNotTimeOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer writer.Close()
+	const timeout = 5 * time.Second
 	pm := NewProcessManager(ProcessManagerOptions{ExitDrain: 10 * time.Second})
-	handle, err := pm.Start(t.Context(), "/bin/sh", []string{"-c", `cat "$1" &`, "sh", fifo}, RunOptions{Timeout: 5 * time.Second})
+	handle, err := pm.Start(t.Context(), "/bin/sh", []string{"-c", `cat "$1" &`, "sh", fifo}, RunOptions{Timeout: timeout})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Start installed its timer before returning, so this bounds its deadline.
+	deadline := time.Now().Add(timeout)
 	t.Cleanup(func() { _ = TerminateProcessTree(context.Background(), handle.PID(), 0) })
 	select {
 	case <-handle.Exited():
@@ -382,7 +385,7 @@ func TestProcessManagerExitDrainDoesNotTimeOut(t *testing.T) {
 	}
 	// Keep the descendant's output pipe open past the original deadline, after
 	// confirming the direct child was reaped. Startup has a generous 5s budget.
-	time.Sleep(6 * time.Second)
+	time.Sleep(time.Until(deadline))
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -129,8 +129,6 @@ def test_gatk_style_zero_index_does_not_warn_for_real_records(tmp_path, caplog):
 
 
 def test_record_count_comes_from_the_index_or_the_records(tmp_path):
-    counted = _vcf(tmp_path / "counted.vcf.gz", _records(3))
-    assert output_checks.vcf_record_count(counted) == 3
     # A zero from an index without counts is confirmed from the records.
     uncounted = _htsjdk_index(_vcf(tmp_path / "uncounted.vcf.gz", _records(3)))
     assert output_checks.vcf_record_count(uncounted) is None

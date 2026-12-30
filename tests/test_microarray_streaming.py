@@ -232,7 +232,8 @@ def test_1125_streamed_deep_calls_keep_text_quality_and_outputs(
         f_serial.result()
         f_parallel.result()
 
-    assert _records(parallel) == _records(serial)
+    serial_records = _records(serial)
+    assert _records(parallel) == serial_records
     # Serial has a separately retained annotated VCF; the parallel combined
     # VCF is annotated already, and it must still be kept and indexed.
     combined = parallel / "deep_combined.vcf.gz"
@@ -243,7 +244,7 @@ def test_1125_streamed_deep_calls_keep_text_quality_and_outputs(
     indexed = run_command(
         ["bcftools", "view", "-H", "-r", "chrX:1000", combined], capture_output=True
     ).stdout
-    assert indexed.strip() == _records(serial)[1]
+    assert indexed.strip() == serial_records[1]
     for suffix in (
         "CombinedKit.txt",
         "23andMe_V3.zip",

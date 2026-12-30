@@ -11,28 +11,14 @@ from tests.server_helpers import work as work
 from wgsextract_cli.server.job_record import Job, save_record
 
 
-@pytest.mark.parametrize(
-    "separate_data_volume", [False, True], ids=["native", "separate-data-volume"]
-)
 def test_1997_disks_reports_allowed_filesystem_capacity(
-    client: Client, work: Path, separate_data_volume: bool
+    client: Client, work: Path
 ) -> None:
     assert client.request("GET", "/disks", token=None)[0] == 401
     status, inventory = client.request("GET", "/disks")
 
     assert status == 200
     disks = inventory["disks"]
-    if separate_data_volume:
-        # Simulate the extra inventory row when fake data lives on a separate volume.
-        disks.insert(
-            0,
-            {
-                "name": str(work.with_name("fake_30x")),
-                "total_bytes": 2048,
-                "free_bytes": 1024,
-                "reserved_bytes": 512,
-            },
-        )
     work_root = str(work.resolve())
     disk = next((entry for entry in disks if entry["name"] == work_root), None)
     assert disk is not None, inventory

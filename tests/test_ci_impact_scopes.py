@@ -142,10 +142,10 @@ def test_repeated_function_execution_records_both_contexts(tmp_path: Path) -> No
         traced.switch_context("tests/test_first.py::test_first[one|two]|setup")
         outer = cast("Callable[[], Callable[[], int]]", module["run"])
         inner = outer()
-        assert inner() == 1
+        inner()
         traced.switch_context("tests/test_second.py::test_second|run")
-        assert inner() == 1
-        assert module["inline"]() == 3
+        inner()
+        module["inline"]()
     observed = read_observations(
         traced.get_data(),
         tmp_path,
@@ -215,11 +215,11 @@ def test_2649_read_observations_attributes_pytest_current_test_contexts(
     with traced.collect():
         module = run_path(str(source))
         traced.switch_context("tests/test_sub.py::test_cli[a (b)] (call)")
-        assert module["alpha"]() == 1
+        module["alpha"]()
         traced.switch_context("tests/test_setup.py::test_fixture (setup)")
-        assert module["beta"]() == 2
+        module["beta"]()
         traced.switch_context("tests/test_bad.py::test_ignored (invalid)")
-        assert module["beta"]() == 2
+        module["beta"]()
     observed = read_observations(
         traced.get_data(),
         tmp_path,

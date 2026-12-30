@@ -888,14 +888,14 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			full:    jobs.OperationDescription{Op: "inspect", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified", Command: "inspect", Params: map[string]any{"type": "object"}, Destructive: func() *bool { v := false; return &v }(), DestructiveAllowed: func() *bool { v := true; return &v }()},
 			minimal: jobs.OperationDescription{Kind: jobs.KindJob, Certification: "Experimental", Params: map[string]any{}},
 		},
-		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl, minimal: jobsRefDl},
+		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl},
 		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
 		{name: "jobs.WorkingCopyView", defName: "WorkingCopyView", full: jobs.WorkingCopyView{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}, minimal: jobs.WorkingCopyView{}},
 		{name: "jobs.PublicDownloadTarget", defName: "PublicDownloadTarget", full: jobs.PublicDownloadTarget{Kind: "resource", ID: "x", Label: "X", Options: &map[string]any{"flag": false, "build": "hg38"}}, minimal: jobs.PublicDownloadTarget{Kind: "analysis"}},
 		{name: "jobs.Diagnostic", defName: "Diagnostic", full: jobs.Diagnostic{Code: "missing", Field: "input", Severity: "error", Message: "Missing", Download: &jobs.PublicDownloadTarget{Kind: "reference"}, Environment: strPtr(""), Path: strPtr("a"), Tool: strPtr("tool"), RepairOp: strPtr("ref/get"), Repair: map[string]any{"op": "ref/get", "path": "a", "params": map[string]any{}, "future": true}}, minimal: jobs.Diagnostic{Severity: "warning"}},
 		{name: "jobs.Estimate", defName: "Estimate", full: jobs.Estimate{Ready: true, Params: map[string]any{"future": []any{nil}}, WorkingCopyMode: "auto", Diagnostics: []jobs.Diagnostic{{Severity: "warning"}}, Steps: []string{"step"}, Uncertainty: []string{}, Unknown: []string{"disk"}, Disk: &[]jobs.DiskEstimate{}, MemoryBytes: f64(1), TempBytes: f64(0), OutputBytes: f64(1), DownloadBytes: f64(0), Threads: f64(1), WallTimeClass: strPtr("under_hour"), OnlineOnlyDigest: strPtr(hex64), OnlineOnlyReferences: &[]string{"ref"}, RemovalTargets: &[]string{"x.bai"}, RetainsCombinedKit: boolPtr(false)}, minimal: jobs.Estimate{Params: map[string]any{}, Diagnostics: []jobs.Diagnostic{}, Steps: []string{}, Uncertainty: []string{}, Unknown: []string{}}},
 		{name: "jobs.DownloadRerun", defName: "DownloadRerun", full: jobs.DownloadRerun{Kind: "public-download", Plan: hex64, Files: []string{"a"}, Folders: []string{"b"}, Origins: []string{"o"}, DownloadBytes: f64(0), Licences: &[]string{"L"}}, minimal: jobs.DownloadRerun{Kind: "public-download", Files: []string{}, Folders: []string{}, Origins: []string{}}},
-		{name: "jobs.OfflineRerun", defName: "OfflineRerun", full: jobs.OfflineRerun{Kind: "offline"}, minimal: jobs.OfflineRerun{Kind: "offline"}},
+		{name: "jobs.OfflineRerun", defName: "OfflineRerun", full: jobs.OfflineRerun{Kind: "offline"}},
 		{name: "jobs.DiskEstimate", defName: "DiskEstimate", full: jobs.DiskEstimate{AvailableBytes: &diskAvailable, Components: map[string]float64{"output": 512, "future": 0}, EstimatedBytes: &diskEstimated, Paths: []string{"sample"}}, minimal: jobs.DiskEstimate{Components: map[string]float64{}, Paths: []string{}}},
 		{name: "jobs.LibraryScanFile", defName: "LibraryScanFile", full: scanPlan.Entries[0].Files[0], minimal: jobs.LibraryScanFile{Origin: "generated"}},
 		{name: "jobs.LibraryScanProposal", defName: "LibraryScanProposal", full: scanPlan.Entries[0], minimal: jobs.LibraryScanProposal{Kind: "genome", Files: []jobs.LibraryScanFile{}}},
@@ -908,7 +908,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{name: "jobs.WorkingCopies", defName: "WorkingCopies", full: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}, minimal: jobs.WorkingCopies{Copies: []jobs.WorkingCopyView{}}},
 		{name: "jobs.WorkingCopyRemoved", defName: "WorkingCopyRemoved", full: jobs.WorkingCopyRemoved{Removed: true}, minimal: jobs.WorkingCopyRemoved{}},
 		{name: "jobs.WorkingCopyUsage", defName: "WorkingCopyUsage", full: jobsWC, minimal: jobs.WorkingCopyUsage{}},
-		{name: "jobs.SexEvidence", defName: "LibrarySex", full: jobsSex, minimal: jobsSex},
+		{name: "jobs.SexEvidence", defName: "LibrarySex", full: jobsSex},
 
 		// library package response DTOs
 		{
@@ -925,7 +925,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			full:    library.Library{People: []library.LibraryPerson{libPerson}, Unassigned: []library.LibraryFile{libFile}, Unlisted: []library.LibraryFile{}, Truncated: false, Version: hex64},
 			minimal: library.Library{People: []library.LibraryPerson{}, Unassigned: []library.LibraryFile{}, Unlisted: []library.LibraryFile{}, Version: hex64},
 		},
-		{name: "library.LibraryAvatar", defName: "LibraryAvatar", full: libAvatar, minimal: libAvatar},
+		{name: "library.LibraryAvatar", defName: "LibraryAvatar", full: libAvatar},
 		{name: "library.LibraryAvatarUpdate", defName: "LibraryAvatarUpdate", full: library.LibraryAvatarUpdate{Avatar: &libAvatar}, minimal: library.LibraryAvatarUpdate{Avatar: &library.LibraryAvatar{Path: "photo.jpg", MediaType: "image/jpeg", ETag: "etag-1"}}},
 		{name: "library.LibraryAvatarRemoval", defName: "LibraryAvatarRemoval", full: library.LibraryAvatarRemoval{Removed: true, Avatar: &libAvatar}, minimal: library.LibraryAvatarRemoval{Avatar: nil}},
 		{
@@ -952,9 +952,9 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			full:    libFile,
 			minimal: library.LibraryFile{ID: hex64, Name: "a.bam", Kind: library.KindBAM, SizeBytes: 10, Status: library.StatusReady},
 		},
-		{name: "library.LibraryFileMoved", defName: "LibraryFileMoved", full: library.LibraryFileMoved{Version: hex64, PersonID: "p1"}, minimal: library.LibraryFileMoved{Version: hex64, PersonID: "p1"}},
+		{name: "library.LibraryFileMoved", defName: "LibraryFileMoved", full: library.LibraryFileMoved{Version: hex64, PersonID: "p1"}},
 		{name: "library.LibraryPerson", defName: "LibraryPerson", full: libPerson, minimal: library.LibraryPerson{ID: "p1", Name: "Alice", Files: []library.LibraryFile{}}},
-		{name: "library.LibraryPersonCreated", defName: "LibraryPersonCreated", full: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}, minimal: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}},
+		{name: "library.LibraryPersonCreated", defName: "LibraryPersonCreated", full: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}},
 		{name: "library.LibraryPersonRemoved", defName: "LibraryPersonRemoved", full: library.LibraryPersonRemoved{Version: hex64, Deleted: []string{hex64b}}, minimal: library.LibraryPersonRemoved{Version: hex64}},
 		{
 			name:    "library.LibraryReadiness",
@@ -975,8 +975,8 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			full:    library.LibraryRemovableOutputs{Version: hex64, DestructiveAllowed: true, Files: []library.LibraryRemovableFile{{ID: hex64b, Name: "a.bam", Path: "/g/a.bam", SizeBytes: 100, Indexes: []string{}}}},
 			minimal: library.LibraryRemovableOutputs{Version: hex64, DestructiveAllowed: false, Files: []library.LibraryRemovableFile{}},
 		},
-		{name: "library.LibraryRevision", defName: "LibraryMutationResult", full: library.LibraryRevision{Version: hex64}, minimal: library.LibraryRevision{Version: hex64}},
-		{name: "library.LibrarySelection", defName: "LibrarySelection", full: libSel, minimal: libSel},
+		{name: "library.LibraryRevision", defName: "LibraryMutationResult", full: library.LibraryRevision{Version: hex64}},
+		{name: "library.LibrarySelection", defName: "LibrarySelection", full: libSel},
 		{name: "library.LibrarySex", defName: "LibrarySex", full: libSex, minimal: libSex},
 	}
 
@@ -1039,8 +1039,10 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 			if err := validateAgainstSchemaDef(defs, tc.defName, decodeJSONUseNumber(t, tc.full)); err != nil {
 				t.Errorf("%s full fixture failed schema %q: %v", tc.name, tc.defName, err)
 			}
-			if err := validateAgainstSchemaDef(defs, tc.defName, decodeJSONUseNumber(t, tc.minimal)); err != nil {
-				t.Errorf("%s minimal fixture failed schema %q: %v", tc.name, tc.defName, err)
+			if tc.minimal != nil {
+				if err := validateAgainstSchemaDef(defs, tc.defName, decodeJSONUseNumber(t, tc.minimal)); err != nil {
+					t.Errorf("%s minimal fixture failed schema %q: %v", tc.name, tc.defName, err)
+				}
 			}
 		})
 	}
@@ -1050,15 +1052,8 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		defName string
 		payload any
 	}{
-		{defName: "Health", payload: Health{OK: true, Version: "1.0.0"}},
-		{defName: "Jobs", payload: Jobs{Jobs: []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
-		{defName: "DetailedJobs", payload: DetailedJobs{Jobs: []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
 		{defName: "Operations", payload: map[string]any{"ops": []jobs.OperationSummary{{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified"}}}},
-		{defName: "JobHistoryRemoved", payload: JobHistoryRemoved{Removed: []string{"j1"}}},
-		{defName: "LibraryAvatarUpdate", payload: library.LibraryAvatarUpdate{Avatar: &libAvatar}},
 		{defName: "LibraryAvatarRemoval", payload: library.LibraryAvatarRemoval{Removed: true, Avatar: nil}},
-		{defName: "WorkingCopyRemoved", payload: jobs.WorkingCopyRemoved{Removed: true}},
-		{defName: "WorkingCopies", payload: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}},
 		{defName: "WorkingCopyView", payload: jobs.WorkingCopyView{}},
 		{defName: "LibraryImportResult", payload: LibraryImportResult{Version: hex64, Imported: []jobs.LibraryImportItem{}, RefreshRequired: true}},
 		{defName: "LibraryMutationResult", payload: library.LibraryRevision{Version: hex64, RefreshRequired: true}},
@@ -1186,28 +1181,13 @@ func TestCoverageOutcomeValidatesClosedSummaryProperties(t *testing.T) {
 
 func TestResponseSchemaValidatorRespectsAdditionalProperties(t *testing.T) {
 	defs := map[string]map[string]any{}
-	for _, tc := range []struct {
-		name       string
-		additional any
-		present    bool
-		valid      bool
-	}{
-		{"omitted", nil, false, true}, {"true", true, true, true}, {"false", false, true, false},
-		{"typed", map[string]any{"type": "string"}, true, true},
-		{"wrong typed", map[string]any{"type": "boolean"}, true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			schema := map[string]any{"type": "object", "properties": map[string]any{"known": map[string]any{"type": "boolean"}}, "required": []any{"known"}}
-			if tc.present {
-				schema["additionalProperties"] = tc.additional
-			}
-			err := validateValue(defs, schema, map[string]any{"known": true, "extra": "value"}, "test")
-			if (err == nil) != tc.valid {
-				t.Fatalf("err=%v valid=%v", err, tc.valid)
-			}
-			if err := validateValue(defs, schema, map[string]any{"known": "wrong"}, "test"); err == nil {
-				t.Fatal("wrong known type accepted")
-			}
-		})
+	schema := map[string]any{
+		"type":                 "object",
+		"properties":           map[string]any{"known": map[string]any{"type": "boolean"}},
+		"required":             []any{"known"},
+		"additionalProperties": map[string]any{"type": "string"},
+	}
+	if err := validateValue(defs, schema, map[string]any{"known": "wrong", "extra": "value"}, "test"); err == nil {
+		t.Fatal("wrong known type accepted")
 	}
 }

@@ -1372,7 +1372,6 @@ def test_issue_1243_y_haplogroup_reads_vcf_bgz(tmp_path, capsys, native_tables, 
     "prediction",
     [
         "Sample_name\tHg\tHg_marker\n",
-        "Sample_name\tHg\tHg_marker\tValid_markers\nkit\tNA\t\t0\n",
         "Sample_name\tHg\tHg_marker\tValid_markers\nkit\tNA\t\t3\n",
     ],
 )

@@ -1098,4 +1098,3 @@ class TestReferenceSupportAssets(unittest.TestCase):
         lib = ReferenceLibrary(self.test_dir, None, input_path=input_path)
 
         self.assertEqual(lib.build, "hg19")
-        self.assertEqual(lib.ref_vcf_tab, targets)

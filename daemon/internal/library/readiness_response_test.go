@@ -5,20 +5,6 @@ import (
 	"testing"
 )
 
-type legacyLibraryReadiness struct {
-	Index               string   `json:"index,omitempty"`
-	IndexBlocker        string   `json:"index_blocker,omitempty"`
-	VariantProblem      string   `json:"variant_problem,omitempty"`
-	VariantCheckPending bool     `json:"variant_check_pending,omitempty"`
-	PlainVCF            bool     `json:"plain_vcf,omitempty"`
-	QuickCompress       bool     `json:"quick_compress,omitempty"`
-	QuickSort           bool     `json:"quick_sort,omitempty"`
-	FastqUncompressed   bool     `json:"fastq_uncompressed,omitempty"`
-	CoordinateSorted    *bool    `json:"coordinate_sorted,omitempty"`
-	Repairs             []any    `json:"repairs,omitempty"`
-	PossibleSources     []string `json:"possible_source_names,omitempty"`
-}
-
 func TestLibraryReadinessResponseJSON(t *testing.T) {
 	for _, tc := range []struct{ name, wire string }{
 		{"empty", `{}`},
@@ -26,28 +12,20 @@ func TestLibraryReadinessResponseJSON(t *testing.T) {
 		{"empty_lists", `{}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var old legacyLibraryReadiness
 			var generated LibraryReadiness
-			if err := json.Unmarshal([]byte(tc.wire), &old); err != nil {
-				t.Fatal(err)
-			}
 			if err := json.Unmarshal([]byte(tc.wire), &generated); err != nil {
 				t.Fatal(err)
 			}
 			if tc.name == "empty_lists" {
-				old.Repairs, generated.Repairs = []any{}, []any{}
-				old.PossibleSources, generated.PossibleSources = []string{}, []string{}
-			}
-			before, err := json.Marshal(old)
-			if err != nil {
-				t.Fatal(err)
+				generated.Repairs = []any{}
+				generated.PossibleSources = []string{}
 			}
 			after, err := json.Marshal(generated)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(before) != tc.wire || string(after) != tc.wire {
-				t.Fatalf("old=%s generated=%s want=%s", before, after, tc.wire)
+			if string(after) != tc.wire {
+				t.Fatalf("generated=%s want=%s", after, tc.wire)
 			}
 		})
 	}

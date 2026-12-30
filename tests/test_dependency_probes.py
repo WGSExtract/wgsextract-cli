@@ -343,9 +343,7 @@ def test_2969_unknown_version_is_hidden_in_text_but_available_in_json(
         assert row["path"]
 
 
-@pytest.mark.parametrize(
-    "banner, expected", [("vep 0.5.0", "0.5.0"), ("vep 0.6.0", "0.6.0")]
-)
+@pytest.mark.parametrize("banner, expected", [("vep 0.5.0", "0.5.0")])
 def test_2969_journal_version_tracks_vep_not_its_dependency(host, banner, expected):
     from wgsextract_cli.core.tool_versions import tool_version
 

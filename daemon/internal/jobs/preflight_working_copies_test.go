@@ -23,21 +23,9 @@ func TestWorkingCopiesResponseJSON(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var old map[string]any
-			if err := json.Unmarshal([]byte(raw), &old); err != nil {
-				t.Fatal(err)
-			}
-			want, err := json.Marshal(old)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(want) != raw {
-				t.Fatalf("old JSON=%s want literal=%s", want, raw)
-			}
-			// JSON's HTML escaping is shared by both writers.
 			encoded, err := json.Marshal(response)
-			if err != nil || string(encoded) != string(want) {
-				t.Fatalf("generated=%s old=%s err=%v", encoded, want, err)
+			if err != nil || string(encoded) != raw {
+				t.Fatalf("generated=%s want=%s err=%v", encoded, raw, err)
 			}
 		})
 	}

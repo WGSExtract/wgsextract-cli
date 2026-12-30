@@ -917,11 +917,15 @@ def test_tools_needs_parse_does_not_persist_discovered_genome(library):
 
 @pytest.mark.parametrize(
     "case",
-    json.loads((Path(__file__).parent / "fixtures/read_set/names.json").read_text()),
+    [
+        case
+        for case in json.loads(
+            (Path(__file__).parent / "fixtures/read_set/names.json").read_text()
+        )
+        if case["path"] not in {"reads.ccs.bam", "reads.cram"}
+    ],
 )
 def test_pair_stem_shared_names(case):
-    if "pair_stem" not in case:
-        return
     stem = case["path"][: -len(case["extension"])]
     assert pair_stem(stem, case["path"], case.get("mate")) == case["pair_stem"]
 

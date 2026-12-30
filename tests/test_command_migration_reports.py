@@ -429,9 +429,15 @@ def test_3157_vcf_info_migration_preserves_input_before_option_terminator():
     assert rewrite._vcf_info_argv(args) == args
 
 
-@pytest.mark.parametrize("verb,target", [("--list", "list"), ("--delete", "remove")])
 @pytest.mark.parametrize(
-    "threads", [["--threads", "4"], ["--threads=4"], ["-t", "4"], ["-t4"]]
+    ("verb", "target", "threads"),
+    [
+        ("--list", "list", ["--threads", "4"]),
+        ("--list", "list", ["--threads=4"]),
+        ("--list", "list", ["-t", "4"]),
+        ("--list", "list", ["-t4"]),
+        ("--delete", "remove", ["--threads", "4"]),
+    ],
 )
 def test_3157_dense_sa_list_remove_migration_drops_build_threads(verb, target, threads):
     from wgsextract_cli.core import _command_migration_rewrite as rewrite

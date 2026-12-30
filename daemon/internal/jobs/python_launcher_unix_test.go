@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -263,9 +262,6 @@ func TestHardenedPythonTerminateNeverSignalsAfterWait(t *testing.T) {
 		_ = proc.Terminate()
 		if signaledAfter.Load() {
 			t.Fatalf("iter %d: TerminateTree was invoked after Wait() reaped the process", i)
-		}
-		if !strings.HasPrefix(string(buf), "ok") && ctx.Err() == nil {
-			t.Fatalf("iter %d: unexpected stdout %q", i, string(buf))
 		}
 	}
 }

@@ -257,9 +257,14 @@ def test_2368_vcf_detection_may_read_only_approved_files_when_the_folder_is_too_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from wgsextract_cli.core import vcf_reference
+    from wgsextract_cli.core.ref_library import assets
     from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 
     module = _load_viewer_reference_module("viewer_reference_2368_folder")
+    max_entries = 8
+    monkeypatch.setattr(
+        assets, "ReferenceProbe", lambda: ReferenceProbe(max_entries=max_entries)
+    )
     genomes, config = _library(tmp_path)
     online, online_fai = _reference(genomes, "hg38.fa")
     vcf = tmp_path / "sample.vcf"
@@ -284,7 +289,7 @@ def test_2368_vcf_detection_may_read_only_approved_files_when_the_folder_is_too_
     # The folder can't be listed within bounds, so no file is named to approve,
     # but detection still asks for each file whether the person approved it.
     # With the FASTA and its index, one entry past the bound.
-    for number in range(ReferenceProbe().max_entries - 1):
+    for number in range(max_entries - 1):
         (genomes / f"notes-{number}.txt").touch()
     result = module.resolve_reference(
         str(vcf), str(config), approved_online_only=approved

@@ -249,10 +249,11 @@ def test_776_cache_pruning_preserves_unrelated_outputs(
             git(source, "commit", "-m", text)
             request(base, "/api/refresh", {})
             for _ in range(1000):
-                if text in read(base, "/"):
+                page = read(base, "/")
+                if text in page:
                     break
                 time.sleep(0.005)
-            assert text in read(base, "/")
+            assert text in page
         assert (other / "keep.txt").read_text(encoding="utf-8") == "unrelated work"
         assert (other / "shared/version.js").is_file()
         assert (bare_repo / "HEAD").is_file()

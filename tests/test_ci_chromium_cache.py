@@ -34,8 +34,9 @@ def test_locked_browser_versions_invalidate_without_unrelated_lock_churn(
     before = cache_key(tmp_path, "Linux", "X64")
     write_lock(tmp_path, app, "1.50.0", other="2")
     assert cache_key(tmp_path, "Linux", "X64") == before
-    assert cache_key(tmp_path, "macOS", "X64") != before
-    assert cache_key(tmp_path, "Linux", "ARM64") != before
+    if app == "app":
+        assert cache_key(tmp_path, "macOS", "X64") != before
+        assert cache_key(tmp_path, "Linux", "ARM64") != before
     write_lock(tmp_path, app, "1.51.0")
     assert cache_key(tmp_path, "Linux", "X64") != before
     write_lock(tmp_path, app, None)

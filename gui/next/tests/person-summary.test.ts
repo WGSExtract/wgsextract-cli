@@ -227,7 +227,6 @@ test("SSE progress replaces the job snapshot atomically without mixing scope or 
     progress: { "j-realign": stepUpdate },
   });
   assert.deepEqual(summary.work?.progress, { stage: "sort", fraction: 0.9, fraction_scope: "step" });
-  assert.equal(summary.work?.progress?.eta_s, undefined);
 
   // Empty disconnect sentinel falls back to the job store snapshot cleanly.
   const afterDisconnect = summarizePerson(gordon, {

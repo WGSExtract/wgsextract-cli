@@ -150,7 +150,6 @@ def test_1281_check_accepts_fragments_without_changing_them(tmp_path: Path) -> N
     notes = notes_dir(tmp_path, {"1155-missing-ystrs.md": fragment, ".DS_Store": ""})
 
     assert run(notes, "check") == 0
-    assert run(notes, "check") == 0
     assert (notes / "unreleased" / "1155-missing-ystrs.md").read_text(
         encoding="utf-8"
     ) == fragment

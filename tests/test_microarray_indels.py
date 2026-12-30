@@ -259,14 +259,15 @@ def test_force_genotype_known_indel_alleles_with_real_native_caller(
 
 
 @needs_tools("bcftools", "samtools", "bgzip", "tabix")
-@pytest.mark.parametrize("input_kind", ["indexed_vcf", "plain_vcf", "unindexed_bcf"])
 @pytest.mark.parametrize(
-    ("chrom", "region", "genotype", "expected"),
+    ("input_kind", "chrom", "region", "genotype", "expected"),
     [
-        ("1", "chr1:650-780", "0/1", "DI"),
-        ("1", "chr1:1-100", "0/1", "--"),
-        ("chr2", "chr1:650-780", "0/1", "--"),
-        ("1", "chr1:650-780", "1", "DD"),
+        ("indexed_vcf", "1", "chr1:650-780", "0/1", "DI"),
+        ("indexed_vcf", "1", "chr1:1-100", "0/1", "--"),
+        ("indexed_vcf", "chr2", "chr1:650-780", "0/1", "--"),
+        ("indexed_vcf", "1", "chr1:650-780", "1", "DD"),
+        ("plain_vcf", "1", "chr1:650-780", "0/1", "DI"),
+        ("unindexed_bcf", "1", "chr1:650-780", "0/1", "DI"),
     ],
 )
 def test_vcf_aliases_and_region_limits_never_call_absent_contigs(

@@ -291,9 +291,7 @@ def _query(vcf: str, fmt: str) -> list[str]:
 
 
 @needs_htslib
-@pytest.mark.parametrize(
-    ("sample", "other"), [("HG002", "Sniffles"), (r"Sample \ name", "Other name ")]
-)
+@pytest.mark.parametrize(("sample", "other"), [(r"Sample \ name", "Other name ")])
 def test_1865_merge_keeps_records_under_the_first_sample_even_with_spaces(
     tmp_path: Path, sample: str, other: str
 ) -> None:

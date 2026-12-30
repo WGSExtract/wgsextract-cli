@@ -309,7 +309,9 @@ def test_batch_rejects_more_than_16_mb_before_csv_parsing(tmp_path):
     from wgsextract_cli.core.utils import UsageError
 
     batch = tmp_path / "large.csv"
-    batch.write_bytes(b"name,input\n" + b"\n" * 16_000_000)
+    with batch.open("wb") as stream:
+        stream.write(b"name,input\n")
+        stream.truncate(16_000_001)
     with pytest.raises(UsageError, match="16 MB"):
         run.run_batch_comprehensive(
             run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)

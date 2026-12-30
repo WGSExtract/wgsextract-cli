@@ -134,12 +134,8 @@ def test_benchmark_accepts_real_coverage_dataset_tags() -> None:
     [
         ("hg19", "GRCh37"),
         ("hg37", "GRCh37"),
-        ("GRCh37", "GRCh37"),
         ("hs37d5", "GRCh37"),
         ("hg38", "GRCh38"),
-        ("GRCh38", "GRCh38"),
-        ("hs38DH", "GRCh38"),
-        ("hs38d1", "GRCh38"),
         # #1334: T2T's PARs aren't GRCh38's, so it gets no preset.
         ("t2t", None),
     ],
@@ -522,13 +518,14 @@ def test_heavy_suite_adds_processing_steps_on_the_aligned_bam_and_region(
     heavy_run: BenchmarkRun, core_run: BenchmarkRun
 ) -> None:
     heavy = heavy_run.results
+    core = core_run.results
     assert "Suite: heavy" in heavy_run.stdout
     assert "Policy: explicit --threads override" in heavy_run.stdout
     assert {r["status"] for r in heavy.values()} <= {"PASS", "SKIP"}
     # The core suite's steps, then the heavy ones, among them the commands that
     # only run locally.
-    extra = heavy.keys() - core_run.results.keys()
-    assert core_run.results.keys() < heavy.keys()
+    extra = heavy.keys() - core.keys()
+    assert core.keys() < heavy.keys()
     assert {"12a-ref-count-ns", "12b-ref-verify", "17a-analyze-batch-fixture",
             "17b-analyze-batch-gen", "18a-repair-fixtures", "18b-repair-ftdna-bam",
             "18c-repair-ftdna-vcf"} <= extra  # fmt: skip

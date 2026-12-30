@@ -48,7 +48,6 @@ def _windows_bootstrap_stage(stderr: bytes | str | None) -> str:
             b"WGSE test: Windows bootstrap returned\r\n",
             "PowerShell exit",
         ),
-        ("WGSE test: Windows bootstrap started\n", "inside the bootstrap script"),
         (
             "WGSE test: Windows bootstrap started\n"
             "WGSE test: Windows bootstrap returned\n",

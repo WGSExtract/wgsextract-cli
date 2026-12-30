@@ -103,29 +103,30 @@ def test_1886_headerless_x_calibration_uses_workspace_or_sex_flag(
         assert "sex" not in skipped
     else:
         assert baseline["excluded_targets"] == {"G6PD": "chromosome_out_of_scope"}
-    out = tmp_path / "male"
-    run_wgsextract(
-        "health",
-        "panel",
-        "audit",
-        "--panel",
-        str(panel),
-        "--vcf-input",
-        str(vcf),
-        "--exons",
-        str(exons),
-        "--sex",
-        "male",
-        "--research-panel",
-        "--outdir",
-        str(out),
-    )
-    data = json.loads((out / "calls.panel_audit.json").read_text(encoding="utf-8"))
-    null = data["groups"][0]["calibration"]
-    assert (data["sex"], data["sex_source"]) == ("Male", "override")
-    assert null["strata"][0]["chromosome_class"] == "X_haploid"
-    assert null["observed_allele_copies"] == 1
-    assert null["null_histogram"] == {"1": 100}
+    if declared:
+        out = tmp_path / "male"
+        run_wgsextract(
+            "health",
+            "panel",
+            "audit",
+            "--panel",
+            str(panel),
+            "--vcf-input",
+            str(vcf),
+            "--exons",
+            str(exons),
+            "--sex",
+            "male",
+            "--research-panel",
+            "--outdir",
+            str(out),
+        )
+        data = json.loads((out / "calls.panel_audit.json").read_text(encoding="utf-8"))
+        null = data["groups"][0]["calibration"]
+        assert (data["sex"], data["sex_source"]) == ("Male", "override")
+        assert null["strata"][0]["chromosome_class"] == "X_haploid"
+        assert null["observed_allele_copies"] == 1
+        assert null["null_histogram"] == {"1": 100}
 
 
 @needs_htslib

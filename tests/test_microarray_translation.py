@@ -320,7 +320,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
             f.write("rs3094315\t1\t752566\tAG\n")
 
         for i, templates_dir in enumerate(
-            (None, "", os.path.join(self.test_dir, "nonexistent"))
+            (None, os.path.join(self.test_dir, "nonexistent"))
         ):
             out_path = os.path.join(self.test_dir, f"out_{i}.txt")
             with self.assertRaisesRegex(

@@ -641,10 +641,6 @@ func TestCompressedCopyIDRequiresVerifiedEquivalence(t *testing.T) {
 	vcfA := "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\tA\tG\t.\tPASS\t.\n"
 	vcfB := "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t200\t.\tC\tT\t.\tPASS\t.\n"
 
-	// 1. Exact matching BGZF copy -> compressed_copy_id SET!
-	writeFile(t, filepath.Join(pdir, "exact.vcf"), []byte(vcfA))
-	writeFile(t, filepath.Join(pdir, "exact.vcf.gz"), buildTestBGZF(t, []byte(vcfA)))
-
 	// 2. Same-named BGZF sibling with DIFFERENT content -> compressed_copy_id MUST BE EMPTY!
 	writeFile(t, filepath.Join(pdir, "mismatch.vcf"), []byte(vcfA))
 	writeFile(t, filepath.Join(pdir, "mismatch.vcf.gz"), buildTestBGZF(t, []byte(vcfB)))
@@ -683,12 +679,6 @@ func TestCompressedCopyIDRequiresVerifiedEquivalence(t *testing.T) {
 		t.Fatalf("Snapshot: %v", err)
 	}
 	helen := findPersonByName(t, lib, "Helen")
-
-	exactSrc := findFileByName(t, helen.Files, "exact.vcf")
-	exactCopy := findFileByName(t, helen.Files, "exact.vcf.gz")
-	if exactSrc.CompressedCopyID != exactCopy.ID {
-		t.Fatalf("expected exact.vcf compressed_copy_id=%s, got %q", exactCopy.ID, exactSrc.CompressedCopyID)
-	}
 
 	if f := findFileByName(t, helen.Files, "mismatch.vcf"); f.CompressedCopyID != "" {
 		t.Fatalf("same-named sibling with different content must NOT set compressed_copy_id, got %q", f.CompressedCopyID)

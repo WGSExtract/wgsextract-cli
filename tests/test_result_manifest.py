@@ -256,7 +256,7 @@ def test_fingerprint_is_cheap_copy_stable_and_content_sensitive(tmp_path):
     small = tmp_path / "small.txt"
     small.write_bytes(b"ACGT" * 10)
     large = tmp_path / "large.bin"
-    large.write_bytes(os.urandom(5 << 20))
+    large.write_bytes(bytes(range(256)) * ((3 << 20) // 256 + 1))
     copy = tmp_path / "copy.bin"
     shutil.copy(large, copy)
     os.utime(copy, (1, 1))
@@ -264,8 +264,7 @@ def test_fingerprint_is_cheap_copy_stable_and_content_sensitive(tmp_path):
     assert results.fingerprint(large) == results.fingerprint(copy)
     assert results.fingerprint(small) != results.fingerprint(large)
     with copy.open("r+b") as handle:  # a change in a sampled block is seen
-        # Flip the first byte: writing a fixed one left a random byte that
-        # already had that value unchanged (#437).
+        # Flip the first byte so the sampled block always changes (#437).
         first = handle.read(1)[0]
         handle.seek(0)
         handle.write(bytes([first ^ 0xFF]))

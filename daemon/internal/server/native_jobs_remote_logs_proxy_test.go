@@ -287,13 +287,20 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 
 	var perJobBuf, globalBuf strings.Builder
 	perJobDone := make(chan struct{})
+	perJobFinalize := make(chan struct{})
 	globalDone := make(chan struct{})
 	globalGotTerminal := make(chan struct{})
 	go func() {
 		defer close(perJobDone)
 		sc := bufio.NewScanner(respPerJob.Body)
+		signaled := false
 		for sc.Scan() {
-			perJobBuf.WriteString(sc.Text())
+			line := sc.Text()
+			if !signaled && strings.Contains(line, `"stage":"finalize"`) {
+				signaled = true
+				close(perJobFinalize)
+			}
+			perJobBuf.WriteString(line)
 			perJobBuf.WriteByte('\n')
 		}
 	}()
@@ -314,7 +321,11 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 
 	// Trigger live progress + terminal error frames while both remote SSE streams are connected.
 	emitLive()
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-perJobFinalize:
+	case <-time.After(5 * time.Second):
+		t.Fatal("remote per-job SSE did not receive finalize frame")
+	}
 	releaseWorker()
 
 	select {

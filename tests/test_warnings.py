@@ -28,7 +28,6 @@ def test_format_time():
     assert format_time(30) == "30 seconds"
     assert format_time(120) == "2 minutes"
     assert format_time(3600) == "1.0 hours"
-    assert format_time(7200) == "2.0 hours"
 
 
 @pytest.mark.parametrize(

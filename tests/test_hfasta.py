@@ -553,7 +553,6 @@ def test_cfasta_to_haploid_fasta_bdhv_and_insertion_allele_metadata(
         assert sliced.sequence[2] == "N"  # B over ref C -> unresolved ambiguity -> N
         assert sliced.sequence[3] == "a"
         assert sliced.insertions[4].seq in {"AT", "GC"}
-        assert sliced.insertions[4].seq != "AC"
         assert sliced.sequence[4] == "c"
         assert sliced.insertions[5].seq == "G"  # anchor_alleles=A,CG over ref A -> CG
         assert sliced.sequence[5] == "a"
@@ -563,7 +562,6 @@ def test_cfasta_to_haploid_fasta_bdhv_and_insertion_allele_metadata(
             sliced.insertions[7].seq if 7 in sliced.insertions else ""
         )
         assert pos7_allele in {"AG", "C"}
-        assert pos7_allele != "CG"
 
     # het_policy="alt" WITHOUT reference FASTA masks reference-dependent het calls to N
     noref_buf = io.StringIO()

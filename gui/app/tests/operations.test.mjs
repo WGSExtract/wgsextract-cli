@@ -1893,7 +1893,6 @@ test("streams setup output into a selectable setup terminal tab", async () => {
     });
     await waitUntil(() => /==> Install tool/.test(state.terminalEntries[1].body));
 
-    assert.match(state.terminalEntries[1].body, /==> Install tool/);
     assert.match(state.terminalEntries[1].body, /\$ \/bin\/sh \/bundle\/scripts\/install\.sh/);
 
     stream.write({ type: "output", id: "install", stream: "stdout", text: "installed\n" });
@@ -1915,7 +1914,6 @@ test("streams setup output into a selectable setup terminal tab", async () => {
     await waitUntil(() => /\[ok\] Install tool/.test(state.terminalEntries[1].body));
 
     assert.match(state.terminalEntries[1].body, /installed/);
-    assert.match(state.terminalEntries[1].body, /\[ok\] Install tool/);
 
     stream.write({
       type: "step-start",
@@ -1928,7 +1926,6 @@ test("streams setup output into a selectable setup terminal tab", async () => {
     });
     await waitUntil(() => /==> Check deps/.test(state.terminalEntries[1].body));
 
-    assert.match(state.terminalEntries[1].body, /==> Check deps/);
 
     stream.write({ type: "output", id: "check", stream: "stdout", text: "deps ok\n" });
     stream.write({

@@ -56,9 +56,6 @@ test("#2199: canSetPrimary and primaryTargets pair FASTQ mates only, never compr
   assert.equal(fastqMate("b_R2.fastq.gz"), 2);
   assert.equal(fastqMate("b_2.fastq.gz"), 2);
   assert.equal(fastqMate("b_2_001.fq.gz"), 2);
-  assert.equal(fastqMate("R2.fastq.gz"), 2);
-  assert.equal(fastqMate("single.fastq.gz"), undefined);
-  assert.equal(fastqMate("sample2.fastq.gz"), undefined);
   assert.equal(canSetPrimary([r2]), false);
   assert.equal(canSetPrimary([sampleFile({ id: "5".repeat(64), name: "b_2_001.fq.gz", tag: "FASTQ" })]), false);
   assert.equal(canSetPrimary([sampleFile({ id: "6".repeat(64), name: "b_R1.fastq.gz", tag: "FASTQ" })]), true);

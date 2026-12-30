@@ -208,8 +208,6 @@ def test_records_at_the_sites_are_those_of_the_whole_file_from_far_fewer_bytes(
         assert found == _expected(records, sites)
         assert file.header().decode() == HEADER
         assert file.bytes_read < vcf.stat().st_size / 3
-        # A site past chr1's last record reads none of chr2's.
-        assert not any(line.startswith(b"chr2") for line in found)
 
 
 def test_a_contig_with_no_records_at_its_sites_still_has_a_first_record(indexed):

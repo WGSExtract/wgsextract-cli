@@ -145,6 +145,9 @@ class TestMicroarrayRealData:
         Runs microarray command for multiple vendors and verifies results.
         """
         # 1. Run CLI for 23andMe (v2 template shipped with the CLI), Ancestry, MyHeritage
+        from functools import cache
+        from unittest.mock import patch
+
         formats_to_test = ["23andme_v2", "23andme_v3", "ancestry_v2", "myheritage_v2"]
         args = [
             "--outdir",
@@ -190,34 +193,38 @@ class TestMicroarrayRealData:
             "myheritage_v2": f"{output_prefix}_MyHeritage_V2.csv",
         }
 
-        for fmt_key, filename in vendor_files.items():
-            zip_path = os.path.join(
-                self.test_dir, filename.replace(".txt", ".zip").replace(".csv", ".zip")
-            )
-            out_path = os.path.join(self.test_dir, filename)
-            if os.path.exists(zip_path):
-                with zipfile.ZipFile(zip_path, "r") as zip_ref:
-                    zip_ref.extractall(self.test_dir)
+        with patch.object(
+            self, "run_samtools_mpileup", cache(self.run_samtools_mpileup)
+        ):
+            for fmt_key, filename in vendor_files.items():
+                zip_path = os.path.join(
+                    self.test_dir,
+                    filename.replace(".txt", ".zip").replace(".csv", ".zip"),
+                )
+                out_path = os.path.join(self.test_dir, filename)
+                if os.path.exists(zip_path):
+                    with zipfile.ZipFile(zip_path, "r") as zip_ref:
+                        zip_ref.extractall(self.test_dir)
 
-            assert os.path.exists(out_path), f"Output file missing for {fmt_key}"
+                assert os.path.exists(out_path), f"Output file missing for {fmt_key}"
 
-            with open(out_path, encoding="utf-8") as f:
-                lines = f.readlines()
+                with open(out_path, encoding="utf-8") as f:
+                    lines = f.readlines()
 
-            data_lines = [
-                line.strip()
-                for line in lines
-                if not line.startswith("#") and line.strip()
-            ]
-            print(f"Format {fmt_key}: {len(data_lines)} SNPs")
-            assert len(data_lines) > 10000
+                data_lines = [
+                    line.strip()
+                    for line in lines
+                    if not line.startswith("#") and line.strip()
+                ]
+                print(f"Format {fmt_key}: {len(data_lines)} SNPs")
+                assert len(data_lines) > 10000
 
-            self.verify_vendor_genotypes(
-                data_lines,
-                delimiter="," if filename.endswith(".csv") else "\t",
-                verified_snps=verified_snps,
-                vendor=fmt_key,
-            )
+                self.verify_vendor_genotypes(
+                    data_lines,
+                    delimiter="," if filename.endswith(".csv") else "\t",
+                    verified_snps=verified_snps,
+                    vendor=fmt_key,
+                )
 
         print("<<< Multi-vendor verification complete.")
 

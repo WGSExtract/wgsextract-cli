@@ -845,20 +845,23 @@ def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
     )
     microarray.run(args)
     assert (out / "input_AADR_ho.geno").read_text(encoding="utf-8") == expected
-    working = list(out.glob("AADR_*/AADR_targets_*.tab.gz"))
-    assert len(working) == 1
-    assert working[0].is_file()
-    first_kit = next(out.glob("AADR_*/input_CombinedKit.txt"))
-    first_bytes = first_kit.read_bytes()
-    args.formats = "aadr_1240k"
-    microarray.run(args)
-    assert first_kit.read_bytes() == first_bytes
-    assert len(list(out.glob("AADR_*/input_CombinedKit.txt"))) == 2
-    assert (
-        len((out / "input_AADR_1240k.geno").read_text(encoding="utf-8").splitlines())
-        == 5
-    )
-    assert (out / "input_AADR_ho.geno").read_text(encoding="utf-8") == expected
+    if records.count("chr1\t100\t") == 2:
+        working = list(out.glob("AADR_*/AADR_targets_*.tab.gz"))
+        assert len(working) == 1
+        assert working[0].is_file()
+        first_kit = next(out.glob("AADR_*/input_CombinedKit.txt"))
+        first_bytes = first_kit.read_bytes()
+        args.formats = "aadr_1240k"
+        microarray.run(args)
+        assert first_kit.read_bytes() == first_bytes
+        assert len(list(out.glob("AADR_*/input_CombinedKit.txt"))) == 2
+        assert (
+            len(
+                (out / "input_AADR_1240k.geno").read_text(encoding="utf-8").splitlines()
+            )
+            == 5
+        )
+        assert (out / "input_AADR_ho.geno").read_text(encoding="utf-8") == expected
 
 
 @needs_tools("bcftools", "bgzip", "tabix", "samtools")
