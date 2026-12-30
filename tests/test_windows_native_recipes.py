@@ -187,6 +187,21 @@ def test_3058_arm64_aligner_packages_pass_the_path_gate(package):
         assert re.search(r"0002-index64\S+ \"0003-length-sized-index-paths\"", script)
 
 
+def test_3178_mem2_build_only_probe_matches_dispatcher_predicate():
+    recipe = PACKAGING / "windows/recipes/bwa-mem2"
+    probe = (recipe / "cpu_probe.c").read_text(encoding="utf-8")
+    dispatcher = (recipe / "runsimd_win.c").read_text(encoding="utf-8")
+    for predicate in ("__builtin_cpu_init();", '__builtin_cpu_supports("avx512bw")'):
+        assert predicate in probe
+        assert predicate in dispatcher
+    build = (recipe / "build.sh").read_text(encoding="utf-8")
+    assert build.index("/cpu_probe.c") < build.index("for isa in")
+    assert '/.wgse/bwa-mem2-cpu-probe.exe"' in build
+    shared = (recipe.parent / "env.sh").read_text(encoding="utf-8")
+    assert 'cpu_probe=(--cpu-probe "$SRC_DIR/.wgse/bwa-mem2-cpu-probe.exe")' in shared
+    assert '"${cpu_probe[@]}"' in shared
+
+
 def test_3058_wgse_bwa_source_builds_apply_the_path_patch_and_gate():
     root = PACKAGING.parent
     cmake = (root / "native/bwa/CMakeLists.txt").read_text(encoding="utf-8")
