@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -87,7 +89,9 @@ class PixiPreflightTests(unittest.TestCase):
                     env = _fake_pixi_env(home, version)
                     # As launched: the GUI runs the check with -File;
                     # install_windows.bat adds -PlainErrors to the bootstrap.
-                    plain = ["-PlainErrors"] if script.name.startswith("bootstrap") else []
+                    plain = (
+                        ["-PlainErrors"] if script.name.startswith("bootstrap") else []
+                    )
                     result = _pwsh(["-File", str(script), *plain], env)
                     self.assertEqual(
                         result.returncode == 0,
@@ -106,7 +110,9 @@ class PixiPreflightTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is not installed")
     def test_1138_windows_installer_failure_stops_calling_scripts(self) -> None:
-        bootstrap = str(ROOT / "scripts/bootstrap_windows_prereqs.ps1").replace("'", "''")
+        bootstrap = str(ROOT / "scripts/bootstrap_windows_prereqs.ps1").replace(
+            "'", "''"
+        )
         for version in ("0.69.0", "0.82.0"):
             for caller in ("script", "command"):
                 with (
@@ -130,6 +136,224 @@ class PixiPreflightTests(unittest.TestCase):
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertIn("CALLER CONTINUED", result.stdout)
+
+    @unittest.skipIf(os.name == "nt", "POSIX setup script")
+    def test_posix_preflight_allows_managed_old_pixi_to_update(self) -> None:
+        for mode in ("embedded-on-path", "created-user-home"):
+            with (
+                self.subTest(mode=mode),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                base = Path(directory)
+                home = base / "home"
+                install_dir = base / "runtime/wgsextract-cli"
+                install_dir.mkdir(parents=True)
+                if mode == "embedded-on-path":
+                    binary = install_dir / ".pixi/bin/pixi"
+                else:
+                    binary = home / ".pixi/bin/pixi"
+                    (install_dir / "install-layout.txt").write_text(
+                        f"created_user_pixi_home\t{home / '.pixi'}\n",
+                        encoding="utf-8",
+                    )
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                binary.write_text("#!/bin/sh\nprintf 'pixi 0.69.0\\n'\n")
+                binary.chmod(0o755)
+                env = {
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": str(binary.parent) + os.pathsep + os.defpath
+                    if mode == "embedded-on-path"
+                    else os.defpath,
+                    "PIXI": "",
+                    "WGSEXTRACT_INSTALL_DIR": str(install_dir),
+                }
+                result = subprocess.run(
+                    ["sh", str(SCRIPTS / "posix/check-preinstalled-pixi.sh")],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Setup will update it", result.stdout)
+
+                # Explicit PIXI override is never treated as managed.
+                explicit = subprocess.run(
+                    ["sh", str(SCRIPTS / "posix/check-preinstalled-pixi.sh")],
+                    env={**env, "PIXI": str(binary)},
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(explicit.returncode, 1)
+                self.assertIn("self-update", explicit.stderr)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is not installed")
+    def test_windows_preflight_allows_owned_old_pixi_and_rejects_external(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            home = base / "home"
+            install_dir = base / "runtime" / "wgsextract-cli"
+            install_dir.mkdir(parents=True)
+            install_id = "0123456789abcdef0123456789abcdef"
+            (install_dir / ".wgsextract-install-id").write_text(
+                install_id, encoding="ascii"
+            )
+            pixi_home = home / ".pixi"
+            bin_dir = pixi_home / "bin"
+            bin_dir.mkdir(parents=True)
+            binary = _write_fake_pixi(bin_dir, "0.69.0")
+            (pixi_home / ".wgsextract-owner").write_text(
+                f"{install_id}\n{pixi_home.resolve()}", encoding="utf-8", newline="\n"
+            )
+            env = {
+                **os.environ,
+                "HOME": str(home),
+                "USERPROFILE": str(home),
+                "LOCALAPPDATA": str(base / "local"),
+                "PIXI_HOME": str(pixi_home),
+                "PIXI": "",
+                "WGSEXTRACT_INSTALL_DIR": str(install_dir),
+                "WGSEXTRACT_MSYS2_ROOT": str(base / "msys64"),
+                "PATH": str(bin_dir) + os.pathsep + os.defpath,
+            }
+            owned = _pwsh(
+                ["-File", str(SCRIPTS / "windows/check-preinstalled-pixi.ps1")], env
+            )
+            self.assertEqual(owned.returncode, 0, owned.stderr)
+            self.assertIn("Setup will update it", owned.stdout)
+
+            # Explicit PIXI override is still rejected even if pointing at owned Pixi.
+            explicit = _pwsh(
+                ["-File", str(SCRIPTS / "windows/check-preinstalled-pixi.ps1")],
+                {**env, "PIXI": str(binary)},
+            )
+            self.assertEqual(explicit.returncode, 1)
+            self.assertIn("self-update", explicit.stderr)
+
+            # Removing the ownership marker turns it back into an external Pixi.
+            (pixi_home / ".wgsextract-owner").unlink()
+            external = _pwsh(
+                ["-File", str(SCRIPTS / "windows/check-preinstalled-pixi.ps1")], env
+            )
+            self.assertEqual(external.returncode, 1)
+            self.assertIn("self-update", external.stderr)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is not installed")
+    def test_windows_bootstrap_updates_owned_old_pixi(self) -> None:
+        for ownership in ("desktop-owner", "layout-record", "machine-scope"):
+            with (
+                self.subTest(ownership=ownership),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                base = Path(directory)
+                runtime = base / "runtime" / "wgsextract-cli"
+                app = runtime / "app"
+                scripts_dir = app / "scripts"
+                scripts_dir.mkdir(parents=True)
+                shutil.copy2(
+                    ROOT / "scripts/bootstrap_windows_prereqs.ps1",
+                    scripts_dir / "bootstrap_windows_prereqs.ps1",
+                )
+                (app / "pixi.toml").write_text(
+                    '[workspace]\nrequires-pixi = ">=0.82.0"\n', encoding="utf-8"
+                )
+                home = base / "home"
+                pixi_home = (
+                    base / "ProgramFiles" / "WGSExtract" / "pixi"
+                    if ownership == "machine-scope"
+                    else home / ".pixi"
+                )
+                bin_dir = pixi_home / "bin"
+                bin_dir.mkdir(parents=True)
+                old_pixi = _write_fake_pixi(
+                    bin_dir, "0.69.0", force_exe=(ownership == "machine-scope")
+                )
+                new_payload = _write_fake_pixi(
+                    base / "downloads",
+                    "0.84.1",
+                    force_exe=(ownership == "machine-scope"),
+                )
+                new_sha = hashlib.sha256(new_payload.read_bytes()).hexdigest()
+
+                if ownership == "desktop-owner":
+                    install_id = "fedcba9876543210fedcba9876543210"
+                    (runtime / ".wgsextract-install-id").write_text(
+                        install_id, encoding="ascii"
+                    )
+                    (pixi_home / ".wgsextract-owner").write_text(
+                        f"{install_id}\n{pixi_home.resolve()}",
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                elif ownership == "layout-record":
+                    (app / "tmp").mkdir(parents=True)
+                    (app / "tmp/.wgse-windows-install.json").write_text(
+                        json.dumps({"root": str(app), "ownedPixi": str(old_pixi)}),
+                        encoding="utf-8",
+                    )
+
+                env = {
+                    **os.environ,
+                    "HOME": str(home),
+                    "USERPROFILE": str(home),
+                    "LOCALAPPDATA": str(base / "local"),
+                    "PIXI_HOME": str(pixi_home),
+                    "PIXI": "",
+                    "WGSEXTRACT_INSTALL_DIR": str(runtime),
+                    "PATH": str(bin_dir) + os.pathsep + os.defpath,
+                }
+                args = [
+                    "-File",
+                    str(scripts_dir / "bootstrap_windows_prereqs.ps1"),
+                    "-PlainErrors",
+                    "-PixiInstallUrl",
+                    str(new_payload),
+                    "-PixiInstallSha256",
+                    new_sha,
+                ]
+                if ownership == "machine-scope":
+                    args.append("-MachineScope")
+                result = _pwsh(args, env)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                self.assertIn("Pixi updated:", result.stdout)
+                self.assertEqual(old_pixi.read_bytes(), new_payload.read_bytes())
+
+
+def _write_fake_pixi(directory: Path, version: str, *, force_exe: bool = False) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        if force_exe:
+            csc = (
+                Path(os.environ.get("WINDIR", r"C:\Windows"))
+                / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+            )
+            if not csc.is_file():
+                raise unittest.SkipTest("csc.exe unavailable to build fake pixi.exe")
+            source = directory / f"_fake_pixi_{version}.cs"
+            source.write_text(
+                f'using System; class P {{ static void Main() {{ Console.WriteLine("pixi {version}"); }} }}\n',
+                encoding="utf-8",
+            )
+            pixi = directory / "pixi.exe"
+            subprocess.run(
+                [str(csc), "/nologo", f"/out:{pixi}", str(source)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            source.unlink()
+            return pixi
+        pixi = directory / "pixi.cmd"
+        pixi.write_text(f"@echo off\r\necho pixi {version}\r\n", encoding="utf-8")
+        return pixi
+    pixi = directory / ("pixi.exe" if force_exe else "pixi")
+    pixi.write_text(f"#!/bin/sh\nprintf 'pixi {version}\\n'\n", encoding="utf-8")
+    pixi.chmod(0o755)
+    return pixi
 
 
 def _fake_pixi_env(home: Path, version: str) -> dict[str, str]:

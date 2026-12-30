@@ -229,7 +229,7 @@ function applySetupEvent(event: SetupStreamEvent, tab: TerminalEntry | undefined
             clearSetupElapsedTimer();
             state.setupRun = { ...event.result, completedAt: new Date().toISOString(), currentStepID: null, currentStepStartedAt: null, currentStepElapsedMs: 0 };
             tab.kind = setupJobKind(event.result?.status);
-            if (event.result?.error) {
+            if (event.result?.error && !tab.body.includes(event.result.error)) {
                 tab.body = [tab.body, event.result.error].filter(Boolean).join("\n");
             }
             break;

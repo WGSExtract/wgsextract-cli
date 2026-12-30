@@ -780,12 +780,16 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 					"durationMs": res.DurationMs,
 				})
 			}
+			setupRunPatch := map[string]any{
+				"status":      summary.Status,
+				"results":     compact,
+				"completedAt": time.Now().UTC().Format(time.RFC3339Nano),
+			}
+			if summary.Error != "" {
+				setupRunPatch["error"] = summary.Error
+			}
 			_, persistenceErr = s.saveBundleStatePatch(snap.bundleRoot, map[string]any{
-				"setupRun": map[string]any{
-					"status":      summary.Status,
-					"results":     compact,
-					"completedAt": time.Now().UTC().Format(time.RFC3339Nano),
-				},
+				"setupRun": setupRunPatch,
 			}, func() error {
 				if herr := assertSetupRevision(); herr != nil {
 					return herr
@@ -927,8 +931,12 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 		s.forgetStaleSetupRun(r.Context(), snap.manifest, snap.bundleRoot, state)
 	}
 	var lastRun any
+	var lastRunError string
 	if sr, ok := state["setupRun"].(map[string]any); ok && sr != nil {
 		lastRun = sr["status"]
+		if errText, ok := sr["error"].(string); ok {
+			lastRunError = strings.TrimSpace(errText)
+		}
 	}
 	managed := strings.TrimSpace(s.cfg.PythonExecutable) == "" && strings.TrimSpace(s.cfg.AppSupportDir) != ""
 	resp := map[string]any{
@@ -948,6 +956,9 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 	}
 	if lastRun != nil {
 		resp["lastRun"] = lastRun
+	}
+	if lastRun == "failed" && lastRunError != "" {
+		resp["lastRunError"] = lastRunError
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

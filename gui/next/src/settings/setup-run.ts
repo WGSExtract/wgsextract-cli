@@ -12,6 +12,7 @@ export type SetupRun = {
   revision: number;
   steps: SetupStep[];
   lastRun?: "ok" | "warning" | "failed";
+  lastRunError?: string;
   cliRuntimeReady?: boolean;
   running?: boolean;
   cliRuntimeManaged?: boolean;

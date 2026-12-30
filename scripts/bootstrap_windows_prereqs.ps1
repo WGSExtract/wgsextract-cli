@@ -223,6 +223,168 @@ function Add-PixiToUserPath {
     return $false
 }
 
+function Test-PlainItem {
+    param([string]$Path)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return $false }
+    return -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+}
+
+function Read-RuntimeInstallId {
+    param([string]$RuntimeRoot)
+    if (-not $RuntimeRoot) { return $null }
+    $file = [IO.FileInfo]::new([IO.Path]::Combine($RuntimeRoot, ".wgsextract-install-id"))
+    if ($file.Exists -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $file.Length -eq 32) {
+        $id = [IO.File]::ReadAllText($file.FullName)
+        if ($id -cmatch '\A[0-9a-f]{32}\z') { return $id }
+    }
+    return $null
+}
+
+function Test-RuntimeDirectoryOwner {
+    param([string]$Path, [string]$InstallId)
+    if (-not $InstallId -or $InstallId -cnotmatch '\A[0-9a-f]{32}\z' -or -not $Path) { return $false }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd([IO.Path]::DirectorySeparatorChar)
+    $marker = [IO.FileInfo]::new([IO.Path]::Combine($full, ".wgsextract-owner"))
+    if (-not $marker.Exists -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $expected = "$InstallId`n$full"
+    return $marker.Length -eq [Text.Encoding]::UTF8.GetByteCount($expected) -and
+        [IO.File]::ReadAllText($marker.FullName).Equals($expected, [StringComparison]::Ordinal)
+}
+
+function Test-SameFilesystemPath {
+    param([string]$Left, [string]$Right)
+    if (-not $Left -or -not $Right) { return $false }
+    $comparison = if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+        [StringComparison]::OrdinalIgnoreCase
+    } else {
+        [StringComparison]::Ordinal
+    }
+    return [IO.Path]::GetFullPath($Left).TrimEnd('\', '/').Equals(
+        [IO.Path]::GetFullPath($Right).TrimEnd('\', '/'),
+        $comparison
+    )
+}
+
+function Test-OwnedPixiExecutable {
+    param([string]$Executable)
+    if (-not $Executable -or -not (Test-PlainItem $Executable)) { return $false }
+    if ($MachineScope) {
+        $own = Join-Path (Get-PixiBinDirectory) "pixi.exe"
+        return Test-SameFilesystemPath $Executable $own
+    }
+
+    $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
+    $layoutFile = Join-Path $repoRoot "tmp\.wgse-windows-install.json"
+    if (Test-PlainItem $layoutFile) {
+        try {
+            $layout = Get-Content -LiteralPath $layoutFile -Raw | ConvertFrom-Json
+            if ($layout.ownedPixi -is [string] -and $layout.ownedPixi -and
+                (Test-SameFilesystemPath $layout.ownedPixi $Executable)) {
+                return $true
+            }
+        } catch {
+            # Treat unreadable layout metadata as unowned.
+        }
+    }
+
+    $binDir = Split-Path -Parent $Executable
+    $pixiHome = if ($binDir) { Split-Path -Parent $binDir } else { $null }
+    if (-not $binDir -or -not $pixiHome -or
+        ((Split-Path -Leaf $binDir) -ine "bin") -or
+        -not (Test-PlainItem $binDir) -or -not (Test-PlainItem $pixiHome)) {
+        return $false
+    }
+
+    $runtimeCandidates = @()
+    if ($env:WGSEXTRACT_INSTALL_DIR) { $runtimeCandidates += $env:WGSEXTRACT_INSTALL_DIR }
+    $repoParent = Split-Path -Parent $repoRoot
+    if ($repoParent) { $runtimeCandidates += $repoParent }
+    if ($env:WGSEXTRACT_GUI_APP_DATA) {
+        $runtimeCandidates += (Join-Path $env:WGSEXTRACT_GUI_APP_DATA "runtime\wgsextract-cli")
+    }
+    foreach ($runtimeRoot in $runtimeCandidates) {
+        $installId = Read-RuntimeInstallId -RuntimeRoot $runtimeRoot
+        if ($installId -and (Test-RuntimeDirectoryOwner -Path $pixiHome -InstallId $installId)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Install-PinnedPixi {
+    param(
+        [Parameter(Mandatory = $true)][string]$Destination,
+        [switch]$Updating
+    )
+
+    $bootstrapVersion = "0.84.1"
+    if ($env:PIXI_VERSION -and $env:PIXI_VERSION -notin @("v$bootstrapVersion", $bootstrapVersion)) {
+        throw "No trusted Pixi checksums for $env:PIXI_VERSION; use v$bootstrapVersion."
+    }
+    $asset = $null
+    $expected = $null
+    if (-not $PixiInstallUrl -or -not $PixiInstallSha256) {
+        $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+        switch ($arch) {
+            "AMD64" {
+                $asset = "pixi-x86_64-pc-windows-msvc.exe"
+                $expected = "c70256c52b93f8012282bac0986c35f31731ff3a74298c8ed047d11a7b997199"
+            }
+            "ARM64" {
+                $asset = "pixi-aarch64-pc-windows-msvc.exe"
+                $expected = "05b6a46a57802b6d46a605571739c0be4652012f8404bfaba51c21fc3825bda6"
+            }
+            default { throw "Unsupported Pixi architecture: $arch" }
+        }
+    }
+    $url = if ($PixiInstallUrl) { $PixiInstallUrl } else { "https://github.com/prefix-dev/pixi/releases/download/v$bootstrapVersion/$asset" }
+    if ($PixiInstallSha256) { $expected = $PixiInstallSha256 }
+    $bin = Split-Path -Parent $Destination
+    New-Item -ItemType Directory -Path $bin -Force | Out-Null
+    $download = Join-Path $bin ("pixi-download-{0}.exe" -f ([guid]::NewGuid()))
+    $backup = Join-Path $bin ("pixi-previous-{0}.exe" -f ([guid]::NewGuid()))
+    try {
+        Copy-UrlOrFile -Source $url -Destination $download
+        Assert-FileSha256 -Path $download -ExpectedSha256 $expected -Label "Pixi executable"
+        if ($Updating) {
+            [IO.File]::Replace($download, $Destination, $backup)
+            Add-PathForCurrentProcess $bin
+            Assert-PixiVersion -Executable $Destination
+            Write-Step "Pixi updated: $Destination"
+            return
+        }
+        [IO.File]::Move($download, $Destination)
+        $pathAdded = $false
+        if (-not $MachineScope) {
+            $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+            try {
+                $pathAdded = Add-PixiToUserPath -Directory $bin -Key $environment
+            } finally {
+                $environment.Dispose()
+            }
+        }
+        Add-PathForCurrentProcess $bin
+        if ($RecordInstallerLayout) {
+            & (Join-Path $PSScriptRoot 'windows_install_layout.ps1') -Action RecordPixi -Path $Destination -PathEntryAdded:$pathAdded
+        }
+        $pixi = if ($MachineScope) {
+            Get-Command $Destination
+        } else {
+            Get-Command pixi -ErrorAction SilentlyContinue
+        }
+        if (-not $pixi) {
+            throw "Pixi installation completed, but pixi was not found on PATH."
+        }
+        Assert-PixiVersion -Executable $pixi.Source
+        Write-Step "Pixi installed: $($pixi.Source)"
+    }
+    finally {
+        Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Ensure-Pixi {
     if ($MachineScope) {
         $own = Join-Path (Get-PixiBinDirectory) "pixi.exe"
@@ -235,70 +397,27 @@ function Ensure-Pixi {
         $pixi = Get-Command pixi -ErrorAction SilentlyContinue
     }
     if ($pixi) {
-        Assert-PixiVersion -Executable $pixi.Source
-        Write-Step "Pixi found: $($pixi.Source)"
-        return
+        $versionCheck = Test-PixiVersion -Executable $pixi.Source
+        if ($versionCheck.Ok) {
+            Write-Step "Pixi found: $($pixi.Source)"
+            return
+        }
+        if (-not $SkipPixiInstall -and (Test-OwnedPixiExecutable -Executable $pixi.Source)) {
+            Write-Step "Pixi at $($pixi.Source) is older than >=$($versionCheck.Minimum) ($($versionCheck.Installed)); updating WGS Extract's Pixi..."
+            Install-PinnedPixi -Destination $pixi.Source -Updating
+            return
+        }
+        Throw-PixiVersionError -Check $versionCheck -Executable $pixi.Source
     }
     if ($SkipPixiInstall) {
         throw "Pixi was not found. Install Pixi or rerun without --skip-pixi-bootstrap."
     }
 
     Write-Step "Pixi was not found; installing Pixi..."
-    $bootstrapVersion = "0.84.1"
-    if ($env:PIXI_VERSION -and $env:PIXI_VERSION -notin @("v$bootstrapVersion", $bootstrapVersion)) {
-        throw "No trusted Pixi checksums for $env:PIXI_VERSION; use v$bootstrapVersion."
-    }
-    $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-    switch ($arch) {
-        "AMD64" {
-            $asset = "pixi-x86_64-pc-windows-msvc.exe"
-            $expected = "c70256c52b93f8012282bac0986c35f31731ff3a74298c8ed047d11a7b997199"
-        }
-        "ARM64" {
-            $asset = "pixi-aarch64-pc-windows-msvc.exe"
-            $expected = "05b6a46a57802b6d46a605571739c0be4652012f8404bfaba51c21fc3825bda6"
-        }
-        default { throw "Unsupported Pixi architecture: $arch" }
-    }
-    $url = if ($PixiInstallUrl) { $PixiInstallUrl } else { "https://github.com/prefix-dev/pixi/releases/download/v$bootstrapVersion/$asset" }
-    if ($PixiInstallSha256) { $expected = $PixiInstallSha256 }
-    $bin = Get-PixiBinDirectory
-    New-Item -ItemType Directory -Path $bin -Force | Out-Null
-    $download = Join-Path $bin ("pixi-download-{0}.exe" -f ([guid]::NewGuid()))
-    try {
-        Copy-UrlOrFile -Source $url -Destination $download
-        Assert-FileSha256 -Path $download -ExpectedSha256 $expected -Label "Pixi executable"
-        [IO.File]::Move($download, (Join-Path $bin 'pixi.exe'))
-        $pathAdded = $false
-        if (-not $MachineScope) {
-            $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
-            try {
-                $pathAdded = Add-PixiToUserPath -Directory $bin -Key $environment
-            } finally {
-                $environment.Dispose()
-            }
-        }
-        Add-PathForCurrentProcess $bin
-        if ($RecordInstallerLayout) {
-            & (Join-Path $PSScriptRoot 'windows_install_layout.ps1') -Action RecordPixi -Path (Join-Path $bin 'pixi.exe') -PathEntryAdded:$pathAdded
-        }
-        $pixi = if ($MachineScope) {
-            Get-Command $own
-        } else {
-            Get-Command pixi -ErrorAction SilentlyContinue
-        }
-        if (-not $pixi) {
-            throw "Pixi installation completed, but pixi was not found on PATH."
-        }
-        Assert-PixiVersion -Executable $pixi.Source
-        Write-Step "Pixi installed: $($pixi.Source)"
-    }
-    finally {
-        Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
-    }
+    Install-PinnedPixi -Destination (Join-Path (Get-PixiBinDirectory) 'pixi.exe')
 }
 
-function Assert-PixiVersion {
+function Test-PixiVersion {
     param([string]$Executable)
     $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\pixi.toml") -Raw
     # Pixi enforces the full version range when it loads the manifest.
@@ -306,10 +425,30 @@ function Assert-PixiVersion {
     if (-not $requirement.Success) { throw "Cannot read the minimum Pixi version from pixi.toml." }
     $minimum = $requirement.Groups[1].Value
     $installed = & $Executable --version
-    if ($LASTEXITCODE -ne 0 -or "$installed" -notmatch '^pixi ([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' -or
-        [version]$Matches[1] -lt [version]$minimum -or
-        ([version]$Matches[1] -eq [version]$minimum -and $Matches[2])) {
-        throw "Pixi >=$minimum is required; found $installed at $Executable. Update that Pixi installation (for example with 'pixi self-update'), then rerun setup. Your Pixi installation was not changed."
+    $ok = $LASTEXITCODE -eq 0 -and
+        ("$installed" -match '^pixi ([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') -and
+        -not ([version]$Matches[1] -lt [version]$minimum -or
+            ([version]$Matches[1] -eq [version]$minimum -and $Matches[2]))
+    return @{
+        Ok = $ok
+        Minimum = $minimum
+        Installed = "$installed"
+    }
+}
+
+function Throw-PixiVersionError {
+    param(
+        [hashtable]$Check,
+        [string]$Executable
+    )
+    throw "Pixi >=$($Check.Minimum) is required; found $($Check.Installed) at $Executable. Update that Pixi installation (for example with 'pixi self-update'), then rerun setup. Your Pixi installation was not changed."
+}
+
+function Assert-PixiVersion {
+    param([string]$Executable)
+    $check = Test-PixiVersion -Executable $Executable
+    if (-not $check.Ok) {
+        Throw-PixiVersionError -Check $check -Executable $Executable
     }
 }
 
