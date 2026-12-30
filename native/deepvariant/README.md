@@ -308,13 +308,15 @@ image. [Raw result](https://github.com/WGSExtract/wgsextract-cli/issues/1116#iss
 [resource estimates](../../docs/resource_estimates.md#apple-silicon-cpu-hill-climb)
 retain the measured envelopes and qualification limits.
 
-The 0.4.1 comparison uses a local candidate build. Shipping it requires a
-new `macos-deepvariant-N` release from the **macOS DeepVariant** workflow
-(`workflow_dispatch` with `release_tag`); ordinary main/PR builds do not
-publish it. Mac users install that release's 0.4.1 binary on PATH; the CLI
-discovers it there, so no macOS Pixi binary pin changes. Existing WGS weights
-are unchanged. The Linux Pixi environment remains pinned to 0.4.0 until a
-separate Linux release and checksum/lockfile update.
+The 0.4.1 comparison used a local candidate build, before publication. At
+that time, shipping it required a separate `macos-deepvariant-N` release;
+ordinary main/PR builds did not publish it, and the Linux Pixi environment
+was still pinned to 0.4.0. Existing WGS weights were unchanged.
+
+For current installations, the Linux Pixi environment pins 0.4.3 from
+`linux-deepvariant-6`; see [Installing on Linux](#installing-on-linux).
+Mac users install 0.4.3 from `macos-deepvariant-7` on PATH; the CLI discovers
+it there, so there is no macOS Pixi binary pin. See [Installing](#installing).
 
 ## Linux x86-64 and NVIDIA GPUs (CUDA)
 
