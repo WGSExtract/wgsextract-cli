@@ -502,7 +502,7 @@
     {
       "id": "haplogrep-from-vcf",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "origins",
       "sectionID": "haplogroup-analysis-mt",
       "actionID": "run-haplogrep",
       "inputs": {
