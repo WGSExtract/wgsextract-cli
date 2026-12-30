@@ -113,7 +113,12 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     return supported
 
 
-def run_fastp(params: FastpParams, *, explicit_read_pair: bool = False) -> None:
+def run_fastp(
+    params: FastpParams,
+    *,
+    explicit_read_pair: bool = False,
+    saved_read_pair: bool = False,
+) -> None:
     validate_read_pair_inputs(params.COMMAND, params.r1, params.r2)
     assert params.r1  # FastpParams requires it
     r1 = fspath(params.r1)
@@ -147,7 +152,9 @@ def run_fastp(params: FastpParams, *, explicit_read_pair: bool = False) -> None:
     outdir_path.mkdir(parents=True, exist_ok=True)
     report_dir.mkdir(parents=True, exist_ok=True)
 
-    base_name = fastp_stem(r1, r2, explicit_read_pair=explicit_read_pair)
+    base_name = fastp_stem(
+        r1, r2, explicit_read_pair=explicit_read_pair, saved_read_pair=saved_read_pair
+    )
     out_r1 = str(Path(outdir, f"{base_name}_fp_1.fastq.gz"))
     out_json = str(report_dir / f"{base_name}_fastp.json")
     out_html = str(report_dir / f"{base_name}_fastp.html")
@@ -207,11 +214,23 @@ def run_fastp(params: FastpParams, *, explicit_read_pair: bool = False) -> None:
     result.add_metrics(**summary)
 
 
-def fastp_stem(r1: str, r2: str | None, *, explicit_read_pair: bool = False) -> str:
+def fastp_stem(
+    r1: str,
+    r2: str | None,
+    *,
+    explicit_read_pair: bool = False,
+    saved_read_pair: bool = False,
+) -> str:
     """The name qc fastp gives its outputs: the reads' stem, without the mate
     marker when both mates' outputs share it."""
     return (
-        pair_stem(reads_stem(r1), r1, r2, explicit_read_pair=explicit_read_pair)
+        pair_stem(
+            reads_stem(r1),
+            r1,
+            r2,
+            explicit_read_pair=explicit_read_pair,
+            saved_read_pair=saved_read_pair,
+        )
         if r2
         else reads_stem(r1)
     )
@@ -647,7 +666,10 @@ def bcftools_stats_summary(path: str) -> dict[str, int | float]:
 
 
 cmd_fastp = cli_handler(
-    FastpParams, run_fastp, explicit_read_pair="_explicit_read_pair"
+    FastpParams,
+    run_fastp,
+    explicit_read_pair="_explicit_read_pair",
+    saved_read_pair="_saved_read_pair",
 )
 cmd_fastqc = cli_handler(FastqcParams, run_fastqc)
 cmd_multiqc = cli_handler(MultiqcParams, run_multiqc)

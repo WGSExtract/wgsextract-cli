@@ -20,8 +20,10 @@
   name changes creates a new output and step journal rather than resuming the
   journal stored under the old name.
 
-  Saved defaults, inferred reads, one-mate overrides and direct API calls
-  retain their previous output names. Scripted CLI invocations that pass both
+  Saved defaults retain their previous names except for the saved-pair
+  `qc fastp --genome` run-name fix described in the companion #3233 note.
+  Inferred reads, one-mate overrides and direct API calls retain their previous
+  output names. Scripted CLI invocations that pass both
   flags, including benchmark steps, use the new names too. Automatic
   selection, app grouping, filename warnings and alignment read-group fields
   are unchanged. Literal pairs such as `patient_1_val_1` / `patient_1_val_2`
