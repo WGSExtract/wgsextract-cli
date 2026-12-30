@@ -862,7 +862,7 @@ standalone `wgse-deepvariant` on `PATH` too, since it takes precedence.
 
 - **When it runs:** with `deepvariant_native = "auto"` (the default),
   `wgse-deepvariant` installed (on `PATH`, or `pixi install -e deepvariant`,
-  which installs 0.4.0 from `linux-deepvariant-4`) and `deepvariant_weights`
+  which installs 0.4.3 from `linux-deepvariant-6`) and `deepvariant_weights`
   set to its weights folder (`wgse-deepvariant-weights-1.10.0`, with both
   models), `call small --caller deepvariant`
   calls the WGS model with it instead of Google's image: on the CPU, or with
