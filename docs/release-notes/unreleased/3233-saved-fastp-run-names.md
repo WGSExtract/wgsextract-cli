@@ -26,5 +26,7 @@
   `run.R1.sample_1_val_1` / `run.R1.sample_2_val_2` and explicit-mate
   `run.R1.sample_R1_val_1` / `run.R1.sample_R2_val_2` both produce
   `run.R1.sample_val_1`. Use a separate output folder for each run if these
-  spellings represent different input pairs. API/app runs and retained compressed
+  spellings represent different input pairs. Run labels such as `read1` and
+  `read2` can also still be dropped, so use separate output folders for those
+  runs to avoid overwriting one another. API/app runs and retained compressed
   names can still lose run tokens; use separate output folders for those too.
