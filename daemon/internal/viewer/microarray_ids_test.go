@@ -286,6 +286,39 @@ func TestLookupMicroarrayRsIDCorruptTable(t *testing.T) {
 	}
 }
 
+func TestLookupMicroarrayRsIDRejectsBufferedGzipErrorAfterMatch(t *testing.T) {
+	for _, trailingNewline := range []bool{false, true} {
+		for _, damage := range []string{"checksum", "truncated"} {
+			t.Run(fmt.Sprintf("%s/newline=%t", damage, trailingNewline), func(t *testing.T) {
+				root, path := microarrayLookupTable(t)
+				text := "chr1\t123\trs12345"
+				if trailingNewline {
+					text += "\nchr1\t456\trs54321\n"
+				}
+				raw := vendorTableBytes(t, text)
+				if err := os.WriteFile(path, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				reference := map[string]int64{"chr1": 1000}
+				if got := LookupMicroarrayID("hg19", reference, "RS12345", []string{root}); got.Problem != "" || got.Locus != "chr1:73-173" || got.Rsid != "RS12345" {
+					t.Fatalf("valid matching table: %+v", got)
+				}
+				if damage == "checksum" {
+					raw[len(raw)-8] ^= 1
+				} else {
+					raw = raw[:len(raw)-4]
+				}
+				if err := os.WriteFile(path, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if got := LookupMicroarrayID("hg19", reference, "RS12345", []string{root}); got.Problem != "rsidSearchUnavailable" || got.Locus != "" {
+					t.Fatalf("matching row hid a gzip read error: %+v", got)
+				}
+			})
+		}
+	}
+}
+
 func TestLookupMicroarrayRsIDResidentTable(t *testing.T) {
 	for _, query := range []string{"rs12345", "RS12345", "rs99999"} {
 		t.Run(query, func(t *testing.T) {

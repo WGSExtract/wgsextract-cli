@@ -257,6 +257,11 @@ func readMicroarrayRsID(raw io.Reader, targetLower string) (microarrayHit, bool,
 		if err != nil || pos < 1 {
 			return microarrayHit{}, false, fmt.Errorf("invalid position for microarray rsID %q", id)
 		}
+		// Scan can yield a buffered match after gzip has already reported an error.
+		// Preserve early exit; unread table data is not validated.
+		if err := scanner.Err(); err != nil {
+			return microarrayHit{}, false, err
+		}
 		return microarrayHit{chrom: line[:c1], pos: pos}, true, nil
 	}
 	return microarrayHit{}, false, scanner.Err()
