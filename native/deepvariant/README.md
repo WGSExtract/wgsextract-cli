@@ -396,8 +396,9 @@ filters are all identical to Google's, as is a synthetic genome's VCF
 
 From a checkout of this repository, `pixi install -e deepvariant` installs the
 CUDA build from `linux-deepvariant-6` (0.4.3, build 0), pinned by its checksum (about
-3.9 GB; needs an NVIDIA driver for CUDA 12.9), and `call small --caller deepvariant` finds it
-there without `PATH`. Updating WGS Extract preserves an existing optional
+3.9 GB; built with CUDA 12.9, needs an NVIDIA driver supporting CUDA 12).
+`call small --caller deepvariant` finds it there without `PATH`.
+Updating WGS Extract preserves an existing optional
 `deepvariant` environment. To upgrade an older native package,
 rerun `pixi install -e deepvariant` from the updated checkout. Version 0.4.3
 includes the CUDA shutdown fix and the 0.4.2 output-integrity fixes; updating
