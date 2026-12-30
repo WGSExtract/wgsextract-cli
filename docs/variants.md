@@ -101,7 +101,7 @@ A 30x genome trio took about 70 minutes with 8 threads.
   or Google's `run_deepvariant` on PATH;
 - [wgse-deepvariant](../native/deepvariant/README.md) on Apple Silicon
   (WGS only, GPU call_variants, published weight hashes checked), or Linux
-  x86-64 (`pixi install -e deepvariant`, native 0.4.0, WGS/ONT_R104);
+  x86-64 (`pixi install -e deepvariant`, native 0.4.3, WGS/ONT_R104);
   set `deepvariant_weights` to `wgse-deepvariant-weights-1.10.0`.
   Linux ARM64 ([setup](deepvariant-arm64.md#native-build-without-docker)) and
   Windows x64 ([setup](windows.md#deepvariant-on-windows-x64)) have optional
@@ -123,9 +123,10 @@ or x86-64 hardware.
 
 Updating WGS Extract preserves the optional `deepvariant` environment.
 Rerun `pixi install -e deepvariant` from the updated checkout to upgrade an
-older native install to 0.4.0 before calling haploid chrX/Y/MT. If you installed
-`wgse-deepvariant` on PATH instead, replace that binary with 0.4.0 or later;
-it takes precedence over the optional environment.
+older native install to the pinned 0.4.3 package, including its shutdown and
+output-integrity fixes. Haploid chrX/Y/MT calling requires 0.4.0 or later.
+If you installed `wgse-deepvariant` on PATH instead, replace that binary with
+the current package too; it takes precedence over the optional environment.
 
 CPU preflight covers `postprocess_variants`: each worker sorts a partition
 in RAM (~7 GiB for a 30x genome at `-t 5`). It adds partitions/reduces workers

@@ -3,6 +3,7 @@ Tools page: the OS and CPU named as people say them, why a tool can't be had
 here, and the computer's memory and disks."""
 
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -299,7 +300,7 @@ def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
     tmp_path, monkeypatch
 ):
     """Reading both locked packages and environment download sizes parses a
-    Pixi v7 lockfile only once per file stamp."""
+    Pixi v7 lockfile only once for identical bytes, even with a new stamp."""
     import yaml
 
     from wgsextract_cli.core import pixi_lock
@@ -322,8 +323,7 @@ def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
 
     def counting_yaml_load(stream, *args, **kwargs):
         nonlocal load_calls
-        if getattr(stream, "name", None) == str(lock):
-            load_calls += 1
+        load_calls += 1
         return real_yaml_load(stream, *args, **kwargs)
 
     monkeypatch.setattr(yaml, "load", counting_yaml_load)
@@ -337,6 +337,27 @@ def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
     assert packages[("gatk", "linux-64")] == frozenset({"gatk4"})
     assert sizes[("gatk", "linux-64")] == 123456789
     assert load_calls == 1
+
+    os.utime(lock, ns=(stamp[3], stamp[3] + 2_000_000_000))
+    new_stamp = pixi_lock.file_stamp(lock)
+    assert new_stamp is not None and new_stamp != stamp
+    assert pixi_lock.cached_locked_packages(lock, new_stamp) == packages
+    assert pixi_lock.cached_locked_environment_sizes(lock, new_stamp) == sizes
+    assert pixi_lock.cached_locked_conda_files(lock, new_stamp)[
+        ("gatk", "linux-64")
+    ] == {"gatk4-4.6.2.0-0.conda"}
+    assert load_calls == 1
+
+    # The caller's stamp is only a hint, not the parsed-content identity.
+    lock.write_text(
+        lock.read_text(encoding="utf-8").replace("gatk4", "other"), encoding="utf-8"
+    )
+    assert pixi_lock.cached_locked_packages(lock, stamp)[("gatk", "linux-64")] == {
+        "other"
+    }
+    assert load_calls == 2
+    lock.unlink()
+    assert pixi_lock.cached_locked_packages(lock, stamp) == {}
 
 
 @pytest.mark.parametrize(

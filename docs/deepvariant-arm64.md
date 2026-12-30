@@ -6,16 +6,18 @@ DeepVariant 1.10.0 on Linux ARM64. Both call only the default WGS model:
 | | [`wgse-deepvariant`](#native-build-without-docker) | [Docker image](#provision-dependencies-explicitly) |
 | --- | --- | --- |
 | Needs Docker | No | Yes |
-| Get it by | Building the package (not released yet) | Building the image, on a 64 GB computer |
+| Get it by | Installing the checksum-verified 0.4.3 package from `linux-deepvariant-6`, or building from source | Building the image, on a 64 GB computer |
 | Inference memory | About 1.4 GiB at batch 256 | About 26 GiB at batch 1024, 7.6 GiB at 256 |
 | Used when | It is installed with its weights | Otherwise |
 
 ## Native build without Docker
 
-1. [Build the package](../native/deepvariant/README.md#linux-arm64-cpu-package)
-   (0.4.2 or later) and put `wgse-deepvariant` on `PATH`.
-2. Unpack the weights from a `linux-deepvariant` release and name their folder
-   in `config.toml`:
+1. [Install the published 0.4.3 package](../native/deepvariant/README.md#linux-arm64-cpu-package)
+   from `linux-deepvariant-6`, verifying its checksum, or
+   [build from source](../native/deepvariant/README.md#building-the-arm64-package)
+   (0.4.2 or later). Put `wgse-deepvariant` on `PATH`.
+2. Download the weights from `linux-deepvariant-6`, verify them against the
+   release's `SHA256SUMS`, then unpack them and name their folder in `config.toml`:
 
    ```toml
    deepvariant_weights = "/path/to/wgse-deepvariant-weights-1.10.0"
@@ -105,9 +107,9 @@ M1 Pro, 2 h 42 min) its PASS calls, genotypes and filters match Google's
 published VCF (two QUAL-0 RefCalls differ) and hap.py against GIAB v4.2.1
 gives identical counts; the details are in its
 [README](../native/deepvariant/README.md#same-results-as-googles-image).
-Install it and its weights from a `macos-deepvariant` release (0.1.1 or later),
-put it on `PATH`, and name the weights folder in
-`config.toml`:
+Install the current 0.4.3 binary and its weights from `macos-deepvariant-7`,
+[verify the published checksums](../native/deepvariant/README.md#installing),
+put it on `PATH`, and name the weights folder in `config.toml`:
 
 ```toml
 deepvariant_weights = "/path/to/wgse-deepvariant-weights-1.10.0-wgs"

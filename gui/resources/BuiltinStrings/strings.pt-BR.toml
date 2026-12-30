@@ -7405,7 +7405,7 @@
 "viewer.rsidIndexInvalid" = "Não foi possível ler o índice de busca de rsIDs do dbSNP instalado. Reinstale rsIDs Comuns do dbSNP na página Dados de Referência e reabra este arquivo."  # i18n-source-hash:dbe679a1
 "viewer.rsidMissing" = "rsIDs comuns do dbSNP (%{file}) não está instalado para %{build}. Abra a página Dados de Referência para baixar rsIDs Comuns do dbSNP (%{build}) e reabra este arquivo. Leituras e coordenadas continuam disponíveis; o visualizador não baixa nada."  # i18n-source-hash:f54262c1
 "viewer.rsidNotFound" = "rsID não encontrado no índice de rsIDs comuns do dbSNP instalado para esta referência. Verifique o rsID ou navegue por símbolo de gene ou coordenadas."  # i18n-source-hash:575dbe4e
-"viewer.rsidSearchUnavailable" = "A busca por rsID requer o banco de dados de rsIDs comuns do dbSNP para esta montagem de referência. Abra a página Dados de Referência para baixar rsIDs Comuns do dbSNP e reabra este arquivo."  # i18n-source-hash:f1da0a0b
+"viewer.rsidSearchUnavailable" = "A busca por rsID está indisponível. Uma tabela de referência necessária pode estar ausente, disponível apenas online ou ilegível. Disponibilize as tabelas instaladas localmente e verifique se podem ser lidas. Se rsIDs Comuns do dbSNP estiver ausente para esta montagem de referência, baixe o banco de dados na página Dados de Referência e reabra este arquivo."  # i18n-source-hash:2427ba3b
 "viewer.setupRequired" = "O WGS Extract não conseguiu iniciar seus programas incluídos. Abra a Configuração para verificar a instalação."  # i18n-source-hash:f1b99e37
 "viewer.showInViewer" = "Mostrar no visualizador"  # i18n-source-hash:155bc8f9
 "viewer.showTrack" = "Mostrar %{track}"  # i18n-source-hash:ebe7a7db

@@ -56,6 +56,7 @@ class AlignJob:
 
     r1: str | None = None
     r2: str | None = None
+    explicit_read_pair: bool = False
     input: str | None = None
     ref: str | None = None
     input_ref: str | None = None
@@ -144,13 +145,19 @@ class StreamingMemoryUnavailable(WGSExtractError):
 
 
 def aligned_output_path(
-    outdir: str, r1: str, r2: str | None, fmt: str, aligner: str | None = None
+    outdir: str,
+    r1: str,
+    r2: str | None,
+    fmt: str,
+    aligner: str | None = None,
+    *,
+    explicit_read_pair: bool = False,
 ) -> str:
     """Where alignment of r1 (and r2) writes: <stem>_aligned.bam or .cram
     (pbmm2 always writes BAM)."""
     stem = reads_stem(r1)
     if r2:
-        stem = pair_stem(stem, r1, r2)
+        stem = pair_stem(stem, r1, r2, explicit_read_pair=explicit_read_pair)
     ext = ".cram" if fmt == "CRAM" and aligner != "pbmm2" else ".bam"
     return str(absolute_path(Path(outdir, f"{stem}_aligned{ext}")))
 
