@@ -3591,8 +3591,14 @@ def test_v14_migrates_microarray_group_and_preserves_retained_subcommands(
         "/tmp/raw.txt",
     ]
 
+    assert not hasattr(api, "info")
+    assert not hasattr(api, "ChipParams")
+    assert not hasattr(api, "MicroarrayParams")
     assert hasattr(api.microarray, "make")
     assert hasattr(api.microarray, "identify")
+    assert not hasattr(api.microarray, "generate")
+    assert operation_specs.get_operation_spec("microarray") is None
+    assert operation_specs.get_operation_spec("info/chip") is None
     assert operation_specs.get_operation_spec("microarray/make") is not None
     assert operation_specs.get_operation_spec("microarray/identify") is not None
 

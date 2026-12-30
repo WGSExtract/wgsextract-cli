@@ -50,6 +50,7 @@ test("#2289: theme tokens live in a single v2-tokens.css file with no unused tok
   const tokensCss = readFileSync(tokensPath, "utf8");
   const defined = [...new Set([...tokensCss.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)].map((match) => match[1]))].sort();
   assert.ok(defined.length > 0, "Expected tokens in v2-tokens.css");
+  assert.equal(defined.includes("--v2-helix"), false, "--v2-helix gradient token must be removed");
 
   const otherSources = walkFiles(srcDir)
     .filter((file) => file !== tokensPath)
@@ -62,6 +63,7 @@ test("#2289: theme tokens live in a single v2-tokens.css file with no unused tok
 
 test("#2289: progress bars use a solid fill rather than a gradient", () => {
   const shellCss = readFileSync(shellPath, "utf8");
+  assert.doesNotMatch(shellCss, /--v2-helix/, "shell.css must not reference --v2-helix");
   assert.doesNotMatch(shellCss, /progress[^{]*\{[^}]*gradient/i, "progress bars must use a solid fill");
   assert.match(shellCss, /progress\[value\]::-webkit-progress-value\s*\{[^}]*background:\s*var\(--c-primary\)/);
   assert.match(shellCss, /progress\[value\]::-moz-progress-bar\s*\{[^}]*background:\s*var\(--c-primary\)/);

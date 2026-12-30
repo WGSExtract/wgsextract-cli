@@ -1421,6 +1421,8 @@ def test_2526_cfasta_retention_follows_its_reference_header(
         pytest.param("library/examples/get", 0, id="async-library/examples/get"),
         pytest.param("microarray/make", 0, id="async-microarray/make"),
         pytest.param("reads/extract", 0, id="async-reads/extract"),
+        # Waiting changes the response after admission, not per-operation params.
+        pytest.param("reads/extract", 15, id="sync-wait-reads/extract"),
         pytest.param("consensus/cfasta", 0, id="async-consensus/cfasta"),
     ],
 )
@@ -2031,6 +2033,7 @@ def test_2181_job_detail_emits_recipe_selector_for_consolidated_ref_modes() -> N
 )
 def test_2835_download_resource_contracts(path: str, kinds: list[str]) -> None:
     paths = openapi_document()["paths"]
+    assert "/v1/downloads" not in paths
     contract = paths[path]["post"]
     request = contract["requestBody"]["content"]["application/json"]["schema"]
     validator = Draft202012Validator(request)

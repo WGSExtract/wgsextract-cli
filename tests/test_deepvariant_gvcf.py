@@ -563,7 +563,7 @@ def test_1654_deepvariant_keeps_soft_masked_reference_blocks(dv):
 def test_a_missing_gvcf_is_written_again_by_a_rerun_863(dv):
     """Issue #863: the gVCF and its index are outputs of the final stage. An
     interrupted postprocess_variants reruns alone; a deleted gVCF reruns
-    DeepVariant, whose stages' work is gone."""
+    DeepVariant, whose stages' work is gone; nothing missing reruns nothing."""
     dv.deepvariant.fail("postprocess_variants", write=False)
     with pytest.raises(WGSExtractError, match="resume"):
         call(dv, "--reference-evidence", "gvcf")
@@ -577,6 +577,10 @@ def test_a_missing_gvcf_is_written_again_by_a_rerun_863(dv):
     rerun(dv, "--reference-evidence", "gvcf")
     assert dv.deepvariant.stages() == STAGES
     assert evidence_state(gvcf, "chr1", 1500) is State.CALLABLE_REFERENCE
+
+    dv.deepvariant.clear()
+    assert ROLE in call_with_evidence(dv)
+    assert dv.deepvariant.stages() == []
 
 
 @pytest.mark.parametrize("engine", ["image", "native-0.4.0"])

@@ -177,6 +177,8 @@ def test_params_coerce_paths_and_validate():
     with pytest.raises(api.UsageError, match="--input required with --detailed"):
         api.MicroarrayIdentifyParams(detailed=True, list_revisions=True)
     assert api.MicroarrayIdentifyParams(list_revisions=True).input is None
+    with pytest.raises(AttributeError):
+        params.detailed = True  # type: ignore[misc]
 
 
 def test_from_namespace_reads_cli_values_and_defaults_the_rest():
@@ -481,10 +483,11 @@ def test_the_human_report_is_on_the_result_as_the_cli_prints_it(
 
 def test_cli_batch_fails_on_fd1_output_from_fake_tool(tmp_path):
     """A fake tool writing directly to OS fd 1 must surface in captured stdout
-    and break JSON parsing, and startup fd-1
+    and break both human-report equality and JSON parsing, and startup fd-1
     noise outside per-command capture must fail the batch helper itself."""
     ref_dir = tmp_path / "refs"
     ref_dir.mkdir()
+    status = api.ref.status(api.RefStatusParams(ref=ref_dir))
 
     fake_tool = tmp_path / "fake_tool.py"
     fake_tool.write_text(
@@ -500,7 +503,7 @@ def test_cli_batch_fails_on_fd1_output_from_fake_tool(tmp_path):
         }
 
     # 1. Fake tool writes to fd 1 during a CLI command: must pollute that
-    # command's captured stdout so JSON parsing fails.
+    # command's captured stdout so both report equality and JSON parsing fail.
     cmd_site = tmp_path / "cmd_leak"
     cmd_site.mkdir()
     (cmd_site / "sitecustomize.py").write_text(
@@ -515,11 +518,17 @@ def test_cli_batch_fails_on_fd1_output_from_fake_tool(tmp_path):
     )
     captured = _run_cli_batch(
         [
+            ["ref", "status", "--ref", str(ref_dir)],
             ["ref", "status", "--ref", str(ref_dir), "--json"],
         ],
         env=_pythonpath_env(cmd_site),
     )
-    json_rc, json_out, json_err = captured[0]
+    human_rc, human_out, human_err = captured[0]
+    assert human_rc == 0, human_err
+    assert "fake tool fd1 leak\n" in human_out
+    assert human_out != status.text
+
+    json_rc, json_out, json_err = captured[1]
     assert json_rc == 0, json_err
     assert "fake tool fd1 leak\n" in json_out
     with pytest.raises(json.JSONDecodeError):

@@ -874,11 +874,20 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
     }
 
 
-def test_incomplete_data_command_is_a_usage_error(capsys):
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        (["ref", "catalog"], "unknown 'ref' subcommand 'catalog'"),
+        (["vep", "--input", "x.vcf.gz"], "unknown command 'vep'"),
+        (["data", "--ref", "/tmp"], "give a subcommand: list, status, get"),
+    ],
+)
+def test_removed_duplicate_commands_are_usage_errors(argv, error, capsys):
+    # Unknown or incomplete commands fail cleanly with exit code 2.
     with pytest.raises(SystemExit) as exit_info:
-        main(["data", "--ref", "/tmp"])
+        main(argv)
     assert exit_info.value.code == 2
-    assert "give a subcommand: list, status, get" in capsys.readouterr().err
+    assert error in capsys.readouterr().err
 
 
 def test_ref_list_command_lists_the_library(tmp_path, capsys):

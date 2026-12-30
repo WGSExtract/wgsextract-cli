@@ -130,6 +130,7 @@ def test_list_names_the_commands_that_use_each_tool(host, capsys):
 
     assert "qc vcf" in _row(document, "discvrseq")["used_by"]
     assert "vcf index" in _row(document, "bcftools")["used_by"]
+    assert all(isinstance(row["used_by"], list) for row in document["details"]["tools"])
 
 
 def test_list_succeeds_where_check_fails_on_a_missing_mandatory_tool(host, capsys):

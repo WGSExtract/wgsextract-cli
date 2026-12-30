@@ -67,22 +67,10 @@ class NoInspectFormats:
 sys.meta_path.insert(0, NoInspectFormats())
 import tests.test_raw_cfasta_lineage_ancestry
 import pytest
-module = 'tests/test_raw_cfasta_lineage_ancestry.py'
-common = ['-q', '-n0', '-p', 'no:cacheprovider', '--basetemp', sys.argv[1]]
-assert pytest.main([*common, '--collect-only', module]) == 0
-selected = [module + '::test_lineage_mt_cfasta_matches_vcf_rcrs_and_chm13',
-            module + '::test_ancestry_admixture_cfasta_exact_parity_with_vcf']
-class Executed:
-    def __init__(self):
-        self.called = []
-        self.skipped = []
-    def pytest_runtest_logreport(self, report):
-        if report.when == 'call': self.called.append(report.nodeid)
-        if report.skipped: self.skipped.append(report.nodeid)
-proof = Executed()
-code = pytest.main([*common, *selected], plugins=[proof])
-assert sorted(proof.called) == sorted(selected) and not proof.skipped, (proof.called, proof.skipped)
-raise SystemExit(code)
+raise SystemExit(pytest.main([
+    '-q', '-p', 'no:cacheprovider', '--basetemp', sys.argv[1],
+    'tests/test_raw_cfasta_lineage_ancestry.py',
+]))
 """
     # Parent collection or xdist options must not bypass the child's blocker.
     monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
@@ -98,8 +86,7 @@ raise SystemExit(code)
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert re.search(r"\b13 tests collected\b", result.stdout), result.stdout
-    assert re.search(r"\b2 passed\b", result.stdout), result.stdout
+    assert re.search(r"\b13 passed\b", result.stdout), result.stdout
     assert "skipped" not in result.stdout, result.stdout
 
 

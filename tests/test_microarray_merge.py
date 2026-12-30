@@ -662,6 +662,9 @@ def test_microarray_merge_four_common_vendor_styles(tmp_path, merge_cli):
     )
     assert rc == 0, stderr
     t23_only = (out_23_only / "superkit.txt").read_text(encoding="utf-8")
+    assert "rs_par\tX\t150000\tCT\n" in t23_only
+    assert "rs_x_0\tX\t5000000\tG\n" in t23_only
+    assert "rs_y\tY\t7985781\tG\n" in t23_only
     assert "rs_mt\tMT\t73\tA\n" in t23_only
 
     # PR #1849 regression: FTDNA output preserves GRCh38 build metadata so reusing

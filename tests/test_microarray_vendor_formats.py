@@ -714,9 +714,15 @@ def test_ftdna_y_files_find_calls_at_their_grch38_markers_lifted(tmp_path):
 def test_selfdecode_is_written_on_grch38_in_the_vendors_layout(tmp_path):
     import re
 
+    from wgsextract_cli.core.microarray.formats import get_template_format
     from wgsextract_cli.core.microarray.templates import _PACKAGED_TEMPLATES
 
     # SelfDecode delivers GRCh38 only: there is no GRCh37 SelfDecode format.
+    assert get_template_format("SelfDecode_V1") == {
+        "suffix": ".txt",
+        "parts": 1,
+        "build": "GRCh38",
+    }
     head = (_PACKAGED_TEMPLATES / "head" / "SelfDecode_V1.txt").read_text(
         encoding="utf-8"
     )

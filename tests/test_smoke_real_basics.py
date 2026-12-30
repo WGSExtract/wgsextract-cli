@@ -622,6 +622,11 @@ class TestRefBasicsSmoke:
         assert rc == 0, stderr
         assert os.path.exists(os.path.join(self.outdir, "downloaded_nbin.csv"))
 
+        # 5. Test 'ref check'
+        rc, stdout, stderr = run_cli(["ref", "check", "--ref", downloaded])
+        assert rc == 0
+        assert "appears to be valid" in stdout or "appears to be valid" in stderr
+
 
 class TestRepairBasicsSmoke:
     """Ported from test_repair_basics.sh"""

@@ -541,8 +541,9 @@ def test_a_busy_gpu_stops_before_call_variants_and_a_rerun_resumes(ultima_gpu):
     rerun(ultima_gpu, "--gpu", reads=ultima_gpu.ultima.bam)
     assert ultima_gpu.deepvariant.stages() == ["call_variants", "postprocess_variants"]
 
-    # Planning a finished run still needs no GPU.
+    # A finished run needs no GPU to be kept, nor does a plan.
     set_gpus(ultima_gpu.gpus, (24_576, 23_500))
+    rerun(ultima_gpu, "--gpu", reads=ultima_gpu.ultima.bam)
     rerun(ultima_gpu, "--gpu", "--dry-run", reads=ultima_gpu.ultima.bam)
     assert ultima_gpu.deepvariant.stages() == []
 
