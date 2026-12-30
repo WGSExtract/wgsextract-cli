@@ -77,10 +77,13 @@ Linux x64-only; the ARM `pacbio` environment provides Sniffles, not those tools.
 
 GATK commands fail fast on Linux ARM64, including `--gpu`: the pinned GKL
 PairHMM and Smith-Waterman kernels require x86 AVX. No slow pure-Java fallback
-is silently enabled. DeepVariant 1.10.0 runs on the CPU from a
-[native build or a Docker image](deepvariant-arm64.md) that you build yourself;
-the native build is used when it and its weights are installed. An image must
-already exist and pass native engine/image checks.
+is silently enabled. DeepVariant 1.10.0 has an
+[experimental native CPU build](deepvariant-arm64.md#native-build-without-docker):
+install the checksum-verified 0.4.3 package from `linux-deepvariant-6` or build
+it from source. It is used when it and its weights are installed. The
+[Docker alternative](deepvariant-arm64.md#docker-image) still needs a self-built
+image; no ARM64 image is published. That image must already exist and pass
+native engine/image checks.
 Only DeepVariant's default WGS model is enabled: other models, `--wes`,
 `--pacbio`, `--checkpoint` and `--gpu` remain unavailable.
 The phase-2 explanation is shown for gated commands, version probes, selected

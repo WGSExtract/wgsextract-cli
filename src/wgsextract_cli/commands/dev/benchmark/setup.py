@@ -214,4 +214,9 @@ def _run_core_benchmark_setup_steps(
 
 def _align_output_stem(fastq_path: Path, mate_path: Path) -> str:
     # The name align gives a paired run's output, computed the way align does.
-    return pair_stem(reads_stem(str(fastq_path)), str(fastq_path), str(mate_path))
+    return pair_stem(
+        reads_stem(str(fastq_path)),
+        str(fastq_path),
+        str(mate_path),
+        explicit_read_pair=True,
+    )

@@ -132,13 +132,25 @@ app, and drives app pair grouping and Go companion metadata tests. Optional
 `pair_stem` is the expected shared output stem when the row's `path` is supplied
 as R1 and its optional `mate` is supplied as R2. These fields test output naming,
 not inferred pairing: explicit mates may disagree with the filename observations.
-Only opposite roles with identical family and a recognised, nonempty extension
-use corrected precedence; other explicit pairs retain the old R1-derived output
-stem. For example,
+By default, only opposite roles with identical family and a matching recognised,
+nonempty extension use corrected precedence; other explicit pairs retain the old
+R1-derived output stem. For example,
 `s_R1_rep_1`/`s_R2_rep_1` and `s_R1_rep_2`/`s_R2_rep_2` keep distinct `s_rep_1`
 and `s_rep_2` output stems. `s_R1.trimmed_val_1` paired with
 `s_R2.trimmed_val_2` keeps `s.trimmed_val_1`; `1_001`/`2_001` keeps `_001`.
 None of this changes content validation or explicit read selection.
+
+There is one CLI-only output-naming exception: when both `--r1` and `--r2` are
+present, `qc fastp` and `reads align` (including pet alignment) pass
+`explicit_read_pair=True`. Matching numeric Trim Galore names such as
+`run.R1.sample_1_val_1.fq.gz` / `run.R1.sample_2_val_2.fq.gz` then use the
+R1-derived stem `run.R1.sample_val_1`, despite different primary families.
+An optional three-digit chunk is retained. This applies only to `.fastq`, `.fq`
+and their `.gz` forms, including scripted CLI invocations with both flags.
+Literal pairs, other compressed suffixes, saved/inferred choices, one-flag
+overrides and direct API calls retain their previous names. The shared parser
+and automatic pairing rules do not change. The CLI exception and unchanged
+fixture rows are tested in `tests/test_explicit_trim_galore_outputs.py`.
 
 `output_names.json` tests the actual Python output-name consumers, including
 `reads_stem` suffix stripping, through `fastp_stem` and `aligned_output_path`.

@@ -7405,7 +7405,7 @@
 "viewer.rsidIndexInvalid" = "Could not read the installed dbSNP rsID search index. Reinstall dbSNP Common rsIDs from the Reference Data page, then reopen this file."
 "viewer.rsidMissing" = "dbSNP common rsIDs (%{file}) is not installed for %{build}. Open the Reference Data page to download dbSNP Common rsIDs (%{build}), then reopen this file. Reads and coordinates still work; the viewer downloads nothing."
 "viewer.rsidNotFound" = "rsID not found in the installed dbSNP common rsID index for this reference. Check the rsID or navigate by gene symbol or coordinates."
-"viewer.rsidSearchUnavailable" = "rsID search requires the dbSNP common rsIDs database for this reference build. Open the Reference Data page to download dbSNP Common rsIDs, then reopen this file."
+"viewer.rsidSearchUnavailable" = "rsID search is unavailable. A required reference table may be missing, online-only, or unreadable. Make installed tables available locally and check that they can be read. If dbSNP Common rsIDs is missing for this reference build, download it from Reference Data, then reopen this file."
 "viewer.setupRequired" = "WGS Extract couldn’t start its bundled programs. Open Setup to check the installation."
 "viewer.showInViewer" = "Show in viewer"
 "viewer.showTrack" = "Show %{track}"

@@ -200,7 +200,7 @@ Use the standalone installer. It opens the install folder in Finder and creates 
 
 ::: card
 ### Linux
-Use the standalone installer on x86_64 and on native ARM64 (v0.6.6 and later). ARM64 phase 1 covers CPU alignment, BAM/CRAM, bcftools, microarray exports, coverage, Yleaf/Haplogrep and optional VEP. Native CPU DeepVariant on ARM64 supports WGS only: build `localhost/wgsextract-deepvariant:1.10.0-arm64` locally with `packaging/deepvariant-arm64/build.sh` before calling. Other models and `--checkpoint` are refused. GATK, Ultima alignment and Parabricks remain gated on Linux ARM64.
+Use the standalone installer on x86_64 and on native ARM64 (v0.6.6 and later). ARM64 phase 1 covers CPU alignment, BAM/CRAM, bcftools, microarray exports, coverage, Yleaf/Haplogrep and optional VEP. DeepVariant on ARM64 supports WGS only. Its experimental native CPU build is available as the checksum-verified 0.4.3 package in `linux-deepvariant-6`, or as a source build; see [native ARM64 setup](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/deepvariant-arm64.md){.inline-link}. The Docker alternative still requires building `localhost/wgsextract-deepvariant:1.10.0-arm64` locally with `packaging/deepvariant-arm64/build.sh`; there is no published ARM64 image. Other models and `--checkpoint` are refused. GATK, Ultima alignment and Parabricks remain gated on Linux ARM64.
 
 {{ tag: linux-64 }}
 {{ tag: linux-aarch64 }}

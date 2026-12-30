@@ -193,7 +193,12 @@ def test_distinct_files_and_single_inputs_keep_original_paths(tmp_path, monkeypa
     params = api.ReadsAlignParams(
         r1=alias, r2=second, species="dog", ref=tmp_path / "ref.fa"
     )
-    monkeypatch.setattr(pet, "run_pet", calls.append)
+
+    def record_pet(params, *, explicit_read_pair=False):
+        assert explicit_read_pair is False
+        calls.append(params)
+
+    monkeypatch.setattr(pet, "run_pet", record_pet)
     align.run_align(params)
     assert calls == [params]
     assert calls[0].r1 == alias

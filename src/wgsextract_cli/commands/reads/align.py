@@ -382,16 +382,17 @@ def _resolve_align_target_ref(job: AlignJob) -> str | None:
     return resolved if resolved and Path(resolved).is_file() else None
 
 
-def run_align(params: ReadsAlignParams) -> None:
+def run_align(params: ReadsAlignParams, *, explicit_read_pair: bool = False) -> None:
     """The ``reads align`` operation (``api.reads.align``)."""
     validate_read_pair_inputs(params.COMMAND, params.r1, params.r2)
     if params.species != "human":
         from wgsextract_cli.commands.reads.pet import run_pet
 
-        run_pet(params)
+        run_pet(params, explicit_read_pair=explicit_read_pair)
         return
     add_read_inputs(params.r1, params.r2)
     job = AlignJob.of(params)
+    job.explicit_read_pair = explicit_read_pair
     for field in ("r1", "r2"):
         path = getattr(job, field)
         if path:
@@ -434,7 +435,14 @@ def run_align(params: ReadsAlignParams) -> None:
             _refuse_short_read_alignment_file(job)
     input_path = job.input or job.r1
     outdir = job.outdir or str(absolute_path(input_path).parent)
-    out_path = aligned_output_path(outdir, job.r1, job.r2, job.format, selected_aligner)
+    out_path = aligned_output_path(
+        outdir,
+        job.r1,
+        job.r2,
+        job.format,
+        selected_aligner,
+        explicit_read_pair=job.explicit_read_pair,
+    )
     target = _resolve_align_target_ref(job)
     threads, memory = get_resource_defaults(job.threads, job.memory)
     policy = resume_policy(params)

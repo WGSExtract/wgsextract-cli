@@ -27,9 +27,12 @@ detached location because their installed files can contain absolute paths.
 
 Linux ARM64 phase 1 supports default alignment/CRAM/calling/export, VEP,
 native Yleaf-derived Y-DNA analysis and Haplogrep 3. GATK fails before
-execution because its native kernels are not yet qualified. DeepVariant has
-[two CPU builds that you make yourself](deepvariant-arm64.md), one without
-Docker; there is no silent Java or x86-emulation fallback. See [Linux ARM64](linux-arm64.md).
+execution because its native kernels are not yet qualified. DeepVariant's
+[experimental native CPU build](deepvariant-arm64.md#native-build-without-docker)
+can be installed from the checksum-verified `linux-deepvariant-6` package or
+built from source. Its [Docker alternative](deepvariant-arm64.md#docker-image)
+still requires building the image yourself; there is no published ARM64 image
+or silent Java or x86-emulation fallback. See [Linux ARM64](linux-arm64.md).
 Releases v0.6.5 and earlier lack ARM64 support. To test unreleased support
 instead of a release, select `main` explicitly:
 

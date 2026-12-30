@@ -83,13 +83,13 @@ def coalesced_package_query(
 
 @lru_cache(maxsize=8)
 def _cached_lockfile_summary(
-    path: Path, stamp: FileStamp
+    content: bytes | None,
 ) -> tuple[
     dict[tuple[str, str], frozenset[str]],
     dict[tuple[str, str], int],
     dict[tuple[str, str], frozenset[str]],
 ]:
-    loaded = _load_lockfile_v7(path)
+    loaded = _parse_lockfile_v7(content)
     if loaded is None:
         return {}, {}, {}
     environments, records = loaded
@@ -100,44 +100,54 @@ def _cached_lockfile_summary(
     )
 
 
-@lru_cache(maxsize=8)
 def cached_locked_packages(
     path: Path, stamp: FileStamp
 ) -> dict[tuple[str, str], frozenset[str]]:
     if read_locked_packages is _DEFAULT_READ_LOCKED_PACKAGES:
-        return _cached_lockfile_summary(path, stamp)[0]
+        return _cached_lockfile_summary(_read_lockfile(path))[0]
     return read_locked_packages(path)
 
 
-@lru_cache(maxsize=8)
 def cached_locked_environment_sizes(
     path: Path, stamp: FileStamp
 ) -> dict[tuple[str, str], int]:
     if read_locked_environment_sizes is _DEFAULT_READ_LOCKED_ENVIRONMENT_SIZES:
-        return _cached_lockfile_summary(path, stamp)[1]
+        return _cached_lockfile_summary(_read_lockfile(path))[1]
     return read_locked_environment_sizes(path)
 
 
 def clear_lock_caches() -> None:
     """Clear all in-process Pixi lockfile caches."""
     _cached_lockfile_summary.cache_clear()
-    cached_locked_packages.cache_clear()
-    cached_locked_environment_sizes.cache_clear()
+
+
+def _read_lockfile(path: Path) -> bytes | None:
+    # Native file stamps can alias after equal-size edits (notably on Windows).
+    # Verify current bytes on each lookup; only YAML parsing is cached.
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 def _load_lockfile_v7(
     path: Path,
 ) -> tuple[dict[object, object], list[object]] | None:
+    return _parse_lockfile_v7(_read_lockfile(path))
+
+
+def _parse_lockfile_v7(
+    content: bytes | None,
+) -> tuple[dict[object, object], list[object]] | None:
+    if content is None:
+        return None
     try:
         import yaml
     except ImportError:
         return None
     try:
-        with path.open("rb") as stream:
-            data = yaml.load(
-                stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-            )
-    except (OSError, ValueError, yaml.YAMLError):
+        data = yaml.load(content, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    except (ValueError, yaml.YAMLError):
         return None
     if not isinstance(data, dict) or data.get("version") != 7:
         return None
@@ -204,7 +214,7 @@ def cached_locked_conda_files(
     path: Path, stamp: FileStamp
 ) -> dict[tuple[str, str], frozenset[str]]:
     """Exact conda package files (name-version-build) by (environment, platform)."""
-    return _cached_lockfile_summary(path, stamp)[2]
+    return _cached_lockfile_summary(_read_lockfile(path))[2]
 
 
 def read_locked_environment_sizes(path: Path) -> dict[tuple[str, str], int]:
