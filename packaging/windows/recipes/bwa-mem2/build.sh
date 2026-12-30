@@ -5,6 +5,10 @@
 source "$(cygpath -u "$RECIPE_DIR")/../env.sh"
 INC=$(cygpath -u "$RECIPE_DIR")/include
 
+# Baseline ISA, as for the dispatcher; do not install this build-only helper.
+gcc -O2 -Wall -static -s "$(cygpath -u "$RECIPE_DIR")/cpu_probe.c" \
+    -o "$(cygpath -u "$SRC_DIR")/.wgse/bwa-mem2-cpu-probe.exe"
+
 # One build per instruction set, like upstream's `make multi`, without
 # safestringlib (the UCRT has the functions; see include/).
 for isa in sse41 sse42 avx avx2 avx512; do
