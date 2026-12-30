@@ -225,7 +225,7 @@ platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
 [feature.clair3.dependencies]
 clair3 = ">=2.0.6,<3"
 
-# The patched caller still needs the Clair3 2.0.5 native library.
+# The pinned patched caller requires the Clair3 2.0.6 native library.
 [feature.clair3-mps]
 platforms = ["osx-arm64"]
 

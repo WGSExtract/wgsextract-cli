@@ -1109,7 +1109,7 @@ comparison or Linux packaging/default change followed this gate; these
 measurements do not qualify Linux ARM64 or every glibc version.
 
 `call small --caller clair3` defaults to Clair3 2.0.6 on the CPU. On Apple Silicon, opt-in
-`--gpu` uses PyTorch MPS with the WGSE-built Clair3 2.0.5 caller, preserving CPU
+`--gpu` uses PyTorch MPS with the WGSE-built Clair3 2.0.6 caller, preserving CPU
 streaming and high-depth scaling (gVCF included). Install it separately with
 `pixi install -e clair3-mps`. The CLI refuses unavailable MPS or a missing
 patched package without installing it or falling back. See

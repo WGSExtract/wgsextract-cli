@@ -67,7 +67,7 @@ class MpsSetup:
     upstream_version: tuple[int, ...]
 
 
-# The published package has 2.0.5; the 0.2.0 recipe has 2.0.6.
+# The published 0.2.0 package uses 2.0.6; retain 2.0.5 for existing installs.
 MPS_UPSTREAM_VERSIONS = {"2.0.5": (2, 0, 5), "2.0.6": (2, 0, 6)}
 
 
