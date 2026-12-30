@@ -191,6 +191,28 @@ def test_powershell_qualification_selects_real_cli_library_dependencies() -> Non
     assert not missing, missing
 
 
+def test_conftest_cleanup_cannot_reach_microarray_template_dependencies() -> None:
+    graph = import_graph(ROOT)
+    reached = graph.reaches("tests.conftest")
+    forbidden = {
+        "tests.microarray_template_cache",
+        PKG_PREFIX + "core.microarray.revisions",
+    }
+    assert not (reached & forbidden), sorted(reached & forbidden)
+
+
+def test_microarray_template_cache_edit_selects_its_consumers() -> None:
+    selected = select_tests(["tests/microarray_template_cache.py"], repository=ROOT)
+    assert isinstance(selected, list)
+    for expected in (
+        "tests/test_microarray_template_cache.py",
+        "tests/test_microarray_revisions.py",
+        "tests/test_qc_segments_raw.py",
+        "tests/test_microarray_compare.py",
+    ):
+        assert expected in selected, expected
+
+
 def test_2606_p10_config_scc_bound_and_freed_modules_acyclic() -> None:
     graph = import_graph(ROOT)
     sccs = _tarjan_sccs(graph.edges)
