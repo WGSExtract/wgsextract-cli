@@ -1,0 +1,15 @@
+{
+  "model": "gemini-4-carbon-medium",
+  "workers": 4,
+  "print_timeout": "210s",
+  "agents_md": "AGENTS.md",
+  "extra_instruction_files": [
+    "gui/AGENTS.md"
+  ],
+  "skills_dirs": [
+    ".agents/skills"
+  ],
+  "shared_repo_files": [],
+  "system_overlay": "evals/agent-eval/system_overlay.md",
+  "results_dir": "evals/agent-eval/results"
+}

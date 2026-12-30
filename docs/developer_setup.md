@@ -152,6 +152,7 @@ You may also run a whole command inside its installed environment.
 | Environment | Used for |
 | :--- | :--- |
 | `default` | Standard commands |
+| `delly` | Structural-variant and CNV calling (`call sv`, `call cnv`) and `tests/test_structural.py` / `test_35_vcf_cnv_chrm`; Linux/macOS |
 | `pacbio` | pbmm2/pbsv on Linux x64; Sniffles on Linux (x64/ARM64) and macOS; `pixi run -e pacbio wgsextract call sv --pacbio` |
 | `vep-rs` | Default `annotate vep` / `data get vep`, all platforms; [engines](vep-engines.md) |
 | `vep` | `annotate vep --engine ensembl`, not native Windows |
@@ -1468,7 +1469,7 @@ otherwise inherit the size of this project's larger jobs.
 | Task | `--label` | `--cores` | `--mem` | Observed peak RAM |
 | --- | --- | ---: | ---: | --- |
 | `just lint` (without typing) | `wgse lint` | 2 | `1G` | 0.1 GB for batch lint |
-| `just typecheck` or `pixi run -e lint typecheck-platforms` | `wgse typecheck` | 3 | `3G` | 2–2.3 GB with a cold cache |
+| `just typecheck` or `pixi run --no-install -e dev typecheck-platforms` | `wgse typecheck` | 3 | `3G` | 2–2.3 GB with a cold cache |
 | Focused pytest selection | `wgse focused pytest` | 2 | `2G` | Usually 0.2–1.5 GB |
 | Full pytest suite, four workers | `wgse full pytest` | 4 | `6G` | 3.3–5.5 GB on macOS |
 | GUI lint, tests or browser checks (not native builds) | `wgse gui checks` | 2 | `3G` | 1.4–2.3 GB |

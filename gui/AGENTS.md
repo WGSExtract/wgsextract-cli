@@ -25,8 +25,13 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
   [developer setup](devdocs/developer_setup.md) for `make setup`, Windows
   equivalents and worktree caches. Don't change a user's Cargo config.
 - For browser-only changes run `make lint` and `make test` from `gui/`
-  (or `just gui-lint` and `just gui-test` from the root). For UI changes,
+  (or `just gui-lint` and `just gui-test` from the root); run those rather than
+  bare `npm --prefix gui/next run typecheck` in a fresh checkout so Classic
+  generates shared server contracts first. For UI changes,
   restart and verify with `make run BUNDLE=<path>` or `make tauri`.
+- For Go daemon (`daemon/`) changes, run `go test -trimpath ./...` from
+  `daemon/` (pass `-trimpath` on the command line, not in global `GOFLAGS`, so
+  red/green replay on older revisions keeps working).
 - For Next UI changes, run `npm --prefix gui/next run format` from the root
   before committing; `just gui-lint` runs the
   [Next UI quality checks](devdocs/developer_setup.md#next-ui-quality-checks).
@@ -46,6 +51,11 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
   (whose lint rejects them), non-null assertions.
 - Every user-visible string goes through the localization tables in
   `resources/BuiltinStrings`; update the translations when the English changes.
+  Check English UI strings against [docs/ai-isms.md](../docs/ai-isms.md) and
+  [docs/terminology.md](../docs/terminology.md) (no app-plumbing words such as
+  `CLI`, `job server`, `runtime`, `bundle`, `recipe`, raw `illumina`/`ont`,
+  internal op names, policy button phrases, emoji, generic `kit`, combined
+  `GRCh37/hg19` forms, or marketing AI-isms).
 
 ## App Behavior
 
