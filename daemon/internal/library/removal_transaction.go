@@ -76,6 +76,13 @@ func (s *Service) lockRemoval(ctx context.Context, discovery *mutationInventory,
 		return nil, nil, err
 	}
 	locks := removalLocks{}
+	// PathKey preserves case on macOS, where the volume may or may not.
+	// A lock belongs to a name in a pinned directory, not to the target inode.
+	type lockLocation struct {
+		parent confined.ObjectID
+		name   string
+	}
+	held := make(map[lockLocation]*os.File)
 	var releases []func()
 	release := func() {
 		for _, releaseOne := range slices.Backward(releases) {
@@ -108,12 +115,27 @@ func (s *Service) lockRemoval(ctx context.Context, discovery *mutationInventory,
 		if err := checkRemovalTarget(ctx, dir, name, target.stamp, discovery.isOnlineOnly); err != nil {
 			return nil, nil, err
 		}
+		meta, err := confined.FileHandleMeta(dir)
+		if err != nil || !meta.IsDir {
+			return nil, nil, errLibraryChanged("")
+		}
+		parent, known := meta.CompleteID()
+		location := lockLocation{parent: parent, name: name}
+		if known {
+			if pinned := held[location]; pinned != nil {
+				locks[key] = pinned
+				continue
+			}
+		}
 		unlock, err := auth.AcquireConfinedFileLock(ctx, dir, name, 0, discovery.isOnlineOnly)
 		if err != nil {
 			return nil, nil, mapConfinedLockError(name, err)
 		}
 		releases = append(releases, unlock)
 		locks[key] = dir
+		if known {
+			held[location] = dir
+		}
 	}
 	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {

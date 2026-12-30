@@ -66,6 +66,9 @@ func (inv *mutationInventory) discoverRemovalCatalogs(ctx context.Context, ids [
 				}
 				err = walk.catalog(ctx, dir, folder)
 				dir.Close()
+				if ae, ok := AsAPIError(err); ok && ae.Reason == "online_only" {
+					return nil, errProvenanceIncomplete(true)
+				}
 				if err != nil {
 					return nil, err
 				}

@@ -192,7 +192,7 @@ func TestRemovalUnwritableNonparticipants(t *testing.T) {
 }
 
 func TestRemovalAccessOnlyMetadata(t *testing.T) {
-	for _, origin := range []string{"none", "lab", "generated"} {
+	for _, origin := range []string{"none", "lab", "generated", "online"} {
 		t.Run(origin, func(t *testing.T) {
 			base := realTempDir(t)
 			root := filepath.Join(base, "data")
@@ -204,16 +204,30 @@ func TestRemovalAccessOnlyMetadata(t *testing.T) {
 			writeFile(t, filepath.Join(folder, WorkspaceFileName), []byte(`schema = "wgsextract.sample/1"`))
 			writeFile(t, filepath.Join(person, GenomeConfigFileName), []byte("[entry]\nname='Alice'\n[[files]]\npath='../../external/made.vcf'\nrole='vcf'\norigin='generated'\n"))
 			external := filepath.Join(folder, GenomeConfigFileName)
-			if origin != "none" {
+			opts := Options{AllowedRoots: []string{root}, AllowedRootsAccessOnly: true, MyGenomesRoot: mg, RegistryPath: filepath.Join(base, "state", "library.json"), AllowDestructive: true}
+			switch origin {
+			case "online":
+				writeFile(t, external, []byte("[entry]\nname='External'\n"))
+				opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) { return path == external, nil }
+			case "lab", "generated":
 				writeFile(t, external, []byte("[entry]\nname='External'\n[[files]]\npath='made.vcf'\nrole='vcf'\norigin='"+origin+"'\n"))
 			}
-			svc := NewService(Options{AllowedRoots: []string{root}, AllowedRootsAccessOnly: true, MyGenomesRoot: mg, RegistryPath: filepath.Join(base, "state", "library.json"), AllowDestructive: true})
+			svc := NewService(opts)
 			defer svc.Close()
 			snap, err := svc.Snapshot(t.Context(), SnapshotOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, err = svc.DeleteOutputs(t.Context(), DeleteOutputsRequest{Version: snap.Version, Confirmed: true, FileIDs: []string{PathID(path)}})
+			if origin == "online" {
+				if ae, ok := AsAPIError(err); !ok || ae.Code != "provenance_incomplete" || !strings.Contains(ae.Message, "delete") || strings.Contains(ae.Message, "assign") {
+					t.Fatalf("expected deletion-specific online error: %v", err)
+				}
+				if _, err := os.Stat(path); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
 			if origin == "lab" {
 				if ae, ok := AsAPIError(err); !ok || ae.Code != defaultLibraryPolicy.LabFileProtectedCode() {
 					t.Fatalf("unscanned lab file: %v", err)
@@ -401,5 +415,72 @@ func TestRemovalAccessOnlyPreviewSubset(t *testing.T) {
 	}
 	if _, err := os.Stat(external); err != nil {
 		t.Fatalf("external original removed: %v", err)
+	}
+}
+
+// A second spelling of a folder can name either the same folder (default
+// macOS) or a different folder whose file is a hard link (case-sensitive).
+func TestRemovalCatalogParentCase(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows normalizes path keys before acquiring locks")
+	}
+	base := realTempDir(t)
+	root := filepath.Join(base, "data")
+	mg := filepath.Join(root, "genomes")
+	lower, upper := filepath.Join(mg, "Alice"), filepath.Join(root, "Genomes", "Alice")
+	output := filepath.Join(upper, "wgse", "made.vcf")
+	original := filepath.Join(lower, "wgse", "made.vcf")
+	writeFile(t, original, []byte(removalVCF))
+	catalog := []byte("[entry]\nname='Alice'\n[[files]]\npath='wgse/made.vcf'\nrole='vcf'\norigin='generated'\n")
+	writeFile(t, filepath.Join(lower, GenomeConfigFileName), catalog)
+	_, err := os.Stat(upper)
+	distinct := errors.Is(err, os.ErrNotExist)
+	if distinct {
+		if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(original, output); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(upper, GenomeConfigFileName), catalog)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("case-sensitive parent names: %t", distinct)
+	// The scanned catalog uses the lower spelling. Bob points at the other
+	// spelling, which removal must also inspect for ownership.
+	writeFile(t, filepath.Join(mg, "Bob", GenomeConfigFileName), []byte("[entry]\nname='Bob'\n[[files]]\npath='../../Genomes/Alice/wgse/made.vcf'\nrole='vcf'\norigin='generated'\n"))
+	svc := NewService(Options{AllowedRoots: []string{root}, AllowedRootsAccessOnly: true, MyGenomesRoot: mg, RegistryPath: filepath.Join(base, "state", "library.json"), AllowDestructive: true})
+	defer svc.Close()
+	snap, err := svc.Snapshot(t.Context(), SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.unlinkOutput = func(file VerifiedFile, roots []string, stamp *FileStamp) error {
+		for _, dir := range []string{lower, upper} {
+			if _, err := os.Stat(filepath.Join(dir, "."+GenomeConfigFileName+".lock")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return UnlinkVerifiedFile(file, roots, stamp)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	result, err := svc.DeleteOutputs(ctx, DeleteOutputsRequest{Version: snap.Version, Confirmed: true, FileIDs: []string{PathID(output)}})
+	if err != nil || result.RefreshRequired || len(result.Deleted) != 1 {
+		t.Fatalf("removal through alternate spelling: %+v, %v", result, err)
+	}
+	if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selected output remains: %v", err)
+	}
+	if distinct {
+		if _, err := os.Stat(original); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{lower, upper} {
+		if _, err := os.Stat(filepath.Join(dir, "."+GenomeConfigFileName+".lock")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("lock left behind: %v", err)
+		}
 	}
 }

@@ -18,18 +18,27 @@ registry and participating catalogs locked in normalized path order. These
 include records for the selected outputs, candidate indexes and aliases, and
 the person catalog when removing the person. Keep the locks through persistence.
 The CLI and app both use `.genome-config.toml.lock` for a catalog save.
+On macOS, folder spellings share a lock only if the open folders have the same
+complete identity and the filenames match. This keeps distinct folders on
+case-sensitive volumes separate. A catalog listing a hard link to a selected
+file still needs a lock; removal stops if its folder cannot accept one.
 
 Removal uses the active folder permissions under the server and Library policy
 locks. It does not write or lock `config.toml` or sample facts. The app's
 sample-facts writer uses `.wgsextract.sample.toml.lock` and the CLI uses
 `.wgsextract.sample.toml.guard`. Those locks do not exclude one another.
 
-Before each unlink the app checks the full catalog contents against the scan
-and checks for newly created catalogs in previously empty enclosing folders.
-It does not need write permission in unrelated or empty folders. This is not
-global exclusion: a new claim after the final check or in an unobserved folder
-can still race the unlink. Windows checks the final file identity on the handle
-used for deletion, without reading the contents of an online-only output.
+Before each unlink the app rereads all observed catalogs, checks for new
+catalogs in enclosing folders and rechecks lab aliases recorded in catalogs.
+The cost grows with both the catalog data and the number of unlinks. It has
+not been measured on large libraries. Unrelated folders need no write access.
+
+A new claim after the last check, or a new catalog outside the observed
+folders and output ancestors, can still race the unlink. The late alias check
+does not cover a lab path recorded only in `library.json` that someone relinks
+to the output during removal. Windows checks the final file identity on the
+deletion handle without reading the output. POSIX checks the name immediately
+before unlinking it, leaving a short interval for replacement.
 
 After the first unlink, cancellation stops further unlinks but does not cancel
 cleanup of completed paths. Partial removal leaves the person in the Library.
