@@ -230,7 +230,7 @@ clair3 = ">=2.0.6,<3"
 platforms = ["osx-arm64"]
 
 [feature.clair3-mps.dependencies]
-wgse-clair3 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/macos-clair3-2/wgse-clair3-0.1.0-py311_osxarm64_wgse_2.conda", sha256 = "c7235628d6f74acf547df475f7996211c8bb9cec8f9d015a61df9b2f39ced674" }
+wgse-clair3 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/macos-clair3-3/wgse-clair3-0.2.0-py311_osxarm64_wgse_1.conda", sha256 = "58ef7fd28c96f3f048d0cc35b8219ee6e549c8b8031b037078b921bc8f7f6a44" }
 
 # Experimental, offline Clair3 model export (Linux) and inference (Linux/Windows).
 # Keep this separate from Clair3 and the default environment; nothing installs it
