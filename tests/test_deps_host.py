@@ -349,7 +349,9 @@ def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
     assert load_calls == 1
 
     # The caller's stamp is only a hint, not the parsed-content identity.
-    lock.write_text(lock.read_text().replace("gatk4", "other"), encoding="utf-8")
+    lock.write_text(
+        lock.read_text(encoding="utf-8").replace("gatk4", "other"), encoding="utf-8"
+    )
     assert pixi_lock.cached_locked_packages(lock, stamp)[("gatk", "linux-64")] == {
         "other"
     }
