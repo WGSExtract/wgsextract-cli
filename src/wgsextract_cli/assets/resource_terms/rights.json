@@ -403,8 +403,8 @@
     {
       "catalog": "release",
       "entries": [
-        "linux-deepvariant-1/weights", "linux-deepvariant-2/weights", "linux-deepvariant-3/weights", "linux-deepvariant-4/weights",
-        "macos-deepvariant-1/weights", "macos-deepvariant-2/weights", "macos-deepvariant-3/weights", "macos-deepvariant-4/weights", "macos-deepvariant-5/weights"
+        "linux-deepvariant-1/weights", "linux-deepvariant-2/weights", "linux-deepvariant-3/weights", "linux-deepvariant-4/weights", "linux-deepvariant-6/weights",
+        "macos-deepvariant-1/weights", "macos-deepvariant-2/weights", "macos-deepvariant-3/weights", "macos-deepvariant-4/weights", "macos-deepvariant-5/weights", "macos-deepvariant-7/weights"
       ],
       "source_url": "https://hub.docker.com/r/google/deepvariant",
       "license": "unspecified",
@@ -415,7 +415,7 @@
     },
     {
       "catalog": "release",
-      "entries": ["macos-clair3-1", "macos-clair3-2"],
+      "entries": ["macos-clair3-1", "macos-clair3-2", "macos-clair3-3"],
       "source_url": "https://github.com/HKU-BAL/Clair3",
       "license": "unspecified",
       "license_url": "https://github.com/HKU-BAL/Clair3/blob/main/LICENSE.md",
