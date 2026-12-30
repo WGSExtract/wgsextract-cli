@@ -111,12 +111,8 @@ func loadVendorNonRsHandle(path string, f *os.File, meta confined.FileMeta) (*ca
 	if err != nil {
 		return nil, err
 	}
-	after, err := confined.FileHandleMeta(f)
-	if err != nil {
+	if err := validateMicroarrayHandle(f, meta); err != nil {
 		return nil, err
-	}
-	if !meta.SameObject(after) || meta.Size != after.Size || meta.MtimeNs != after.MtimeNs || meta.CtimeNs != after.CtimeNs || after.IsOnlineOnly {
-		return nil, confined.ErrFileBusy
 	}
 	vendorCacheMu.Lock()
 	vendorCache[path] = entry
@@ -207,8 +203,11 @@ func scanMicroarrayRsID(path, targetLower string) (microarrayHit, bool, error) {
 	var found bool
 	err := withMicroarrayTable(path, func(f *os.File, meta confined.FileMeta) error {
 		var err error
-		hit, found, err = scanMicroarrayRsIDHandle(f, meta, targetLower)
-		return err
+		hit, found, err = readMicroarrayRsID(f, targetLower)
+		if err != nil {
+			return err
+		}
+		return validateMicroarrayHandle(f, meta)
 	})
 	if err != nil {
 		return microarrayHit{}, false, err
@@ -216,19 +215,16 @@ func scanMicroarrayRsID(path, targetLower string) (microarrayHit, bool, error) {
 	return hit, found, nil
 }
 
-func scanMicroarrayRsIDHandle(f *os.File, meta confined.FileMeta, targetLower string) (microarrayHit, bool, error) {
-	hit, found, err := readMicroarrayRsID(f, targetLower)
-	if err != nil {
-		return microarrayHit{}, false, err
-	}
+// Both table readers must verify the same handle stamp before publishing a result.
+func validateMicroarrayHandle(f *os.File, meta confined.FileMeta) error {
 	after, err := confined.FileHandleMeta(f)
 	if err != nil {
-		return microarrayHit{}, false, err
+		return err
 	}
 	if !meta.SameObject(after) || meta.Size != after.Size || meta.MtimeNs != after.MtimeNs || meta.CtimeNs != after.CtimeNs || after.IsOnlineOnly {
-		return microarrayHit{}, false, confined.ErrFileBusy
+		return confined.ErrFileBusy
 	}
-	return hit, found, nil
+	return nil
 }
 
 func readMicroarrayRsID(raw io.Reader, targetLower string) (microarrayHit, bool, error) {
