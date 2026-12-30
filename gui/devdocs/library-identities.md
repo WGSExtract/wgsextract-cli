@@ -11,13 +11,29 @@ reviewed. A partial match can still **protect** a lab file or shared index.
 | Library version and removable-output confirmation | These are opaque hashes, not saved file IDs. Keep signed five-integer hash input for POSIX and NTFS. Use the exact full ID for ReFS, including sidecars. An old short-only confirmation requires a refresh and new review. |
 | Optional `file_stamps` request field | Keep the signed five-integer format. A submitted short stamp cannot authorize a wide ID. Refresh and submit the newly reviewed version instead. No 128-bit number passes through JavaScript. |
 
-The first scan discovers the locks, not permission to delete. The second scan
-runs under the settings, policy, inventory and metadata locks. A changed set
-of inputs, missing identity or failed preflight stops the removal. Windows
-checks the final file identity on the handle used for deletion.
+The first scan discovers ownership, including catalogs in the enclosing folders
+of external outputs when only My Genomes is scanned. A preview covers the whole
+person even when the user selects a subset. The second scan runs with the
+registry and participating catalogs locked in normalized path order. These
+include records for the selected outputs, candidate indexes and aliases, and
+the person catalog when removing the person. Keep the locks through persistence.
+The CLI and app both use `.genome-config.toml.lock` for a catalog save.
+
+Removal uses the active folder permissions under the server and Library policy
+locks. It does not write or lock `config.toml` or sample facts. The app's
+sample-facts writer uses `.wgsextract.sample.toml.lock` and the CLI uses
+`.wgsextract.sample.toml.guard`. Those locks do not exclude one another.
+
+Before each unlink the app checks the full catalog contents against the scan
+and checks for newly created catalogs in previously empty enclosing folders.
+It does not need write permission in unrelated or empty folders. This is not
+global exclusion: a new claim after the final check or in an unobserved folder
+can still race the unlink. Windows checks the final file identity on the handle
+used for deletion, without reading the contents of an online-only output.
 
 After the first unlink, cancellation stops further unlinks but does not cancel
 cleanup of completed paths. Partial removal leaves the person in the Library.
+Rollback gets its own time limit; the final refresh uses the request context.
 A failure after deletion reports completed paths and requires a refresh, not a
 replay. The separate file replacements are not a crash-atomic transaction;
 process failure or an editor ignoring the shared locks can still interrupt it.

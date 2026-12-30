@@ -80,7 +80,11 @@ func (inv *mutationInventory) restoreCatalog(ctx context.Context, write catalogW
 }
 
 func (inv *mutationInventory) rollbackCatalogs(ctx context.Context, cause error) error {
-	if ctx != nil && inv.removalLocks == nil {
+	if inv.removalLocks != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = removalCleanupContext(ctx)
+		defer cancel()
+	} else if ctx != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
 	var failed []string

@@ -3242,6 +3242,7 @@ type assembledMeta struct {
 
 type mutationInventory struct {
 	removalLocks         removalLocks
+	removalInputs        removalInputs
 	verifiedReadStamps   map[string]FileStamp
 	opts                 Options
 	normRoots            []string

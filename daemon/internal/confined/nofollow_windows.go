@@ -532,21 +532,9 @@ func reopenWindowsRoot(parent *os.File, parentMeta FileMeta) (*os.Root, error) {
 		_ = root.Close()
 		return nil, err
 	}
-	dotMeta, merr := fileHandleMeta(dot)
-	parentID, parentOK := parentMeta.CompleteID()
-	dotID, dotOK := dotMeta.CompleteID()
-	var verifyErr error
-	switch {
-	case merr != nil:
-		verifyErr = merr
-	case parentOK && dotOK:
-		if parentID != dotID {
-			verifyErr = ErrSymlink
-		}
-	case !parentOK && !dotOK && sameVolumeRoot(parent, dot):
-		// A volume can have only one top folder.
-	default:
-		verifyErr = ErrUnknownIdentity
+	dotMeta, verifyErr := fileHandleMeta(dot)
+	if verifyErr == nil {
+		verifyErr = verifyDirectoryIdentity(parent, parentMeta, dot, dotMeta)
 	}
 	_ = dot.Close()
 	if verifyErr != nil {

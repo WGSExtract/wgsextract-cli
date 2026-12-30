@@ -514,6 +514,10 @@ func mutationReceiptVersion(fresh, reviewed string) string {
 }
 
 func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutationInventory, requireRegistry bool) (string, error) {
+	return s.commitAndRefreshLocked(ctx, ctx, inv, requireRegistry)
+}
+
+func (s *Service) commitAndRefreshLocked(ctx, refreshCtx context.Context, inv *mutationInventory, requireRegistry bool) (string, error) {
 	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
 		if requireRegistry {
 			return "", errLibraryReadOnly("Library edits require a configured library state path.")
@@ -534,10 +538,10 @@ func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutati
 	}
 	// A cancellation during the catalog transfer must not strand the edit
 	// without its receipt. Never carry a write deadline into the fresh scan.
-	if inv.ownershipTransferred && ctx != nil {
-		ctx = context.WithoutCancel(ctx)
+	if inv.ownershipTransferred && refreshCtx != nil {
+		refreshCtx = context.WithoutCancel(refreshCtx)
 	}
-	fresh, err := s.scanForMutationLocked(ctx)
+	fresh, err := s.scanForMutationLocked(refreshCtx)
 	if err != nil {
 		// The guarded write committed. No fresh version exists; callers return
 		// a saved receipt that requires a read, never a replay of the mutation.
@@ -781,7 +785,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	var sidecarStamps map[string][]sidecarStamp
 	if req.DeleteOutputs {
 		var release func()
-		inv, release, err = s.lockRemoval(ctx, inv, req.DeleteFileIDs, personID)
+		inv, release, err = s.lockRemoval(ctx, inv, req.DeleteFileIDs, personID, true)
 		if err != nil {
 			return nil, err
 		}
@@ -847,11 +851,11 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		for _, f := range person.Files {
 			personFileMap[f.ID] = f
 		}
-		if err := inv.preflightRemoval(req.DeleteFileIDs, personID, personCatalog); err != nil {
+		if err := inv.preflightRemoval(personID, personCatalog); err != nil {
 			return nil, err
 		}
 		deleted, err = deleteVerifiedOutputsLocked(
-			s.cancellableUnlink(ctx),
+			s.cancellableUnlink(ctx, inv),
 			req.DeleteFileIDs,
 			personFileMap,
 			inv.locations,
@@ -905,10 +909,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		inv.reg.People[personID] = edit
 	}
 
-	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, !catalogHandled)
-	if requestCtx.Err() != nil && len(deleted) > 0 {
-		newVersion = ""
-	}
+	newVersion, verr := s.commitAndRefreshLocked(ctx, requestCtx, inv, !catalogHandled)
 	if verr != nil && len(deleted) == 0 {
 		return nil, verr
 	}

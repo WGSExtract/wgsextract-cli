@@ -45,7 +45,7 @@ origin = "generated"
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths := []string{config, settings, registry}
+	paths := []string{config, registry}
 	svc.unlinkOutput = func(file VerifiedFile, roots []string, stamp *FileStamp) error {
 		for _, path := range paths {
 			dir, err := confined.OpenDirNoFollow(filepath.Dir(path))
@@ -158,5 +158,248 @@ func TestRemovalLocksRefuseReadOnlyRegistryBeforeUnlink(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+const removalVCF = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+
+func TestRemovalUnwritableNonparticipants(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions")
+	}
+	svc, root, _, _ := newMutationTestFixture(t, true, true)
+	defer svc.Close()
+	other := filepath.Join(root, "Bob")
+	writeFile(t, filepath.Join(other, GenomeConfigFileName), []byte("[entry]\nname='Bob'\n"))
+	output := filepath.Join(root, "Alice", "wgse", "made.vcf")
+	writeFile(t, output, []byte(removalVCF))
+	for _, dir := range []string{root, other} {
+		if err := os.Chmod(dir, 0555); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(dir, 0755)
+	}
+	snap, err := svc.Snapshot(t.Context(), SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteOutputs(t.Context(), DeleteOutputsRequest{Version: snap.Version, Confirmed: true, FileIDs: []string{PathID(output)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(output); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("generated output not removed")
+	}
+}
+
+func TestRemovalAccessOnlyMetadata(t *testing.T) {
+	for _, origin := range []string{"none", "lab", "generated"} {
+		t.Run(origin, func(t *testing.T) {
+			base := realTempDir(t)
+			root := filepath.Join(base, "data")
+			mg := filepath.Join(root, "genomes")
+			person := filepath.Join(mg, "Alice")
+			folder := filepath.Join(root, "external")
+			path := filepath.Join(folder, "made.vcf")
+			writeFile(t, path, []byte(removalVCF))
+			writeFile(t, filepath.Join(folder, WorkspaceFileName), []byte(`schema = "wgsextract.sample/1"`))
+			writeFile(t, filepath.Join(person, GenomeConfigFileName), []byte("[entry]\nname='Alice'\n[[files]]\npath='../../external/made.vcf'\nrole='vcf'\norigin='generated'\n"))
+			external := filepath.Join(folder, GenomeConfigFileName)
+			if origin != "none" {
+				writeFile(t, external, []byte("[entry]\nname='External'\n[[files]]\npath='made.vcf'\nrole='vcf'\norigin='"+origin+"'\n"))
+			}
+			svc := NewService(Options{AllowedRoots: []string{root}, AllowedRootsAccessOnly: true, MyGenomesRoot: mg, RegistryPath: filepath.Join(base, "state", "library.json"), AllowDestructive: true})
+			defer svc.Close()
+			snap, err := svc.Snapshot(t.Context(), SnapshotOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = svc.DeleteOutputs(t.Context(), DeleteOutputsRequest{Version: snap.Version, Confirmed: true, FileIDs: []string{PathID(path)}})
+			if origin == "lab" {
+				if ae, ok := AsAPIError(err); !ok || ae.Code != defaultLibraryPolicy.LabFileProtectedCode() {
+					t.Fatalf("unscanned lab file: %v", err)
+				}
+				if _, err := os.Stat(path); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if origin == "generated" {
+				if data, err := os.ReadFile(external); err != nil || strings.Contains(string(data), "made.vcf") {
+					t.Fatalf("stale external catalog: %s (%v)", data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRemovalExpiredCleanupStillRollsBack(t *testing.T) {
+	svc, root, _, _ := newMutationTestFixture(t, true, true)
+	defer svc.Close()
+	folder := filepath.Join(root, "Alice")
+	path := filepath.Join(folder, GenomeConfigFileName)
+	before := "[entry]\nname='Alice'\n"
+	writeFile(t, path, []byte(before))
+	ctx := t.Context()
+	inv, err := svc.scanForMutationLocked(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, release, err := svc.lockRemoval(ctx, inv, nil, PathID(folder), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	entry := inv.catalogByFolder[PathKey(folder)]
+	entry.Removed = true
+	if err := inv.saveCatalog(ctx, entry); err != nil {
+		t.Fatal(err)
+	}
+	expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	inv.isOnlineOnly = func(ctx context.Context, p string) (bool, error) {
+		if p == path {
+			if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+				t.Error("rollback has no independent live deadline")
+			}
+		}
+		return false, nil
+	}
+	if err := inv.rollbackCatalogs(expired, context.DeadlineExceeded); !errors.Is(err, context.DeadlineExceeded) {
+		t.Error(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != before {
+		t.Fatalf("rollback left person removed: %s (%v)", got, err)
+	}
+}
+
+func TestRemovalNewOwnershipAfterPlanning(t *testing.T) {
+	for _, mode := range []string{"absent ancestor", "unrelated catalog", "same stamp", "late lab alias"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, root, _, _ := newMutationTestFixture(t, true, true)
+			defer svc.Close()
+			output := filepath.Join(root, "Alice", "wgse", "made.vcf")
+			writeFile(t, output, []byte(removalVCF))
+			folder := filepath.Join(root, "Bob")
+			if mode == "absent ancestor" {
+				folder = filepath.Dir(output)
+			}
+			catalog := filepath.Join(folder, GenomeConfigFileName)
+			if mode == "late lab alias" {
+				writeFile(t, catalog, []byte("[entry]\nname='Bob'\n[[files]]\nrole='vcf'\norigin='lab'\npath='lab.vcf'\n"))
+			} else if mode != "absent ancestor" {
+				writeFile(t, catalog, []byte("[entry]\nname='Bob'\n"))
+			}
+			ctx := t.Context()
+			inv, err := svc.scanForMutationLocked(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := []string{PathID(output)}
+			inv, release, err := svc.lockRemoval(ctx, inv, ids, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if _, err := os.Stat(filepath.Join(folder, "."+GenomeConfigFileName+".lock")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unrelated catalog locked")
+			}
+			verified, err := VerifyRegularFileInRoots(output, inv.normRoots)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "late lab alias" {
+				if err := os.Link(output, filepath.Join(folder, "lab.vcf")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFile(t, catalog, []byte("[entry]\nname='Bob'\n[[files]]\nrole='vcf'\norigin='lab'\npath='"+filepath.ToSlash(output)+"'\n"))
+			}
+			if mode == "same stamp" {
+				// Simulate a filesystem reporting the same metadata for the new contents.
+				changed, err := VerifyRegularFileInRoots(catalog, inv.normRoots)
+				if err != nil {
+					t.Fatal(err)
+				}
+				input := inv.removalInputs[PathKey(catalog)]
+				input.stamp = &changed.Stamp
+				inv.removalInputs[PathKey(catalog)] = input
+			}
+			err = svc.cancellableUnlink(ctx, inv)(verified, inv.normRoots, &verified.Stamp)
+			if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" {
+				t.Fatalf("new claim not rejected: %v", err)
+			}
+			if _, err := os.Stat(output); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRemovalRefreshDoesNotInheritCleanupDeadline(t *testing.T) {
+	svc, root, state, _ := newMutationTestFixture(t, true, true)
+	defer svc.Close()
+	folder := filepath.Join(root, "Alice")
+	output := filepath.Join(folder, "wgse", "made.vcf")
+	writeFile(t, output, []byte(removalVCF))
+	config := filepath.Join(folder, GenomeConfigFileName)
+	writeFile(t, config, []byte("[entry]\nname='Alice'\n"))
+	registry := filepath.Join(state, "library.json")
+	before := `{"revision":"initial"}`
+	writeFile(t, registry, []byte(before))
+	ctx := context.Background()
+	pid := PathID(folder)
+	preview, err := svc.PreviewRemovableOutputs(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed := false
+	svc.opts.IsOnlineOnlyPath = func(ctx context.Context, path string) (bool, error) {
+		if path == registry {
+			data, err := os.ReadFile(registry)
+			if err != nil {
+				return false, err
+			}
+			if string(data) != before {
+				refreshed = true
+				if _, ok := ctx.Deadline(); ok {
+					t.Error("refresh inherited write deadline")
+				}
+			}
+		}
+		return false, nil
+	}
+	_, err = svc.RemovePerson(ctx, pid, RemovePersonRequest{Version: preview.Version, Confirmed: true, DeleteOutputs: true, DeleteFileIDs: []string{PathID(output)}})
+	if err != nil || !refreshed {
+		t.Fatalf("refresh=%v err=%v", refreshed, err)
+	}
+}
+
+func TestRemovalAccessOnlyPreviewSubset(t *testing.T) {
+	base := realTempDir(t)
+	root := filepath.Join(base, "data")
+	mg := filepath.Join(root, "genomes")
+	folder := filepath.Join(mg, "Alice")
+	output := filepath.Join(folder, "wgse", "made.vcf")
+	writeFile(t, output, []byte(removalVCF))
+	external := filepath.Join(root, "external", "lab.vcf")
+	writeFile(t, external, []byte(removalVCF))
+	writeFile(t, filepath.Join(folder, GenomeConfigFileName), []byte("[entry]\nname='Alice'\n[[files]]\npath='../../external/lab.vcf'\nrole='vcf'\norigin='generated'\n"))
+	writeFile(t, filepath.Join(filepath.Dir(external), GenomeConfigFileName), []byte("[entry]\nname='Lab'\n[[files]]\npath='lab.vcf'\nrole='vcf'\norigin='lab'\n"))
+	svc := NewService(Options{AllowedRoots: []string{root}, AllowedRootsAccessOnly: true, MyGenomesRoot: mg, RegistryPath: filepath.Join(base, "state", "library.json"), AllowDestructive: true})
+	defer svc.Close()
+	pid := PathID(folder)
+	ctx := t.Context()
+	preview, err := svc.PreviewRemovableOutputs(ctx, pid)
+	if err != nil || len(preview.Files) != 1 || preview.Files[0].ID != PathID(output) {
+		t.Fatalf("expected only the generated output: %+v (%v)", preview, err)
+	}
+	if _, err := svc.DeleteOutputs(ctx, DeleteOutputsRequest{PersonID: pid, Version: preview.Version, Confirmed: true, FileIDs: []string{PathID(output)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(external); err != nil {
+		t.Fatalf("external original removed: %v", err)
 	}
 }

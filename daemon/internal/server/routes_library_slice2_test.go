@@ -632,7 +632,7 @@ func TestWriteNativeLibraryProblemPreservesDeletedPaths(t *testing.T) {
 	}
 }
 
-func TestRemovalSettingsExcludesConcurrentWriter(t *testing.T) {
+func TestRemovalSettingsSerializesPublication(t *testing.T) {
 	path := filepath.Join(realServerTempDir(t), "config.toml")
 	s := &Server{configFilePath: path}
 	err := s.withRemovalSettings(true, func() error {
@@ -640,8 +640,8 @@ func TestRemovalSettingsExcludesConcurrentWriter(t *testing.T) {
 			s.jobRestartMu.Unlock()
 			t.Fatal("permission publication not serialized")
 		}
-		if err := auth.WithSettingsFileLockTimeout(path, time.Nanosecond, func(string) error { t.Fatal("settings writer admitted during deletion"); return nil }); err == nil || !strings.Contains(err.Error(), "timed out") {
-			t.Fatalf("settings lock: %v", err)
+		if _, err := os.Stat(filepath.Join(filepath.Dir(path), ".config.toml.lock")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected config lock: %v", err)
 		}
 		return nil
 	})
@@ -649,6 +649,25 @@ func TestRemovalSettingsExcludesConcurrentWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := auth.WithSettingsFileLock(path, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemovalSettingsReadOnlyDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions")
+	}
+	dir := realServerTempDir(t)
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte(""), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0755)
+	s := &Server{configFilePath: path}
+	if err := s.withRemovalSettings(true, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 }

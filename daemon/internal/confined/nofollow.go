@@ -86,6 +86,38 @@ func (m FileMeta) SameObject(other FileMeta) bool {
 	return id.Valid() && id == other.ObjectID()
 }
 
+// VerifySameDirectory compares two open directory handles, including drive
+// roots for which Windows does not supply file IDs.
+func VerifySameDirectory(a, b *os.File) error {
+	left, err := FileHandleMeta(a)
+	if err != nil {
+		return err
+	}
+	right, err := FileHandleMeta(b)
+	if err != nil {
+		return err
+	}
+	return verifyDirectoryIdentity(a, left, b, right)
+}
+
+func verifyDirectoryIdentity(a *os.File, left FileMeta, b *os.File, right FileMeta) error {
+	if !left.IsDir || !right.IsDir {
+		return ErrNotRegular
+	}
+	x, xOK := left.CompleteID()
+	y, yOK := right.CompleteID()
+	if xOK && yOK {
+		if x != y {
+			return ErrSymlink
+		}
+		return nil
+	}
+	if !xOK && !yOK && sameVolumeRoot(a, b) {
+		return nil
+	}
+	return ErrUnknownIdentity
+}
+
 // MayBeSameObject reports whether two results could describe one object. Use it
 // where a match refuses an action: an unreadable ID counts as a match if the
 // legacy index agrees. SameObject requires proof.

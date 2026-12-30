@@ -176,9 +176,6 @@ func UnlinkVerifiedFile(target VerifiedFile, normRoots []string, expectedStamp *
 		if meta.IsSymlink || !meta.IsRegular {
 			return errPathNotAllowed("Refusing to delete a symbolic link or non-regular file.")
 		}
-		if meta.IsOnlineOnly {
-			return errOnlineOnly("Make the file available offline before deleting it.")
-		}
 		if expectedStamp == nil || !stampFromMeta(meta).sameGeneration(*expectedStamp) {
 			return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 		}
@@ -505,8 +502,11 @@ func (s *Service) PreviewRemovableOutputs(ctx context.Context, personID string) 
 	if person == nil {
 		return nil, errNotFound("This person is no longer available.")
 	}
-	items, sidecarStamps := removableOutputsPlan(person.Files, inv.locations, inv.stamps, inv.normRoots, inv.reg.Origins, inv.prot)
 	blocker := destructiveRemovalBlocker(inv.lib.Truncated, inv.provenanceIncomplete, inv.provenanceOnlineOnly)
+	if blocker == nil {
+		_, blocker = inv.discoverRemovalCatalogs(ctx, nil, personID)
+	}
+	items, sidecarStamps := removableOutputsPlan(person.Files, inv.locations, inv.stamps, inv.normRoots, inv.reg.Origins, inv.prot)
 	return &LibraryRemovableOutputs{
 		Version:            computeRemovableOutputsVersion(inv.lib.Version, personID, sidecarStamps),
 		DestructiveAllowed: inv.opts.AllowDestructive && blocker == nil,
@@ -556,7 +556,11 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
 		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
-	inv, release, err := s.lockRemoval(ctx, inv, req.FileIDs, "")
+	var reviewedPersonID string
+	if req.Version != inv.lib.Version {
+		reviewedPersonID = req.PersonID
+	}
+	inv, release, err := s.lockRemoval(ctx, inv, req.FileIDs, reviewedPersonID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -605,11 +609,11 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		}
 	}
 
-	if err := inv.preflightRemoval(req.FileIDs, "", nil); err != nil {
+	if err := inv.preflightRemoval("", nil); err != nil {
 		return nil, err
 	}
 	deleted, err := deleteVerifiedOutputsLocked(
-		s.cancellableUnlink(ctx),
+		s.cancellableUnlink(ctx, inv),
 		req.FileIDs,
 		candidateFiles,
 		inv.locations,

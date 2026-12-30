@@ -476,14 +476,8 @@ func (s *Server) withRemovalSettings(deleteOutputs bool, action func() error) er
 	}
 	s.jobRestartMu.Lock()
 	defer s.jobRestartMu.Unlock()
-	path, err := s.resolveActiveConfigFilePath()
-	if err != nil {
-		return err
-	}
-	if path == "" {
-		return action()
-	}
-	return auth.WithSettingsFileLock(path, func(string) error { return action() })
+	// Removal uses the published policy and never writes config.toml.
+	return action()
 }
 
 func (s *Server) handleNativeLibraryRemovePerson(w http.ResponseWriter, r *http.Request, lib *library.Service, personID string) {

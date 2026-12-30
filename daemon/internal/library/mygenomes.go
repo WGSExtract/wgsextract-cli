@@ -114,6 +114,7 @@ type MyGenomesEntry struct {
 	OriginByPathKey  map[string]Origin // pathKey(path) -> Origin
 	ExcludedPathKeys map[string]struct{}
 	ConfigStamp      *FileStamp
+	configDigest     [sha256.Size]byte // Exact confined read, not persisted in the scan cache.
 	ConfigOnlineOnly bool
 	Malformed        bool
 	Raw              map[string]any
@@ -755,6 +756,7 @@ func ReadGenomeConfigConfined(
 	}
 	entry, malformed := parseGenomeConfigMap(folderPath, raw)
 	entry.ConfigStamp = &stCopy
+	entry.configDigest = sha256.Sum256(data)
 	if malformed {
 		return CatalogReadResult{
 			Entry:      entry,
