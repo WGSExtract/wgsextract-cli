@@ -463,6 +463,18 @@ def cached_packaged_raw_export(
 _PACKAGED_TEMPLATES_KEY = pytest.StashKey[Context]()
 
 
+def release_packaged_template_materializations(session: pytest.Session) -> None:
+    """Drop finished modules' Python ID sets, retaining session-owned mapped IDs."""
+    context = session.stash.get(_PACKAGED_TEMPLATES_KEY, None)
+    if context is None:
+        return
+    cache_map = context.get(revisions._TEMPLATE_ID_CACHE)
+    if cache_map is not None:
+        for ids in cache_map.values():
+            if isinstance(ids, _FastIdSet):
+                ids._items = None
+
+
 @pytest.fixture(scope="session")
 def packaged_templates(request: pytest.FixtureRequest) -> Context:
     """Reuse one packaged microarray template ID context across modules per worker."""

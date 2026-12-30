@@ -554,6 +554,14 @@ def _release_module_caches(request: pytest.FixtureRequest) -> Iterator[None]:
     rebind_captured_imports(imported)
     release_module_caches(request.module)
     release_product_data()
+    # Do not import microarray helpers for tests that never use them. Resetting
+    # a module's ContextVar leaves these sets in the session-owned context.
+    if "tests.microarray_template_cache" in sys.modules:
+        from tests.microarray_template_cache import (
+            release_packaged_template_materializations,
+        )
+
+        release_packaged_template_materializations(request.session)
 
 
 _HOMES = pytest.StashKey[tuple[Path, "itertools.count[int]"]]()
