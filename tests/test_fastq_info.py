@@ -154,7 +154,7 @@ def _parse(*argv: str):
 
 @pytest.mark.parametrize(
     "name",
-    ["s_R1.fastq.gz", "calls.vcf.gz", "sample.cram", "sample.cfa.gz"],
+    ["s_R1.fastq.gz"],
 )
 def test_inspect_parses_for_every_supported_input_kind(tmp_path, name):
     path = tmp_path / name

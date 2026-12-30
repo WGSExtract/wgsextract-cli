@@ -419,13 +419,13 @@ def test_the_repair_command_is_offered_from_a_large_working_directory(
     app = tmp_path / "app"
     (app / ".pixi").mkdir(parents=True)
     (app / "pixi.toml").write_text("", encoding="utf-8")
-    for i in range(20):
+    for i in range(2):
         (app / ".pixi" / f"file{i}").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi = FakePixi(tmp_path / "pixi", app / "pixi.toml")
     _install_fast_pixi_queries(monkeypatch, pixi)
     pixi.env("gatk", locked=("gatk4",), installed=False)
-    pixi.set(list_walk_limit=10)
+    pixi.set(list_walk_limit=1)
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
     monkeypatch.chdir(app)
 

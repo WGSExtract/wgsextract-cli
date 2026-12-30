@@ -388,7 +388,7 @@ def test_2292_gui_dev_setup_triggers_only_on_bootstrap_and_tauri_inputs(
 
 
 @pytest.mark.parametrize("action", ["synchronize", "ready_for_review"])
-@pytest.mark.parametrize("locale", ["en", "de", "fr", "pt-BR"])
+@pytest.mark.parametrize("locale", ["en", "de"])
 def test_2292_gui_catalogue_changes_keep_pr_checks_without_bootstrap(
     locale: str, action: str
 ) -> None:

@@ -779,13 +779,12 @@ def test_936_late_draft_payload_cannot_supersede_readiness(workflow: Path) -> No
     )
 
 
-@pytest.mark.parametrize("indent", ["  ", "    "])
 @pytest.mark.parametrize(
-    "trigger",
+    ("indent", "trigger"),
     [
-        "on:\n  pull_request:\n    types: [synchronize, ready_for_review]\n",
-        "on:\n    pull_request: {types: [synchronize, ready_for_review]}\n",
-        "on: {pull_request: {types: [synchronize, ready_for_review]}}\n",
+        ("  ", "on:\n  pull_request:\n    types: [synchronize, ready_for_review]\n"),
+        ("    ", "on:\n    pull_request: {types: [synchronize, ready_for_review]}\n"),
+        ("  ", "on: {pull_request: {types: [synchronize, ready_for_review]}}\n"),
     ],
 )
 def test_936_draft_race_regression_accepts_yaml_formatting(

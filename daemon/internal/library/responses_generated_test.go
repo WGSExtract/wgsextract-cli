@@ -233,14 +233,12 @@ func TestLibraryAvatarUpdateResponseJSON(t *testing.T) {
 		{name: "full", avatar: &LibraryAvatar{Path: "photo.jpg", Mtime: 4294967296, MediaType: "image/jpeg", ETag: "tag", Removable: true}, want: `{"avatar":{"path":"photo.jpg","mtime":4294967296,"media_type":"image/jpeg","etag":"tag","removable":true}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, value := range []any{map[string]any{"avatar": tc.avatar}, LibraryAvatarUpdate{Avatar: tc.avatar}} {
-				got, err := json.Marshal(value)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if string(got) != tc.want {
-					t.Fatalf("JSON = %s, want %s", got, tc.want)
-				}
+			got, err := json.Marshal(LibraryAvatarUpdate{Avatar: tc.avatar})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("JSON = %s, want %s", got, tc.want)
 			}
 		})
 	}
@@ -258,14 +256,12 @@ func TestLibraryAvatarRemovalResponseJSON(t *testing.T) {
 		{name: "fallback", removed: true, avatar: &LibraryAvatar{Path: "fallback.jpg", Mtime: 4294967296, MediaType: "image/jpeg", ETag: "tag"}, want: `{"avatar":{"path":"fallback.jpg","mtime":4294967296,"media_type":"image/jpeg","etag":"tag","removable":false},"removed":true}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, value := range []any{map[string]any{"removed": tc.removed, "avatar": tc.avatar}, LibraryAvatarRemoval{Removed: tc.removed, Avatar: tc.avatar}} {
-				got, err := json.Marshal(value)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if string(got) != tc.want {
-					t.Fatalf("JSON = %s, want %s", got, tc.want)
-				}
+			got, err := json.Marshal(LibraryAvatarRemoval{Removed: tc.removed, Avatar: tc.avatar})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("JSON = %s, want %s", got, tc.want)
 			}
 		})
 	}

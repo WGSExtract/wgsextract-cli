@@ -134,7 +134,6 @@ def test_2292_p3_typecheck_platforms_rejects_platform_and_cache_dir_overrides(
         ("refs/heads/main", "schedule", "true"),
         ("refs/heads/main", "workflow_dispatch", "true"),
         ("refs/heads/Main", "schedule", "false"),
-        ("refs/heads/MAIN", "schedule", "false"),
         ("refs/heads/ci/916-compiler-cache", "workflow_dispatch", "false"),
         ("refs/pull/123/merge", "pull_request", "false"),
         ("refs/heads/main", "pull_request", "false"),

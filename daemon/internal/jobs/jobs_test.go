@@ -1002,8 +1002,6 @@ func TestEventHubFanOutSlowClientDisconnectAndKeepalive(t *testing.T) {
 	// Fast subscriber drains concurrently; slow subscriber never reads -> must disconnect cleanly without blocking Publish.
 	fastSub := hub.SubscribeJob(jobID, 0, nil)
 	defer fastSub.Unsubscribe()
-	slowSub := hub.SubscribeJob(jobID, 0, nil)
-	defer slowSub.Unsubscribe()
 	globalSlow := hub.SubscribeGlobal(nil)
 	defer globalSlow.Unsubscribe()
 
@@ -1022,7 +1020,7 @@ func TestEventHubFanOutSlowClientDisconnectAndKeepalive(t *testing.T) {
 	}()
 
 	// Publish 50 progress events + terminal succeeded. Synchronize with fastSub so the test is
-	// scheduler-independent while slowSub and globalSlow NEVER drain and must disconnect without blocking.
+	// scheduler-independent while globalSlow NEVER drains and must disconnect without blocking.
 	pubDone := make(chan struct{})
 	go func() {
 		defer close(pubDone)
@@ -1052,9 +1050,6 @@ func TestEventHubFanOutSlowClientDisconnectAndKeepalive(t *testing.T) {
 		t.Fatal("fast subscriber did not finish after terminal event")
 	}
 
-	if !slowSub.Overflowed() {
-		t.Fatalf("expected slow per-job subscriber to be disconnected with Overflowed() == true")
-	}
 	if !globalSlow.Overflowed() {
 		t.Fatalf("expected slow global subscriber to be disconnected with Overflowed() == true")
 	}

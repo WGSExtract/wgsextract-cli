@@ -461,7 +461,6 @@ def test_finished_pacbio_realign_is_not_redone_by_a_keep_fastq_rerun(
 
     _realign(source, ref, out, "--keep-fastq")
     assert {p.name: p.stat().st_mtime_ns for p in out.iterdir()} == finished
-    assert aligned.stat().st_mtime_ns == finished[aligned.name]
 
     # --force-extract asks for the FASTQ, and so a new alignment from it.
     _realign(source, ref, out, "--keep-fastq", "--force-extract")

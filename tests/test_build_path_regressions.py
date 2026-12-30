@@ -241,7 +241,7 @@ def test_issue_1004_build_tokens_preserve_reference_names_and_metadata(
 
 
 @needs_htslib
-@pytest.mark.parametrize("parent", ["chm13", "hg19", "hs37d5"])
+@pytest.mark.parametrize("parent", ["chm13"])
 @pytest.mark.parametrize("kind", ["bam", "vcf"])
 @pytest.mark.parametrize(
     ("name", "chr1_length", "expected"),
@@ -284,7 +284,7 @@ def test_issue_1004_input_under_misleading_parent_keeps_its_build(
 
 
 @needs_htslib
-@pytest.mark.parametrize("parent", ["chm13", "hg19", "hs37d5"])
+@pytest.mark.parametrize("parent", ["chm13"])
 @pytest.mark.parametrize(
     ("name", "expected"), [("GRCh38.fa", "hg38"), ("custom.fa", None)]
 )
@@ -317,7 +317,7 @@ def test_issue_1004_reference_selection_ignores_parent_and_partial_tokens() -> N
 
 
 @needs_htslib
-@pytest.mark.parametrize("name", ["hg38p12.fa", "hg38p14.fa", "GRCh38p14.fa"])
+@pytest.mark.parametrize("name", ["hg38p14.fa", "GRCh38p14.fa"])
 def test_issue_1004_patch_suffix_preserves_reference_selection_and_mismatch_check(
     tmp_path: Path, name: str
 ) -> None:

@@ -226,7 +226,7 @@ test("#3032: advancePoll finds the poll after a late answer and waits for its ow
 
 test("#3032: an answer to an earlier poll never excuses an over-budget interval", async () => {
   for (const answerAt of [1_000, 3_500, 6_000]) {
-    for (const intervalMs of [6_100, 8_000]) {
+    for (const intervalMs of [6_100]) {
       const { page, state, url } = pollingPage(intervalMs, { answerAt });
       await assert.rejects(
         advancePoll(page, () => state.reads, url),

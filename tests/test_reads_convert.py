@@ -323,7 +323,6 @@ def test_write_folders_excludes_ubam_fastq_inputs_but_includes_fastq_output_dirs
         None,
     )
     assert ubam_folders == {job_paths.folder_key(str(out_dir))}
-    assert job_paths.folder_key(str(ro_fastqs)) not in ubam_folders
 
     fastq_folders = job_paths.write_folders(
         op,

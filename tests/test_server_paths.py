@@ -381,6 +381,8 @@ def test_a_negative_or_nan_depth_is_refused(depth):
             params_from_json(
                 find("call/small"), {"input": "/a.bam", "qc_min_depth": depth}
             )
+        schema = json_schema(find("call/small").params)
+        assert schema["properties"]["qc_min_depth"]["minimum"] == 0
 
 
 def test_inspect_never_opens_denied_path_before_guard_check(
@@ -685,7 +687,7 @@ def test_inspect_non_writing_cfasta_emits_no_outdir_or_write_folders(
     assert not missing_out.exists()
 
     # Report-writing detailed=True (default html=True) must still be refused under read_only=True.
-    if read_only:
+    if read_only and not extra_params:
         with pytest.raises(RequestError) as refused:
             _handle_prepare(
                 {
@@ -697,8 +699,6 @@ def test_inspect_non_writing_cfasta_emits_no_outdir_or_write_folders(
                 guard,
             )
         assert (refused.value.status, refused.value.code) == (403, "read_only")
-    schema = json_schema(find("call/small").params)
-    assert schema["properties"]["qc_min_depth"]["minimum"] == 0
 
 
 def test_ref_check_submission_preserves_sidecar_outdir_with_default_outdir(

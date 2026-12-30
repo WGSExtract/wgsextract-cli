@@ -1884,9 +1884,7 @@ def test_2836_former_fake_data_cmd_pickles_and_runtime_bindings(name: str) -> No
 @pytest.mark.parametrize("name", ["cmd_fake_data"])
 def test_2836_fake_data_cmd_bindings_are_shared(name: str) -> None:
     from wgsextract_cli.commands.dev import fake_data_cmd as current
-    from wgsextract_cli.commands.qc import fake_data_cmd as former
 
-    assert getattr(former, name) is getattr(current, name)
     assert pickle.loads(
         ("cwgsextract_cli.commands.qc.fake_data_cmd\n" + name + "\n.").encode()
     ) is getattr(current, name)

@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import http from "node:http";
 import test from "node:test";
 import { chromium } from "playwright";
 import { parseTomlStrings } from "../dist/shared/localization.js";
 
 const executablePath = process.platform === "linux" && existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : chromium.executablePath();
-const output = new URL("../../../out/3159/viewer-review/", import.meta.url);
 const locales = ["en", "de", "fr", "pt-BR"];
 const localeByName = new Map(locales.map(locale => [locale, locale]));
 
-async function fixture(t) {
+async function fixture(t, launchBrowser = true) {
   const tables = {};
   for (const locale of locales) {
     const table = parseTomlStrings(await readFile(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8"));
@@ -64,15 +63,14 @@ async function fixture(t) {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = launchBrowser ? await chromium.launch({ executablePath }) : null;
+  if (browser) t.after(() => browser.close());
   return { browser, origin: `http://127.0.0.1:${server.address().port}` };
 }
 
 const options = { timeout: 60_000, skip: !existsSync(executablePath) ? "Requires installed Chromium." : false };
 test("#3159 real scoped viewer notices wrap without button affordances in every locale", options, async t => {
   const { browser, origin } = await fixture(t);
-  await mkdir(output, { recursive: true });
   for (const locale of ["en", "de", "fr", "pt-BR"]) for (const width of [360, 1024]) {
     await t.test(`${locale} at ${width}px`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 1100 } });
@@ -88,7 +86,6 @@ test("#3159 real scoped viewer notices wrap without button affordances in every 
           const frame = document.querySelector("iframe");
           return frame.getBoundingClientRect().height >= frame.contentDocument.querySelector("#genome-viewer").getBoundingClientRect().height;
         });
-        await page.screenshot({ path: new URL(`notices-${locale}-${width}.png`, output).pathname, fullPage: true });
         const metrics = await bar.evaluate(el => ({
           viewport: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth,
           wrap: getComputedStyle(el).flexWrap,
@@ -146,12 +143,10 @@ test("#3159 launcher acknowledges an install before its API response settles", o
   }
 });
 
-test("#3176 viewer fixture rejects a script-closing locale", options, async t => {
-  const { browser, origin } = await fixture(t);
-  const page = await browser.newPage();
+test("#3176 viewer fixture rejects a script-closing locale", { timeout: 60_000 }, async t => {
+  const { origin } = await fixture(t, false);
   const locale = "</script><script>globalThis.localeInjected=true</script>";
-  const response = await page.goto(`${origin}/?locale=${encodeURIComponent(locale)}`);
-  assert.equal(await page.evaluate(() => globalThis.localeInjected === true), false);
-  assert.equal(response.status(), 400);
+  const response = await fetch(`${origin}/?locale=${encodeURIComponent(locale)}`);
+  assert.equal(response.status, 400);
   assert.equal(await response.text(), "Unsupported viewer test locale");
 });

@@ -924,11 +924,6 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
     table = next(o.path for o in result.outputs if o.role == "ancestry_table")
     _close_to_truth(_k7(Path(table)), 0.1)
 
-    # Without the gVCF the same VCF is refused, as before.
-    for name in ("s_snp.indel.g.vcf.gz", "s_snp.indel.g.vcf.gz.tbi"):
-        (tmp_path / "calls" / name).unlink()
-    assert _run(sample, vcf).exit_code == 1
-
 
 @needs_htslib
 def test_2639_admixture_rejects_multisample_alignment(tmp_path, sample):

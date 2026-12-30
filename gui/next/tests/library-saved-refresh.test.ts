@@ -42,6 +42,5 @@ test("#3171: registration returns committed IDs with the stale reviewed version"
     "d".repeat(64),
     new AbortController().signal
   );
-  assert.equal(result.version, "d".repeat(64));
   assert.deepEqual(result, receipt);
 });

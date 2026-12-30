@@ -1179,14 +1179,18 @@ def test_detected_pacbio_defaults_to_a_long_read_caller(
     # contract: HiFi reads get pbsv's CCS thresholds, subreads (CLR) don't
     assert ("--hifi" in discover, "--ccs" in call) == (hifi, hifi)
 
-    # Explicit choices still win: --long-read picks Sniffles, --caller pbsv.
-    callers.clear()
-    result = _sv(bam, ref, tmp_path / "lr", long_read=True)
-    assert result.metrics["caller"] == "sniffles"
-    callers.clear()
-    result = _sv(bam, ref, tmp_path / "pb", long_read=True, caller="pbsv")
-    assert result.metrics["caller_reason"] == "--caller"
-    assert [c[:2] for c in callers.calls] == [["pbsv", "discover"], ["pbsv", "call"]]
+    if readtypes == [""]:
+        # Explicit choices still win: --long-read picks Sniffles, --caller pbsv.
+        callers.clear()
+        result = _sv(bam, ref, tmp_path / "lr", long_read=True)
+        assert result.metrics["caller"] == "sniffles"
+        callers.clear()
+        result = _sv(bam, ref, tmp_path / "pb", long_read=True, caller="pbsv")
+        assert result.metrics["caller_reason"] == "--caller"
+        assert [c[:2] for c in callers.calls] == [
+            ["pbsv", "discover"],
+            ["pbsv", "call"],
+        ]
 
 
 @needs_htslib

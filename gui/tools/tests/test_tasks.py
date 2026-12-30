@@ -101,7 +101,9 @@ class TaskResolutionTests(unittest.TestCase):
             self.assertEqual(tasks.main(["lint-cached", "--files", *files]), 0)
         return calls
 
-    def slow_checks(self, *files: str) -> set[str]:
+    def slow_checks(
+        self, *files: str, commands: list[tasks.Command] | None = None
+    ) -> set[str]:
         """Names of the narrowed checks that run; every other check must be present."""
         names = {
             "run check": "build",
@@ -110,7 +112,7 @@ class TaskResolutionTests(unittest.TestCase):
             "run typecheck": "types",
         }
         slow, rest = set(), []
-        for command in self.changed(*files):
+        for command in self.changed(*files) if commands is None else commands:
             name = names.get(" ".join(command[3:5]))
             if "validate-bundle" in command:
                 name = "bundles"
@@ -128,7 +130,7 @@ class TaskResolutionTests(unittest.TestCase):
                 for script in ("format:changed", "lint:changed"):
                     self.assertIn(tasks.npm_next("run", script, "--", name), commands)
                 self.assertEqual(
-                    self.slow_checks(f"gui/next/{name}"),
+                    self.slow_checks(commands=commands),
                     {"build", "format", "eslint", "types"},
                 )
 

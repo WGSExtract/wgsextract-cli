@@ -221,10 +221,10 @@ def test_2641_windowed_fingerprint_matches_result_files_across_boundaries(
         assert fast["fingerprint"] == expected
         full = conversion_evidence.identity(sample)
         assert full["fingerprint"] == expected
-        assert full["sha256"] == hashlib.sha256(sample.read_bytes()).hexdigest()
+        data = sample.read_bytes()
+        assert full["sha256"] == hashlib.sha256(data).hexdigest()
 
         # Verify arbitrary streaming chunk boundaries reproduce the exact wgse-fp1 digest.
-        data = sample.read_bytes()
         windows = conversion_evidence.fingerprint_windows(len(data))
         streamed = hashlib.sha256(b"wgse-fp1\0" + str(len(data)).encode() + b"\0")
         step = 300_007

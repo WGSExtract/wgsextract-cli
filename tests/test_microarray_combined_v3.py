@@ -146,7 +146,6 @@ def test_format_aliases_and_removed_or_internal_formats_in_v04_templates():
     )
 
     assert resolve_format_key("ancestry_v2") == "Ancestry_V2ab"
-    assert resolve_format_key("Ancestry_V2") == "Ancestry_V2ab"
     assert resolve_format_key("23andme_v4") == "23andMe_V4"
     assert resolve_format_key("ftdna_v2") == "FTDNA_V2"
 

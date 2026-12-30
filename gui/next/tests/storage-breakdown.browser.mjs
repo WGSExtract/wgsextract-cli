@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { advancePoll } from "./poll-clock.mjs";
 import { startPreview } from "./preview.mjs";
 
 const adaId = "1".repeat(32);
@@ -243,6 +244,7 @@ test("#2907 B2: stale disk information needs files or disk details", async (t) =
     await t.test(label, async () => {
       const page = await browser.newPage();
       try {
+        await page.clock.install();
         await setupRoutes(page, library);
         let diskReads = 0;
         await page.route("**/v1/disks", (route) => {
@@ -251,12 +253,18 @@ test("#2907 B2: stale disk information needs files or disk details", async (t) =
             ? route.fulfill({ json: { disks } })
             : route.fulfill({ status: 500, json: { error: { code: "internal" } } });
         });
-        await page.goto(`${url}/next/`);
+        const diskUrl = `${url}/v1/disks`;
+        const [initial] = await Promise.all([page.waitForResponse(diskUrl), page.goto(`${url}/next/`)]);
+        assert.equal(initial.status(), 200);
         await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
-        const failedDiskRead = (response) => response.url().endsWith("/v1/disks") && response.status() === 500;
-        await page.waitForResponse(failedDiskRead);
-        // The next poll starts only after the preceding failed refresh has settled in the UI.
-        await page.waitForResponse(failedDiskRead);
+        // The second poll starts only after the first failed refresh has settled in the UI.
+        for (let poll = 0; poll < 2; poll++) {
+          const [response] = await Promise.all([
+            page.waitForResponse(diskUrl),
+            advancePoll(page, () => diskReads, diskUrl, 5_000),
+          ]);
+          assert.equal(response.status(), 500);
+        }
         assert.equal(
           await page.getByText("Disk information may be out of date.", { exact: true }).count(),
           expectedNotes

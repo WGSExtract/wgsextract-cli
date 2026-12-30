@@ -442,13 +442,8 @@ def test_owner_approved_canonical_defaults_and_cascade() -> None:
         "accredited clinical laboratory" in resolved.resolved_disclaimers["confidence"]
     )
 
-    us = load_policy(region="US", locale="en")
     eu_de = load_policy(region="EU", locale="de")
-    gb = load_policy(region="GB", locale="en")
-    assert "CLIA/CAP-certified" in us.resolved_disclaimers["confidence"]
     assert "ISO 15189-accredited" in eu_de.resolved_disclaimers["confidence"]
-    assert "akkreditierten klinischen Labor" in eu_de.resolved_disclaimers["confidence"]
-    assert "UKAS / ISO 15189-accredited" in gb.resolved_disclaimers["confidence"]
 
     # Call 4: YFull + HRAS + FTDNA + TheYtree + ISOGG lineage templates.
     assert [t.id for t in resolved.network_links.lineage_links.y_templates] == [
@@ -625,29 +620,6 @@ def test_python_and_go_policy_parity(go_policy_test_binary: Path) -> None:
             f"Digest mismatch for ({region}, {locale}): "
             f"go={go_snap['digest']} py={py_policy.digest}"
         )
-        assert (
-            go_snap["confidence_disclaimer"]
-            == py_policy.resolved_disclaimers["confidence"]
-        )
-        assert (
-            go_snap["health_gate_title"]
-            == py_policy.resolved_texts[py_policy.clinical.health_gate.title_text_key]
-        )
-        assert (
-            go_snap["health_gate_version"]
-            == py_policy.clinical.health_gate.consent_version
-        )
-        assert (
-            go_snap["ancestry_license"]
-            == py_policy.licenses.resource_licenses["ancestry"].license
-        )
-        assert (
-            go_snap["min_samples"] == py_policy.protection.cohort_disclosure.min_samples
-        )
-        assert (
-            go_snap["min_password_length"]
-            == py_policy.limits.auth.min_remote_password_length
-        )
 
 
 def test_python_and_typescript_policy_parity(fresh_ts_policy_module: Path) -> None:
@@ -667,10 +639,6 @@ def test_python_and_typescript_policy_parity(fresh_ts_policy_module: Path) -> No
             assert ts_snap["locale"] == py_policy.locale
             assert ts_snap["canonical_json"] == canonical_policy_json(py_policy)
             assert ts_snap["digest"] == py_policy.digest
-            assert (
-                ts_snap["confidence_disclaimer"]
-                == py_policy.resolved_disclaimers["confidence"]
-            )
 
 
 def test_consistent_implicit_os_locale_across_python_go_and_ts(

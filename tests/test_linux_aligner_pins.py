@@ -9,6 +9,14 @@ import yaml
 ROOT = Path(__file__).parents[1]
 
 
+@pytest.fixture(scope="module")
+def parsed_pins():
+    return (
+        tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8")),
+        yaml.safe_load((ROOT / "pixi.lock").read_text(encoding="utf-8")),
+    )
+
+
 @pytest.mark.parametrize(
     ("platform", "build", "digest"),
     [
@@ -24,8 +32,10 @@ ROOT = Path(__file__).parents[1]
         ),
     ],
 )
-def test_default_linux_environment_pins_published_wgse_bwa(platform, build, digest):
-    manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
+def test_default_linux_environment_pins_published_wgse_bwa(
+    parsed_pins, platform, build, digest
+):
+    manifest, lock = parsed_pins
     url = (
         "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
         f"linux-aligners-5/wgse-bwa-0.14.2-{build}.conda"
@@ -37,7 +47,6 @@ def test_default_linux_environment_pins_published_wgse_bwa(platform, build, dige
     }
     assert "bwa" in bio["target"]["unix"]["dependencies"]
     assert "bio-tools" in manifest["environments"]["default"]["features"]
-    lock = yaml.safe_load((ROOT / "pixi.lock").read_text(encoding="utf-8"))
     packages = lock["environments"]["default"]["packages"][platform]
     assert {"conda": url} in packages
     package = next(p for p in lock["packages"] if p.get("conda") == url)

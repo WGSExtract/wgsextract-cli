@@ -619,20 +619,18 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Submit: %v", err)
 		}
-		deadline := time.Now().Add(30 * time.Second)
-		for time.Now().Before(deadline) {
-			cur, gerr := mgr.Get(snap.ID())
-			if gerr == nil && cur != nil && cur.Done() {
-				rec := cur.Record()
-				if cur.Status() != jobs.StatusSucceeded {
-					t.Fatalf("job failed (%s): %+v", cur.Status(), rec.Error)
-				}
-				return extractRefLibPathFromJobResult(t, rec.Result)
-			}
-			time.Sleep(50 * time.Millisecond)
+		cur, err := mgr.Wait(t.Context(), snap.ID(), 30*time.Second)
+		if err != nil {
+			t.Fatalf("wait for ref/status job: %v", err)
 		}
-		t.Fatalf("timed out waiting for ref/status job")
-		return ""
+		if cur == nil || !cur.Done() {
+			t.Fatal("ref/status job did not finish")
+		}
+		rec := cur.Record()
+		if cur.Status() != jobs.StatusSucceeded {
+			t.Fatalf("job failed (%s): %+v", cur.Status(), rec.Error)
+		}
+		return extractRefLibPathFromJobResult(t, rec.Result)
 	}
 
 	gotA := runStatus(wsA, "")

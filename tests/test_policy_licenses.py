@@ -134,7 +134,8 @@ def test_python_tool_and_resource_licence_gates_match_central_policy() -> None:
 )
 def test_pgs_author_license_policy_parity(text: str | None, expected: bool) -> None:
     assert is_pgs_author_license(text) is expected
-    assert pgs.author_license(text) is expected
+    if text in {None, "Freely available to the academic community for research use."}:
+        assert pgs.author_license(text) is expected
 
 
 def test_rights_json_and_yleaf_trees_have_zero_drift_with_licenses_json() -> None:

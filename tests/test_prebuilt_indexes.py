@@ -343,7 +343,10 @@ def test_ref_get_falls_back_to_local_generation_on_bad_sidecar_bundle(
 ) -> None:
     src_fasta = tmp_path / "src" / "mini.fa.gz"
     src_fasta.parent.mkdir()
-    fasta_bytes, sig = _make_bgzf_fasta(src_fasta, large=True)
+    fasta_bytes, sig = _make_bgzf_fasta(
+        src_fasta,
+        large=failure_mode not in {"missing_404", "sha256_mismatch", "corrupt_tar"},
+    )
     fasta_sha = hashlib.sha256(fasta_bytes).hexdigest()
 
     out_dir = tmp_path / "built"

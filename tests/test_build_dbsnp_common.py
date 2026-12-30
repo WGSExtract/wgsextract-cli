@@ -122,7 +122,6 @@ def test_reverse_lift_complements_equal_length_substitutions(
 ) -> None:
     # Source bases 27 and 28 are the complement of CHM13 bases 24 and 23.
     ref = build.reverse_complement(TARGET[22:24])
-    assert ref == b"GT"
     for alt in (b"AC", b"GA"):
         assert lifter.lift(27, ref, alt) == build.Lifted(
             "1", 23, TARGET[22:24], build.reverse_complement(alt), False

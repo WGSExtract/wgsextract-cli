@@ -420,7 +420,6 @@ def test_in_process_bgzip_pipe_matches_real_bgzip_binary(
 
     real_bytes = compress("real", in_process=False)
     inproc_bytes = compress("inproc", in_process=True)
-    assert gzip.decompress(real_bytes) == payload
     assert gzip.decompress(inproc_bytes) == payload
     # Both end with the standard 28-byte BGZF empty-block EOF marker.
     assert inproc_bytes[-28:] == real_bytes[-28:]

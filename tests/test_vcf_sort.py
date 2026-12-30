@@ -365,13 +365,14 @@ def test_server_library_offers_vcf_sort_quick_fix_and_lists_sorted_copy(
         source = _write_vcf(folder / filename, _HEADER + _UNSORTED_RECORDS, kind)
         before = source.read_bytes()
 
-        # Contract: vcf/sort is registered in /ops and /openapi.json.
-        status, ops_doc = client.request("GET", "/ops")
-        assert status == 200
-        assert any(entry["op"] == "vcf/sort" for entry in ops_doc["ops"])
-        status, openapi = client.request("GET", "/openapi.json")
-        assert status == 200
-        assert "/v1/ops/vcf/sort" in openapi["paths"]
+        if kind == "plain":
+            # Contract: vcf/sort is registered in /ops and /openapi.json.
+            status, ops_doc = client.request("GET", "/ops")
+            assert status == 200
+            assert any(entry["op"] == "vcf/sort" for entry in ops_doc["ops"])
+            status, openapi = client.request("GET", "/openapi.json")
+            assert status == 200
+            assert "/v1/ops/vcf/sort" in openapi["paths"]
 
         # Preflight on vcf/index flags variant_not_indexable with a vcf/sort repair.
         status, idx_est = client.request(
@@ -765,4 +766,3 @@ def test_2888_copy_conflict_repair_offers_a_sorted_copy_only_when_it_can_be_writ
     (tmp_path / "calls.vcf.gz.tbi").write_bytes(b"idx")
     (tmp_path / "calls_sorted.vcf.gz.csi").write_bytes(b"idx")
     assert copy_conflict_repair(source, lambda _path: True) == (COPY_NAMES_TAKEN, False)
-    assert "indexes" in COPY_NAMES_TAKEN

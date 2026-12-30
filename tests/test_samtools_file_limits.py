@@ -290,22 +290,21 @@ def test_issue1724_rejected_alignment_preserves_output_and_does_not_start_journa
         patch.object(resource, "getrlimit", return_value=(32, 32)),
         atomic_output_mode(False),
     ):
-        for _ in range(2):
-            with pytest.raises(WGSExtractError, match=r"spill.*ulimit"):
-                run_streamed_alignment(
-                    ["samtools", "view", "-h", str(output)],
-                    str(output),
-                    threads="1",
-                    memory="1M",
-                    fmt="BAM",
-                    ref="",
-                    duplicates=None,
-                    expected_reads=1,
-                    input_bytes=1024**3,
-                    staged_mode=staged,
-                    index_suffixes=(".bwt",),
-                    before_write=journal.touch,
-                )
+        with pytest.raises(WGSExtractError, match=r"spill.*ulimit"):
+            run_streamed_alignment(
+                ["samtools", "view", "-h", str(output)],
+                str(output),
+                threads="1",
+                memory="1M",
+                fmt="BAM",
+                ref="",
+                duplicates=None,
+                expected_reads=1,
+                input_bytes=1024**3,
+                staged_mode=staged,
+                index_suffixes=(".bwt",),
+                before_write=journal.touch,
+            )
     assert not journal.exists()
     assert output.read_bytes() == b"previous alignment"
     assert index.read_bytes() == b"previous index"

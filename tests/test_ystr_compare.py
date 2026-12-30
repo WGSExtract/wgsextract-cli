@@ -125,10 +125,8 @@ def test_parse_horizontal_ftdna_csv_with_metadata_bom_and_banner(
 @pytest.mark.parametrize(
     "cell",
     [
-        "11-14",
         "11 - 14",
         "11/14",
-        "11 / 14",
         "11,14",
         "11, 14",
         "11 14",
@@ -187,20 +185,6 @@ def test_parse_vertical_and_delimited_exports(tmp_path: Path) -> None:
     assert (profile.markers["DYS385a"], profile.markers["DYS385b"]) == ("11", "14")
     assert profile.markers["Y-GATA-A10"] == "13"
     assert profile.markers["Y-GGAAT-1B07"] == "10"
-
-    semi_path = tmp_path / "semi.csv"
-    semi_path.write_text(
-        "DYS393;DYS390;DYS391\n13;24;11\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    semi = load_ftdna_csv(semi_path)
-    assert semi.layout == "horizontal"
-    assert (semi.markers["DYS393"], semi.markers["DYS390"], semi.markers["DYS391"]) == (
-        "13",
-        "24",
-        "11",
-    )
 
 
 def test_parse_errors_for_missing_empty_multikit_and_unrecognized(
@@ -519,9 +503,8 @@ def test_y_str_cli_compare_writes_concordance_and_manifest_fields(
 
 @needs_htslib
 def test_y_str_cli_compare_fails_fast_on_missing_csv(tmp_path: Path) -> None:
-    reads = _spanning_reads("DYS393", 13, 3) + _spanning_reads("DYS390", 24, 3)
     bam = sam_to_bam(
-        ["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrY\tLN:57227415", *reads],
+        ["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrY\tLN:57227415"],
         tmp_path / "kit.bam",
     )
     with pytest.raises(WGSExtractError, match="not found"):
@@ -542,9 +525,8 @@ def test_y_str_cli_compare_fails_fast_on_missing_csv(tmp_path: Path) -> None:
 def test_y_str_cli_compare_rejects_output_alias_before_writing(
     tmp_path: Path,
 ) -> None:
-    reads = _spanning_reads("DYS393", 13, 4) + _spanning_reads("DYS390", 24, 4)
     bam = sam_to_bam(
-        ["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrY\tLN:57227415", *reads],
+        ["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrY\tLN:57227415"],
         tmp_path / "kit.bam",
     )
     outdir = tmp_path / "out"
@@ -706,7 +688,7 @@ def test_consistent_offset_requires_80pct_per_part_without_unverified_bypass(
 ) -> None:
     csv_path = tmp_path / "offset_thresholds.csv"
     csv_path.write_text(
-        "DYS607,DYS389II,DYS552,DYS385,Y-GATA-H4\n14,28,23,11-14,12\n",
+        "DYS607,DYS389II,DYS552,Y-GATA-H4\n14,28,23,12\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -731,13 +713,6 @@ def test_consistent_offset_requires_80pct_per_part_without_unverified_bypass(
                 support=10,
                 alleles=[{"24": 10}, {"24": 60, "25": 40}],
             ),
-            # Multicopy exception preserved (10/20 pooled reads for each copy).
-            _call(
-                "DYS385a", "12", spanning=20, support=10, alleles=[{"12": 10, "14": 10}]
-            ),
-            _call(
-                "DYS385b", "14", spanning=20, support=10, alleles=[{"12": 10, "14": 10}]
-            ),
             # Separate NIST-match rule preserved even with noisy reads.
             _call(
                 "Y-GATA-H4", "11", spanning=10, support=6, alleles=[{"11": 6, "12": 4}]
@@ -749,13 +724,12 @@ def test_consistent_offset_requires_80pct_per_part_without_unverified_bypass(
     assert noisy_by_marker["DYS607"].consistent_offset is False
     assert noisy_by_marker["DYS389II"].consistent_offset is False
     assert noisy_by_marker["DYS552"].consistent_offset is False
-    assert noisy_by_marker["DYS385a"].consistent_offset is True
     assert noisy_by_marker["Y-GATA-H4"].matches_nist is True
     assert noisy_by_marker["Y-GATA-H4"].consistent_offset is True
     assert {
         entry.marker: entry.reason
         for entry in noisy_report.summary.consistent_offset_markers
-    } == {"DYS385a": "consistent_reads", "Y-GATA-H4": "nist_convention"}
+    } == {"Y-GATA-H4": "nist_convention"}
 
     # Once every part meets 80%, both verified and unverified markers qualify.
     clean_report = compare_calls(

@@ -506,7 +506,6 @@ def test_ref_list_and_ref_status_surface_remote_catalog_updates(
     output = capsys.readouterr().out
     assert "Bootstrap assets: installed (update available: v1.0.99)" in output
     assert "Gene maps: installed (update available)" in output
-    assert "update available" in output
 
     inv_details = api.ref.status(
         RefStatusParams(ref=reflib, inventory_only=True)

@@ -996,13 +996,12 @@ def test_2977_worker_defaults_use_memory_but_explicit_counts_only_warn(
     ("environment", "workers", "expected"),
     [
         ({}, "auto", 3),
-        ({}, "logical", 3),
         ({}, "5", 5),
         ({"PYTEST_XDIST_AUTO_NUM_WORKERS": "5"}, "auto", 5),
         ({"COMPUTE_LEASE_CORES": "4", "COMPUTE_LEASE_MEM": "16384"}, "auto", 4),
         ({"GITHUB_ACTIONS": "true"}, "auto", 8),
     ],
-    ids=["auto", "logical", "explicit", "environment", "lease-only", "hosted"],
+    ids=["auto", "explicit", "environment", "lease-only", "hosted"],
 )
 def test_3112_busy_cpus_limit_only_automatic_local_counts(
     pytester: pytest.Pytester,

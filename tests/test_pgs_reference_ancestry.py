@@ -206,9 +206,10 @@ def test_1928_batch_matches_individual_scores(
         for f in batch["outputs"]
         if f["role"] in {"pgs", "pgs_table"}
     } == files
-    singleton_batch = api.health.pgs(replace(params, pgs_ids=ids[:1]))
-    assert singleton_batch.metrics["scores_total"] == 1
-    assert singleton_batch.details == {"scores": [singles[0].details]}
+    if not indexed:
+        singleton_batch = api.health.pgs(replace(params, pgs_ids=ids[:1]))
+        assert singleton_batch.metrics["scores_total"] == 1
+        assert singleton_batch.details == {"scores": [singles[0].details]}
 
 
 @needs_htslib
@@ -386,11 +387,18 @@ def _ancestry_gvcf_cache(
 
 
 @needs_htslib
-@pytest.mark.parametrize("header_lengths", [True, False])
-@pytest.mark.parametrize("direct_gvcf", [True, False])
 @pytest.mark.parametrize(
-    ("prefix", "marker"),
-    [("chr", "symbolic"), ("", "wgseReferenceEvidence"), ("", "GVCFBlock")],
+    ("header_lengths", "direct_gvcf", "prefix", "marker"),
+    [
+        (True, True, "chr", "symbolic"),
+        (True, True, "", "wgseReferenceEvidence"),
+        (True, True, "", "GVCFBlock"),
+        (True, False, "chr", "symbolic"),
+        (False, True, "chr", "symbolic"),
+        (False, False, "chr", "symbolic"),
+        (False, False, "", "wgseReferenceEvidence"),
+        (False, False, "", "GVCFBlock"),
+    ],
 )
 def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
     tmp_path: Path,

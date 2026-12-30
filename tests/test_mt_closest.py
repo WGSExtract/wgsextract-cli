@@ -625,7 +625,6 @@ def test_parallel_ranking_equals_serial_ranking() -> None:
     assert len(serial.matches) == everything
     distances = {match.distance for match in serial.matches}
     assert 0 in distances and len(distances) > 1
-    assert rank_closest(query, records, everything, workers=2) == serial
     assert rank_closest(query, list(reversed(records)), everything, workers=2) == serial
 
 

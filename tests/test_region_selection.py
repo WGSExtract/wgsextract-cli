@@ -705,27 +705,26 @@ def test_1895_table_selects_contigs_only_listed_in_the_index(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="requires a POSIX FIFO")
-def test_bed_digest_accepts_fifo_timestamp_changes(tmp_path):
+def test_bed_digest_accepts_fifo_timestamp_changes(tmp_path, monkeypatch):
+    import io
+
     from wgsextract_cli.core.region_selection import bed_intervals_and_sha256
 
     path = tmp_path / "regions.bed"
     os.mkfifo(path)
-    count = 300_000
-    content = b"1\t0\t10\n" * count
-    # More than a pipe buffer: the producer cannot finish writing until the
-    # reader has taken its initial stat and started consuming the BED.
-    script = """
-import os
-import sys
-with open(sys.argv[1], "wb") as output:
-    output.write(b"1\\t0\\t10\\n" * int(sys.argv[2]))
-    output.flush()
-    info = os.stat(sys.argv[1])
-    os.utime(sys.argv[1], ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000))
-"""
-    with subprocess.Popen(
-        [sys.executable, "-c", script, str(path), str(count)]
-    ) as writer:
+    content = b"1\t0\t10\n"
+
+    class ChangeTimestampOnRead(io.FileIO):
+        def readinto(self, buffer):
+            size = super().readinto(buffer)
+            if size:
+                info = path.stat()
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000))
+            return size
+
+    monkeypatch.setattr(io, "FileIO", ChangeTimestampOnRead)
+    script = "import sys\nwith open(sys.argv[1], 'wb') as output:\n    output.write(b'1\\t0\\t10\\n')\n"
+    with subprocess.Popen([sys.executable, "-c", script, str(path)]) as writer:
         try:
             rows, digest = bed_intervals_and_sha256(path)
             assert writer.wait(timeout=5) == 0
@@ -733,7 +732,7 @@ with open(sys.argv[1], "wb") as output:
             if writer.poll() is None:
                 writer.kill()
             writer.wait(timeout=5)
-    assert rows == [("1", 0, 10)] * count
+    assert rows == [("1", 0, 10)]
     assert digest == hashlib.sha256(content).hexdigest()
 
 

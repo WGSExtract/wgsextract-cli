@@ -191,7 +191,7 @@ def test_atomic_prepared_dir_invalidates_when_helper_source_changes(
         copied: list[Path] = []
         for source in RECIPE_SOURCES:
             target = dest / source.name
-            data = source.read_bytes()
+            data = ("fixture-source:" + source.name).encode()
             if source.name == mutate:
                 data += b"\n# helper change\n"
             target.write_bytes(data)

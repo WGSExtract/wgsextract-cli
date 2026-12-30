@@ -684,16 +684,18 @@ def test_1114_slice_and_full_execute_real_realign_snp_indel(
     assert result.returncode == 0, result.stdout + result.stderr
     summary = json.loads((run / "evidence/summary.json").read_text(encoding="utf-8"))
     steps = {step["step"]: step for step in summary["steps"]}
+    snp_calls = {}
     for part in ("slice", "full"):
         assert steps[f"{part}_realign"]["status"] == "complete"
         for kind in ("snp", "indel"):
             assert steps[f"{part}_{kind}"]["status"] == "complete"
             vcf = next((run / part / kind).glob("*.vcf.gz"))
-            assert vcf_calls(vcf)
-    assert {
-        row[0] for row in vcf_calls(next((run / "slice/snp").glob("*.vcf.gz")))
-    } == {"chr22"}
-    assert {row[0] for row in vcf_calls(next((run / "full/snp").glob("*.vcf.gz")))} == {
+            calls = vcf_calls(vcf)
+            assert calls
+            if kind == "snp":
+                snp_calls[part] = calls
+    assert {row[0] for row in snp_calls["slice"]} == {"chr22"}
+    assert {row[0] for row in snp_calls["full"]} == {
         "chr1",
         "chr22",
     }

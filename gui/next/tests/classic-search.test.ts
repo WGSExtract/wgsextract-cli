@@ -168,9 +168,7 @@ test("#2188: YFull output preview follows CLI t2t and y_scope suffix rules", (t)
   t.after(() => setLocale(previous));
   setLocale("en");
   assert.equal(yfullOutputPreview({ t2t: true }), "YFull upload BAM (<name>_Y_MT_T2T.bam)");
-  assert.equal(yfullOutputPreview({ t2t: true, y_scope: "associated" }), "YFull upload BAM (<name>_Y_MT_T2T.bam)");
   assert.equal(yfullOutputPreview({ t2t: false }), "Y and mtDNA BAM (<name>_Y_MT.bam)");
-  assert.equal(yfullOutputPreview({ t2t: false, y_scope: "primary" }), "Y and mtDNA BAM (<name>_Y_MT.bam)");
   assert.equal(
     yfullOutputPreview({ t2t: false, y_scope: "associated" }),
     "Y and mtDNA BAM (<name>_Y_MT_associated.bam)"

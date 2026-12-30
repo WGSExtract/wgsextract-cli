@@ -114,11 +114,43 @@ def test_oom_error_waits_for_a_kill_slower_than_the_event_grace(docker, monkeypa
     # so the OOM was logged but the plain exit status was raised.
     monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.5)
     (docker / "exit-on-oom").touch()
-    (docker / "kill-delay").write_text("2", encoding="utf-8")
-    with pytest.raises(WGSExtractError, match="^out of memory$"):
-        containers.run_container(
-            "image", ["tool"], [str(docker)], oom_error="out of memory"
-        )
+    release = docker / "release-kill"
+    executable = docker / "docker"
+    source = executable.read_text(encoding="utf-8")
+    delay = '[ -e "$state/kill-delay" ] && sleep "$(cat "$state/kill-delay")"'
+    assert source.count(delay) == 1
+    executable.write_text(
+        source.replace(
+            delay, 'while [ ! -e "$state/release-kill" ]; do sleep 0.005; done'
+        ),
+        encoding="utf-8",
+    )
+    original_wait = threading.Event.wait
+    caller = threading.current_thread()
+    grace_results = []
+
+    def wait(event, timeout=None):
+        if (
+            threading.current_thread() is caller
+            and timeout == containers.OOM_EVENT_GRACE
+        ):
+            deadline = time.monotonic() + timeout
+            result = original_wait(event, timeout)
+            original_wait(threading.Event(), max(0, deadline - time.monotonic()))
+            grace_results.append(result)
+            release.touch()
+            return result
+        return original_wait(event, timeout)
+
+    monkeypatch.setattr(threading.Event, "wait", wait)
+    try:
+        with pytest.raises(WGSExtractError, match="^out of memory$"):
+            containers.run_container(
+                "image", ["tool"], [str(docker)], oom_error="out of memory"
+            )
+    finally:
+        release.touch()
+    assert grace_results == [True]
     assert (docker / "killed").read_text(encoding="utf-8").startswith("wgsextract-")
 
 

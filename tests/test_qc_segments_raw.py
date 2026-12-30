@@ -351,4 +351,3 @@ def test_microarray_pairs_that_cannot_be_compared(
     with pytest.raises(CommandFailed, match=message):
         small_run(tmp_path, a, b, **settings)
     assert not list(tmp_path.glob("out/segments_*"))
-    assert list((tmp_path / "out").glob("segments_*")) == []

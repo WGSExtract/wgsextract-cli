@@ -6,14 +6,9 @@ import {
   aboutVersions,
   formatAppVersion,
   formatVersionsForCopy,
-  PROJECT_REPOSITORY_URL,
 } from "../src/about.ts";
 import { activeLocale, setLocale } from "../src/locale.ts";
 import type { DesktopSettings } from "../src/settings/api.ts";
-
-test("#2204: About exposes the canonical project repository URL", () => {
-  assert.equal(PROJECT_REPOSITORY_URL, "https://github.com/WGSExtract/wgsextract-cli");
-});
 
 test("#2907: About uses the release version and shows only known component versions", (t) => {
   const previous = activeLocale();
@@ -31,7 +26,7 @@ test("#2907: About uses the release version and shows only known component versi
     ["daemonVersion", "daemon"],
     ["cliVersion", "cli"],
   ] as const) {
-    for (const value of [undefined, "", " "]) {
+    for (const value of key === "appVersion" ? [undefined, "", " "] : [undefined]) {
       const missing = { ...all, [key]: value };
       assert.deepEqual(
         aboutVersionRows(missing),

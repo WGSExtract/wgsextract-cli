@@ -37,30 +37,30 @@ def test_1925_bigwig_validates_the_contig_it_looks_up(tmp_path):
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
-@pytest.mark.parametrize(
-    "alt", ["A]chr2:20]", "A[chr2:20[", "]chr2:20]A", "[chr2:20[A", "A.", ".A"]
-)
-def test_bigwig_score_rows_exclude_breakends(tmp_path: Path, alt: str) -> None:
+def test_bigwig_score_rows_exclude_breakends(tmp_path: Path) -> None:
     pybigwig = pytest.importorskip("pyBigWig")
     track = str(tmp_path / "scores.bw")
     with pybigwig.open(track, "w") as destination:
         destination.addHeader([("chr1", 32)])
-        destination.addEntries("chr1", 0, values=[2.0] * 3, span=1, step=1)
-    sample = _vcf(
-        tmp_path / "sample.vcf.gz",
-        [
-            f"1 breakend A {alt} . PASS . GT 0/1",
-            f"2 mixed A C,{alt} . PASS . GT 1/2",
-            "3 snv A T . PASS . GT 0/1",
-        ],
-        contig="chr1",
-        length=32,
-    )
+        destination.addEntries("chr1", 0, values=[2.0] * 18, span=1, step=1)
+    records, expected = [], []
+    for index, alt in enumerate(
+        ["A]chr2:20]", "A[chr2:20[", "]chr2:20]A", "[chr2:20[A", "A.", ".A"]
+    ):
+        first = 3 * index + 1
+        records.extend(
+            [
+                f"{first} breakend A {alt} . PASS . GT 0/1",
+                f"{first + 1} mixed A C,{alt} . PASS . GT 1/2",
+                f"{first + 2} snv A T . PASS . GT 0/1",
+            ]
+        )
+        expected.extend(
+            [f"chr1\t{first + 1}\tA\tC\t2\n", f"chr1\t{first + 2}\tA\tT\t2\n"]
+        )
+    sample = _vcf(tmp_path / "sample.vcf.gz", records, contig="chr1", length=32)
     with pybigwig.open(track) as source:
-        assert list(bigwig_scores._score_rows(sample, source, "GERP")) == [
-            "chr1\t2\tA\tC\t2\n",
-            "chr1\t3\tA\tT\t2\n",
-        ]
+        assert list(bigwig_scores._score_rows(sample, source, "GERP")) == expected
 
 
 @needs_tools("bcftools", "bgzip", "tabix")

@@ -35,6 +35,9 @@ func TestFastqCompanionSharedNames(t *testing.T) {
 				continue
 			}
 			for _, mode := range []string{"same", "different-folder", "duplicate"} {
+				if mode != "same" && (a.Role != "r1" || a.Family != b.Family || a.Extension != b.Extension) {
+					continue
+				}
 				t.Run(a.Path+"/"+b.Path+"/"+mode, func(t *testing.T) {
 					files := []LibraryFile{{ID: "a", Name: a.Path, Kind: KindFASTQ}, {ID: "b", Name: b.Path, Kind: KindFASTQ}}
 					locations := map[string]string{"a": filepath.Join("input", a.Path), "b": filepath.Join("input", b.Path)}

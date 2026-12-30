@@ -14,14 +14,10 @@ from typing import Any
 import pytest
 
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.lineage_test_helpers import snp_bam_sample
 from tests.reference_fixture_helpers import reference_for_vcf
-from tests.smoke_utils import (
-    REPO_ROOT,
-    ensure_fake_data,
-    yleaf_tables_cached,
-)
+from tests.smoke_utils import REPO_ROOT
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api._specs.workflow import WorkflowRunParams
 from wgsextract_cli.api.workflow import run as workflow_run
@@ -645,49 +641,43 @@ class TestAnalyzeComprehensive(unittest.TestCase):
             shutil.rmtree(self.outdir)
         os.makedirs(self.outdir, exist_ok=True)
 
-        self.fake_data_dir = str(REPO_ROOT / "out" / "fake_30x")
-        self.bam = os.path.join(self.fake_data_dir, "fake.bam")
-        self.vcf = os.path.join(self.fake_data_dir, "fake.vcf.gz")
-
-    def _ensure_fake_data(self):
-        ensure_fake_data(self.fake_data_dir)
-
+    @needs_tools("samtools")
     def test_analyze_comprehensive_bam_only(self):
-        """Test workflow run with only a BAM file."""
-        if not yleaf_tables_cached("hg38"):
-            self.skipTest("Native Yleaf reference tables are not cached")
-        self._ensure_fake_data()
-        # This will trigger variant calling (snp/indel)
-
-        args = [
-            "workflow",
-            "run",
-            "--input",
-            self.bam,
-            "--outdir",
-            self.outdir,
-            "--debug",
-        ]
-
-        # We need a reference for variant calling
-        # For smoke tests, we can't easily download a full hg38,
-        # but the fake data command might have generated a mini-ref if we were lucky.
-        # Actually, fake-data doesn't generate a ref FASTA.
-
-        # If we don't have a ref, it might fail.
-        # Let's try with --skip-calling just to check the other parts
-        args.append("--skip-calling")
-
-        rc, stdout, stderr = _run_cli_in_process(args)
-
-        # Even if it fails due to missing tools in this environment,
-        # we want to see it try.
-        print(stdout)
-        print(stderr)
-
-        # Basic check: did it run 'info' and 'qc'?
-        self.assertIn("STAGE: BAM/CRAM Metrics & Lineage", stdout)
-        self.assertIn("Starting Comprehensive Analysis", stdout)
+        """Probe the real workflow stage banners with a tiny local alignment."""
+        with tempfile.TemporaryDirectory() as fallback_dir:
+            inputs = self._private_inputs or Path(fallback_dir)
+            inputs.mkdir(parents=True, exist_ok=True)
+            reference = write_fasta(inputs / "reference.fa", {"chr1": "ACGT" * 250})
+            bam = sam_to_bam(
+                [
+                    "@HD\tVN:1.6\tSO:coordinate",
+                    "@SQ\tSN:chr1\tLN:1000",
+                    "@RG\tID:rg1\tSM:sample",
+                    "read1\t0\tchr1\t1\t60\t100M\t*\t0\t0\t"
+                    + "ACGT" * 25
+                    + "\t"
+                    + "I" * 100
+                    + "\tRG:Z:rg1",
+                ],
+                inputs / "sample.bam",
+            )
+            args = [
+                "workflow",
+                "run",
+                "--input",
+                bam,
+                "--ref",
+                str(reference),
+                "--outdir",
+                self.outdir,
+                "--debug",
+                "--skip-calling",
+            ]
+            rc, stdout, stderr = _run_cli_in_process(args)
+            print(stdout)
+            print(stderr)
+            self.assertIn("STAGE: BAM/CRAM Metrics & Lineage", stdout)
+            self.assertIn("Starting Comprehensive Analysis", stdout)
 
     def test_analyze_comprehensive_vcf_inputs(self):
         """Test workflow run with multiple VCF inputs."""

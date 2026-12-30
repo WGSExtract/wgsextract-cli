@@ -63,14 +63,13 @@ def test_vcf_header_attributes_and_flowcell_stay_linear_on_pathological_inputs()
     malformed_large = (
         '##DRAGENCommandLine=<ID=dragen,Version="4.2.4",Broken="' + ("a" * 8_000) + ">"
     )
-    steps_n, attrs_n = _trace_line_count(
+    steps_n, _attrs_n = _trace_line_count(
         vcf_attributes, malformed_small[len("##DRAGENCommandLine=<") : -1]
     )
     steps_4n, attrs_4n = _trace_line_count(
         vcf_attributes, malformed_large[len("##DRAGENCommandLine=<") : -1]
     )
     origin = extract_vcf_origin(malformed_large)
-    assert isinstance(attrs_n, dict) and isinstance(attrs_4n, dict)
     assert attrs_4n["ID"] == "dragen"
     assert attrs_4n["Version"] == '"4.2.4"'
     assert origin["caller"] == "DRAGEN 4.2.4"

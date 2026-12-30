@@ -71,8 +71,9 @@ func TestOwnershipUnrelatedCatalogs(t *testing.T) {
 						writeFile(t, carol, []byte("[entry]\nname = \"Carol\"\n"))
 						opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) { return path == carol, nil }
 					case "deep":
+						opts.MaxDepth = 2
 						deep := root
-						for range 35 {
+						for range 4 {
 							deep = filepath.Join(deep, "d")
 						}
 						writeFile(t, filepath.Join(deep, "unrelated.txt"), nil)

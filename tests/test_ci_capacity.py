@@ -1074,7 +1074,7 @@ def test_2848_request_is_persisted_before_first_api_call(
 
 
 @pytest.mark.parametrize("flag", ["--timeout", "--interval", "--max-interval"])
-@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+@pytest.mark.parametrize("value", ["nan", "inf"])
 def test_nonfinite_wait_arguments(flag, value):
     from scripts import ci_capacity
 

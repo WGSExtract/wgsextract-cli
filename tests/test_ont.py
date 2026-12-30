@@ -191,8 +191,8 @@ def test_other_platforms_keep_illumina_alignment_defaults(
             reads.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
     assert sequencing.input_platform(reads) == detected
     assert align.resolve_platform(None, str(reads)) == "illumina"
-    if suffix == ".sam":
-        return  # align --r1 takes FASTQ and realign --input a BAM or CRAM
+    if suffix == ".sam" or (suffix == ".fq" and detected == "dnbseq"):
+        return  # Detection is checked above; one FASTQ case runs the shared BWA path.
     # Having pbmm2 installed must not turn reporting into an automatic switch.
     bindir = tmp_path / "bin"
     python_tool(bindir, "pbmm2", "import sys; sys.exit('pbmm2 ran')")

@@ -77,6 +77,9 @@ func TestReadFollowupLegacyHeldChoicesFollowMigration(t *testing.T) {
 	for _, mode := range []string{"reads", "alignment", "visibility-only"} {
 		t.Run(mode, func(t *testing.T) {
 			for _, batchRestore := range []bool{false, true} {
+				if mode == "alignment" && batchRestore {
+					continue
+				}
 				name := "one-at-a-time"
 				if batchRestore {
 					name = "together"

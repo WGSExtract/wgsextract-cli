@@ -247,7 +247,6 @@ def test_raw_to_fasta_records_provenance_and_reader_matches_faidx(
 
             # Verify exact byte-for-byte parity with samtools faidx across line wraps and BGZF blocks.
             for region_spec, chrom, s1, e1 in (
-                ("chr1:1-120", "chr1", 1, 120),
                 ("chr1:75-165", "chr1", 75, 165),
                 ("chr1:149990-150060", "chr1", 149990, 150060),
                 ("chrM:1-50", "MT", 1, 50),

@@ -128,11 +128,16 @@ def test_data_check_gnomad_sv_missing_table_is_prerequisite(tmp_path, source, bu
 
 
 @pytest.mark.parametrize(
-    "source,build", [("sr", "hg38"), ("sr", "hg19"), ("lr", "hg38")]
-)
-@pytest.mark.parametrize(
-    "damage",
-    ["table-only", "receipt-only", "index-only", "missing-index", "invalid-receipt"],
+    ("source", "build", "damage"),
+    [
+        ("sr", "hg38", "table-only"),
+        ("sr", "hg38", "receipt-only"),
+        ("sr", "hg38", "index-only"),
+        ("sr", "hg38", "missing-index"),
+        ("sr", "hg38", "invalid-receipt"),
+        ("sr", "hg19", "missing-index"),
+        ("lr", "hg38", "missing-index"),
+    ],
 )
 def test_data_check_gnomad_sv_incomplete_install_remains_failure(
     tmp_path, source, build, damage

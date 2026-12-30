@@ -293,10 +293,11 @@ def test_liftover_accepts_prefixed_chromosome_names(tmp_path):
             for line in output_txt.read_text(encoding="utf-8").strip().splitlines()
         )
     }
-    assert rows["rsChrM"] == ["rsChrM", "MT", "100", "AA"]
-    assert rows["rsChr1"] == ["rsChr1", "1", "210", "CC"]
-    assert rows["rsMT"] == ["rsMT", "MT", "300", "GG"]
-    assert all(parts[1] != "MTT" for parts in rows.values())
+    assert rows == {
+        "rsChrM": ["rsChrM", "MT", "100", "AA"],
+        "rsChr1": ["rsChr1", "1", "210", "CC"],
+        "rsMT": ["rsMT", "MT", "300", "GG"],
+    }
 
 
 def test_chromosome_rename_mapping_matches_mito_aliases():

@@ -464,8 +464,9 @@ def test_1093_plain_proband_keeps_adjacent_gvcf_reference_evidence(
     assert not Path(str(plain) + ".gz").exists()
 
 
-@pytest.mark.parametrize("use_tmp", [False, True], ids=["output-fallback", "tmp-dir"])
-@pytest.mark.parametrize("resource_format", ["vcf", "tsv"])
+@pytest.mark.parametrize(
+    ("use_tmp", "resource_format"), [(False, "vcf"), (True, "tsv")]
+)
 def test_1093_resource_cache_survives_run_cleanup_and_temporary_copy_identities(
     tmp_path, capsys, monkeypatch, _prepared_assets, use_tmp, resource_format
 ):

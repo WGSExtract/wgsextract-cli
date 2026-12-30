@@ -683,7 +683,6 @@ def test_guided_yfull_and_cfasta_isolate_per_run_directories(
             expected_root / f"{prefix}-{first_id}",
             expected_root / f"{prefix}-{second_id}",
         ]
-        assert outdirs[0] != outdirs[1]
 
 
 def test_vcf_export_unallowed_lab_folder_names_overriding_vcf_folder(

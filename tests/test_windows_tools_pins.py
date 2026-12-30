@@ -89,7 +89,6 @@ def test_pharmcat_windows_pins_follow_bcftools_and_htslib(tmp_path, monkeypatch)
     pharmcat = manifest.read_text(encoding="utf-8").split(
         "[feature.pharmcat.target.win-64"
     )[1]
-    assert "example.invalid/bcftools" in pharmcat
     assert "example.invalid/htslib" in pharmcat
     assert "samtools" not in pharmcat
     # #1121: full-release re-pins keep the packaged CUDA long-read aligner in

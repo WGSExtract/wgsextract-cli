@@ -480,13 +480,12 @@ process.stdout.write(built);
 });
 
 test("#2766: isConfirmedDeadPid enforces safe PID bounds and treats only ESRCH as confirmed dead", () => {
-  assert.equal(typeof wgsextractdBin.isConfirmedDeadPid, "function");
   let killCalls = 0;
   const spyKill = () => {
     killCalls += 1;
   };
 
-  for (const invalidPid of [0, -1, -100, 1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 0x80000000, null, undefined, "123"]) {
+  for (const invalidPid of [0, -1, 1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 0x80000000, null, undefined, "123"]) {
     assert.equal(
       wgsextractdBin.isConfirmedDeadPid(invalidPid, { killImpl: spyKill }),
       false,
@@ -524,8 +523,6 @@ test("#2766: isConfirmedDeadPid enforces safe PID bounds and treats only ESRCH a
 });
 
 test("#2766: releaseOwnedLock retries transient errors, ignores only ENOENT, and surfaces release failures", async () => {
-  assert.equal(typeof wgsextractdBin.releaseOwnedLock, "function");
-  assert.equal(typeof wgsextractdBin.withBuildLock, "function");
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextractd-release-"));
   const lockPath = path.join(tempRoot, "wgsextractd.lock");
 

@@ -538,12 +538,21 @@ def test_bwa_always_marks_duplicates(
 
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("threads", ["1", "3"])
-def test_bwa_batch_size_does_not_depend_on_threads(tmp_path, threads):
+def test_bwa_batch_size_does_not_depend_on_threads(tmp_path, monkeypatch, threads):
     reads = _cached_short_reads(tmp_path, index_bwa=(threads != "1"))
-    bam = _align(reads, tmp_path / "out", "--threads", threads)
-    (bwa,) = [line for line in _programs(bam) if "\tID:bwa\t" in line]
+    commands = []
+
+    def capture(command, *_args, **_kwargs):
+        commands.append(list(map(str, command)))
+        raise WGSExtractError("alignment command captured")
+
+    monkeypatch.setattr(align, "run_streamed_alignment", capture)
+    with pytest.raises(WGSExtractError, match="alignment command captured"):
+        _align(reads, tmp_path / "out", "--threads", threads)
+    (command,) = commands
     # contract: a fixed -K batch makes the alignments independent of -t
-    assert f" -K 100000000 -t {threads} " in bwa
+    assert command[command.index("-K") + 1] == "100000000"
+    assert command[command.index("-t") + 1] == threads
 
 
 @needs_tools("samtools")
@@ -558,16 +567,19 @@ def test_indexing_sort_that_spills_to_disk_keeps_every_read(tmp_path):
     lines += [
         f"r{i}\t0\tc1\t{rng.randint(1, 9_999_000)}\t60\t50M\t*\t0\t0\t"
         f"{'ACGT' * 12}AC\t{'I' * 50}"
-        for i in range(100_000)
+        for i in range(25_000)
     ]
     sam = tmp_path / "in.sam"
     sam.write_text("\n".join(lines) + "\n", encoding="utf-8")
     bam = tmp_path / "out.bam"
-    sort = get_sam_sort_cmd(bam, threads="2", memory="4M", write_index=True)
+    sort = get_sam_sort_cmd(bam, threads="2", memory="1M", write_index=True)
     with sam.open("rb") as reads:
-        run_command(sort, stdin=reads)
+        result = run_command(sort, stdin=reads, capture_output=True)
 
-    assert int(_samtools("view", "-c", str(bam))) == 100_000
+    spills = re.search(r"merging from (\d+) files", result.stderr)
+    assert spills is not None and int(spills[1]) >= 2, result.stderr
+
+    assert int(_samtools("view", "-c", str(bam))) == 25_000
     reindexed = tmp_path / "reindexed.bai"
     _samtools("index", "-b", str(bam), str(reindexed))
     assert Path(f"{bam}.bai").read_bytes() == reindexed.read_bytes()

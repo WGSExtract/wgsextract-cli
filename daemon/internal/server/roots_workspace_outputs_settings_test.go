@@ -205,7 +205,7 @@ func TestRemoteSessionRevocationAbortsActiveDownloadAfterChunk1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bigSize := int(viewerChunkBytes*6 + 1234) // > 6 chunks (384 KiB+)
+	bigSize := int(viewerChunkBytes + 1) // One full chunk and a remaining byte.
 	bigData := bytes.Repeat([]byte("A"), bigSize)
 	artifactPath := filepath.Join(root, "genome.bin")
 	if err := os.WriteFile(artifactPath, bigData, 0o600); err != nil {
@@ -1268,6 +1268,9 @@ func TestFullLogLinkWorksInOrdinaryBrowserNavigation(t *testing.T) {
 	resp, body := doRawJSON(t, client, http.MethodGet, ts.URL+fullLogPath, nil, nil)
 	if resp.StatusCode != http.StatusOK || string(body) != "full-log-body\n" {
 		t.Fatalf("ordinary browser GET %s failed: %d %q", fullLogPath, resp.StatusCode, string(body))
+	}
+	if !strings.Contains(resp.Header.Get("Content-Disposition"), "job-nav.log") {
+		t.Fatalf("full log disposition = %q", resp.Header.Get("Content-Disposition"))
 	}
 
 	// Forwarded/remote request with valid ticket -> 403!

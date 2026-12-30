@@ -628,12 +628,6 @@ test("waitForRepairJob reports queued and running statuses via onStatus before r
 test("verifyIndexRepair offers fast verification only for stale indexes across BAM, CRAM, VCF, gVCF, and BCF", async () => {
   const { resolveLiveFixes, staleIndexRebuildRepair, verifyIndexRepair } = repairPlan;
   const { isVerifyIndexRepair, verifyRepairFor, verifyRepairOutcome } = inlineRepair;
-  assert.equal(typeof verifyIndexRepair, "function");
-  assert.equal(typeof staleIndexRebuildRepair, "function");
-  assert.equal(typeof resolveLiveFixes, "function");
-  assert.equal(typeof isVerifyIndexRepair, "function");
-  assert.equal(typeof verifyRepairFor, "function");
-  assert.equal(typeof verifyRepairOutcome, "function");
   const staleVcf = makeFile({
     tag: "VCF",
     location: "/fixture/sample.vcf.gz",

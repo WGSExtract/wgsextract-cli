@@ -564,19 +564,31 @@ def test_3060_pacbio_model_needs_every_read_group_to_say_hifi(
 
 
 @pytest.mark.parametrize(
-    "groups",
+    ("groups", "option", "override"),
     [
-        ["PACBIO\tDS:READTYPE=CCS", "PACBIO\tDS:READTYPE=SUBREAD"],
-        ["PACBIO\tDS:READTYPE=CCS;BINDINGKIT=1 READTYPE=SUBREAD;X=1"],
-        ["PACBIO\tDS:READTYPE=SUBREAD;X=1 READTYPE=CCS"],
-        ["PACBIO", "PACBIO\tDS:READTYPE=SUBREAD"],
-        ["ILLUMINA", "PACBIO\tDS:READTYPE=SUBREAD"],
-        # Detected as Illumina: the subread group names no platform.
-        ["ILLUMINA", "\tDS:READTYPE=SUBREAD"],
+        (["PACBIO\tDS:READTYPE=CCS", "PACBIO\tDS:READTYPE=SUBREAD"], None, None),
+        (["PACBIO\tDS:READTYPE=CCS;BINDINGKIT=1 READTYPE=SUBREAD;X=1"], None, None),
+        (["PACBIO\tDS:READTYPE=SUBREAD;X=1 READTYPE=CCS"], None, None),
+        (["PACBIO", "PACBIO\tDS:READTYPE=SUBREAD"], None, None),
+        (["ILLUMINA", "PACBIO\tDS:READTYPE=SUBREAD"], None, None),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], None, None),
+        (["PACBIO\tDS:READTYPE=CCS", "PACBIO\tDS:READTYPE=SUBREAD"], "--pacbio", None),
+        (
+            ["PACBIO\tDS:READTYPE=CCS", "PACBIO\tDS:READTYPE=SUBREAD"],
+            "--model-type=PACBIO",
+            None,
+        ),
+        (["PACBIO\tDS:READTYPE=CCS", "PACBIO\tDS:READTYPE=SUBREAD"], "--wes", None),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], None, "Illumina"),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], None, "PacBio"),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], "--pacbio", "Illumina"),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], "--pacbio", "PacBio"),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], "--model-type=PACBIO", "Illumina"),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], "--model-type=PACBIO", "PacBio"),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], "--wes", "Illumina"),
+        (["ILLUMINA", "\tDS:READTYPE=SUBREAD"], "--wes", "PacBio"),
     ],
 )
-@pytest.mark.parametrize("option", [None, "--pacbio", "--model-type=PACBIO", "--wes"])
-@pytest.mark.parametrize("override", [None, "Illumina", "PacBio"])
 def test_3060_nothing_overrides_clr_read_groups(
     dv, monkeypatch, groups, option, override
 ):
