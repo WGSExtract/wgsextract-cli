@@ -856,6 +856,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		}
 		deleted, err = deleteVerifiedOutputsLocked(
 			s.cancellableUnlink(ctx, inv),
+			inv.checkCatalogAliases,
 			req.DeleteFileIDs,
 			personFileMap,
 			inv.locations,

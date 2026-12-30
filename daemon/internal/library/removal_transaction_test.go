@@ -484,3 +484,115 @@ func TestRemovalCatalogParentCase(t *testing.T) {
 		}
 	}
 }
+
+// The scanned catalog names its own output through an absolute alternate
+// spelling. The access-only walk therefore reads the same catalog twice.
+func TestRemovePersonAbsoluteCatalogAlias(t *testing.T) {
+	for _, name := range []string{"identical", "conflicting", "partial conflict", "retained path conflict"} {
+		t.Run(name, func(t *testing.T) {
+			base := realTempDir(t)
+			root := filepath.Join(base, "data")
+			mg := filepath.Join(root, "genomes")
+			folder := filepath.Join(mg, "Alice")
+			alternate := filepath.Join(root, "Genomes", "Alice")
+			writeFile(t, filepath.Join(folder, "wgse", "made.vcf"), []byte(removalVCF))
+			if _, err := os.Stat(alternate); errors.Is(err, os.ErrNotExist) || PathKey(folder) == PathKey(alternate) {
+				t.Skip("requires case aliases with distinct Library path keys")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(alternate, "wgse", "made.vcf")
+			catalog := filepath.Join(folder, GenomeConfigFileName)
+			before := "[entry]\nname='Alice'\n[[files]]\npath='" + filepath.ToSlash(output) + "'\nrole='vcf'\norigin='generated'\n"
+			switch name {
+			case "retained path conflict":
+				// One view would rewrite the retained absolute path as a relative path.
+				keep := filepath.Join(alternate, "wgse", "keep.vcf")
+				writeFile(t, keep, []byte(removalVCF))
+				before += "[[files]]\npath='" + filepath.ToSlash(keep) + "'\nrole='vcf'\norigin='generated'\n"
+			case "conflicting", "partial conflict":
+				// Only one spelling resolves the relative record to the selected path.
+				before += "[[files]]\npath='wgse/made.vcf'\nrole='vcf'\norigin='generated'\n"
+			}
+			writeFile(t, catalog, []byte(before))
+			svc := NewService(Options{AllowedRoots: []string{root}, AllowedRootsAccessOnly: true, MyGenomesRoot: mg, RegistryPath: filepath.Join(base, "state", "library.json"), AllowDestructive: true})
+			defer svc.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			pid := PathID(folder)
+			preview, err := svc.PreviewRemovableOutputs(ctx, pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := []string{PathID(output)}
+			if name == "partial conflict" {
+				// Both views would be empty after both unlinks but would disagree after just the first.
+				ids = append(ids, PathID(filepath.Join(folder, "wgse", "made.vcf")))
+			}
+			result, err := svc.RemovePerson(ctx, pid, RemovePersonRequest{Version: preview.Version, Confirmed: true, DeleteOutputs: true, DeleteFileIDs: ids})
+			got, readErr := os.ReadFile(catalog)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			_, statErr := os.Stat(output)
+			if name != "identical" {
+				if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" || result != nil || statErr != nil || string(got) != before {
+					t.Fatalf("conflict must stop before unlink: result=%+v err=%v output=%v catalog=%s", result, err, statErr, got)
+				}
+				return
+			}
+			if err != nil || result == nil || result.RefreshRequired || len(result.Deleted) != 1 || result.Deleted[0] != output {
+				t.Fatalf("remove person: result=%+v err=%v output=%v catalog=%s", result, err, statErr, got)
+			}
+			if !errors.Is(statErr, os.ErrNotExist) || !strings.Contains(string(got), "removed = true") || strings.Contains(string(got), "made.vcf") {
+				t.Fatalf("removal not persisted: output=%v catalog=%s", statErr, got)
+			}
+		})
+	}
+}
+
+func TestRemovalCatalogViewsShareReplacementStamp(t *testing.T) {
+	svc, root, _, _ := newMutationTestFixture(t, true, true)
+	defer svc.Close()
+	folder := filepath.Join(root, "Alice")
+	output := filepath.Join(folder, "wgse", "made.vcf")
+	writeFile(t, output, []byte(removalVCF))
+	writeFile(t, filepath.Join(folder, GenomeConfigFileName), []byte("[entry]\nname='Alice'\n[[files]]\npath='wgse/made.vcf'\nrole='vcf'\norigin='generated'\n"))
+	ctx := t.Context()
+	inv, err := svc.scanForMutationLocked(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, release, err := svc.lockRemoval(ctx, inv, []string{PathID(output)}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	first := inv.catalogByFolder[PathKey(folder)]
+	dir := inv.catalogLock(first)
+	// Exercise two independent parses of the same locked input even on
+	// case-sensitive filesystems. Put the person view second.
+	other, before := ReadGenomeConfigConfined(ctx, dir, folder, inv.isOnlineOnly)
+	if other.Entry == nil || before == nil {
+		t.Fatal("missing second catalog view")
+	}
+	inv.allOverlays = []*MyGenomesEntry{other.Entry, first}
+	if err := inv.checkCatalogAliases([]string{PathKey(output)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(output); err != nil {
+		t.Fatal(err)
+	}
+	if err := inv.reconcileDeletedOutputs(ctx, []string{output}); err != nil {
+		t.Fatal(err)
+	}
+	_, saved := ReadGenomeConfigConfined(ctx, dir, folder, inv.isOnlineOnly)
+	if saved == nil || sameOptionalStamp(before, saved) {
+		t.Fatal("catalog was not replaced")
+	}
+	for _, view := range inv.allOverlays {
+		if !sameOptionalStamp(saved, view.ConfigStamp) || len(view.Files) != 0 {
+			t.Fatal("catalog view still refers to the old file")
+		}
+	}
+}

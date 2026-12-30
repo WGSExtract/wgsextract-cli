@@ -20,8 +20,12 @@ the person catalog when removing the person. Keep the locks through persistence.
 The CLI and app both use `.genome-config.toml.lock` for a catalog save.
 On macOS, folder spellings share a lock only if the open folders have the same
 complete identity and the filenames match. This keeps distinct folders on
-case-sensitive volumes separate. A catalog listing a hard link to a selected
-file still needs a lock; removal stops if its folder cannot accept one.
+case-sensitive volumes separate. Before unlinking anything, the app checks
+that writers sharing a lock agree on which records each unlink removes and
+what the resulting catalog would contain. It saves that cleanup once and
+shares the new stamp before saving any separate person removal. A catalog
+listing a hard link to a selected file still needs a lock; removal stops if
+its folder cannot accept one.
 
 Removal uses the active folder permissions under the server and Library policy
 locks. It does not write or lock `config.toml` or sample facts. The app's

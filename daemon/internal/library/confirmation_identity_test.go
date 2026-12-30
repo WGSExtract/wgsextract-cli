@@ -43,7 +43,7 @@ func TestDeletionStopsWhenOnlyTheCompleteFileIDChanged(t *testing.T) {
 		return file, sidecar
 	}
 	remove := func(confirmed, confirmedIndex FileStamp) error {
-		_, err := deleteVerifiedOutputsLocked(UnlinkVerifiedFile,
+		_, err := deleteVerifiedOutputsLocked(UnlinkVerifiedFile, nil,
 			[]string{PathID(made)}, generated,
 			map[string]string{PathID(made): made}, map[string]FileStamp{PathID(made): confirmed},
 			[]string{root}, nil, nil, true, true,
@@ -149,7 +149,7 @@ func TestRemovalExplicitLegacyGuardNeedsCompleteIdentity(t *testing.T) {
 	}
 	id := PathID(path)
 	remove := func(st FileStamp, explicit map[string][5]int64) error {
-		_, err := deleteVerifiedOutputsLocked(UnlinkVerifiedFile, []string{id}, map[string]LibraryFile{id: {ID: id, Name: "made.bam", Origin: OriginGenerated}}, map[string]string{id: path}, map[string]FileStamp{id: st}, []string{root}, nil, nil, true, false, nil, explicit)
+		_, err := deleteVerifiedOutputsLocked(UnlinkVerifiedFile, nil, []string{id}, map[string]LibraryFile{id: {ID: id, Name: "made.bam", Origin: OriginGenerated}}, map[string]string{id: path}, map[string]FileStamp{id: st}, []string{root}, nil, nil, true, false, nil, explicit)
 		return err
 	}
 	legacy := verified.Stamp

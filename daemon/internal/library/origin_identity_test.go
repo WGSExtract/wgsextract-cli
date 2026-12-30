@@ -84,7 +84,7 @@ func TestSharedIndexIsKeptForAFileWithTheSame64BitID(t *testing.T) {
 			if len(items) != 1 || (len(items[0].Indexes) == 1) != tc.wantDeleted {
 				t.Errorf("plan %+v, want the index in it: %v", items, tc.wantDeleted)
 			}
-			if _, err := deleteVerifiedOutputsLocked(UnlinkVerifiedFile, []string{"bam"}, map[string]LibraryFile{"bam": file},
+			if _, err := deleteVerifiedOutputsLocked(UnlinkVerifiedFile, nil, []string{"bam"}, map[string]LibraryFile{"bam": file},
 				locations, stamps, []string{root}, nil, nil, true, true, nil, nil); !tc.wantDeleted {
 				if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" {
 					t.Fatalf("incomplete or different output identity: %v", err)

@@ -614,6 +614,7 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 	}
 	deleted, err := deleteVerifiedOutputsLocked(
 		s.cancellableUnlink(ctx, inv),
+		inv.checkCatalogAliases,
 		req.FileIDs,
 		candidateFiles,
 		inv.locations,
@@ -663,6 +664,7 @@ func (s *Service) persistOutputDeletion(ctx context.Context, inv *mutationInvent
 // deleteVerifiedOutputsLocked validates every requested file and sidecar before unlinking any.
 func deleteVerifiedOutputsLocked(
 	unlink func(VerifiedFile, []string, *FileStamp) error,
+	checkCatalogs func([]string) error,
 	fileIDs []string,
 	candidateFiles map[string]LibraryFile,
 	locations map[string]string,
@@ -796,6 +798,11 @@ func deleteVerifiedOutputsLocked(
 		}
 	}
 
+	if checkCatalogs != nil {
+		if err := checkCatalogs(planOrder); err != nil {
+			return nil, err
+		}
+	}
 	deleted := make([]string, 0, len(planOrder))
 	for _, key := range planOrder {
 		target := planByKey[key]
@@ -857,6 +864,8 @@ func (inv *mutationInventory) reconcileDeletedOutputs(ctx context.Context, delet
 		dropFileFromAllRegistryPrimaries(fid, inv.reg)
 	}
 	var errs []error
+	// Mutate every writing view, but attempt the shared replacement only once.
+	saved := map[*os.File]*FileStamp{}
 	for _, ov := range inv.allOverlays {
 		if ov == nil || ov.Folder == "" || ov.Malformed || ov.ConfigOnlineOnly {
 			continue
@@ -875,10 +884,31 @@ func (inv *mutationInventory) reconcileDeletedOutputs(ctx context.Context, delet
 		if len(affected) == 0 || !isAuthorizedCatalogDir(ov.Folder, inv.normRoots, inv.normMG) {
 			continue
 		}
-		if removeFilesFromEntry(ov, affected) {
-			if err := inv.removalLocks.writeGenomeConfigConfined(ctx, ov, inv.isOnlineOnly, nil); err != nil {
-				errs = append(errs, err)
-			}
+		if !removeFilesFromEntry(ov, affected) {
+			continue
+		}
+		lock := inv.catalogLock(ov)
+		if lock == nil {
+			errs = append(errs, errLibraryChanged(""))
+			continue
+		}
+		if _, attempted := saved[lock]; attempted {
+			continue
+		}
+		saved[lock] = nil
+		if err := inv.removalLocks.writeGenomeConfigConfined(ctx, ov, inv.isOnlineOnly, nil); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		saved[lock] = ov.ConfigStamp
+	}
+	// A subsequent person save must compare against the cleanup replacement.
+	for _, ov := range inv.allOverlays {
+		if ov == nil {
+			continue
+		}
+		if stamp := saved[inv.catalogLock(ov)]; stamp != nil {
+			ov.ConfigStamp = stamp
 		}
 	}
 	return errors.Join(errs...)
