@@ -10,8 +10,8 @@ on the CPU, and call_variants:
   image can't run under Docker Desktop's emulation on Apple Silicon (#665).
 - on **Linux x86-64**, with ONNX Runtime: on an NVIDIA GPU through CUDA, or on
   the CPU (see [Linux x86-64 and NVIDIA GPUs](#linux-x86-64-and-nvidia-gpus-cuda)).
-- on **Linux ARM64**, as a [local CPU package](#linux-arm64-cpu-package)
-  with a private ONNX Runtime build. This package is not published.
+- on **Linux ARM64**, as a [CPU package](#linux-arm64-cpu-package)
+  with a private ONNX Runtime build, published in `linux-deepvariant-6`.
 - on **Windows x64**, with ONNX Runtime on the CPU (see [Windows x64](#windows-x64-cpu)).
 
 The WGS model is qualified on Apple Silicon and Linux x86-64, and on Linux
@@ -393,12 +393,13 @@ filters are all identical to Google's, as is a synthetic genome's VCF
 ### Installing on Linux
 
 From a checkout of this repository, `pixi install -e deepvariant` installs the
-CUDA build from `linux-deepvariant-4` (0.4.0, build 2), pinned by its checksum (about
-3.9 GB; needs an NVIDIA driver for CUDA 12), and `call small --caller deepvariant` finds it
+CUDA build from `linux-deepvariant-6` (0.4.3, build 0), pinned by its checksum (about
+3.9 GB; needs an NVIDIA driver for CUDA 12.9), and `call small --caller deepvariant` finds it
 there without `PATH`. Updating WGS Extract preserves an existing optional
-`deepvariant` environment. To upgrade from 0.3.1 or another older version,
-rerun `pixi install -e deepvariant` from the updated checkout before calling
-haploid chrX/Y/MT. A `wgse-deepvariant` on `PATH` comes first, so remove an
+`deepvariant` environment. To upgrade an older native package,
+rerun `pixi install -e deepvariant` from the updated checkout. Version 0.4.3
+includes the CUDA shutdown fix and the 0.4.2 output-integrity fixes; updating
+the CLI alone does not replace an existing optional environment. A `wgse-deepvariant` on `PATH` comes first, so remove an
 older standalone install (such as 0.2.0, which sends ONT reads to Google's
 image) from `PATH`. Then download, check and unpack just the weights, which
 have the WGS and ONT_R104 models, and set `deepvariant_weights` in
@@ -406,24 +407,33 @@ have the WGS and ONT_R104 models, and set `deepvariant_weights` in
 
 ```bash
 mkdir wgse-deepvariant-weights && cd wgse-deepvariant-weights
-gh release download linux-deepvariant-4 -R WGSExtract/wgsextract-cli \
+gh release download linux-deepvariant-6 -R WGSExtract/wgsextract-cli \
   -p 'wgse-deepvariant-weights-*' -p SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS && tar -xzf wgse-deepvariant-weights-1.10.0.tar.gz
 ```
 
-Otherwise, download the whole `linux-deepvariant-4` prerelease into an empty
+Otherwise, download the whole `linux-deepvariant-6` prerelease into an empty
 directory and check it:
 
 ```bash
 mkdir wgse-deepvariant && cd wgse-deepvariant
-gh release download linux-deepvariant-4 -R WGSExtract/wgsextract-cli
+gh release download linux-deepvariant-6 -R WGSExtract/wgsextract-cli
 sha256sum -c SHA256SUMS
 tar -xzf wgse-deepvariant-weights-1.10.0.tar.gz
 ```
 
+The published 0.4.3 assets have these SHA-256 digests:
+
+| Asset | SHA-256 |
+| --- | --- |
+| `wgse-deepvariant-0.4.3-linux64_cpu_wgse_0.conda` | `ad8f11e66f5f7c5163518bb24af304f389e208f31caa9bbdd475d18c0d55371e` |
+| `wgse-deepvariant-0.4.3-linux64_cuda129_wgse_0.conda` | `30373d6770985378c34f64c52d47f0d358dd3e591349f49b7fca983239295717` |
+| `wgse-deepvariant-0.4.3-linuxaarch64_cpu_wgse_0.conda` | `1b707a2bf194bd5679613e1b870423e4e332eed4dd7fb084493b73e1aed8f870` |
+| `wgse-deepvariant-weights-1.10.0.tar.gz` | `20e30bf1a6a35643498ce1cef111169ee068fd68287aca7ffdd01326e267bdb3` |
+
 Continue only if every file reports `OK`. Then install the package into a Pixi
 environment of its own, with this `pixi.toml` beside it (for the CPU-only
-build, name `..._cpu_wgse_2.conda` and use `platforms = ["linux-64"]`):
+build, name `wgse-deepvariant-0.4.3-linux64_cpu_wgse_0.conda` and use `platforms = ["linux-64"]`):
 
 ```toml
 [workspace]
@@ -432,7 +442,7 @@ channels = ["conda-forge", "bioconda"]
 platforms = [{ name = "linux-64-cuda", platform = "linux-64", cuda = "12" }]
 
 [dependencies]
-wgse-deepvariant = { path = "./wgse-deepvariant-0.4.0-linux64_cuda129_wgse_2.conda" }
+wgse-deepvariant = { path = "./wgse-deepvariant-0.4.3-linux64_cuda129_wgse_0.conda" }
 ```
 
 ```bash
@@ -534,6 +544,26 @@ on `PATH`; it has not been tried on a second computer.
 
 ## Linux ARM64 CPU package
 
+The published CPU package is in `linux-deepvariant-6`. Download and verify its
+archives as in [Installing on Linux](#installing-on-linux), then use this
+`pixi.toml` in a separate directory:
+
+```toml
+[workspace]
+name = "wgse-deepvariant-arm64"
+channels = ["conda-forge", "bioconda"]
+platforms = ["linux-aarch64"]
+
+[dependencies]
+wgse-deepvariant = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-deepvariant-6/wgse-deepvariant-0.4.3-linuxaarch64_cpu_wgse_0.conda", sha256 = "1b707a2bf194bd5679613e1b870423e4e332eed4dd7fb084493b73e1aed8f870" }
+```
+
+Run `pixi install`, put that environment's `bin` directory on `PATH`, and set
+`deepvariant_weights` to the extracted weights folder. This does not add ARM64
+to the repository's optional CUDA environment.
+
+### Building the ARM64 package
+
 On a Linux aarch64 host with Pixi, run this from the repository root. Rattler
 builds the CPU package and tests the installed executable and its library
 linkage. The build downloads sources and build dependencies, but no weights.
@@ -579,9 +609,16 @@ executables), and check the archives against the published digests:
 
 ```bash
 mkdir wgse-deepvariant && cd wgse-deepvariant
-gh release download macos-deepvariant-4 -R WGSExtract/wgsextract-cli
+gh release download macos-deepvariant-7 -R WGSExtract/wgsextract-cli
 shasum -a 256 -c SHA256SUMS
 ```
+
+`macos-deepvariant-7` contains the qualified 0.4.3 executable and WGS weights:
+
+| Asset | SHA-256 |
+| --- | --- |
+| `wgse-deepvariant-0.4.3-macos-arm64.tar.gz` | `457e1ceaf876548eae385f04a2a0300c7d37ea8f4aecaa57dc6f7f1e8f201444` |
+| `wgse-deepvariant-weights-1.10.0-wgs.tar.gz` | `a0f8164ab3f6c6bc5a4d51f27716c1ca2ca2115cd33edcf4a98a4bfd158ed3ae` |
 
 Continue only if every archive reports `OK`. Then unpack both and put the
 binary's `bin` folder on `PATH` (add the `export` line to your shell profile to

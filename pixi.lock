@@ -1765,7 +1765,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libnvjitlink-12.9.86-hecca717_2.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libprotobuf-7.35.1-h8a00109_4.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libpsl-0.23.1-hb13e988_3.conda
-      - conda: https://conda.anaconda.org/conda-forge/linux-64/libre2-11-2025.11.05-h02ca46f_4.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/libre2-11-2026.12.08-h02ca46f_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libssh2-1.11.1-h1814cea_3.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_7.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/libstdcxx-ng-16.2.0-hdf11a46_7.conda
@@ -1773,12 +1773,12 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/ncurses-6.6-hdb14827_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/onnxruntime-cpp-1.31.1-h5ee9576_201_cuda129.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/openssl-3.6.5-h781a0a9_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/linux-64/re2-2025.11.05-hbf548d4_4.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/re2-2026.12.08-hbf548d4_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/cuda-cudart_linux-64-12.9.79-h3f2d84a_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/cuda-version-12.9-h4f385c5_3.conda
-      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-deepvariant-4/wgse-deepvariant-0.4.0-linux64_cuda129_wgse_2.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-deepvariant-6/wgse-deepvariant-0.4.3-linux64_cuda129_wgse_0.conda
   default:
     channels:
     - url: https://conda.anaconda.org/conda-forge/
@@ -21587,9 +21587,9 @@ packages:
     - libraqm >=0.11.0,<0.12.0a0
   size: 34854
   timestamp: 1796258429912
-- conda: https://conda.anaconda.org/conda-forge/linux-64/libre2-11-2025.11.05-h02ca46f_4.conda
-  sha256: 0c49508a9525f89e9195155e106ae8c9fb57ddf46e5111f98d7f3227976c6a15
-  md5: 2992bcf0ff620215b8427fcafad4afe8
+- conda: https://conda.anaconda.org/conda-forge/linux-64/libre2-11-2026.12.08-h02ca46f_0.conda
+  sha256: 79a9ec0ea93564f2c03bca46e38bde97bdeccffebe8de767837a53bc7a33da25
+  md5: 77f14c8d2101f16c3cf15b0491ec4c6f
   depends:
   - __glibc >=2.17,<3.0.a0
   - libabseil * cxx17*
@@ -21597,14 +21597,14 @@ packages:
   - libgcc >=15
   - libstdcxx >=15
   constrains:
-  - re2 2025.11.05.*
+  - re2 2026.12.08.*
   license: BSD-3-Clause
   license_family: BSD
   run_exports:
     weak:
-    - libre2-11 >=2025.11.5
-  size: 210773
-  timestamp: 1794259694608
+    - libre2-11 >=2026.12.8
+  size: 210020
+  timestamp: 1796768245616
 - conda: https://conda.anaconda.org/conda-forge/linux-64/libsais-2.12.2-hebe6cf0_0.conda
   sha256: 8afdf075043d208e61415508dd708123c972ef27ae1355d9a3268a5bb6c5e1b4
   md5: 0a5c3262d730d96cacf202cff9a9572b
@@ -24287,19 +24287,19 @@ packages:
     - qt6-main >=6.12.1,<7.0a0
   size: 65371793
   timestamp: 1795466746540
-- conda: https://conda.anaconda.org/conda-forge/linux-64/re2-2025.11.05-hbf548d4_4.conda
-  sha256: 54a40d376a64b91b1a91decb1d4986f189cfb26fd4cdaddd850e5aafa092500d
-  md5: f05fcc2734b47231b9a5623c6d4f43ac
+- conda: https://conda.anaconda.org/conda-forge/linux-64/re2-2026.12.08-hbf548d4_0.conda
+  sha256: f8bf761bf60596c8a2800226e44a5761e6639b49cebe82c076cc70359df2d0d7
+  md5: ffb2caff3550d48730619559a0726090
   depends:
-  - libre2-11 2025.11.05 h02ca46f_4
+  - libre2-11 2026.12.08 h02ca46f_0
   license: BSD-3-Clause
   license_family: BSD
   run_exports:
     weak:
-    - libre2-11 >=2025.11.5
+    - libre2-11 >=2026.12.8
     - re2
-  size: 27771
-  timestamp: 1794259700856
+  size: 27846
+  timestamp: 1796768250612
 - conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-h45f7bd0_2.conda
   sha256: ccbf9d768e84148486f7145aafb4c2ded28c8ce507530b48df17a52a9167a9fb
   md5: 2a6fecc9661378a6a5d79e8df9e2ed19
@@ -44598,24 +44598,25 @@ packages:
   channel: null
   license: GPL-3.0-or-later
   timestamp: 1798436381403
-- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-deepvariant-4/wgse-deepvariant-0.4.0-linux64_cuda129_wgse_2.conda
+- conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-deepvariant-6/wgse-deepvariant-0.4.3-linux64_cuda129_wgse_0.conda
   subdir: linux-64
-  sha256: 77d983c6839cbc9741270d2a5ee059426320646d3fda0bf1c75df3d80a239d85
+  sha256: 30373d6770985378c34f64c52d47f0d358dd3e591349f49b7fca983239295717
   depends:
   - onnxruntime-cpp 1.31.1.* *_cuda129
-  - libgcc >=16
-  - libstdcxx >=16
   - __glibc >=2.28,<3.0.a0
-  - libre2-11 >=2025.11.5
-  - re2
-  - onnxruntime-cpp >=1.31.1,<1.31.2.0a0
+  - libstdcxx >=16
+  - libgcc >=16
+  - htslib >=1.25,<1.26.0a0
   - libprotobuf >=7.35.1,<7.35.2.0a0
-  - libzlib >=1.3.2,<2.0a0
   - libabseil >=20260817.0,<20260818.0a0
   - libabseil * cxx17*
-  - htslib >=1.25,<1.26.0a0
+  - onnxruntime-cpp >=1.31.1,<1.31.2.0a0
+  - libzlib >=1.3.2,<2.0a0
+  - libre2-11 >=2026.12.8
+  - re2
+  channel: null
   license: BSD-3-Clause AND GPL-3.0-or-later
-  timestamp: 1795083572634
+  timestamp: 1798588311072
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-longphase-1/longphase-2.1.1-linuxaarch64_wgse_2.conda
   subdir: linux-aarch64
   sha256: 266f2e9f812cad52951c1a5b0f7afd7f5d75bb924d3956840e099199a6f66c85
