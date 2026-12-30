@@ -84,15 +84,13 @@ def test_conversion_reads_the_gzipped_body(tmp_path):
     assert text.startswith(head)
     body_text = text[len(head) :]
     assert body_text.endswith("\n") and body_text.count("\n") == 579070
-    with out.open(encoding="utf-8") as stream:
-        rows = (
-            line.rstrip("\r\n").split("\t")
-            for line in stream
-            if not line.startswith("#")
-        )
-        assert tally.sites == sum(
-            1 for row in rows if len(row) == 4 and row[1].isdigit()
-        )
+    chroms = re.findall(
+        r"^[^#\t\r\n][^\t\r\n]*\t([^\t\r\n]+)\t[^\t\r\n]+\t[^\t\r\n]+\r?$",
+        body_text,
+        re.MULTILINE,
+    )
+    assert len(chroms) == 579070
+    assert tally.sites == sum(1 for chrom in chroms if chrom.isdigit())
 
     first5 = [line.rstrip("\r") for line in body_text.split("\n", 5)[:5]]
     assert first5[0] == "rs3094315\t1\t742429\tAG"
