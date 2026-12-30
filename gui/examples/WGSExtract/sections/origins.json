@@ -1,13 +1,6 @@
 [
   {
-    "id": "origins-pane",
-    "title": "sections.origins.title",
-    "iconName": "ancestry",
-    "textIcon": "🧑‍🤝‍🧑"
-  },
-  {
     "id": "admixture-calculator",
-    "subsection": true,
     "title": "sections.admixture.calculator.title",
     "subtitle": "sections.admixture.calculator.subtitle",
     "iconName": "ancestry",
@@ -153,7 +146,6 @@
   },
   {
     "id": "haplogroup-analysis",
-    "subsection": true,
     "title": "sections.ancestry.haplogroup-analysis.title",
     "iconName": "ancestry-tree",
     "textIcon": "🌳",
@@ -482,7 +474,6 @@
   },
   {
     "id": "haplogroup-analysis-mt",
-    "subsection": true,
     "title": "sections.ancestry.haplogroup-analysis-mt.title",
     "iconName": "ancestry-tree",
     "textIcon": "🌳",

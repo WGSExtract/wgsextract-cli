@@ -219,10 +219,11 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
                             "Polygenic score data",
                         )
                     )
-                if not _present(folder / f"{pgs_id}_{params.build}.txt.gz"):
+                effective_build = params.build or "GRCh38"
+                if not _present(folder / f"{pgs_id}_{effective_build}.txt.gz"):
                     missing.append(
                         Asset(
-                            f"PGS Catalog scoring file {pgs_id} ({params.build})",
+                            f"PGS Catalog scoring file {pgs_id} ({effective_build})",
                             (f"{pgs.WEIGHTS_ROOT}/{pgs_id}/",),
                             folder,
                             "analysis",

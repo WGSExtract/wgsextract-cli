@@ -231,7 +231,7 @@ def _pgs_needs_calibration(
     from wgsextract_cli.core.pgs_reference import needs_calibration_reference_for
 
     return needs_calibration_reference_for(
-        build=params.build,
+        build=params.build or "GRCh38",
         scoring_file=params.scoring_file,
         pgs_id=params.pgs_id,
         pgs_ids=params.pgs_ids,
@@ -326,7 +326,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                     # The Catalog supplies the actual weights filename at run time.
                     (
                         f"{pgs.WEIGHTS_ROOT}/{id}/",
-                        folder / f"{id}_{pgs_params.build}.txt.gz",
+                        folder / f"{id}_{pgs_params.build or 'GRCh38'}.txt.gz",
                     ),
                 ]
             )

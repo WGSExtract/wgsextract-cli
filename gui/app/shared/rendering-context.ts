@@ -53,7 +53,11 @@ function valuesForUIMode(state: StateLike): { fieldValues: ValueMap; checkedOpti
     const checked: CheckedOptionsInput = { ...(state.checkedOptions ?? {}) };
     if (state.manifest) {
         for (const control of allControls(state.manifest)) {
-            if ((control.kind === "dropdown" || control.kind === "radio") && (fieldValues[control.id] == null || fieldValues[control.id] === "")) {
+            const allowsEmpty = (control.options ?? []).some((option) => option.id === "");
+            if (
+                (control.kind === "dropdown" || control.kind === "radio") &&
+                (fieldValues[control.id] == null || (fieldValues[control.id] === "" && !allowsEmpty))
+            ) {
                 const def = controlDefaultValue(control);
                 if (def) {
                     fieldValues[control.id] = def;

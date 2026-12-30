@@ -407,13 +407,6 @@
       ]
     },
     {
-      "sectionInclude": "origins.json",
-      "includeParams": {
-        "INPUT": "bam_path",
-        "KIT_SOURCE": "__never__"
-      }
-    },
-    {
       "id": "typing",
       "title": "sections.cli.typing.title",
       "subtitle": "sections.cli.typing.subtitle",

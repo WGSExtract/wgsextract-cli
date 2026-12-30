@@ -667,6 +667,9 @@ def run_impute(params: CallImputeParams) -> None:
     )
     logging.info(f"Imputing {', '.join(chroms)} with {tool} into {out_vcf}")
     raw_report_dict: dict[str, object] | None = None
+    raw_report_build: str | None = None
+    raw_report_vendor: str = ""
+    raw_output_info = None
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_impute_"
     ) as tmp:
@@ -692,6 +695,8 @@ def run_impute(params: CallImputeParams) -> None:
                 threads=threads,
             )
             raw_report_dict = report.to_dict()
+            raw_report_build = report.source_build
+            raw_report_vendor = report.vendor
             parts, metrics = _beagle(
                 params,
                 report.sample,
@@ -712,7 +717,56 @@ def run_impute(params: CallImputeParams) -> None:
             parts, metrics = _beagle(params, sample, panels, threads, memory, work)
         with safe_output(out_vcf) as staged:
             _label(parts, tool, version, params, work, staged, threads=threads)
-    ensure_vcf_indexed(out_vcf)
+        ensure_vcf_indexed(out_vcf)
+        if params.merge_original and params.vcf_input is not None:
+            import shutil
+
+            orig_vcf = str(Path(params.vcf_input).expanduser())
+            orig_work = work / "original_for_merge.vcf.gz"
+            view_cmd = ["bcftools", "view"]
+            if params.sample:
+                view_cmd += ["-s", params.sample]
+            view_cmd += ["-O", "z", "-o", str(orig_work), orig_vcf]
+            run_command(view_cmd, check=True)
+            ensure_vcf_indexed(str(orig_work))
+            imputed_copy = work / "imputed_before_merge.vcf.gz"
+            shutil.copyfile(out_vcf, imputed_copy)
+            ensure_vcf_indexed(str(imputed_copy))
+            with safe_output(out_vcf) as staged:
+                run_command(
+                    [
+                        "bcftools",
+                        "concat",
+                        "-a",
+                        "-D",
+                        "-O",
+                        "z",
+                        "-o",
+                        staged,
+                        str(imputed_copy),
+                        str(orig_work),
+                    ],
+                    check=True,
+                )
+            ensure_vcf_indexed(out_vcf)
+        should_emit_raw = raw_mode and (
+            params.emit_raw if params.emit_raw is not None else True
+        )
+        if should_emit_raw and params.raw_input is not None and raw_report_build:
+            from wgsextract_cli.core.microarray.imputed_raw import (
+                export_imputed_microarray,
+            )
+
+            raw_output_info = export_imputed_microarray(
+                raw_input=Path(params.raw_input).expanduser(),
+                imputed_vcf=Path(out_vcf),
+                outdir=Path(outdir),
+                work=work,
+                source_build=raw_report_build,
+                vendor=raw_report_vendor,
+                reflib=reflib,
+                merge_original=bool(params.merge_original),
+            )
     metrics.update(
         tool=tool,
         tool_version=version,
@@ -724,8 +778,29 @@ def run_impute(params: CallImputeParams) -> None:
     )
     result = current_result()
     if raw_report_dict is not None:
-        result.set_details({"raw_conversion": raw_report_dict})
+        details: dict[str, object] = {"raw_conversion": raw_report_dict}
+        if raw_output_info is not None:
+            details["imputed_microarray"] = {
+                "path": str(raw_output_info.output_path),
+                "build": raw_output_info.output_build,
+                "vendor_style": raw_output_info.vendor_style,
+                "merged_original": raw_output_info.merged_original,
+                "lifted_back": raw_output_info.lifted_back,
+                "imputed_sites": raw_output_info.imputed_sites,
+            }
+        result.set_details(details)
     result.add_output(out_vcf, "imputed_variants", metrics=metrics)
+    if raw_output_info is not None:
+        result.add_output(
+            str(raw_output_info.output_path),
+            "imputed_microarray",
+            metrics={
+                "output_build": raw_output_info.output_build,
+                "merged_original": raw_output_info.merged_original,
+                "lifted_back": raw_output_info.lifted_back,
+                "imputed_sites": raw_output_info.imputed_sites,
+            },
+        )
     result.add_metrics(**metrics)
     site_filter = (
         f" or INFO < {params.min_info:g}" if params.min_info is not None else ""

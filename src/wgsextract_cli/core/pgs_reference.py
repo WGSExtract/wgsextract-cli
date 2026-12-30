@@ -339,6 +339,57 @@ def path(reflib: str | None = None) -> Path:
     return folder(reflib) / NAME
 
 
+def catalog_folder(reflib: str | None = None) -> Path:
+    return folder(reflib) / "catalog"
+
+
+def installed(reflib: str | None = None) -> bool:
+    file = path(reflib)
+    return file.is_file() and reference_sha256(file) == SHA256
+
+
+def curated_catalog_installed(reflib: str | None = None) -> bool:
+    from wgsextract_cli.core import pgs
+
+    root = catalog_folder(reflib)
+    return all(
+        (root / f"{pgs_id}_{BUILD}.txt.gz").is_file() for pgs_id in pgs.CURATED.values()
+    )
+
+
+def install(
+    reflib: str | None = None,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelEvent | None = None,
+) -> Path:
+    """Download and verify the PGS calibration reference into ``reflib``."""
+    from wgsextract_cli.core import execution_context
+
+    with execution_context.bound(allow_downloads=True):
+        load(reflib, progress=progress, cancel=cancel)
+    return path(reflib)
+
+
+def install_curated_catalog(
+    reflib: str | None = None,
+    *,
+    cancel: CancelEvent | None = None,
+) -> list[Path]:
+    """Pre-fetch the curated GRCh38 PGS Catalog weight files into ``reflib``."""
+    from wgsextract_cli.core import execution_context, pgs
+
+    root = catalog_folder(reflib)
+    root.mkdir(parents=True, exist_ok=True)
+    installed_paths: list[Path] = []
+    with execution_context.bound(allow_downloads=True):
+        for pgs_id in dict.fromkeys(pgs.CURATED.values()):
+            if cancel and cancel.is_set():
+                break
+            installed_paths.append(pgs.catalog_file(pgs_id, BUILD, root))
+    return installed_paths
+
+
 @large_reference_cache
 @functools.lru_cache(maxsize=2)
 def _load(file: str, mtime: float) -> PgsReference:

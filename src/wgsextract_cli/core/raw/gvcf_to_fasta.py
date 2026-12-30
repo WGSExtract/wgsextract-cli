@@ -101,6 +101,7 @@ class GvcfToFastaStats:
     called_het_del_bases: int = 0
     insertion_contigs: int = 0
     unread_bases: int = 0
+    ref_n_bases: int = 0
     records_applied: int = 0
     records_filtered: int = 0
     warnings: list[str] = field(default_factory=list)
@@ -115,6 +116,7 @@ class GvcfToFastaStats:
         self.called_het_del_bases += other.called_het_del_bases
         self.insertion_contigs += other.insertion_contigs
         self.unread_bases += other.unread_bases
+        self.ref_n_bases += other.ref_n_bases
         self.records_applied += other.records_applied
         self.records_filtered += other.records_filtered
         self.warnings.extend(other.warnings)
@@ -130,6 +132,7 @@ class GvcfToFastaStats:
             "called_het_del_bases": self.called_het_del_bases,
             "insertion_contigs": self.insertion_contigs,
             "unread_bases": self.unread_bases,
+            "ref_n_bases": self.ref_n_bases,
             "records_applied": self.records_applied,
             "records_filtered": self.records_filtered,
         }
@@ -776,6 +779,7 @@ def _tally_contig_stats(
     b_arr = np.frombuffer(buf, dtype=np.uint8)
     r_arr = np.frombuffer(ref_bytes, dtype=np.uint8)
     unread = 0
+    ref_n = 0
     hom_del = 0
     het_del = 0
     het_snv = 0
@@ -793,7 +797,11 @@ def _tally_contig_stats(
         chunk_len = end - start
 
         is_n = b_chunk == _N_ORD
-        n_unread = int(np.count_nonzero(is_n))
+        is_ref_n = r_chunk == _N_ORD if ref_sanitized else ~acgt_upper_lut[r_chunk]
+        n_buf_n = int(np.count_nonzero(is_n))
+        n_ref_n = int(np.count_nonzero(is_n & is_ref_n))
+        n_unread = n_buf_n - n_ref_n
+        ref_n += n_ref_n
         unread += n_unread
 
         if ref_sanitized:
@@ -802,7 +810,7 @@ def _tally_contig_stats(
             diff_mask = ((b_chunk != r_chunk) | (~acgt_upper_lut[r_chunk])) & (~is_n)
         diff_idx = np.flatnonzero(diff_mask)
         n_diff = len(diff_idx)
-        called_ref += chunk_len - n_unread - n_diff
+        called_ref += chunk_len - n_buf_n - n_diff
 
         if n_diff:
             sub_b = b_chunk[diff_idx]
@@ -820,6 +828,7 @@ def _tally_contig_stats(
             called_ref += sub_acgt - sub_hom_alt
 
     stats.unread_bases += unread
+    stats.ref_n_bases += ref_n
     stats.called_hom_del_bases += hom_del
     stats.called_het_del_bases += het_del
     stats.called_het_snvs += het_snv

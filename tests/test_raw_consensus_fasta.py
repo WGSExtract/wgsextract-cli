@@ -1261,10 +1261,12 @@ def test_2643_vectorized_gvcf_conversion_and_tally_edge_equivalence() -> None:
             cons_buf, ref_in, 2, st_vec, ref_sanitized=sanitized
         )
         # Check exact tallies against known edits:
-        # 70 N's in prefix + 1 N in cons_tail = 71 unread
+        # 70 N's in prefix are unread; the 1 N in cons_tail aligns to a ref N
+        # and is counted as ref_n_bases rather than unread_bases.
         # 1 R at boundary-2 + 2 het SNVs (R, Y) in cons_tail = 3 het SNVs
         # 1 '-' hom del, 1 'B' het del in cons_tail
-        assert st_vec.unread_bases == 71
+        assert st_vec.unread_bases == 70
+        assert st_vec.ref_n_bases == 1
         assert st_vec.called_hom_del_bases == 1
         assert st_vec.called_het_del_bases == 1
         assert st_vec.called_het_snvs == 3
@@ -1275,7 +1277,7 @@ def test_2643_vectorized_gvcf_conversion_and_tally_edge_equivalence() -> None:
         )
         assert st_vec.called_hom_alt_snvs == exp_tail_hom_alt
         assert st_vec.called_ref_bases == (
-            len(cons_buf) - 71 - 1 - 1 - 3 - exp_tail_hom_alt
+            len(cons_buf) - 70 - 1 - 1 - 1 - 3 - exp_tail_hom_alt
         )
         assert st_vec.insertion_contigs == 2
 

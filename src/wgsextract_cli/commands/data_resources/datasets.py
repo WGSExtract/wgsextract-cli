@@ -132,6 +132,24 @@ def run_ancestry_reference(params: _DataOp, *, delete: bool = False) -> None:
     logging.info(f"Installed the {name}: {path}, {regions.name}, {painting.name}")
 
 
+def run_pgs_reference(params: _DataOp, *, delete: bool = False) -> None:
+    from wgsextract_cli.core import pgs_reference
+
+    reflib = _library(params.ref)
+    name = "polygenic score calibration reference and curated trait weights"
+    if delete:
+        _delete(name, [pgs_reference.folder(reflib)])
+        return
+    cal_path = pgs_reference.install(reflib, cancel=cancel_event())
+    current_result().add_output(cal_path, "reference_resource")
+    weight_paths = pgs_reference.install_curated_catalog(reflib, cancel=cancel_event())
+    for weight_path in weight_paths:
+        current_result().add_output(weight_path, "reference_resource")
+    logging.info(
+        f"Installed the {name}: {cal_path.name} and {len(weight_paths)} curated trait files."
+    )
+
+
 def run_yleaf_reference(params: _DataOp, *, delete: bool = False) -> None:
     from wgsextract_cli.core.ref_library.resolver import library_roots
     from wgsextract_cli.ydna.yleaf_native import trees
@@ -624,6 +642,8 @@ def remove_library_dataset(params: DataRemoveParams) -> None:
             "ancestry reference (HGDP+1KG)",
             [ancestry_reference.folder(reflib)],
         )
+    elif ds == "pgs":
+        run_pgs_reference(params, delete=True)
     elif ds == "yleaf":
         from wgsextract_cli.core.ref_library.resolver import library_roots
 

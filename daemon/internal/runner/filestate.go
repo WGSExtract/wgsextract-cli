@@ -97,6 +97,7 @@ func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot st
 		id + ".isIndexed":           "false",
 		id + ".isSorted":            "false",
 		id + ".isUnaligned":         "false",
+		id + ".isYOnly":             "false",
 		id + ".isGvcf":              "false",
 		id + ".isBgzf":              "false",
 		id + ".isOnlineOnly":        "false",
@@ -184,9 +185,10 @@ func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot st
 		vals[id+".isBgzf"] = strconv.FormatBool(isBgzfVariantFile(resolved))
 		vals[id+".isGvcf"] = strconv.FormatBool(isGvcfFile(resolved, vKind))
 	}
-	sorted, unaligned := alignmentHeaderState(resolved)
+	sorted, unaligned, yOnly := alignmentHeaderState(resolved)
 	vals[id+".isSorted"] = strconv.FormatBool(sorted)
 	vals[id+".isUnaligned"] = strconv.FormatBool(unaligned)
+	vals[id+".isYOnly"] = strconv.FormatBool(yOnly)
 	if vKind == "" && isMicroarrayCandidatePath(resolved) && info.Size() <= maxMicroarrayScanBytes {
 		missingY, missingMt := microarrayLineageState(ctx, resolved, info)
 		vals[id+".microarrayMissingY"] = strconv.FormatBool(missingY)
@@ -220,23 +222,58 @@ func isIndexedAlignment(resolved string) bool {
 	return false
 }
 
-func alignmentHeaderState(resolved string) (sorted, unaligned bool) {
+func alignmentHeaderState(resolved string) (sorted, unaligned, yOnly bool) {
 	ext := strings.ToLower(filepath.Ext(resolved))
 	if ext != ".bam" && ext != ".cram" && ext != ".sam" {
-		return false, false
+		return false, false, false
 	}
+	nameYOnly := isYOnlyAlignmentName(resolved)
 	if ext == ".sam" {
 		text, complete := readSAMHeader(resolved)
-		return isCoordinateSortedHeader(text), complete && isUnalignedHeader(text)
+		return isCoordinateSortedHeader(text), complete && isUnalignedHeader(text), nameYOnly || isYOnlyHeader(text)
 	}
 	info, err := hts.SniffFile(resolved)
 	if err != nil || info == nil {
-		return false, false
+		return false, false, nameYOnly
 	}
 	if info.Format != hts.FormatBAM && info.Format != hts.FormatCRAM {
-		return false, false
+		return false, false, false
 	}
-	return isCoordinateSortedHeader(info.HeaderText), isUnalignedHeader(info.HeaderText)
+	return isCoordinateSortedHeader(info.HeaderText), isUnalignedHeader(info.HeaderText), nameYOnly || isYOnlyHeader(info.HeaderText)
+}
+
+func isYOnlyAlignmentName(resolved string) bool {
+	base := strings.ToLower(filepath.Base(resolved))
+	for _, token := range []string{"_chry.", "_chry_", "_yonly", "_y_only", "bigy"} {
+		if strings.Contains(base, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func isYOnlyHeader(headerText string) bool {
+	hasY := false
+	hasOther := false
+	for _, line := range strings.Split(headerText, "\n") {
+		if !strings.HasPrefix(line, "@SQ\t") {
+			continue
+		}
+		for _, field := range strings.Split(line, "\t")[1:] {
+			if !strings.HasPrefix(field, "SN:") {
+				continue
+			}
+			sn := strings.ToLower(strings.TrimPrefix(field, "SN:"))
+			snTrim := strings.TrimPrefix(sn, "chr")
+			switch {
+			case snTrim == "y" || strings.HasPrefix(sn, "nc_000024") || strings.HasPrefix(sn, "cp086569"):
+				hasY = true
+			case snTrim == "x" || (len(snTrim) >= 1 && len(snTrim) <= 2 && snTrim[0] >= '1' && snTrim[0] <= '9'):
+				hasOther = true
+			}
+		}
+	}
+	return hasY && !hasOther
 }
 
 func readSAMHeader(filePath string) (string, bool) {

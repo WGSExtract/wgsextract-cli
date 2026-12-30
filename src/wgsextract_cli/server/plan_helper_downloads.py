@@ -149,7 +149,8 @@ def _enforce_analysis_download_use_type(params: Params, guard: PathGuard) -> Non
 
         if filled.scoring_file:
             if (
-                guard.refusal(filled.scoring_file) is None
+                filled.build is not None
+                and guard.refusal(filled.scoring_file) is None
                 and filled.scoring_file.is_file()
                 and online_only.may_read(filled.scoring_file)
             ):

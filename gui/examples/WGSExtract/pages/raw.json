@@ -10,19 +10,52 @@
   "textIcon": "▦",
   "sections": [
     {
-      "id": "chip",
-      "title": "sections.cli.chip.title",
-      "iconName": "chip",
-      "textIcon": "🔍",
+      "id": "raw-inputs",
+      "collapsible": false,
+      "title": "sections.raw.raw-inputs.title",
+      "iconName": "microarray",
+      "textIcon": "▦",
       "controls": [
         {
           "id": "chip_file",
           "label": "controls.cli.chip_file.label",
           "kind": "path",
           "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
           "tooltip": "controls.cli.chip_file.tooltip"
+        },
+        {
+          "id": "cfasta_info_file",
+          "label": "controls.cli.cfasta_info_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.cfasta_info_file.tooltip"
+        },
+        {
+          "id": "raw_input_type",
+          "label": "controls.raw.input_type.label",
+          "kind": "dropdown",
+          "value": "chip_file",
+          "tooltip": "controls.raw.input_type.tooltip",
+          "options": [
+            {
+              "id": "chip_file",
+              "title": "options.admixture.source.chip.title"
+            },
+            {
+              "id": "cfasta_info_file",
+              "title": "options.admixture.source.cfasta.title"
+            }
+          ]
         }
-      ],
+      ]
+    },
+    {
+      "id": "raw-analyze",
+      "title": "sections.raw.analyze-file.title",
+      "iconName": "chip",
+      "textIcon": "🔍",
       "actions": [
         {
           "id": "info-chip",
@@ -41,6 +74,21 @@
           }
         },
         {
+          "id": "raw-info",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.raw-info.title",
+          "tooltip": "actions.cli.raw-info.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "inspect",
+              "--input",
+              "{{cfasta_info_file}}"
+            ]
+          }
+        },
+        {
           "id": "info-chip-detailed",
           "resultCard": true,
           "title": "actions.cli.info-chip-detailed.title",
@@ -53,53 +101,6 @@
               "--input",
               "{{chip_file}}",
               "--detailed"
-            ]
-          }
-        },
-        {
-          "id": "info-chip-list",
-          "resultCard": true,
-          "title": "actions.cli.info-chip-list.title",
-          "tooltip": "actions.cli.info-chip-list.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "microarray",
-              "identify",
-              "--list"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "cfasta-info",
-      "title": "sections.cli.cfasta-info.title",
-      "iconName": "fasta",
-      "textIcon": "🧬",
-      "controls": [
-        {
-          "id": "cfasta_info_file",
-          "label": "controls.cli.cfasta_info_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.cfasta_info_file.tooltip"
-        }
-      ],
-      "actions": [
-        {
-          "id": "raw-info",
-          "role": "primary",
-          "resultCard": true,
-          "title": "actions.cli.raw-info.title",
-          "tooltip": "actions.cli.raw-info.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "inspect",
-              "--input",
-              "{{cfasta_info_file}}"
             ]
           }
         },
@@ -121,6 +122,20 @@
                 "--outdir",
                 "{{out_dir}}"
               ]
+            ]
+          }
+        },
+        {
+          "id": "info-chip-list",
+          "resultCard": true,
+          "title": "actions.cli.info-chip-list.title",
+          "tooltip": "actions.cli.info-chip-list.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "microarray",
+              "identify",
+              "--list"
             ]
           }
         }
@@ -195,31 +210,6 @@
               ]
             ]
           }
-        }
-      ]
-    },
-    {
-      "sectionInclude": "origins.json",
-      "includeParams": {
-        "INPUT": "selectedPath.raw_origins_source",
-        "KIT_SOURCE": "raw_origins_source"
-      },
-      "parentControls": [
-        {
-          "id": "raw_origins_source",
-          "label": "controls.admixture.source.label",
-          "kind": "dropdown",
-          "value": "chip_file",
-          "options": [
-            {
-              "id": "chip_file",
-              "title": "options.admixture.source.chip.title"
-            },
-            {
-              "id": "cfasta_info_file",
-              "title": "options.admixture.source.cfasta.title"
-            }
-          ]
         }
       ]
     }

@@ -464,8 +464,8 @@ func TestReferenceDataTransformParityAndConfinement(t *testing.T) {
 		t.Fatalf("ReferenceDataItems: %v", err)
 	}
 	items := res["items"].([]map[string]any)
-	if len(items) != 19 {
-		t.Fatalf("expected 19 ref data rows, got %d", len(items))
+	if len(items) != 20 {
+		t.Fatalf("expected 20 ref data rows, got %d", len(items))
 	}
 	byID := make(map[string]map[string]any, len(items))
 	seenMissing := false

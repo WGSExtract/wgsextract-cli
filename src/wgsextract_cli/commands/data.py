@@ -250,6 +250,8 @@ def run_data_get(params: DataGetParams) -> None:
         datasets.run_alphamissense(params)
     elif ds == "ancestry":
         datasets.run_ancestry_reference(params)
+    elif ds == "pgs":
+        datasets.run_pgs_reference(params)
     elif ds == "cadd":
         datasets.run_cadd(params)
     elif ds == "clinvar":

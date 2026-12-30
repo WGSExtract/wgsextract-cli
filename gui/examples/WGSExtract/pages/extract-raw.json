@@ -11,6 +11,31 @@
   "textIcon": "▦",
   "sections": [
     {
+      "id": "raw-inputs",
+      "collapsible": false,
+      "title": "sections.raw.raw-inputs.title",
+      "iconName": "microarray",
+      "textIcon": "▦",
+      "controls": [
+        {
+          "id": "chip_file",
+          "label": "controls.cli.chip_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.chip_file.tooltip"
+        },
+        {
+          "id": "cfasta_info_file",
+          "label": "controls.cli.cfasta_info_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.cfasta_info_file.tooltip"
+        }
+      ]
+    },
+    {
       "id": "raw-liftover",
       "title": "sections.cli.raw-liftover.title",
       "subtitle": "sections.cli.raw-liftover.subtitle",
@@ -28,19 +53,11 @@
         "optionalArguments": [
           [
             "--input",
-            "{{raw_liftover_file}}"
+            "{{chip_file}}"
           ]
         ]
       },
       "controls": [
-        {
-          "id": "raw_liftover_file",
-          "label": "controls.cli.raw_liftover_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.raw_liftover_file.tooltip"
-        },
         {
           "id": "raw_liftover_target",
           "label": "controls.cli.raw_liftover_target.label",
@@ -105,7 +122,7 @@
           "tooltip": "actions.cli.microarray-liftover.tooltip",
           "disabledWhen": [
             {
-              "placeholder": "raw_liftover_file",
+              "placeholder": "chip_file",
               "exists": false
             },
             {
@@ -120,7 +137,7 @@
               "microarray",
               "liftover",
               "--input",
-              "{{raw_liftover_file}}",
+              "{{chip_file}}",
               "--target",
               "{{raw_liftover_target}}"
             ],
@@ -242,6 +259,125 @@
       ]
     },
     {
+      "id": "raw-impute",
+      "title": "sections.impute.raw.title",
+      "subtitle": "sections.impute.raw.subtitle",
+      "iconName": "convert",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "raw_impute_merge_original",
+          "label": "controls.impute.merge_original.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--merge-original",
+              "title": "controls.impute.merge_original.label",
+              "selected": true
+            }
+          ],
+          "tooltip": "controls.impute.merge_original.tooltip"
+        },
+        {
+          "id": "raw_impute_chromosomes",
+          "label": "controls.impute.chromosomes.label",
+          "kind": "text",
+          "tooltip": "controls.impute.chromosomes.tooltip"
+        },
+        {
+          "id": "raw_impute_build",
+          "label": "controls.impute.build.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "hg19",
+              "title": "options.cli.value.hg19.title"
+            },
+            {
+              "id": "hg38",
+              "title": "options.cli.value.hg38.title"
+            },
+            {
+              "id": "t2t",
+              "title": "options.cli.value.t2t.title"
+            },
+            {
+              "id": "hg18",
+              "title": "options.cli.value.hg18.title"
+            }
+          ],
+          "tooltip": "controls.impute.build.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "raw_impute_min_gp",
+          "label": "controls.impute.min_gp.label",
+          "kind": "text",
+          "tooltip": "controls.impute.min_gp.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "raw_impute_min_info",
+          "label": "controls.impute.min_info.label",
+          "kind": "text",
+          "tooltip": "controls.impute.min_info.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "run-raw-impute",
+          "role": "primary",
+          "resultCard": true,
+          "estimatedDurationMinutes": 30,
+          "title": "actions.impute.raw.title",
+          "tooltip": "actions.impute.raw.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "call",
+              "impute",
+              "--raw-input",
+              "{{chip_file}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{raw_impute_merge_original}}"
+              ],
+              [
+                "--chromosomes",
+                "{{raw_impute_chromosomes}}"
+              ],
+              [
+                "--build",
+                "{{raw_impute_build}}"
+              ],
+              [
+                "--min-gp",
+                "{{raw_impute_min_gp}}"
+              ],
+              [
+                "--min-info",
+                "{{raw_impute_min_info}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "consensus-fasta",
       "title": "sections.cli.cfa-to-gvcf.title",
       "subtitle": "sections.cli.cfa-to-gvcf.subtitle",
@@ -249,24 +385,6 @@
       "textIcon": "🧬",
       "advancedOnly": true,
       "controls": [
-        {
-          "id": "cfa_fasta_input",
-          "label": "controls.cli.cfa_fasta_input.label",
-          "kind": "path",
-          "pathType": "file",
-          "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.cfa_fasta_input.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "cfa_ref",
-          "label": "controls.cli.cfa_ref.label",
-          "kind": "path",
-          "pathType": "file",
-          "defaultDirectory": "{{reference_genome_library}}",
-          "tooltip": "controls.cli.cfa_ref.tooltip",
-          "advancedOnly": true
-        },
         {
           "id": "cfa_region",
           "label": "controls.cli.cfa_region.label",
@@ -296,13 +414,9 @@
               "consensus",
               "to-gvcf",
               "--input",
-              "{{cfa_fasta_input}}"
+              "{{cfasta_info_file}}"
             ],
             "optionalArguments": [
-              [
-                "--ref",
-                "{{cfa_ref}}"
-              ],
               [
                 "--region",
                 "{{cfa_region}}"

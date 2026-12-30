@@ -859,7 +859,8 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
         f"{stats.called_hom_alt_snvs:,} hom-alt SNV | "
         f"{stats.called_het_del_bases:,} het-del | "
         f"{stats.called_hom_del_bases:,} hom-del | "
-        f"{stats.unread_bases:,} unread (N)\n"
+        f"{stats.unread_bases:,} unread (N) | "
+        f"{stats.ref_n_bases:,} ref-N\n"
     )
 
 

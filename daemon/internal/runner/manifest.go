@@ -667,7 +667,24 @@ func expandSectionIncludes(ctx context.Context, bundleRoot string, pageObj map[s
 		if extraControls, ok := secMap["parentControls"].([]any); ok && len(extraControls) > 0 && len(items) > 0 {
 			if first, ok := items[0].(map[string]any); ok {
 				existing, _ := first["controls"].([]any)
-				first["controls"] = append(existing, extraControls...)
+				afterID, _ := secMap["parentControlsAfter"].(string)
+				inserted := false
+				if afterID != "" {
+					for idx, raw := range existing {
+						if ctrl, ok := raw.(map[string]any); ok && ctrl["id"] == afterID {
+							merged := make([]any, 0, len(existing)+len(extraControls))
+							merged = append(merged, existing[:idx+1]...)
+							merged = append(merged, extraControls...)
+							merged = append(merged, existing[idx+1:]...)
+							first["controls"] = merged
+							inserted = true
+							break
+						}
+					}
+				}
+				if !inserted {
+					first["controls"] = append(existing, extraControls...)
+				}
 			}
 		}
 		expanded = append(expanded, items...)
