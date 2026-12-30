@@ -113,7 +113,7 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     return supported
 
 
-def run_fastp(params: FastpParams) -> None:
+def run_fastp(params: FastpParams, *, explicit_read_pair: bool = False) -> None:
     validate_read_pair_inputs(params.COMMAND, params.r1, params.r2)
     assert params.r1  # FastpParams requires it
     r1 = fspath(params.r1)
@@ -147,7 +147,7 @@ def run_fastp(params: FastpParams) -> None:
     outdir_path.mkdir(parents=True, exist_ok=True)
     report_dir.mkdir(parents=True, exist_ok=True)
 
-    base_name = fastp_stem(r1, r2)
+    base_name = fastp_stem(r1, r2, explicit_read_pair=explicit_read_pair)
     out_r1 = str(Path(outdir, f"{base_name}_fp_1.fastq.gz"))
     out_json = str(report_dir / f"{base_name}_fastp.json")
     out_html = str(report_dir / f"{base_name}_fastp.html")
@@ -207,10 +207,14 @@ def run_fastp(params: FastpParams) -> None:
     result.add_metrics(**summary)
 
 
-def fastp_stem(r1: str, r2: str | None) -> str:
+def fastp_stem(r1: str, r2: str | None, *, explicit_read_pair: bool = False) -> str:
     """The name qc fastp gives its outputs: the reads' stem, without the mate
     marker when both mates' outputs share it."""
-    return pair_stem(reads_stem(r1), r1, r2) if r2 else reads_stem(r1)
+    return (
+        pair_stem(reads_stem(r1), r1, r2, explicit_read_pair=explicit_read_pair)
+        if r2
+        else reads_stem(r1)
+    )
 
 
 def _fastp_summary(report: str) -> dict[str, int | float]:
@@ -642,7 +646,9 @@ def bcftools_stats_summary(path: str) -> dict[str, int | float]:
     return metrics
 
 
-cmd_fastp = cli_handler(FastpParams, run_fastp)
+cmd_fastp = cli_handler(
+    FastpParams, run_fastp, explicit_read_pair="_explicit_read_pair"
+)
 cmd_fastqc = cli_handler(FastqcParams, run_fastqc)
 cmd_multiqc = cli_handler(MultiqcParams, run_multiqc)
 cmd_vcf_qc = vcf_input_handler(QcVcfParams, run_vcf_qc)
