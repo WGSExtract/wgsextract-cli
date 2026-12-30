@@ -105,6 +105,43 @@ func TestVendorNonRsCacheRejectsChangedHandleStamp(t *testing.T) {
 	}
 }
 
+func TestScanMicroarrayRsIDRejectsChangedHandleStamp(t *testing.T) {
+	for _, query := range []string{"rs12345", "rs99999"} {
+		for _, changed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/changed=%t", query, changed), func(t *testing.T) {
+				_, path := microarrayLookupTable(t)
+				f, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				meta, err := confined.FileHandleMeta(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if changed {
+					// Model a change after open, even on coarse clocks.
+					meta.MtimeNs--
+				}
+				hit, found, err := scanMicroarrayRsIDHandle(f, meta, query)
+				if changed {
+					if !errors.Is(err, confined.ErrFileBusy) || found || hit != (microarrayHit{}) {
+						t.Fatalf("changed handle published a result: %+v, %t, %v", hit, found, err)
+					}
+				} else {
+					want := microarrayHit{}
+					if query == "rs12345" {
+						want = microarrayHit{chrom: "chr1", pos: 123}
+					}
+					if err != nil || found != (query == "rs12345") || hit != want {
+						t.Fatalf("unchanged handle: %+v, %t, %v", hit, found, err)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestVendorNonRsCacheRejectsCorruptReplacement(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "table.gz")
 	raw := vendorTableBytes(t, "chr1\t123\ti12345\n")
