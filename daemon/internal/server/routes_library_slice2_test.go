@@ -631,3 +631,24 @@ func TestWriteNativeLibraryProblemPreservesDeletedPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovalSettingsExcludesConcurrentWriter(t *testing.T) {
+	path := filepath.Join(realServerTempDir(t), "config.toml")
+	s := &Server{configFilePath: path}
+	err := s.withRemovalSettings(true, func() error {
+		if s.jobRestartMu.TryLock() {
+			s.jobRestartMu.Unlock()
+			t.Fatal("permission publication not serialized")
+		}
+		if err := auth.WithSettingsFileLockTimeout(path, time.Nanosecond, func(string) error { t.Fatal("settings writer admitted during deletion"); return nil }); err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("settings lock: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.WithSettingsFileLock(path, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}

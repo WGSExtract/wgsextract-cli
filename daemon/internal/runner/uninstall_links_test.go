@@ -288,3 +288,38 @@ func TestRemoveExceptDoesNotFollowLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoveExceptRefusesDirectorySwappedAfterInspection(t *testing.T) {
+	parent := t.TempDir()
+	path := filepath.Join(parent, "bundle")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	replacement := filepath.Join(path, "keep")
+	cleanup := uninstallCleanup{target: path, lstat: func(r *os.Root, name string) (os.FileInfo, error) {
+		info, err := r.Lstat(name)
+		if err == nil && name == "bundle" {
+			if err := os.Rename(path, path+"-original"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(replacement, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return info, err
+	}}
+	if _, err := cleanup.removeEntry(root, "bundle", nil); err == nil {
+		t.Error("accepted swapped directory")
+	}
+	if _, err := os.Stat(replacement); err != nil {
+		t.Fatal(err)
+	}
+}

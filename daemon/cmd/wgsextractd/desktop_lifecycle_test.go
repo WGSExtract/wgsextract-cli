@@ -282,3 +282,27 @@ if (-not (Test-Path -LiteralPath (Join-Path $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE
 		t.Fatalf("app data remains: %v", err)
 	}
 }
+
+func TestDesktopJobActivityKeepsReplacement(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("LOCALAPPDATA", filepath.Join(root, "local-data"))
+	t.Setenv("XDG_STATE_HOME", "")
+	if err := os.MkdirAll(jobs.UserStateDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cleanup := prepareDesktopJobActivity()
+	defer cleanup()
+	path := jobs.DefaultServerActivityDir()
+	if err := os.Rename(path, path+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("replacement directory removed: %v", err)
+	}
+}

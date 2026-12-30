@@ -220,7 +220,16 @@ func writeFileAtomicInDir(parent *os.File, name string, data []byte, createPerm 
 	return nil
 }
 
-func unlinkChildNoFollow(parent *os.File, name string) error {
+func unlinkChildNoFollow(parent *os.File, name string, confirm func(FileMeta) error) error {
+	if confirm != nil {
+		meta, err := statChildNoFollow(parent, name)
+		if err != nil {
+			return err
+		}
+		if err := confirm(meta); err != nil {
+			return err
+		}
+	}
 	err := syscall.Unlinkat(int(parent.Fd()), name)
 	if errors.Is(err, syscall.ENOENT) {
 		return os.ErrNotExist
@@ -236,7 +245,16 @@ func mkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
 	return err
 }
 
-func removeDirChildNoFollow(parent *os.File, name string) error {
+func removeDirChildNoFollow(parent *os.File, name string, expected *FileMeta) error {
+	if expected != nil {
+		current, err := statChildNoFollow(parent, name)
+		if err != nil {
+			return err
+		}
+		if !current.SameObject(*expected) {
+			return ErrUnknownIdentity
+		}
+	}
 	p, err := syscall.BytePtrFromString(name)
 	if err != nil {
 		return err

@@ -172,22 +172,26 @@ func UnlinkVerifiedFile(target VerifiedFile, normRoots []string, expectedStamp *
 	}
 	defer parentFD.Close()
 
-	meta, serr := confined.StatChildNoFollow(parentFD, name)
-	if serr != nil {
-		if errors.Is(serr, os.ErrNotExist) {
+	confirm := func(meta confined.FileMeta) error {
+		if meta.IsSymlink || !meta.IsRegular {
+			return errPathNotAllowed("Refusing to delete a symbolic link or non-regular file.")
+		}
+		if meta.IsOnlineOnly {
+			return errOnlineOnly("Make the file available offline before deleting it.")
+		}
+		if expectedStamp == nil || !stampFromMeta(meta).sameGeneration(*expectedStamp) {
 			return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 		}
-		return errDeleteFailed(name, serr)
-	}
-	if meta.IsSymlink || !meta.IsRegular {
-		return errPathNotAllowed("Refusing to delete a symbolic link or non-regular file.")
-	}
-	curStamp := stampFromMeta(meta)
-	if expectedStamp != nil && curStamp.PythonTuple() != expectedStamp.PythonTuple() {
-		return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
+		return nil
 	}
 
-	if uerr := confined.UnlinkChildNoFollow(parentFD, name); uerr != nil {
+	if uerr := confined.UnlinkChildIfNoFollow(parentFD, name, confirm); uerr != nil {
+		if _, ok := AsAPIError(uerr); ok {
+			return uerr
+		}
+		if errors.Is(uerr, confined.ErrSymlink) || errors.Is(uerr, confined.ErrNotRegular) {
+			return errPathNotAllowed("Refusing to delete a symbolic link or non-regular file.")
+		}
 		if errors.Is(uerr, os.ErrNotExist) {
 			return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 		}
@@ -469,7 +473,7 @@ func computeRemovableOutputsVersion(libraryVersion, personID string, sidecarStam
 	for fid, list := range sidecarStamps {
 		arr := make([]any, len(list))
 		for i, sc := range list {
-			arr[i] = []any{sc.Path, sc.Stamp.PythonTuple()}
+			arr[i] = []any{sc.Path, sc.Stamp.reviewTuple()}
 		}
 		encodedStamps[fid] = arr
 	}
@@ -552,10 +556,14 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 	if stateDirInRoots(inv.opts.RegistryPath, inv.scanRoots) {
 		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
+	inv, release, err := s.lockRemoval(ctx, inv, req.FileIDs, "")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if blocker := destructiveRemovalBlocker(inv.lib.Truncated, inv.provenanceIncomplete, inv.provenanceOnlineOnly); blocker != nil {
 		return nil, blocker
 	}
-
 	// Build candidate file map (scoped to PersonID if provided, else all listed files)
 	// and verify whether req.Version is a sidecar-binding plan token or ordinary library version.
 	candidateFiles := make(map[string]LibraryFile)
@@ -597,8 +605,11 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		}
 	}
 
+	if err := inv.preflightRemoval(req.FileIDs, "", nil); err != nil {
+		return nil, err
+	}
 	deleted, err := deleteVerifiedOutputsLocked(
-		s.unlinkOutput,
+		s.cancellableUnlink(ctx),
 		req.FileIDs,
 		candidateFiles,
 		inv.locations,
@@ -615,8 +626,10 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		return nil, err
 	}
 	res := &DeleteOutputsResult{Deleted: deleted, Version: inv.lib.Version, RefreshRequired: true}
-	catalogErr := inv.reconcileDeletedOutputs(ctx, deleted)
-	persistErr := s.persistOutputDeletion(ctx, inv)
+	cleanup, cancel := removalCleanupContext(ctx)
+	defer cancel()
+	catalogErr := inv.reconcileDeletedOutputs(cleanup, deleted)
+	persistErr := s.persistOutputDeletion(cleanup, inv)
 	if err != nil {
 		return res, errors.Join(err, catalogErr, persistErr)
 	}
@@ -666,6 +679,11 @@ func deleteVerifiedOutputsLocked(
 	for _, fid := range fileIDs {
 		deleteSet[fid] = struct{}{}
 	}
+	for id := range explicitStamps {
+		if _, requested := deleteSet[id]; !requested {
+			return nil, errLibraryChanged("")
+		}
+	}
 	retained := make([]string, 0, len(locations))
 	deletingKeys := make(map[string]struct{}, len(fileIDs))
 	deletingIDs := make(map[confined.ObjectID]struct{}, len(fileIDs))
@@ -696,9 +714,12 @@ func deleteVerifiedOutputsLocked(
 	planByKey := make(map[string]plannedTarget, len(fileIDs)*2)
 
 	addToPlan := func(vf VerifiedFile, expected FileStamp) error {
+		if !vf.Stamp.sameGeneration(expected) {
+			return errLibraryChanged("")
+		}
 		key := PathKey(vf.Path)
 		if existing, exists := planByKey[key]; exists {
-			if existing.stamp.PythonTuple() != expected.PythonTuple() {
+			if !existing.stamp.sameGeneration(expected) {
 				return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 			}
 			return nil
@@ -728,11 +749,12 @@ func deleteVerifiedOutputsLocked(
 			return nil, errLabFileProtected(f.Name)
 		}
 		expected, hasStamp := stamps[fid]
-		if !hasStamp || verified.Stamp.PythonTuple() != expected.PythonTuple() {
+		if !hasStamp {
 			return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 		}
+		// The optional signed wire tuple cannot prove a full ReFS ID.
 		if explicitStamps != nil {
-			if reqStamp, ok := explicitStamps[fid]; ok && verified.Stamp.PythonTuple() != reqStamp {
+			if reqStamp, ok := explicitStamps[fid]; ok && (verified.Stamp.Ino128 != "" || verified.Stamp.PythonTuple() != reqStamp) {
 				return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 			}
 		}
@@ -757,7 +779,7 @@ func deleteVerifiedOutputsLocked(
 				return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 			}
 			for i := range sidecars {
-				if sidecars[i].Path != filteredExp[i].Path || sidecars[i].Stamp.PythonTuple() != filteredExp[i].Stamp.PythonTuple() {
+				if sidecars[i].Path != filteredExp[i].Path || !sidecars[i].Stamp.sameGeneration(filteredExp[i].Stamp) {
 					return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 				}
 			}
@@ -850,7 +872,7 @@ func (inv *mutationInventory) reconcileDeletedOutputs(ctx context.Context, delet
 			continue
 		}
 		if removeFilesFromEntry(ov, affected) {
-			if err := WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly); err != nil {
+			if err := inv.removalLocks.writeGenomeConfigConfined(ctx, ov, inv.isOnlineOnly, nil); err != nil {
 				errs = append(errs, err)
 			}
 		}

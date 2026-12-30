@@ -53,6 +53,7 @@ const (
 var (
 	ntdll                           = syscall.NewLazyDLL("ntdll.dll")
 	procNtOpenFile                  = ntdll.NewProc("NtOpenFile")
+	procNtCreateFile                = ntdll.NewProc("NtCreateFile")
 	procRtlNtStatusToDosError       = ntdll.NewProc("RtlNtStatusToDosError")
 	kernel32                        = syscall.NewLazyDLL("kernel32.dll")
 	procGetDriveTypeW               = kernel32.NewProc("GetDriveTypeW")
@@ -162,6 +163,10 @@ func ntStatusToError(status int32) error {
 var ntOpenHandleRaw = ntOpenHandleRawImpl
 
 func ntOpenHandleRawImpl(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, int32, error) {
+	return ntChildHandle(parent, name, access, sharing, options, dontReparse, false)
+}
+
+func ntChildHandle(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse, create bool) (syscall.Handle, int32, error) {
 	utf16, err := syscall.UTF16FromString(name)
 	if err != nil {
 		return 0, 0, err
@@ -188,14 +193,24 @@ func ntOpenHandleRawImpl(parent syscall.Handle, name string, access, sharing, op
 	}
 	var iosb ioStatusBlock
 	var h syscall.Handle
-	r1, _, _ := procNtOpenFile.Call(
-		uintptr(unsafe.Pointer(&h)),
-		uintptr(access),
-		uintptr(unsafe.Pointer(&oa)),
-		uintptr(unsafe.Pointer(&iosb)),
-		uintptr(sharing),
-		uintptr(options),
-	)
+	var r1 uintptr
+	if create {
+		const fileCreate = 2 // fail if the name already exists
+		r1, _, _ = procNtCreateFile.Call(
+			uintptr(unsafe.Pointer(&h)), uintptr(access),
+			uintptr(unsafe.Pointer(&oa)), uintptr(unsafe.Pointer(&iosb)),
+			0, 0, uintptr(sharing), fileCreate, uintptr(options), 0, 0,
+		)
+	} else {
+		r1, _, _ = procNtOpenFile.Call(
+			uintptr(unsafe.Pointer(&h)),
+			uintptr(access),
+			uintptr(unsafe.Pointer(&oa)),
+			uintptr(unsafe.Pointer(&iosb)),
+			uintptr(sharing),
+			uintptr(options),
+		)
+	}
 	runtime.KeepAlive(utf16)
 	runtime.KeepAlive(&us)
 	runtime.KeepAlive(&oa)
@@ -639,7 +654,7 @@ func setDeleteDisposition(h syscall.Handle) error {
 	return nil
 }
 
-func unlinkChildNoFollow(parent *os.File, name string) error {
+func unlinkChildNoFollow(parent *os.File, name string, confirm func(FileMeta) error) error {
 	if strings.ContainsRune(name, ':') {
 		return ErrOutsideRoot
 	}
@@ -665,7 +680,28 @@ func unlinkChildNoFollow(parent *os.File, name string) error {
 	if meta.IsDir {
 		return ErrNotRegular
 	}
+	if confirm != nil {
+		if err := confirm(meta); err != nil {
+			return err
+		}
+	}
 	return setDeleteDisposition(h)
+}
+
+// CreateDirChildNoFollow returns the creation handle, not a later lookup
+// of a name which may have been replaced in the meantime.
+func CreateDirChildNoFollow(parent *os.File, name string, _ os.FileMode) (*os.File, error) {
+	if parent == nil || validateSingleName(name) != nil || strings.ContainsRune(name, ':') {
+		return nil, ErrOutsideRoot
+	}
+	h, _, err := ntChildHandle(syscall.Handle(parent.Fd()), name, winNtDirReadAccess,
+		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+		ntFileDirectoryFile|ntFileSynchronousIO, true, true)
+	runtime.KeepAlive(parent)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(h), filepath.Join(parent.Name(), name)), nil
 }
 
 func mkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
@@ -680,7 +716,7 @@ func mkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
 	return root.Mkdir(name, perm&0o777)
 }
 
-func removeDirChildNoFollow(parent *os.File, name string) error {
+func removeDirChildNoFollow(parent *os.File, name string, expected *FileMeta) error {
 	if strings.ContainsRune(name, ':') {
 		return ErrOutsideRoot
 	}
@@ -708,6 +744,9 @@ func removeDirChildNoFollow(parent *os.File, name string) error {
 	}
 	if !meta.IsDir {
 		return ErrNotRegular
+	}
+	if expected != nil && !meta.SameObject(*expected) {
+		return ErrUnknownIdentity
 	}
 	return setDeleteDisposition(h)
 }

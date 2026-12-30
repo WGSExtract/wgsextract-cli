@@ -523,13 +523,20 @@ func WriteFileAtomicInDirPreserveMode(parent *os.File, name string, data []byte)
 // UnlinkChildNoFollow directly unlinks a single immediate non-directory child inside parent
 // without following symlinks.
 func UnlinkChildNoFollow(parent *os.File, name string) error {
+	return UnlinkChildIfNoFollow(parent, name, nil)
+}
+
+// UnlinkChildIfNoFollow is UnlinkChildNoFollow for a child that confirm accepts. On
+// Windows confirm sees the very file that is deleted, even if another takes its name
+// meanwhile. POSIX can only unlink by name, so there confirm runs just before.
+func UnlinkChildIfNoFollow(parent *os.File, name string, confirm func(FileMeta) error) error {
 	if parent == nil {
 		return ErrOutsideRoot
 	}
 	if err := validateSingleName(name); err != nil {
 		return err
 	}
-	return unlinkChildNoFollow(parent, name)
+	return unlinkChildNoFollow(parent, name, confirm)
 }
 
 // MkdirChildNoFollow creates a single immediate subdirectory inside parent without following symlinks.
@@ -548,11 +555,21 @@ func MkdirChildNoFollow(parent *os.File, name string, perm os.FileMode) error {
 
 // RemoveDirChildNoFollow removes an empty immediate subdirectory inside parent without following symlinks.
 func RemoveDirChildNoFollow(parent *os.File, name string) error {
+	return removeDirectory(parent, name, nil)
+}
+
+// RemoveSameDirChildNoFollow removes only the reviewed empty directory. On
+// Windows the comparison and deletion use one handle, as for file deletion.
+func RemoveSameDirChildNoFollow(parent *os.File, name string, expected FileMeta) error {
+	return removeDirectory(parent, name, &expected)
+}
+
+func removeDirectory(parent *os.File, name string, expected *FileMeta) error {
 	if parent == nil {
 		return ErrOutsideRoot
 	}
 	if err := validateSingleName(name); err != nil {
 		return err
 	}
-	return removeDirChildNoFollow(parent, name)
+	return removeDirChildNoFollow(parent, name, expected)
 }

@@ -497,7 +497,7 @@ func (inv *mutationInventory) writeRegistry(ctx context.Context) error {
 	if inv.ownershipTransferred && ctx != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
-	stamp, err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
+	stamp, err := inv.removalLocks.writeRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
 	if err == nil {
 		inv.regStamp, inv.regLoadedRevision = stamp, inv.reg.Revision
 	}
@@ -780,6 +780,12 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	var person *LibraryPerson
 	var sidecarStamps map[string][]sidecarStamp
 	if req.DeleteOutputs {
+		var release func()
+		inv, release, err = s.lockRemoval(ctx, inv, req.DeleteFileIDs, personID)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		if blocker := destructiveRemovalBlocker(inv.lib.Truncated, inv.provenanceIncomplete, inv.provenanceOnlineOnly); blocker != nil {
 			return nil, blocker
 		}
@@ -834,14 +840,18 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		return nil, errEditLimit()
 	}
 
+	requestCtx := ctx
 	var deleted []string
 	if req.DeleteOutputs {
 		personFileMap := make(map[string]LibraryFile, len(person.Files))
 		for _, f := range person.Files {
 			personFileMap[f.ID] = f
 		}
+		if err := inv.preflightRemoval(req.DeleteFileIDs, personID, personCatalog); err != nil {
+			return nil, err
+		}
 		deleted, err = deleteVerifiedOutputsLocked(
-			s.unlinkOutput,
+			s.cancellableUnlink(ctx),
 			req.DeleteFileIDs,
 			personFileMap,
 			inv.locations,
@@ -857,9 +867,12 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		if len(deleted) == 0 {
 			return nil, err
 		}
+		var cancel context.CancelFunc
+		ctx, cancel = removalCleanupContext(ctx)
+		defer cancel()
 		if err := errors.Join(err, inv.reconcileDeletedOutputs(ctx, deleted)); err != nil {
 			// Do not remove the person after a partial deletion.
-			return &LibraryPersonRemoved{Deleted: deleted}, errors.Join(err, s.persistOutputDeletion(ctx, inv))
+			return &LibraryPersonRemoved{Version: inv.lib.Version, RefreshRequired: true, Deleted: deleted}, errors.Join(err, s.persistOutputDeletion(ctx, inv))
 		}
 	}
 
@@ -874,7 +887,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		personCatalog.PrimaryByPathKey = map[string]string{}
 		if werr := inv.saveCatalog(ctx, personCatalog); werr != nil {
 			if len(deleted) != 0 {
-				return &LibraryPersonRemoved{Deleted: deleted}, errors.Join(werr, s.persistOutputDeletion(ctx, inv))
+				return &LibraryPersonRemoved{Version: inv.lib.Version, RefreshRequired: true, Deleted: deleted}, errors.Join(werr, s.persistOutputDeletion(ctx, inv))
 			}
 			return nil, werr
 		}
@@ -893,6 +906,9 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	}
 
 	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, !catalogHandled)
+	if requestCtx.Err() != nil && len(deleted) > 0 {
+		newVersion = ""
+	}
 	if verr != nil && len(deleted) == 0 {
 		return nil, verr
 	}

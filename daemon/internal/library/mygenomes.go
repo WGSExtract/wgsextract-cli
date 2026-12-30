@@ -1827,6 +1827,30 @@ func mapConfinedLockError(targetDesc string, err error) error {
 	return err
 }
 
+func catalogPayload(entry *MyGenomesEntry) ([]byte, error) {
+	if entry == nil || entry.Folder == "" {
+		return nil, errPathNotAllowed("Invalid My Genomes folder.")
+	}
+	if entry.ConfigOnlineOnly {
+		return nil, errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before updating it.", GenomeConfigFileName, entry.Folder))
+	}
+	if entry.Malformed {
+		return nil, errConflict(fmt.Sprintf("This person's %s is unreadable; fix it before updating it.", GenomeConfigFileName))
+	}
+	data, err := toml.Marshal(entry.ToDocument())
+	if err != nil {
+		return nil, errCatalogSaveFailed(entry.Folder, err)
+	}
+	if len(data) == 0 || data[len(data)-1] != '\n' {
+		data = append(data, '\n')
+	}
+	if int64(len(data)) > MaxCatalogBytes {
+		return nil, errEditLimit()
+	}
+
+	return data, nil
+}
+
 // WriteGenomeConfigConfined atomically writes genome-config.toml (mode 0600, fsync + rename)
 // under a confined no-follow directory handle and handle-relative lock, refusing symlinks,
 // non-regular files, online-only placeholders, malformed catalogs, oversized outputs, and
@@ -1836,41 +1860,25 @@ func WriteGenomeConfigConfined(
 	entry *MyGenomesEntry,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) error {
-	return writeGenomeConfigConfined(ctx, entry, isOnlineOnly, nil)
+	return removalLocks(nil).writeGenomeConfigConfined(ctx, entry, isOnlineOnly, nil)
 }
 
-func writeGenomeConfigConfined(
+func (locks removalLocks) writeGenomeConfigConfined(
 	ctx context.Context,
 	entry *MyGenomesEntry,
 	isOnlineOnly func(context.Context, string) (bool, error),
 	undo *catalogWrite,
 ) error {
-	if entry == nil || entry.Folder == "" {
-		return errPathNotAllowed("Invalid My Genomes folder.")
-	}
-	if entry.ConfigOnlineOnly {
-		return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before updating it.", GenomeConfigFileName, entry.Folder))
-	}
-	if entry.Malformed {
-		return errConflict(fmt.Sprintf("This person's %s is unreadable; fix it before updating it.", GenomeConfigFileName))
-	}
-	data, err := toml.Marshal(entry.ToDocument())
+	data, err := catalogPayload(entry)
 	if err != nil {
-		return errCatalogSaveFailed(entry.Folder, err)
+		return err
 	}
-	if len(data) == 0 || data[len(data)-1] != '\n' {
-		data = append(data, '\n')
-	}
-	if int64(len(data)) > MaxCatalogBytes {
-		return errEditLimit()
-	}
-
-	return replaceGenomeConfigConfined(ctx, entry, isOnlineOnly, data, undo)
+	return locks.replaceGenomeConfigConfined(ctx, entry, isOnlineOnly, data, undo)
 }
 
 // A nil replacement removes a catalog created by the failed edit. Even a
 // removal must pass the same lock, local-file and stamp checks as a save.
-func replaceGenomeConfigConfined(
+func (locks removalLocks) replaceGenomeConfigConfined(
 	ctx context.Context,
 	entry *MyGenomesEntry,
 	isOnlineOnly func(context.Context, string) (bool, error),
@@ -1907,7 +1915,7 @@ func replaceGenomeConfigConfined(
 		return errCatalogSaveFailed(entry.Folder, serr)
 	}
 
-	lockErr := auth.WithConfinedFileLock(ctx, dirFD, GenomeConfigFileName, isOnlineOnly, func() error {
+	lockErr := locks.withFileLock(ctx, dirFD, GenomeConfigFileName, isOnlineOnly, func() error {
 		// Re-check target type, cloud status, and loaded stamp under the shared lock.
 		if meta, serr := confined.StatChildNoFollow(dirFD, GenomeConfigFileName); serr == nil {
 			if meta.IsSymlink || !meta.IsRegular {
@@ -1922,7 +1930,7 @@ func replaceGenomeConfigConfined(
 			// The cloud probe can block. Check the full kernel stamp again before
 			// replacing or unlinking, including Windows ChangeTime and file ID.
 			current, err := confined.StatChildNoFollow(dirFD, GenomeConfigFileName)
-			if err != nil || entry.ConfigStamp == nil || stampFromMeta(current) != *entry.ConfigStamp {
+			if err != nil || entry.ConfigStamp == nil || !current.SameObject(entry.ConfigStamp.metaIdentity()) || stampFromMeta(current) != *entry.ConfigStamp {
 				return errLibraryChanged("")
 			}
 		} else if errors.Is(serr, os.ErrNotExist) {
@@ -1948,7 +1956,12 @@ func replaceGenomeConfigConfined(
 			undo.previous = previous
 		}
 		if data == nil {
-			return confined.UnlinkChildNoFollow(dirFD, GenomeConfigFileName)
+			return confined.UnlinkChildIfNoFollow(dirFD, GenomeConfigFileName, func(meta confined.FileMeta) error {
+				if !meta.IsRegular || meta.IsSymlink || meta.IsOnlineOnly || entry.ConfigStamp == nil || !meta.SameObject(entry.ConfigStamp.metaIdentity()) || stampFromMeta(meta) != *entry.ConfigStamp {
+					return errLibraryChanged("")
+				}
+				return nil
+			})
 		}
 		if werr := confined.WriteFileAtomicInDir(dirFD, GenomeConfigFileName, data, 0o600); werr != nil {
 			if errors.Is(werr, confined.ErrSymlink) || errors.Is(werr, confined.ErrNotRegular) {
@@ -1976,32 +1989,7 @@ func replaceGenomeConfigConfined(
 	return nil
 }
 
-// WriteRegistryFileConfined atomically writes library.json (mode 0600, fsync + rename)
-// under a confined no-follow parent directory handle and handle-relative lock, verifying
-// the loaded stamp and revision under lock so concurrent updates cannot be silently lost.
-func WriteRegistryFileConfined(
-	ctx context.Context,
-	registryPath string,
-	reg *RegistryFile,
-	expectedStamp *FileStamp,
-	expectedRevision string,
-	isOnlineOnly func(context.Context, string) (bool, error),
-) (*FileStamp, error) {
-	trimmed := strings.TrimSpace(registryPath)
-	if trimmed == "" {
-		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
-	}
-	if IsNetworkPath(trimmed) || strings.ContainsRune(trimmed, 0) {
-		return nil, errPathNotAllowed("Registry path must be a local path.")
-	}
-	abs, err := filepath.Abs(trimmed)
-	if err != nil {
-		return nil, errRegistrySaveFailed(err)
-	}
-	abs = filepath.Clean(abs)
-	parentDir := filepath.Dir(abs)
-	baseName := filepath.Base(abs)
-
+func registryPayload(reg *RegistryFile) ([]byte, error) {
 	if reg.Assignments == nil {
 		reg.Assignments = map[string]RegistryAssignment{}
 	}
@@ -2037,6 +2025,50 @@ func WriteRegistryFileConfined(
 		return nil, errEditLimit()
 	}
 
+	return payload, nil
+}
+
+// WriteRegistryFileConfined atomically writes library.json (mode 0600, fsync + rename)
+// under a confined no-follow parent directory handle and handle-relative lock, verifying
+// the loaded stamp and revision under lock so concurrent updates cannot be silently lost.
+func WriteRegistryFileConfined(
+	ctx context.Context,
+	registryPath string,
+	reg *RegistryFile,
+	expectedStamp *FileStamp,
+	expectedRevision string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (*FileStamp, error) {
+	return removalLocks(nil).writeRegistryFileConfined(ctx, registryPath, reg, expectedStamp, expectedRevision, isOnlineOnly)
+}
+
+func (locks removalLocks) writeRegistryFileConfined(
+	ctx context.Context,
+	registryPath string,
+	reg *RegistryFile,
+	expectedStamp *FileStamp,
+	expectedRevision string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (*FileStamp, error) {
+	trimmed := strings.TrimSpace(registryPath)
+	if trimmed == "" {
+		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
+	}
+	if IsNetworkPath(trimmed) || strings.ContainsRune(trimmed, 0) {
+		return nil, errPathNotAllowed("Registry path must be a local path.")
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return nil, errRegistrySaveFailed(err)
+	}
+	abs = filepath.Clean(abs)
+	parentDir := filepath.Dir(abs)
+	baseName := filepath.Base(abs)
+
+	payload, err := registryPayload(reg)
+	if err != nil {
+		return nil, err
+	}
 	// Ensure parent directory exists, then open handle no-follow BEFORE touching any lock file.
 	if err := ensureLocalDirNoFollow(parentDir); err != nil {
 		if errors.Is(err, confined.ErrSymlink) {
@@ -2072,7 +2104,7 @@ func WriteRegistryFileConfined(
 	}
 
 	var savedStamp *FileStamp
-	lockErr := auth.WithConfinedFileLock(ctx, dirFD, baseName, isOnlineOnly, func() error {
+	lockErr := locks.withFileLock(ctx, dirFD, baseName, isOnlineOnly, func() error {
 		if meta, serr := confined.StatChildNoFollow(dirFD, baseName); serr == nil {
 			if meta.IsSymlink || !meta.IsRegular {
 				return errPathNotAllowed("Refusing to write library registry through a symbolic link or non-regular file.")
@@ -2083,15 +2115,15 @@ func WriteRegistryFileConfined(
 			if online, oerr := isOnlineOnly(ctx, abs); oerr != nil || online {
 				return errOnlineOnly("library.json is online-only; make it available offline first.")
 			}
-			if expectedStamp == nil || stampFromMeta(meta).PythonTuple() != expectedStamp.PythonTuple() {
+			if expectedStamp == nil || !stampFromMeta(meta).sameGeneration(*expectedStamp) {
 				return errLibraryChanged("")
 			}
 			// Verify the on-disk revision matches what we scanned, guarding against coarse-mtime collisions.
-			curBytes, _, curOnline, curExists, rerr := readConfinedChildBytes(ctx, dirFD, parentDir, baseName, MaxRegistryBytes, isOnlineOnly)
+			curBytes, curStamp, curOnline, curExists, rerr := readConfinedChildBytes(ctx, dirFD, parentDir, baseName, MaxRegistryBytes, isOnlineOnly)
 			if curOnline {
 				return errOnlineOnly("library.json is online-only; make it available offline first.")
 			}
-			if rerr != nil || !curExists || !utf8.Valid(curBytes) {
+			if rerr != nil || !curExists || !curStamp.sameGeneration(*expectedStamp) || !utf8.Valid(curBytes) {
 				return errLibraryChanged("")
 			}
 			var curReg struct {
@@ -2198,7 +2230,7 @@ func WriteSampleWorkspaceOverrideConfined(
 			return errConflict(fmt.Sprintf("Could not read %s: %v", WorkspaceFileName, rerr))
 		}
 		if exists {
-			if expectedStamp == nil || curStamp.PythonTuple() != expectedStamp.PythonTuple() {
+			if expectedStamp == nil || !curStamp.sameGeneration(*expectedStamp) {
 				return errLibraryChanged("")
 			}
 		} else if expectedStamp != nil {
