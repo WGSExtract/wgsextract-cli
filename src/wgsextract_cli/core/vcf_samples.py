@@ -23,7 +23,7 @@ def list_samples(path: PathInput) -> list[str]:
 
 def _identity(path: PathInput | None) -> str | None:
     from .config import get
-    from .genome_library import GENOME_CONFIG_NAME, read_genome_config
+    from .genome_config import GENOME_CONFIG_NAME, read_genome_config
     from .paths import is_cloud_offline_path
     from .read_scope import may_follow
     from .sample_context import workspace_for

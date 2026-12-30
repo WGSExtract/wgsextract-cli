@@ -646,6 +646,9 @@ def test_1114_slice_and_full_execute_real_realign_snp_indel(
     tmp_path_factory: pytest.TempPathFactory,
     _pwsh_env: dict[str, str],
 ) -> None:
+    # PowerShell starts the real CLI; expose its genome/library dependency to
+    # the Python selector, which does not follow the PowerShell command chain.
+    import wgsextract_cli.core.genome_library  # noqa: F401
     from tests.htslib_helpers import vcf_calls
     from wgsextract_cli.core.dependencies import get_tool_path
 
