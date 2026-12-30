@@ -178,6 +178,19 @@ def test_genome_config_edit_selects_reader_and_identity_tests() -> None:
         assert expected in selected, expected
 
 
+def test_powershell_qualification_selects_real_cli_library_dependencies() -> None:
+    missing = []
+    for path in (
+        "src/wgsextract_cli/core/genome_library.py",
+        "src/wgsextract_cli/core/mygenomes/outputs.py",
+    ):
+        selected = select_tests([path], repository=ROOT)
+        assert isinstance(selected, list)
+        if "tests/test_qualify_30x.py" not in selected:
+            missing.append(path)
+    assert not missing, missing
+
+
 def test_2606_p10_config_scc_bound_and_freed_modules_acyclic() -> None:
     graph = import_graph(ROOT)
     sccs = _tarjan_sccs(graph.edges)
