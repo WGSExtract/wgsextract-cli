@@ -149,7 +149,6 @@
       <text x="386" y="302" class="dg-muted">{message("next.ui.routes.reference.v2-adds-a-y-from-another")}</text>
     </svg>
     <figcaption>
-      <strong>{message("next.ui.routes.reference.illustration")}</strong>
       {message("next.ui.routes.reference.every-coordinate-belongs-to-a-specific")}
     </figcaption>
   </figure>

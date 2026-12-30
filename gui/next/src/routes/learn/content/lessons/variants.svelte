@@ -131,7 +131,6 @@
       </text>
     </svg>
     <figcaption>
-      <strong>{message("next.ui.routes.variants.illustration")}</strong>
       {message("next.ui.routes.variants.an-absent-vcf-row-has-several")}
     </figcaption>
   </figure>

@@ -111,7 +111,6 @@
       <text x="18" y="268" class="dg-heading">{message("next.ui.routes.health.confirm-clinically-before-acting")}</text>
     </svg>
     <figcaption>
-      <strong>{message("next.ui.routes.health.illustration")}</strong>
       {message("next.ui.routes.health.classification-describes-a-variant-in-a")}
     </figcaption>
   </figure>
