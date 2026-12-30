@@ -882,16 +882,36 @@ def _legacy_pair_stem(stem: str) -> str:
     return stem[:start] + kept + stem[end:] or stem
 
 
-def pair_stem(stem: str, r1: str | None = None, r2: str | None = None) -> str:
-    """Output stem, correcting mate precedence only for matching full filenames.
+def pair_stem(
+    stem: str,
+    r1: str | None = None,
+    r2: str | None = None,
+    *,
+    explicit_read_pair: bool = False,
+) -> str:
+    """Output stem with matching-family precedence and an explicit CLI exception.
 
-    Keep the caller's suffix-stripped stem and shipped naming for explicit pairs
-    whose filename observations disagree; names are not read-content validation.
+    With both --r1 and --r2 present (explicit_read_pair=True), matching numeric
+    Trim Galore repeats use an R1-derived stem despite different primary families,
+    for .fastq, .fq and their .gz forms. Other mismatches retain the caller's
+    suffix-stripped, shipped naming. This neither infers pairs nor validates reads.
     """
     if not r1 or not r2:
         return _legacy_pair_stem(stem)
     role1, family1, extension1 = read_name(Path(r1))
     role2, family2, extension2 = read_name(Path(r2))
+    if (
+        explicit_read_pair
+        and family1 != family2
+        and {role1, role2} == {"r1", "r2"}
+        and extension1 == extension2
+        and extension1 in {".fastq", ".fq", ".fastq.gz", ".fq.gz"}
+    ):
+        corrected = _explicit_numeric_trim_galore_stem(
+            Path(r1).name[: -len(extension1)], Path(r2).name[: -len(extension2)]
+        )
+        if corrected is not None:
+            return corrected
     if (
         not extension1
         or {role1, role2} != {"r1", "r2"}
@@ -910,6 +930,35 @@ def pair_stem(stem: str, r1: str | None = None, r2: str | None = None) -> str:
     ):
         return corrected + stem[len(full_stem) :]
     return _matched_pair_stem(stem)
+
+
+_NUMERIC_TRIM_GALORE_OUTPUT = re.compile(
+    r"(?P<prefix>.+)[._-](?P<mate>[12])(?:[._-][0-9]{3})?_val_(?P=mate)",
+    re.IGNORECASE,
+)
+
+
+def _explicit_numeric_trim_galore_stem(first: str, second: str) -> str | None:
+    """Ambiguous numeric repeats are naming hints only for two explicitly supplied CLI mates."""
+    matches = [_NUMERIC_TRIM_GALORE_OUTPUT.fullmatch(stem) for stem in (first, second)]
+    if any(match is None for match in matches):
+        return None
+    families = []
+    r1_stem = None
+    for stem, match in zip((first, second), matches, strict=True):
+        assert match is not None
+        prefix = match["prefix"]
+        # A number directly after an explicit mate token is a chunk.
+        if any(
+            marker.end() == len(prefix)
+            for marker in _LEGACY_EXPLICIT_MATE_RE.finditer(prefix)
+        ):
+            return None
+        start, end = match.span("mate")
+        families.append((stem[:start] + "#" + stem[end:-1] + "#").lower())
+        if match["mate"] == "1":
+            r1_stem = stem[: start - 1] + stem[end:]
+    return r1_stem if families[0] == families[1] else None
 
 
 def _matched_pair_stem(stem: str) -> str:

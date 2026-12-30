@@ -592,6 +592,34 @@ packages:
     assert pixi_tools.locked_for_platform("granite") is False
 
 
+@pytest.mark.parametrize("collision", ["membership", "unknown-format"])
+def test_3239_same_stamp_lock_changes_and_unknown_formats_fall_back(
+    tmp_path, monkeypatch, collision
+):
+    """Model stamp aliasing on every host; native Windows evidence uses real utime."""
+    original_stamp = pixi_tools.file_stamp
+    reused_stamp = None
+
+    def lock_stamp(path):
+        nonlocal reused_stamp
+        stamp = original_stamp(path)
+        if path == tmp_path / "workspace" / "pixi.lock" and stamp is not None:
+            document = path.read_text(encoding="utf-8")
+            if collision == "membership":
+                if reused_stamp is None:
+                    reused_stamp = stamp
+                return reused_stamp
+            if "other" in document:
+                reused_stamp = stamp
+            if "version: 8" in document:
+                assert reused_stamp is not None
+                return reused_stamp
+        return stamp
+
+    monkeypatch.setattr(pixi_tools, "file_stamp", lock_stamp)
+    test_1723_lock_changes_and_unknown_formats_fall_back(tmp_path, monkeypatch)
+
+
 def test_1723_platform_change_and_recovered_pixi_query_are_visible(
     fake_pixi, monkeypatch
 ):

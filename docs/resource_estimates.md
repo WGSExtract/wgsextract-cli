@@ -834,18 +834,19 @@ one-second samples, so the CPUs limit the speed-up.
 On a whole genome the CUDA mode needs much more disk than the CPU mode: it
 writes every full-alignment tensor before predicting any (below).
 
-On Apple Silicon, the WGSE-built Clair3 2.0.5 caller selects **MPS inference
+On Apple Silicon, the WGSE-built Clair3 2.0.6 caller selects **MPS inference
 with CPU streaming/scaling**, including gVCF. Install it separately with
 `pixi install -e clair3-mps`. It uses CPU-path
 temporary-space and time estimates, not the CUDA tensor budget or NVIDIA
 memory thresholds. The CLI's CPU-path estimates are not calibrated for MPS.
 In particular, the `clair3_gvcf_cost` warning's 2.4× factor comes from a
 Linux CPU measurement, not an Apple GPU measurement. The
-[0.2.0 candidate's cache qualification](../native/clair3/README.md#gvcf-likelihood-cache)
+[wgse-clair3 0.2.0 cache qualification](../native/clair3/README.md#gvcf-likelihood-cache)
 compared gVCF calls with and without the cache, not gVCF against VCF-only
 calls. Those timings do not establish a replacement gVCF overhead factor.
-The published pin remains on 2.0.5 until a separate package release and
-pin/lockfile update; the measurements below still describe that older build.
+The pin now installs `wgse-clair3` 0.2.0 build 1 with Clair3 2.0.6's cache
+and allele-count fix; some DP, AD and AF values differ from 2.0.5. The
+measurements below still describe the older 2.0.5 build.
 MPS availability and the patched package are mandatory preflight checks;
 there is no automatic fallback or installation. See the
 [pinned package](../native/clair3/README.md#packaging-and-release).

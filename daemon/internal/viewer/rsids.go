@@ -301,10 +301,7 @@ func LookupRsid(index *RsidIndex, query string, referenceRoots []string) RsidLoo
 		return RsidLookupResult{Problem: "rsidIndexInvalid"}
 	}
 	if row == nil || len(row.cols) < 3 || row.cols[1].kind != sqliteInt || row.cols[2].kind != sqliteInt {
-		if micro := LookupMicroarrayID(index.Build, index.Reference, trimmed, referenceRoots); micro.Problem == "" {
-			return micro
-		}
-		return RsidLookupResult{Problem: "rsidNotFound"}
+		return LookupMicroarrayID(index.Build, index.Reference, trimmed, referenceRoots)
 	}
 	cid := row.cols[1].i
 	pos := row.cols[2].i

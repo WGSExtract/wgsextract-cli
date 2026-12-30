@@ -29,6 +29,14 @@ cmd_multiqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_multiq
 cmd_vcf_qc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_vcf_qc")
 
 
+def _post_parse_fastp(
+    args: argparse.Namespace, _parser: argparse.ArgumentParser
+) -> None:
+    args._explicit_read_pair = {"r1", "r2"}.issubset(
+        getattr(args, "_explicit_dests", ())
+    )
+
+
 def register(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
     base_parser: argparse.ArgumentParser,
@@ -63,6 +71,8 @@ def register(
         sub = qc_subs.add_parser(name, parents=[base_parser], help=help_text)
         add_arguments(sub, cls)
         sub.set_defaults(func=func)
+        if cls is FastpParams:
+            sub.set_defaults(_post_parse=_post_parse_fastp)
         if cls is QcCoverageParams:
             sub.add_argument(
                 "--csv", action="store_true", help=INFO_CLI_HELP["arg_csv"]

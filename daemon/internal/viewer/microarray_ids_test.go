@@ -164,7 +164,7 @@ func microarrayLookupTable(t *testing.T) (string, string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, vendorTableBytes(t, "chr1\t123\ti12345\n"), 0600); err != nil {
+	if err := os.WriteFile(path, vendorTableBytes(t, "chr1\t123\ti12345\nchr1\t123\trs12345\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return root, path
@@ -228,5 +228,123 @@ func TestVendorNonRsEntryRejectsDifferentParseBytes(t *testing.T) {
 	}
 	if !errors.Is(err, confined.ErrFileBusy) || got != nil {
 		t.Fatalf("different parse bytes accepted under first digest: %v, %v", got, err)
+	}
+}
+
+func TestLookupMicroarrayRsIDUnavailableTable(t *testing.T) {
+	for _, failure := range []error{confined.ErrOnlineOnly, confined.ErrFileBusy} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			root, _ := microarrayLookupTable(t)
+			reference := map[string]int64{"chr1": 1000}
+			if got := LookupMicroarrayID("hg19", reference, "RS12345", []string{root}); got.Locus != "chr1:73-173" || got.Rsid != "RS12345" || got.Problem != "" {
+				t.Fatalf("resident lookup: %+v", got)
+			}
+			if got := LookupMicroarrayID("hg19", reference, "rs99999", []string{root}); got.Problem != "rsidNotFound" {
+				t.Fatalf("missing rsID: %+v", got)
+			}
+			// A refusal at the no-recall boundary must prevent the read callback.
+			calls := 0
+			defer dataless.SetThreadPolicyHookForTest(func(policy int32, _ func() error) error {
+				calls++
+				if policy != dataless.IOPolMaterializeDatalessFilesOff {
+					t.Errorf("table read requested materialization policy %d", policy)
+				}
+				return fmt.Errorf("read table: %w", failure)
+			})()
+			if got := LookupMicroarrayID("hg19", reference, "rs12345", []string{root}); got.Problem != "rsidSearchUnavailable" || got.Locus != "" {
+				t.Fatalf("failed table scan reported as rsID absence or hit: %+v", got)
+			}
+			if calls != 1 {
+				t.Fatalf("expected one no-recall boundary call, got %d", calls)
+			}
+		})
+	}
+}
+
+func TestLookupMicroarrayRsIDCorruptTable(t *testing.T) {
+	for _, failure := range []string{"header", "checksum", "truncated", "scanner"} {
+		t.Run(failure, func(t *testing.T) {
+			root, path := microarrayLookupTable(t)
+			raw := vendorTableBytes(t, "chr1\t123\trs12345\n")
+			switch failure {
+			case "header":
+				raw[0] ^= 1
+			case "checksum":
+				raw[len(raw)-8] ^= 1
+			case "truncated":
+				raw = raw[:len(raw)-4]
+			case "scanner":
+				raw = vendorTableBytes(t, strings.Repeat("x", 1024*1024+1))
+			}
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got := LookupMicroarrayID("hg19", map[string]int64{"chr1": 1000}, "rs99999", []string{root}); got.Problem != "rsidSearchUnavailable" || got.Locus != "" {
+				t.Fatalf("failed scan reported as rsID absence: %+v", got)
+			}
+		})
+	}
+}
+
+func TestLookupMicroarrayRsIDRejectsBufferedGzipErrorAfterMatch(t *testing.T) {
+	for _, trailingNewline := range []bool{false, true} {
+		for _, damage := range []string{"checksum", "truncated"} {
+			t.Run(fmt.Sprintf("%s/newline=%t", damage, trailingNewline), func(t *testing.T) {
+				root, path := microarrayLookupTable(t)
+				text := "chr1\t123\trs12345"
+				if trailingNewline {
+					text += "\nchr1\t456\trs54321\n"
+				}
+				raw := vendorTableBytes(t, text)
+				if err := os.WriteFile(path, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				reference := map[string]int64{"chr1": 1000}
+				if got := LookupMicroarrayID("hg19", reference, "RS12345", []string{root}); got.Problem != "" || got.Locus != "chr1:73-173" || got.Rsid != "RS12345" {
+					t.Fatalf("valid matching table: %+v", got)
+				}
+				if damage == "checksum" {
+					raw[len(raw)-8] ^= 1
+				} else {
+					raw = raw[:len(raw)-4]
+				}
+				if err := os.WriteFile(path, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if got := LookupMicroarrayID("hg19", reference, "RS12345", []string{root}); got.Problem != "rsidSearchUnavailable" || got.Locus != "" {
+					t.Fatalf("matching row hid a gzip read error: %+v", got)
+				}
+			})
+		}
+	}
+}
+
+func TestLookupMicroarrayRsIDResidentTable(t *testing.T) {
+	for _, query := range []string{"rs12345", "RS12345", "rs99999"} {
+		t.Run(query, func(t *testing.T) {
+			root, _ := microarrayLookupTable(t)
+			got := LookupMicroarrayID("hg19", map[string]int64{"chr1": 1000}, query, []string{root})
+			if query == "rs99999" {
+				if got.Problem != "rsidNotFound" || got.Locus != "" {
+					t.Fatalf("completed scan miss: %+v", got)
+				}
+			} else if got.Problem != "" || got.Locus != "chr1:73-173" || got.Rsid != query {
+				t.Fatalf("resident scan hit: %+v", got)
+			}
+		})
+	}
+}
+
+func TestLookupMicroarrayRsIDInvalidPosition(t *testing.T) {
+	for _, position := range []string{"invalid", "", " ", "0", "-1", "9223372036854775808"} {
+		t.Run(position, func(t *testing.T) {
+			root, path := microarrayLookupTable(t)
+			if err := os.WriteFile(path, vendorTableBytes(t, "chr1\t"+position+"\trs12345\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got := LookupMicroarrayID("hg19", map[string]int64{"chr1": 1000}, "rs12345", []string{root}); got.Problem != "rsidSearchUnavailable" || got.Locus != "" {
+				t.Fatalf("invalid position reported as absence or hit: %+v", got)
+			}
+		})
 	}
 }

@@ -31,7 +31,10 @@ from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HEL
 from wgsextract_cli.core.command_messages.realign import CLI_HELP as REALIGN_HELP
 
 cmd_align = command_handler(
-    "wgsextract_cli.commands.reads.align", "run_align", ReadsAlignParams
+    "wgsextract_cli.commands.reads.align",
+    "run_align",
+    ReadsAlignParams,
+    explicit_read_pair="_explicit_read_pair",
 )
 cmd_realign = command_handler(
     "wgsextract_cli.commands.reads.realign", "run_realign", ReadsRealignParams
@@ -75,6 +78,7 @@ def _post_parse_align(
     args: argparse.Namespace, _parser: argparse.ArgumentParser
 ) -> None:
     explicit: set[str] = getattr(args, "_explicit_dests", set())
+    args._explicit_read_pair = {"r1", "r2"}.issubset(explicit)
     if getattr(args, "species", "human") != "human" and "input" not in explicit:
         args.input = None
 
