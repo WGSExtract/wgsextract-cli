@@ -2,7 +2,13 @@
 
 package confined
 
-import "syscall"
+import (
+	"os"
+	"syscall"
+)
+
+// POSIX has no drive-root exception to the complete-ID requirement.
+func sameVolumeRoot(_, _ *os.File) bool { return false }
 
 func pathMeta(path string, follow bool) (FileMeta, error) {
 	var st syscall.Stat_t

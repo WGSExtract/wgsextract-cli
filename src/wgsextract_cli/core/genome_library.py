@@ -12,9 +12,11 @@ from uuid import uuid4
 
 import tomli_w
 
-from wgsextract_cli.core.config import mygenomes_library, read_toml
+from wgsextract_cli.core.config import mygenomes_library
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.file_lock import shared_file_lock_at
+from wgsextract_cli.core.genome_config import GENOME_CONFIG_NAME as GENOME_CONFIG_NAME
+from wgsextract_cli.core.genome_config import read_genome_config as read_genome_config
 from wgsextract_cli.core.paths import (
     is_cloud_offline,
     is_reparse_link,
@@ -47,7 +49,6 @@ else:
 ALIGNMENT_SUFFIXES = (".cram", ".bam")
 VCF_SUFFIXES = (".vcf.gz", ".vcf.bgz", ".vcf")
 FASTQ_SUFFIXES = (".fastq.gz", ".fq.gz", ".fastq", ".fq")
-GENOME_CONFIG_NAME = "genome-config.toml"
 GENOME_CONFIG_KEYS = (
     "alignment",
     "alignment_chry",
@@ -266,19 +267,6 @@ def _load_or_create_genome_config(
         **additions,
         **{key: raw[key] for key in ("entry", "files") if key in raw},
     }, read_choice
-
-
-def read_genome_config(config_path: Path) -> dict[str, Any]:
-    if not config_path.exists() and not config_path.is_symlink():
-        return {}
-    try:
-        return read_toml(config_path)
-    except UnicodeDecodeError as e:
-        raise WGSExtractError(
-            f"Failed to read {config_path}: invalid UTF-8 at byte {e.start + 1}"
-        ) from e
-    except (OSError, tomllib.TOMLDecodeError) as e:
-        raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
 
 
 GenomeConfigStamp = tuple[int, int, int, int]

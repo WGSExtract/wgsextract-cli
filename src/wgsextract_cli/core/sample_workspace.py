@@ -205,7 +205,7 @@ class SampleWorkspace:
         """Whether the folder holds one person's files: the --genome folder, a
         My Genomes library entry, or a folder with genome-config.toml."""
         from wgsextract_cli.core.config import mygenomes_library
-        from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+        from wgsextract_cli.core.genome_config import GENOME_CONFIG_NAME
 
         active = current_workspace()
         if active is not None and active.folder == self.folder:

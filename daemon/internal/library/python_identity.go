@@ -60,3 +60,25 @@ func (s FileStamp) versionIdentityTuple() ([5]json.Number, bool) {
 	}
 	return result, true
 }
+
+// sameGeneration uses the same timestamp as the review token, but never
+// substitutes a legacy file index for a missing or different full ID.
+func (s FileStamp) sameGeneration(other FileStamp) bool {
+	if !s.metaIdentity().SameObject(other.metaIdentity()) {
+		return false
+	}
+	a, b := s.PythonTuple(), other.PythonTuple()
+	return a[2] == b[2] && a[3] == b[3] && a[4] == b[4]
+}
+
+// A missing identity may still appear in a listing. It must not hash like a
+// previous successful lookup, or authorize a destructive operation.
+func (s FileStamp) reviewTuple() any {
+	if s.Ino128 == "" && !s.Ino128Unavailable {
+		return s.PythonTuple()
+	}
+	if tuple, ok := s.versionIdentityTuple(); ok {
+		return tuple
+	}
+	return nil
+}
