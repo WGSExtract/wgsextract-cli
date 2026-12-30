@@ -3241,6 +3241,8 @@ type assembledMeta struct {
 }
 
 type mutationInventory struct {
+	removalLocks         removalLocks
+	removalInputs        removalInputs
 	verifiedReadStamps   map[string]FileStamp
 	opts                 Options
 	normRoots            []string
@@ -4799,7 +4801,6 @@ func (s *Service) assembleLibrary(
 	var unassigned []LibraryFile
 	var unlisted []LibraryFile
 	unlistedOwners := make(map[string]string)
-	pythonStampsByID := make(map[string][5]int64)
 	fullStampsByID := make(map[string]FileStamp)
 	locationsByID := make(map[string]string)
 	enrichMetaByID := make(map[string]enrichFileMeta)
@@ -4953,7 +4954,6 @@ func (s *Service) assembleLibrary(
 		for _, f := range sd.entry.Files {
 			fileID := PathID(f.Path)
 			pk := PathKey(f.Path)
-			pythonStampsByID[fileID] = f.Stamp.PythonTuple()
 			fullStampsByID[fileID] = f.Stamp
 			locationsByID[fileID] = f.Path
 
@@ -5231,7 +5231,6 @@ func (s *Service) assembleLibrary(
 				OnlineOnly: onlineOnly,
 				Inspected:  info,
 			}
-			pythonStampsByID[fileID] = stamp.PythonTuple()
 			fullStampsByID[fileID] = stamp
 			locationsByID[fileID] = cf.Path
 
@@ -5293,7 +5292,6 @@ func (s *Service) assembleLibrary(
 		}
 		f := *ra.extra
 		pk := PathKey(f.Path)
-		pythonStampsByID[fileID] = f.Stamp.PythonTuple()
 		fullStampsByID[fileID] = f.Stamp
 		locationsByID[fileID] = f.Path
 
@@ -5334,7 +5332,6 @@ func (s *Service) assembleLibrary(
 	// Include visibility-only files not discovered during the directory walk.
 	for fileID, f := range visExtras {
 		pk := PathKey(f.Path)
-		pythonStampsByID[fileID] = f.Stamp.PythonTuple()
 		fullStampsByID[fileID] = f.Stamp
 		locationsByID[fileID] = f.Path
 
@@ -5417,7 +5414,7 @@ func (s *Service) assembleLibrary(
 	if reg != nil {
 		regRev = reg.Revision
 	}
-	lib.Version = computePythonLibraryVersion(registryPath, regRev, lib, pythonStampsByID)
+	lib.Version = computePythonLibraryVersion(registryPath, regRev, lib, fullStampsByID)
 
 	// Enrich snapshot AFTER computing lib.Version.
 	verdicts := readVariantVerdictsFile(ctx, variantVerdictsPathForRegistry(registryPath), isOnlineOnly)
@@ -5615,7 +5612,11 @@ func preEnrichPersonMap(p LibraryPerson) map[string]any {
 
 // computePythonLibraryVersion computes the canonical SHA-256 mutation version hash:
 // sha256(encoded_json([id(registry_path), registry.revision, library, stamps])).hexdigest()
-func computePythonLibraryVersion(registryPath, registryRevision string, lib *Library, stamps map[string][5]int64) string {
+func computePythonLibraryVersion(registryPath, registryRevision string, lib *Library, fullStamps map[string]FileStamp) string {
+	stamps := make(map[string]any, len(fullStamps))
+	for id, stamp := range fullStamps {
+		stamps[id] = stamp.reviewTuple()
+	}
 	people := make([]any, len(lib.People))
 	for i, p := range lib.People {
 		people[i] = preEnrichPersonMap(p)

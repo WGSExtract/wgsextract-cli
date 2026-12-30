@@ -60,6 +60,13 @@ func TestSameVolumeRootAcceptsOnlyTheDriveTopFolder(t *testing.T) {
 	}
 	folder := t.TempDir()
 	top := filepath.VolumeName(folder) + `\`
+	unknown := FileMeta{IsDir: true, Ino128Unavailable: true}
+	if err := verifyDirectoryIdentity(open(top), unknown, open(top), unknown); err != nil {
+		t.Errorf("drive root with no ID: %v", err)
+	}
+	if err := verifyDirectoryIdentity(open(folder), unknown, open(folder), unknown); !errors.Is(err, ErrUnknownIdentity) {
+		t.Errorf("accepted unknown non-root: %v", err)
+	}
 	if !sameVolumeRoot(open(top), open(top)) {
 		t.Error("the same drive's top folder was not recognised")
 	}
