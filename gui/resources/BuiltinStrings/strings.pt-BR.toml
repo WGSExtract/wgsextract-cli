@@ -2664,9 +2664,9 @@
 "next.guided.ancestry.continental" = "Continental"  # i18n-ignore
 "next.guided.ancestry.paint" = "Pintura cromossômica"  # i18n-source-hash:021785df
 "next.guided.ancestry.paintContinental" = "Continental"  # i18n-ignore
-"next.guided.ancestry.paintHelp" = "Adiciona um cariograma de ancestralidade local ao cartão de resultados. Usa um HMM de ancestralidade local diferente das tabelas K=7/K=12 acima, portanto as proporções podem diferir. Subcontinental (K=12) requer densidade de genoma completo."  # i18n-source-hash:9f2566c5
+"next.guided.ancestry.paintHelp" = "Adiciona um cariograma de ancestralidade local ao cartão de resultados usando os mesmos componentes ADMIXTURE K=7 ou K=12 das tabelas acima."  # i18n-source-hash:13259915
 "next.guided.ancestry.paintOff" = "Desativada"  # i18n-source-hash:e3de5ab0
-"next.guided.ancestry.paintSubcontinental" = "Subcontinental (WGS)"  # i18n-source-hash:22a31448
+"next.guided.ancestry.paintSubcontinental" = "Subcontinental"  # i18n-source-hash:07657681
 "next.guided.ancestry.paintSummary" = "%{segments} segmentos pintados em %{sites} posições"  # i18n-source-hash:48474dd2
 "next.guided.ancestry.panelVersion" = "Versão do painel de referência: %{version}"  # i18n-source-hash:147dbd02
 "next.guided.ancestry.regional" = "Subcontinental"  # i18n-source-hash:07657681

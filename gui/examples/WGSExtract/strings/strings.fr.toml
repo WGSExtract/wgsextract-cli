@@ -1624,9 +1624,9 @@
 "controls.admixture.bootstrap.tooltip" = "Réplicats pour les intervalles à 95 % (100 par défaut). 0 omet les intervalles et va plus vite."  # i18n-source-hash:a96cd238
 "controls.admixture.paint.label" = "Peinture chromosomique"  # i18n-source-hash:021785df
 "controls.admixture.paint.none.title" = "Désactivée"  # i18n-source-hash:e3de5ab0
-"controls.admixture.paint.continental.title" = "Continental (7 régions)"  # i18n-source-hash:b32bcf41
-"controls.admixture.paint.subcontinental.title" = "Sous-continental (K=12, WGS uniquement)"  # i18n-source-hash:800662e5
-"controls.admixture.paint.tooltip" = "Peint également chaque chromosome selon son ascendance locale, en ajoutant un caryogramme à la carte de résultats. Utilise un HMM d’ascendance locale différent des tableaux K=7/K=12 ci-dessus, les parts peuvent donc différer. Continental nécessite la référence de peinture ; sous-continental (K=12) exige un génome complet."  # i18n-source-hash:4f0cfab8
+"controls.admixture.paint.continental.title" = "Continental (K=7)"  # i18n-ignore i18n-source-hash:c4386bd3
+"controls.admixture.paint.subcontinental.title" = "Sous-continental (K=12)"  # i18n-source-hash:1a8cc1d4
+"controls.admixture.paint.tooltip" = "Peint également chaque chromosome selon son ascendance locale, en ajoutant un caryogramme à la carte de résultats. Utilise les mêmes composantes ADMIXTURE K=7 ou K=12 que les tableaux ci-dessus (les puces ADN et entrées clairsemées nécessitent la référence de peinture)."  # i18n-source-hash:32ebf66c
 "sections.admixture.calculator.title" = "Ancestral Roots (un calculateur d'admixture)"  # i18n-source-hash:9617823a
 "sections.admixture.calculator.subtitle" = "Parts de mélange de référence à K=7 (continental) et K=12 (sous-continental) issues de HGDP + 1000 Genomes dans gnomAD. Utilise les chromosomes autosomiques (chr1–chr22), qui doivent être présents dans le fichier d’entrée. Prend beaucoup plus de temps à partir d’un fichier BAM."  # i18n-source-hash:fbbe7f83
 "actions.admixture.run.title" = "Trouver vos Ancestral Roots"  # i18n-source-hash:1fa4c551

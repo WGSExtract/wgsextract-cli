@@ -104,16 +104,7 @@
     "lineage/y": optionsByOp.get("lineage/y")?.extend(kitParams),
     "lineage/mt": optionsByOp.get("lineage/mt")?.extend(kitParams),
   });
-  const ancestryBaseParams = $derived(
-    kitParams && paint
-      ? { ...kitParams, paint: source === "kit" && paint === "subcontinental" ? "continental" : paint }
-      : kitParams
-  );
-  $effect(() => {
-    if (source === "kit" && paint === "subcontinental") {
-      paint = "continental";
-    }
-  });
+  const ancestryBaseParams = $derived(kitParams && paint ? { ...kitParams, paint } : kitParams);
   const ancestryParams = $derived(optionsByOp.get("ancestry/admixture")?.extend(ancestryBaseParams));
   const strParams = $derived(optionsByOp.get("lineage/y-str")?.extend(params));
   const ancestryRun = $derived(runs.get(runKey("ancestry/admixture", ancestryParams)));

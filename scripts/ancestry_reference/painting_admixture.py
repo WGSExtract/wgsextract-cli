@@ -28,6 +28,7 @@ Using ADMIXTURE K=7 and K=12 frequencies at the chip sites means:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from concurrent.futures import ProcessPoolExecutor
@@ -110,10 +111,14 @@ def chromosome(
     work = bcf.with_name(f"chr{chrom}.admixture_dense")
     work.mkdir(exist_ok=True)
     (work / "sites.tsv").write_text(
-        "".join(f"chr{chrom}\t{p}\n" for p in positions), encoding="utf-8"
+        "".join(f"chr{chrom}\t{p}\n" for p in positions),
+        encoding="utf-8",
+        newline="\n",
     )
     (work / "samples.txt").write_text(
-        "".join(f"{s}\n" for s in samples), encoding="utf-8"
+        "".join(f"{s}\n" for s in samples),
+        encoding="utf-8",
+        newline="\n",
     )
     view = subprocess.Popen(
         [
@@ -137,6 +142,7 @@ def chromosome(
         ["bcftools", "query", "-f", "%POS\t%REF\t%ALT\t[%GT]\n"],
         stdin=view.stdout,
         stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
     assert view.stdout is not None and query.stdout is not None
     view.stdout.close()
@@ -163,18 +169,24 @@ def chromosome(
             )
         lines.clear()
 
-    for line in query.stdout:
-        p_str, r, a, gt = line.rstrip(b"\n").split(b"\t")
-        pos.append(int(p_str))
-        ref.append(r.decode())
-        alt.append(a.decode())
-        lines.append(gt)
-        if len(lines) == _CHUNK:
+    try:
+        for line in query.stdout:
+            p_str, r, a, gt = line.rstrip(b"\r\n").split(b"\t")
+            pos.append(int(p_str))
+            ref.append(r.decode())
+            alt.append(a.decode())
+            lines.append(gt)
+            if len(lines) == _CHUNK:
+                flush()
+        if lines:
             flush()
-    if lines:
-        flush()
-    if query.wait() or view.wait():
+    finally:
+        query.stdout.close()
+        query_rc = query.wait()
+        view_rc = view.wait()
+    if query_rc or view_rc:
         raise SystemExit(f"bcftools failed on {bcf}")
+    print(f"  chr{chrom}: {len(pos):,} biallelic chip SNVs fitted", flush=True)
 
     out: dict[str, Any] = {
         "chrom": chrom,
@@ -215,6 +227,12 @@ def _extract(
             "phased": [(_sha256(bcf), _sha256(Path(f"{bcf}.csi"))) for bcf in bcfs],
             "samples": samples,
             "ks": sorted(q_by_k),
+            "q_sha256": {
+                str(k): hashlib.sha256(
+                    np.ascontiguousarray(q_by_k[k], dtype=np.float32).tobytes()
+                ).hexdigest()
+                for k in sorted(q_by_k)
+            },
             "em_iterations": EM_ITERATIONS,
             "em_tol": EM_TOL,
         }

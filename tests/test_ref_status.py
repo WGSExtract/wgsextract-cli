@@ -93,7 +93,7 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) 
     missing = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     expected_file = library / "ancestry" / "wgsextract-ancestry-hgdp1kg-v1.npz"
     regions_file = library / "ancestry" / "wgsextract-ancestry-regions-v2.npz"
-    painting_file = library / "ancestry" / "wgsextract-ancestry-painting-hgdp1kg-v2.npz"
+    painting_file = library / "ancestry" / "wgsextract-ancestry-painting-hgdp1kg-v3.npz"
     painting = {"installed": False, "file": str(painting_file)}
     assert missing["ancestry"] == {
         "installed": False,

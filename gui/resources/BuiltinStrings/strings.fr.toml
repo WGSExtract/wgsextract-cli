@@ -2664,9 +2664,9 @@
 "next.guided.ancestry.continental" = "Continental"  # i18n-ignore
 "next.guided.ancestry.paint" = "Peinture chromosomique"  # i18n-source-hash:021785df
 "next.guided.ancestry.paintContinental" = "Continental"  # i18n-ignore
-"next.guided.ancestry.paintHelp" = "Ajoute un caryogramme d’ascendance locale à la carte de résultats. Utilise un HMM d’ascendance locale différent des tableaux K=7/K=12 ci-dessus, les parts peuvent donc différer. Sous-continental (K=12) exige un génome complet."  # i18n-source-hash:9f2566c5
+"next.guided.ancestry.paintHelp" = "Ajoute un caryogramme d’ascendance locale à la carte de résultats avec les mêmes composantes ADMIXTURE K=7 ou K=12 que les tableaux ci-dessus."  # i18n-source-hash:13259915
 "next.guided.ancestry.paintOff" = "Désactivée"  # i18n-source-hash:e3de5ab0
-"next.guided.ancestry.paintSubcontinental" = "Sous-continental (WGS)"  # i18n-source-hash:22a31448
+"next.guided.ancestry.paintSubcontinental" = "Sous-continental"  # i18n-source-hash:07657681
 "next.guided.ancestry.paintSummary" = "%{segments} segments peints sur %{sites} sites"  # i18n-source-hash:48474dd2
 "next.guided.ancestry.panelVersion" = "Version du panneau de référence : %{version}"  # i18n-source-hash:147dbd02
 "next.guided.ancestry.regional" = "Sous-continental"  # i18n-source-hash:07657681

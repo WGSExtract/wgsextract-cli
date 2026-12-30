@@ -36,7 +36,6 @@
     {
       value: "subcontinental" as const,
       label: message("next.guided.ancestry.paintSubcontinental"),
-      disabled: kit,
     },
   ]);
   let level = $state<"7" | "12" | "regions">("7");
@@ -195,7 +194,7 @@
               <Segmented
                 label={message("next.guided.ancestry.paint")}
                 options={paintOptions}
-                value={kit && paint === "subcontinental" ? "continental" : paint}
+                value={paint}
                 change={(value: typeof paint) => {
                   paint = value;
                 }}
@@ -218,7 +217,7 @@
             <Segmented
               label={message("next.guided.ancestry.paint")}
               options={paintOptions}
-              value={kit && paint === "subcontinental" ? "continental" : paint}
+              value={paint}
               change={(value: typeof paint) => {
                 paint = value;
               }}

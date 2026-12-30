@@ -709,28 +709,23 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     kind = _input_kind(path)
     if kind == "cfasta" and params.sample is not None:
         raise WGSExtractError("--sample requires VCF input.")
-    if params.paint == _painting.SUBCONTINENTAL and kind == "microarray":
-        raise WGSExtractError(
-            "--paint subcontinental requires whole-genome site density "
-            "(BAM/CRAM, consensus FASTA, or whole-genome VCF) and is not "
-            "supported on microarray inputs. Use --paint continental instead."
-        )
     reflib = ancestry_reference.library_for(
         expand_path(params.ref) if params.ref else None
     )
     reference = ancestry_reference.load(reflib, cancel=cancel_event())
     regions = ancestry_reference.load_regions(reflib, cancel=cancel_event())
-    # Continental painting has its own file; sub-continental painting uses K=12
-    # from the base reference directly.
+    # Whole-genome painting uses P7/P12 from the base reference directly;
+    # microarrays and sparse inputs need the chip-site painting reference.
     groups = (
         ancestry_reference.load_painting(reflib, cancel=cancel_event())
-        if params.paint == _painting.CONTINENTAL
+        if params.paint and kind == "microarray"
         else None
     )
-    if params.paint == _painting.CONTINENTAL and groups is None:
+    if params.paint and kind == "microarray" and groups is None:
         raise WGSExtractError(
-            "--paint continental needs the chromosome painting reference; run "
-            "'wgsextract data get ancestry' (or add --download) to add it."
+            f"--paint {params.paint} needs the chromosome painting reference on "
+            "microarray inputs; run 'wgsextract data get ancestry' (or add "
+            "--download) to add it."
         )
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
@@ -811,17 +806,15 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             return microarray_genotypes(params, sites)
 
         genotypes, source, fasta = read(reference)
-        if params.paint == _painting.SUBCONTINENTAL and _painting.chip_density(
-            genotypes
-        ):
-            raise WGSExtractError(
-                "--paint subcontinental requires whole-genome site density "
-                "(BAM/CRAM, consensus FASTA, or whole-genome VCF). This input "
-                f"covers only {len(genotypes.rows):,} of "
-                f"{genotypes.sites_available:,} base sites; use --paint "
-                "continental instead."
-            )
-        if groups is not None and _painting.chip_density(genotypes):
+        if params.paint and _painting.chip_density(genotypes):
+            if groups is None:
+                groups = ancestry_reference.load_painting(reflib, cancel=cancel_event())
+                if groups is None:
+                    raise WGSExtractError(
+                        f"--paint {params.paint} needs the chromosome painting "
+                        "reference on chip-density inputs; run "
+                        "'wgsextract data get ancestry' (or add --download) to add it."
+                    )
             logging.info("Reading the painting reference's chip sites...")
             candidate = read(groups, genotypes.read_error)[0]
             if len(candidate.rows):
@@ -961,9 +954,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             groups,
             outdir / f"{stem}.painting.tsv",
             chip,
-            proportions=projections[12].proportions
-            if params.paint == _painting.SUBCONTINENTAL
-            else None,
+            proportions=projections[_painting.VIEW_K[params.paint]].proportions,
         )
     set_card_title(result, "Ancestral Roots")
     set_card_html(

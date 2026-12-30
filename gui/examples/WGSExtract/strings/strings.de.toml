@@ -1624,9 +1624,9 @@
 "controls.admixture.bootstrap.tooltip" = "Wiederholungen für die 95-%-Intervalle (Standard 100). 0 lässt die Intervalle weg und ist schneller."  # i18n-source-hash:a96cd238
 "controls.admixture.paint.label" = "Chromosomen-Painting"  # i18n-source-hash:021785df
 "controls.admixture.paint.none.title" = "Aus"  # i18n-source-hash:e3de5ab0
-"controls.admixture.paint.continental.title" = "Kontinental (7 Regionen)"  # i18n-source-hash:b32bcf41
-"controls.admixture.paint.subcontinental.title" = "Subkontinental (K=12, nur WGS)"  # i18n-source-hash:800662e5
-"controls.admixture.paint.tooltip" = "Färbt zusätzlich jedes Chromosom nach lokaler Herkunft ein und fügt der Ergebniskarte ein Karyogramm hinzu. Verwendet ein lokales Herkunfts-HMM statt der K=7-/K=12-Tabellen oben, sodass Anteile abweichen können. Kontinental erfordert die Painting-Referenz; subkontinental (K=12) erfordert Vollgenom-Dichte."  # i18n-source-hash:4f0cfab8
+"controls.admixture.paint.continental.title" = "Kontinental (K=7)"  # i18n-source-hash:c4386bd3
+"controls.admixture.paint.subcontinental.title" = "Subkontinental (K=12)"  # i18n-source-hash:1a8cc1d4
+"controls.admixture.paint.tooltip" = "Färbt zusätzlich jedes Chromosom nach lokaler Herkunft ein und fügt der Ergebniskarte ein Karyogramm hinzu. Verwendet dieselben K=7- oder K=12-ADMIXTURE-Komponenten wie die Tabellen oben (Mikroarrays und spärliche Eingaben erfordern die Painting-Referenz)."  # i18n-source-hash:32ebf66c
 "sections.admixture.calculator.title" = "Ancestral Roots (ein Admixture-Rechner)"  # i18n-source-hash:9617823a
 "sections.admixture.calculator.subtitle" = "Referenz-Mischungsanteile bei K=7 (kontinental) und K=12 (subkontinental) aus HGDP + 1000 Genomes in gnomAD. Verwendet autosomale Chromosomen (chr1–chr22), die in der Eingabedatei vorhanden sein müssen. Dauert bei einer BAM-Datei deutlich länger."  # i18n-source-hash:fbbe7f83
 "actions.admixture.run.title" = "Ihre Ancestral Roots finden"  # i18n-source-hash:1fa4c551
