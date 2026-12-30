@@ -405,7 +405,16 @@ public class InstalledPixi {
     public static void Main() { System.Console.WriteLine("pixi 99.0.0"); }
 }
 '@
-$digest = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash
+# PS 5.1 can inherit a PS 7 module path without Get-FileHash (#3222).
+function Get-FileHash { throw 'Get-FileHash unavailable' }
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $digest = [System.BitConverter]::ToString(
+        $sha256.ComputeHash([System.IO.File]::ReadAllBytes($payload))
+    ).Replace('-', '')
+} finally {
+    $sha256.Dispose()
+}
 # The install directory already occurs later in PATH, so adding it is a no-op.
 # Only this throwaway process sees the fake PATH and PIXI_HOME.
 $env:Path = "$oldBin;$bin"
@@ -417,9 +426,6 @@ if ((Get-Command pixi).Source -ne $old) { throw 'Old Pixi must shadow the instal
     -MachineScope -PixiInstallUrl $payload -PixiInstallSha256 $digest
 $installed = Join-Path $bin 'pixi.exe'
 if (-not (Test-Path -LiteralPath $installed)) { throw 'Machine Pixi was not installed' }
-if ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -ne $digest) {
-    throw 'Installed Pixi differs from the payload'
-}
 if ((Get-Command pixi).Source -ne $old) { throw 'PATH precedence changed' }
 """,
         encoding="utf-8-sig",
@@ -434,6 +440,9 @@ if ((Get-Command pixi).Source -ne $old) { throw 'PATH precedence changed' }
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"Pixi installed: {tmp_path / 'machine/bin/pixi.exe'}" in result.stdout
     assert "Pixi found:" not in result.stdout
+    assert (tmp_path / "machine/bin/pixi.exe").read_bytes() == (
+        tmp_path / "payload.exe"
+    ).read_bytes()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
