@@ -3,8 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"syscall"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
@@ -14,18 +14,26 @@ import (
 func prepareDesktopJobActivity() func() {
 	var created []func()
 	mkdir := func(path string) {
-		if err := os.Mkdir(path, 0o700); err != nil {
-			return // Existing, or unavailable: admission still does its own checks.
+		parent, err := confined.OpenDirNoFollow(filepath.Dir(path))
+		if err != nil {
+			return
 		}
-		original, err := os.Lstat(path)
-		if err != nil || !original.IsDir() {
+		name := filepath.Base(path)
+		child, err := confined.CreateDirChildNoFollow(parent, name, 0o700)
+		if err != nil {
+			parent.Close()
+			return
+		}
+		original, err := confined.FileHandleMeta(child)
+		if err != nil || !original.IsDir || original.IsSymlink || !original.ObjectID().Valid() {
+			child.Close()
+			parent.Close()
 			return
 		}
 		created = append(created, func() {
-			if current, err := os.Lstat(path); err == nil && os.SameFile(original, current) {
-				// Directory-only and atomic: never unlink a file or another server's lease.
-				_ = syscall.Rmdir(path)
-			}
+			defer parent.Close()
+			defer child.Close()
+			_ = confined.RemoveSameDirChildNoFollow(parent, name, original)
 		})
 	}
 	if state := jobs.UserStateDir(); state != "" {
@@ -40,5 +48,6 @@ func prepareDesktopJobActivity() func() {
 		for i := len(created) - 1; i >= 0; i-- {
 			created[i]()
 		}
+		created = nil
 	}
 }

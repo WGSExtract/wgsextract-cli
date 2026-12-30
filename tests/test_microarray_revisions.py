@@ -1234,6 +1234,18 @@ def test_2606_packaged_templates_shares_one_context_across_modules(tmp_path) -> 
     import subprocess
     import sys
 
+    # Register globally: a conftest-scoped hook cannot observe sibling collectors.
+    (tmp_path / "conftest.py").write_text(
+        "from pathlib import Path\n\n"
+        "class PackagedTemplateCollectionBoundary:\n"
+        "    def pytest_collect_directory(self, path, parent):\n"
+        "        assert path.is_relative_to(Path(__file__).parent), (\n"
+        "            'nested pytest collected outside generated modules: ' + str(path)\n"
+        "        )\n\n"
+        "def pytest_configure(config):\n"
+        "    config.pluginmanager.register(PackagedTemplateCollectionBoundary())\n",
+        encoding="utf-8",
+    )
     record = tmp_path / "context_ids.txt"
     for name in ("test_mod_a.py", "test_mod_b.py"):
         (tmp_path / name).write_text(
@@ -1253,6 +1265,7 @@ def test_2606_packaged_templates_shares_one_context_across_modules(tmp_path) -> 
             "pytest",
             "-q",
             "--no-header",
+            f"--confcutdir={tmp_path}",
             "-o",
             "addopts=",
             str(tmp_path / "test_mod_a.py"),

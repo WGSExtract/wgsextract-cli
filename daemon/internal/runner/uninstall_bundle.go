@@ -404,6 +404,14 @@ func (c *uninstallCleanup) removeEntry(parent *os.Root, rel string, kept []strin
 			inside = append(inside, folder)
 		}
 	}
+	// Snapshot the ID before Lstat: Windows FileInfo can defer the ID lookup
+	// until SameFile, after a replacement has already taken the name.
+	dir, err := parent.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	original, statErr := confined.StatChildNoFollow(dir, name)
 	info, err := c.lstat(parent, name)
 	if os.IsNotExist(err) {
 		return false, nil
@@ -414,12 +422,7 @@ func (c *uninstallCleanup) removeEntry(parent *os.Root, rel string, kept []strin
 	// Go reports both junctions and cloud files as non-directory irregular
 	// entries. Only unlink a confirmed junction; never open placeholder data.
 	if info.Mode()&os.ModeIrregular != 0 {
-		dir, err := parent.Open(".")
-		if err != nil {
-			return false, err
-		}
 		meta, err := c.reparse(dir, name)
-		dir.Close()
 		if err != nil || !meta.IsJunction || info.IsDir() {
 			reason := "unrecognized reparse point"
 			if meta.IsCloudPlaceholder {
@@ -446,24 +449,35 @@ func (c *uninstallCleanup) removeEntry(parent *os.Root, rel string, kept []strin
 		}
 		return false, err
 	}
-	retained, err := c.cleanDirectory(parent, name, info, rest, inside)
+	if statErr != nil {
+		return false, statErr
+	}
+	if !original.IsDir || original.IsSymlink || !original.ObjectID().Valid() {
+		return false, fmt.Errorf("uninstall directory changed: %s", childPath)
+	}
+	retained, err := c.cleanDirectory(parent, name, original, rest, inside)
 	if err != nil || retained || ancestor {
 		return true, err
 	}
-	return false, parent.Remove(name)
+	return false, confined.RemoveSameDirChildNoFollow(dir, name, original)
 }
 
-func (c *uninstallCleanup) cleanDirectory(parent *os.Root, name string, info os.FileInfo, rest string, kept []string) (bool, error) {
+func (c *uninstallCleanup) cleanDirectory(parent *os.Root, name string, original confined.FileMeta, rest string, kept []string) (bool, error) {
 	child, err := parent.OpenRoot(name)
 	if err != nil {
 		return false, err
 	}
 	defer child.Close()
-	opened, err := child.Stat(".")
+	dot, err := child.Open(".")
 	if err != nil {
 		return false, err
 	}
-	if !os.SameFile(info, opened) {
+	opened, err := confined.FileHandleMeta(dot)
+	dot.Close()
+	if err != nil {
+		return false, err
+	}
+	if !opened.SameObject(original) {
 		return false, fmt.Errorf("uninstall directory changed: %s", child.Name())
 	}
 	if rest != "" {

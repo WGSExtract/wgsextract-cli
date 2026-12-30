@@ -565,8 +565,8 @@ func TestDeleteOutputsSavedWhenRegistryCleanupCancelled(t *testing.T) {
 		t.Fatalf("removed person reappeared: %+v", fresh.People)
 	}
 	savedRegistry, err := os.ReadFile(registry)
-	if err != nil || string(savedRegistry) != string(before) {
-		t.Fatalf("registry cleanup did not fail before its write: %v", err)
+	if err != nil || string(savedRegistry) == string(before) {
+		t.Fatalf("cancellation interrupted registry cleanup after deletion: %v", err)
 	}
 
 }

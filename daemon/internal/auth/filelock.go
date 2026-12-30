@@ -426,11 +426,22 @@ func WithConfinedFileLockTimeout(
 	isOnlineOnly func(context.Context, string) (bool, error),
 	action func() error,
 ) error {
+	release, err := AcquireConfinedFileLock(ctx, dirFD, baseName, timeout, isOnlineOnly)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return action()
+}
+
+// AcquireConfinedFileLock permits a transaction to acquire multiple locks in
+// path order. Call the returned release function before closing dirFD.
+func AcquireConfinedFileLock(ctx context.Context, dirFD *os.File, baseName string, timeout time.Duration, isOnlineOnly func(context.Context, string) (bool, error)) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if dirFD == nil || baseName == "" || baseName == "." || baseName == ".." || strings.ContainsAny(baseName, "/\\\x00") {
-		return confined.ErrOutsideRoot
+		return nil, confined.ErrOutsideRoot
 	}
 	if timeout <= 0 {
 		timeout = settingsLockDefaultTimeout
@@ -447,11 +458,11 @@ func WithConfinedFileLockTimeout(
 
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		record, err = newLockRecord()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		created, cerr := createConfinedLock(ctx, dirFD, lockName, record, isOnlineOnly)
 		if cerr == nil {
@@ -460,28 +471,27 @@ func WithConfinedFileLockTimeout(
 			}
 			busySince = time.Time{}
 			if rerr := reclaimConfinedLockIfAbandoned(ctx, dirFD, lockName, isOnlineOnly); rerr != nil {
-				return rerr
+				return nil, rerr
 			}
 		} else {
 			if busySince.IsZero() {
 				busySince = time.Now()
 			}
 			if !isWindowsBusyErr(cerr) || time.Since(busySince) > 2*time.Second {
-				return cerr
+				return nil, cerr
 			}
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("timed out waiting for %s: another WGS Extract window or command is saving this file", filepath.Join(dirFD.Name(), lockName))
+			return nil, fmt.Errorf("timed out waiting for %s: another WGS Extract window or command is saving this file", filepath.Join(dirFD.Name(), lockName))
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(settingsLockPollInterval):
 		}
 	}
 
-	defer releaseConfinedLock(dirFD, lockName, record, isOnlineOnly)
-	return action()
+	return func() { releaseConfinedLock(dirFD, lockName, record, isOnlineOnly) }, nil
 }
 
 func readBoundedLockChildNoFollow(
