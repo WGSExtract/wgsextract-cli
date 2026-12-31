@@ -924,6 +924,48 @@ test("#2785: createJobsApi().log uses Range incremental tail (206 append, 416 un
   assert.deepEqual(ifNoneMatches, [null, '"rev-1"']);
 });
 
+test("jobs API compares cached 304 lists with the last returned snapshot across connect URLs", async (t) => {
+  const job: Job = { id: "j-connect", op: "qc/coverage", status: "succeeded", created: "2026-12-31" };
+  const requests: Array<{ connect: boolean; etag: string | null }> = [];
+  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
+    const connect = url.searchParams.get("connect") === "1";
+    const etag = connect ? '"with-job"' : '"empty"';
+    const sent = new Headers(init?.headers).get("if-none-match");
+    requests.push({ connect, etag: sent });
+    return Promise.resolve(
+      sent === etag
+        ? new Response(null, { status: 304 })
+        : Response.json({ jobs: connect ? [job] : [], complete: !connect }, { headers: { etag } })
+    );
+  });
+  const api = createJobsApi(false, () => "tok");
+  const signal = new AbortController().signal;
+  const snapshots = new Map<boolean, Job[]>();
+  for (const connect of [false, true, false, true]) {
+    const listed = await api.list(signal, connect);
+    assert.equal(api.lastListUnchanged(), false, "switching cached snapshots must update the store");
+    assert.deepEqual(listed, connect ? [job] : []);
+    assert.equal(api.lastListComplete(), !connect);
+    const previous = snapshots.get(connect);
+    if (previous) assert.equal(listed, previous, "cross-URL 304 still reuses its own cached array");
+    snapshots.set(connect, listed);
+
+    assert.equal(await api.list(signal, connect), listed, "same-URL 304 reuses the returned array");
+    assert.equal(api.lastListUnchanged(), true, "same-URL 304 still avoids store reconciliation");
+  }
+  assert.deepEqual(requests, [
+    { connect: false, etag: null },
+    { connect: false, etag: '"empty"' },
+    { connect: true, etag: null },
+    { connect: true, etag: '"with-job"' },
+    { connect: false, etag: '"empty"' },
+    { connect: false, etag: '"empty"' },
+    { connect: true, etag: '"with-job"' },
+    { connect: true, etag: '"with-job"' },
+  ]);
+});
+
 test("#2785: createJobsApi().followGlobal decodes global SSE progress, status and removal updates and detects unsupported endpoints", async (t) => {
   const originalFetch = globalThis.fetch;
   const originalWindow = (globalThis as Record<string, unknown>).window;
