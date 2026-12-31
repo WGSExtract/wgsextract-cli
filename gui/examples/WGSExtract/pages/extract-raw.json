@@ -328,6 +328,24 @@
       "advancedOnly": true,
       "controls": [
         {
+          "id": "cfa_phase_child_source",
+          "label": "controls.cli.cfa_phase_child_source.label",
+          "kind": "dropdown",
+          "value": "cfasta_info_file",
+          "tooltip": "controls.cli.cfa_phase_child_source.tooltip",
+          "options": [
+            {
+              "id": "cfasta_info_file",
+              "title": "options.admixture.source.cfasta.title",
+              "selected": true
+            },
+            {
+              "id": "chip_file",
+              "title": "options.admixture.source.chip.title"
+            }
+          ]
+        },
+        {
           "id": "cfa_phase_mother",
           "label": "controls.cli.cfa_phase_mother.label",
           "kind": "path",
@@ -382,7 +400,7 @@
               "consensus",
               "phase",
               "--input",
-              "{{cfasta_info_file}}"
+              "{{selectedPath.cfa_phase_child_source}}"
             ],
             "optionalArguments": [
               [
@@ -406,45 +424,8 @@
                 "{{out_dir}}"
               ]
             ]
-          }
-        },
-        {
-          "id": "raw-phase-chip",
-          "role": "primary",
-          "resultCard": true,
-          "title": "actions.cli.raw-phase-chip.title",
-          "tooltip": "actions.cli.raw-phase-chip.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "consensus",
-              "phase",
-              "--input",
-              "{{chip_file}}"
-            ],
-            "optionalArguments": [
-              [
-                "--mother",
-                "{{cfa_phase_mother}}"
-              ],
-              [
-                "--father",
-                "{{cfa_phase_father}}"
-              ],
-              [
-                "--unphased",
-                "{{cfa_phase_unphased}}"
-              ],
-              [
-                "--region",
-                "{{cfa_phase_region}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
+          },
+          "primaryInput": "selectedPath.cfa_phase_child_source"
         }
       ]
     }

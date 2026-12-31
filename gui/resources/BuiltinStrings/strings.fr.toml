@@ -1099,6 +1099,7 @@
 "next.data.choice.resource-dbsnp" = "dbSNP"  # i18n-ignore
 "next.data.choice.resource-gene-map" = "Carte des gènes"  # i18n-source-hash:8955820e
 "next.data.choice.resource-microarray-targets" = "Cibles SNP microarray"  # i18n-source-hash:f71dd01b
+"next.data.choice.resource-pgs" = "Référence et traits de scores polygéniques"  # i18n-source-hash:01410fa3
 "next.data.choice.resource-ybrowse" = "YBrowse"  # i18n-ignore
 "next.data.choice.roche-454" = "Roche 454"  # i18n-ignore
 "next.data.choice.rta3" = "NovaSeq RTA3 4 niveaux (avec perte)"  # i18n-source-hash:4e8c30d6
@@ -1271,6 +1272,8 @@
 "next.data.field.dry-run" = "Vérifier le plan sans exécuter"  # i18n-source-hash:40b28b78
 "next.data.field.emit-partition-vcfs" = "Écrire les VCF partagés et uniques"  # i18n-source-hash:78ff9dcc
 "next.data.field.emit-partition-vcfs-help" = "Écrit des VCF indexés communs et propres à chaque ensemble lors de la comparaison de deux ensembles en mode concordance."  # i18n-source-hash:662b0f1c
+"next.data.field.emit-raw" = "Écrire le fichier microarray imputé"  # i18n-source-hash:1ac8baad
+"next.data.field.emit-raw-help" = "Écrit également un fichier texte microarray imputé à partir d’un fichier microarray."  # i18n-source-hash:04d35592
 "next.data.field.emit-variants" = "Écrire les états par allèle"  # i18n-source-hash:c6f0a262
 "next.data.field.emit-variants-help" = "Écrit également l’état par allèle en mode concordance."  # i18n-source-hash:5eeb9a15
 "next.data.field.emit-vcf" = "Écrire le VCF d’ancrage"  # i18n-source-hash:7b43c258
@@ -1362,6 +1365,8 @@
 "next.data.field.map-help" = "N’est plus utilisé : Delly 2 ignore les cartes de mappabilité."  # i18n-source-hash:f9f03df4
 "next.data.field.max-mismatches" = "Nombre maximal de discordances"  # i18n-source-hash:c674b9f9
 "next.data.field.memory" = "Mémoire par fil d’exécution"  # i18n-source-hash:ece90dc3
+"next.data.field.merge-original" = "Fusionner les appels d’origine"  # i18n-source-hash:6584c232
+"next.data.field.merge-original-help" = "Intègre les appels d’origine dans le résultat imputé afin de conserver X, Y, MT et les marqueurs hors panel de référence."  # i18n-source-hash:64859cc9
 "next.data.field.method" = "Méthode de transfert"  # i18n-source-hash:a7c355a9
 "next.data.field.methylation-build-help" = "Le build de l’entrée et du FASTA de référence."  # i18n-source-hash:b0a5f0c8
 "next.data.field.methylation-regions-input-help" = "Choisissez un fichier bedMethyl CpG trié à brins combinés, ou un BAM/CRAM indexé avec étiquettes HP et la séparation par haplotype activée."  # i18n-source-hash:8a9ff89c

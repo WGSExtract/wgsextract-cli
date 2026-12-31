@@ -563,17 +563,15 @@ test(
     await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
     assert.equal(await page.getByRole("table").count(), 0);
     await submitAndAwaitGuidedJob(page, url, () => page.getByRole("button", { name: "Estimate Mixture" }).click());
-    await page
-      .getByRole("group", { name: "Level of detail" })
-      .getByRole("radio", { name: "Continental", exact: true })
-      .press("ArrowRight");
-    assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
+    const detailGroup = page.getByRole("group", { name: "Level of detail" });
+    await detailGroup.getByRole("radio", { name: "Continental", exact: true }).press("ArrowRight");
+    assert.equal(await detailGroup.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
     await page.getByRole("rowheader", { name: "Component C", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
-    await page.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");
-    assert.equal(await page.getByRole("radio", { name: "Regions" }).isChecked(), true);
+    await detailGroup.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");
+    assert.equal(await detailGroup.getByRole("radio", { name: "Regions" }).isChecked(), true);
     await page.getByRole("rowheader", { name: "Region E", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
     assert.equal(await page.getByRole("rowheader", { name: "version", exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata must not render as a row
-    await page.getByRole("radio", { name: "Regions" }).press("ArrowLeft");
+    await detailGroup.getByRole("radio", { name: "Regions" }).press("ArrowLeft");
     await capture(page, "ancestry");
 
     const library = await (await fetch(`${url}/v1/library`)).json();
