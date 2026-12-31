@@ -368,6 +368,11 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
   const mockJobs = [];
   const stepJobIds = new Set();
   const pendingTimers = new Set();
+  const pendingJobEvents = new Set();
+  const notifyJobEvents = () => {
+    for (const resolve of pendingJobEvents) resolve();
+    pendingJobEvents.clear();
+  };
   let mockStepGeneration = 0;
 
   const recordOp = createOpStatusRecorder(observedOps);
@@ -375,6 +380,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
   page.once("close", () => {
     for (const timer of pendingTimers) clearTimeout(timer);
     pendingTimers.clear();
+    notifyJobEvents();
   });
 
   const state = {
@@ -461,10 +467,24 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
       if (generation === mockStepGeneration) {
         refreshMockOpStatus(op);
       }
+      notifyJobEvents();
     }, 25);
     timer.unref?.();
     pendingTimers.add(timer);
     return id;
+  };
+
+  // Playwright fulfills a finite SSE response. Hold it until a pending job finishes,
+  // then replay all statuses so the UI refreshes inventory through its real job store.
+  const fulfillGlobalJobEvents = async (route) => {
+    if (mockJobs.length === 0 || mockJobs.some((job) => !TERMINAL_JOB_STATUSES.has(job.status))) {
+      await new Promise((resolve) => pendingJobEvents.add(resolve));
+    }
+    if (page.isClosed()) return;
+    const body = mockJobs
+      .map((job) => `event: status\ndata: ${JSON.stringify({ job_id: job.id, status: job.status })}\n\n`)
+      .join("");
+    return route.fulfill({ contentType: "text/event-stream", body });
   };
 
   await page.addInitScript(
@@ -613,6 +633,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
     if (!job) return route.fulfill({ status: 404, json: { error: "Job not found." } });
     return route.fulfill({ json: job });
   });
+  await page.route(`${baseOrigin}/api/next/jobs/events`, fulfillGlobalJobEvents);
 
   // Forward /v1/* to the local mock preview server without x-gfc-token, observing all #2181 ops.
   await page.route(`${baseOrigin}/v1/**`, async (route) => {
@@ -626,6 +647,9 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
     }
     if (parsed.pathname === "/v1/jobs" && request.method() === "GET") {
       return route.fulfill({ json: { jobs: mockJobs } });
+    }
+    if (parsed.pathname === "/v1/jobs/events" && request.method() === "GET") {
+      return fulfillGlobalJobEvents(route);
     }
     if (parsed.pathname.startsWith("/v1/jobs/") && request.method() === "GET") {
       const eventsMatch = /^\/v1\/jobs\/([^/]+)\/events$/.exec(parsed.pathname);
