@@ -632,23 +632,39 @@ func TestWriteNativeLibraryProblemPreservesDeletedPaths(t *testing.T) {
 	}
 }
 
+func deleteRemovalSettingsOutput(t *testing.T, s *Server, file, pid, version string) {
+	t.Helper()
+	body := map[string]any{"version": version, "confirmed": true, "person_id": pid, "file_ids": []string{library.PathID(file)}}
+	req := desktopJSONRequest(t.Context(), http.MethodPost, "/v1/library/outputs/delete", []byte(mustJSON(t, body)), nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("removal: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("expected output to be deleted: %v", err)
+	}
+}
+
 func TestRemovalSettingsSerializesPublication(t *testing.T) {
-	path := filepath.Join(realServerTempDir(t), "config.toml")
-	s := &Server{configFilePath: path}
-	err := s.withRemovalSettings(nil, true, func() error {
+	var s *Server
+	checked := false
+	s, file, pid, version := removalMoveFixture(t, func() {
+		// The output is gone, but the handler is still saving the catalog.
+		checked = true
 		if s.jobRestartMu.TryLock() {
 			s.jobRestartMu.Unlock()
 			t.Fatal("permission publication not serialized")
 		}
-		if _, err := os.Stat(filepath.Join(filepath.Dir(path), ".config.toml.lock")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(s.configFilePath), ".config.toml.lock")); !os.IsNotExist(err) {
 			t.Fatalf("unexpected config lock: %v", err)
 		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
+	deleteRemovalSettingsOutput(t, s, file, pid, version)
+	if !checked {
+		t.Fatal("removal did not reach catalog cleanup")
 	}
-	if err := auth.WithSettingsFileLock(path, func(string) error { return nil }); err != nil {
+	if err := auth.WithSettingsFileLock(s.configFilePath, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -657,17 +673,11 @@ func TestRemovalSettingsReadOnlyDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX directory permissions")
 	}
-	dir := realServerTempDir(t)
-	path := filepath.Join(dir, "config.toml")
-	if err := os.WriteFile(path, []byte(""), 0600); err != nil {
-		t.Fatal(err)
-	}
+	s, file, pid, version := removalMoveFixture(t, nil)
+	dir := filepath.Dir(s.configFilePath)
 	if err := os.Chmod(dir, 0555); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(dir, 0755)
-	s := &Server{configFilePath: path}
-	if err := s.withRemovalSettings(nil, true, func() error { return nil }); err != nil {
-		t.Fatal(err)
-	}
+	defer os.Chmod(dir, 0700)
+	deleteRemovalSettingsOutput(t, s, file, pid, version)
 }
