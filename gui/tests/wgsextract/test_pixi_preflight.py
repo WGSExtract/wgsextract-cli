@@ -236,7 +236,7 @@ class PixiPreflightTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is not installed")
     def test_windows_preflight_allows_owned_old_pixi_and_rejects_external(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
+            base = Path(directory).resolve()
             home = base / "home"
             install_dir = base / "runtime" / "wgsextract-cli"
             install_dir.mkdir(parents=True)
@@ -291,7 +291,7 @@ class PixiPreflightTests(unittest.TestCase):
                 self.subTest(ownership=ownership),
                 tempfile.TemporaryDirectory() as directory,
             ):
-                base = Path(directory)
+                base = Path(directory).resolve()
                 runtime = base / "runtime" / "wgsextract-cli"
                 app = runtime / "app"
                 scripts_dir = app / "scripts"
@@ -367,7 +367,7 @@ class PixiPreflightTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is not installed")
     def test_windows_rollback_syncs_updated_owned_pixi_hash(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
+            base = Path(directory).resolve()
             runtime = base / "runtime" / "wgsextract-cli"
             app = runtime / "app"
             work_dir = runtime / "tmp" / "install.00000000000000000000000000000001"
