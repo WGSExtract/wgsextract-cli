@@ -25,9 +25,48 @@ To check a specific installed build on Linux, pass its executable:
 bash packaging/longphase/test_options.sh /path/to/bin/longphase
 ```
 
+## Allocator page size
+
+Build 4 configures bundled jemalloc with `--with-lg-page=16` on **Linux ARM64
+only**: 16 is the base-2 logarithm of 65,536 bytes, not 16 KiB. Linux x86-64
+keeps upstream page-size detection. The ARM64 build checks the generated header
+for `LG_PAGE=16` before compilation and prints both `LG_PAGE` and `LG_HUGEPAGE`.
+It requires a numeric `LG_HUGEPAGE` at least as large as `LG_PAGE`, without
+setting a new huge-page default. This pinned source always defines that macro,
+using 21 when huge-page detection is unavailable; missing or malformed values
+indicate a configuration failure, not an ordinary host without huge pages.
+
+The allocator's configured page size must be at least the kernel's base page
+size. Jemalloc's source indicates that the previous 4 KiB-configured allocator
+is expected to fail initialization on a larger base-page kernel; that failure
+has not been observed on such a kernel in this qualification. A prior
+unpublished 64 KiB-configured candidate passed parser
+and small artificial-input phasing checks on **one 4 KiB ARM64 kernel**, using
+both exact library selections and their GNU/LLVM OpenMP providers. Its outputs
+matched the prior 4 KiB-configured candidate. This did not test a newly rebuilt
+production build 4 or fresh installations of that artifact.
+
+| Kernel base page size | Evidence for the prior 64 KiB-configured candidate |
+| --- | --- |
+| 4 KiB | Tested on one machine, with small artificial inputs |
+| 16 KiB | Expected to work from jemalloc's source; **untested** |
+| 64 KiB | Expected to work from jemalloc's source; **untested** |
+
+Do not claim support for 16 or 64 KiB kernels until tested on those systems.
+The tiny timing runs were inconclusive. In the Clair3 library environment, all
+four paired phasing measurements were above the stable launcher-memory floor
+and showed 940–1,256 KiB (about 1 MiB, 5%) more peak memory for the 64 KiB
+candidate; the warmup showed the same direction. Measurements in the phasing
+library environment remained at the launcher floor and cannot establish its
+native memory difference. These results do not predict genome-scale resource
+use. Before release, compare memory and speed on realistic inputs at normal
+thread counts and agree on an acceptable increase beforehand. If the cost is
+unacceptable, a 4 KiB-configured build with its limitation documented remains
+a separately reviewed fallback.
+
 ## Qualifying a replacement for both Linux ARM64 selections
 
-Build 3 uses libcurl 8.23.0 and OpenSSL 3.6.5 in the host environment.
+Build 4 retains libcurl 8.23.0 and OpenSSL 3.6.5 in the host environment.
 OpenSSL's run export declares the crypto library used by bundled HTSlib.
 Rattler-Build fails on undeclared linked libraries (`overlinking_behavior:
 error`). There is no direct zstd dependency: libcurl supplies its own matching
@@ -43,8 +82,11 @@ choose libraries newer than either project lock. Before considering a pin:
    archive from `broken/`, even if a later manual test passes.
 2. Inspect the final archive's dependencies and ELF payload. Require declared
    OpenSSL 3 and the OpenMP mutex, no direct zstd requirement, and no OpenSSL 4
-   linkage. Unpinned host packages can acquire newer run-export minimums;
-   check the final artifact rather than inferring compatibility from a recipe.
+   linkage. Retain and compare the logged `LG_PAGE` and `LG_HUGEPAGE` values
+   for each compared build, so a host-dependent huge-page change is not mistaken
+   for an allocator-page effect. Unpinned host packages can acquire newer
+   run-export minimums; check the final artifact rather than inferring
+   compatibility from a recipe.
 3. Solve **both** Linux ARM64 selections in scratch manifests, replacing only
    LongPhase and making every other package mandatory by version, build and
    SHA-256. Compare URLs, hashes, dependencies and constraints with the project
@@ -71,6 +113,11 @@ standalone repair:
 | --- | --- |
 | `phasing` (#3244) | `call phase` with the installed candidate |
 | `clair3` (#3206) | Native Clair3 launcher with LongPhase explicitly enabled and bundled PyPy, without a LongPhase executable override |
+
+Rebuild from this production recipe and the upstream source before final-package
+qualification. Scratch archives containing local paths must not be published.
+Repeat the exact solves, fresh installs, OpenSSL isolation and integration checks
+above for that new archive; existing-prefix comparisons do not replace them.
 
 Small artificial-input checks do not establish scientific equivalence on
 realistic data. Realistic-data qualification is still required before either
