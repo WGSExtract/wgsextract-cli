@@ -470,13 +470,22 @@ func (s *Server) handleNativeLibraryEditPerson(w http.ResponseWriter, r *http.Re
 // Folder-permission changes hold jobRestartMu across both the settings
 // write and publication to the service. Take locks in the same order, before
 // the service's policy lock, so a removal cannot slip between those steps.
-func (s *Server) withRemovalSettings(deleteOutputs bool, action func() error) error {
+func (s *Server) withRemovalSettings(lib *library.Service, deleteOutputs bool, action func() error) error {
 	if !deleteOutputs {
 		return action()
 	}
 	s.jobRestartMu.Lock()
 	defer s.jobRestartMu.Unlock()
-	// Removal uses the published policy and never writes config.toml.
+	// Keep the registry and catalogs in place through post-unlink cleanup.
+	// Never wait for a move while holding jobRestartMu. Even a failed
+	// move can replace the service selected before we took these locks.
+	if !s.workspaceMoveMu.TryLock() {
+		return &library.APIError{Status: http.StatusConflict, Code: "workspace_move_busy", Message: "Wait for the folder move to finish, then try again."}
+	}
+	defer s.workspaceMoveMu.Unlock()
+	if s.currentNativeLibrary() != lib {
+		return &library.APIError{Status: http.StatusConflict, Code: "workspace_changed", Message: "The workspace changed. Refresh the Library and try again."}
+	}
 	return action()
 }
 
@@ -524,7 +533,7 @@ func (s *Server) handleNativeLibraryRemovePerson(w http.ResponseWriter, r *http.
 	}
 
 	var res *library.LibraryPersonRemoved
-	err := s.withRemovalSettings(deleteOutputs, func() error {
+	err := s.withRemovalSettings(lib, deleteOutputs, func() error {
 		var err error
 		res, err = lib.RemovePerson(r.Context(), personID, library.RemovePersonRequest{
 			Version:       version,
@@ -812,7 +821,7 @@ func (s *Server) handleNativeLibraryDeleteOutputs(w http.ResponseWriter, r *http
 		fileStamps = parsed
 	}
 	var res *library.DeleteOutputsResult
-	err := s.withRemovalSettings(true, func() error {
+	err := s.withRemovalSettings(lib, true, func() error {
 		var err error
 		res, err = lib.DeleteOutputs(r.Context(), library.DeleteOutputsRequest{
 			Version:    version,

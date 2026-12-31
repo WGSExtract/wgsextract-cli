@@ -28,7 +28,10 @@ listing a hard link to a selected file still needs a lock; removal stops if
 its folder cannot accept one.
 
 Removal uses the active folder permissions under the server and Library policy
-locks. It does not write or lock `config.toml` or sample facts. The app's
+locks. In the same app, workspace and My Genomes moves wait for output
+removal to finish, including cleanup. Output removal cannot start during a
+move or use a Library service replaced by a move, even a failed one.
+Removal does not write or lock `config.toml` or sample facts. The app's
 sample-facts writer uses `.wgsextract.sample.toml.lock` and the CLI uses
 `.wgsextract.sample.toml.guard`. Those locks do not exclude one another.
 
@@ -37,12 +40,16 @@ catalogs in enclosing folders and rechecks lab aliases recorded in catalogs.
 The cost grows with both the catalog data and the number of unlinks. It has
 not been measured on large libraries. Unrelated folders need no write access.
 
-A new claim after the last check, or a new catalog outside the observed
-folders and output ancestors, can still race the unlink. The late alias check
-does not cover a lab path recorded only in `library.json` that someone relinks
-to the output during removal. Windows checks the final file identity on the
-deletion handle without reading the output. POSIX checks the name immediately
-before unlinking it, leaving a short interval for replacement.
+Another app or the CLI can still add a claim after the last check or create
+an unobserved catalog outside the output ancestors. This is a known limit:
+the app does not serialize all writers across processes. Job workers also
+save catalogs in a separate process, outside the Library lock.
+
+The late alias check does not cover a lab path recorded only in `library.json`
+that someone relinks to the output during removal. Windows checks the final
+file identity on the deletion handle without reading the output. POSIX checks
+the name immediately before unlinking it, leaving a short interval for
+replacement.
 
 After the first unlink, cancellation stops further unlinks but does not cancel
 cleanup of completed paths. Partial removal leaves the person in the Library.
