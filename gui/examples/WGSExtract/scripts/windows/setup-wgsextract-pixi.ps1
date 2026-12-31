@@ -435,20 +435,39 @@ try {
     $installerConfigRoot = [IO.Path]::GetFullPath((Join-Path $workDir "installer-config"))
     New-Item -ItemType Directory -Path $installerConfigRoot | Out-Null
     $previousConfigRoot = $env:WIN_PD_OVERRIDE_LOCAL_APPDATA
+    $previousInstallDirEnv = $env:WGSEXTRACT_INSTALL_DIR
+    $pixiBefore = Find-Pixi
+    $pixiHashBefore = $null
+    if ($pixiBefore -and (Test-Path -LiteralPath $pixiBefore -PathType Leaf) -and
+        (Test-SetupDirectoryOwner $pixiHomeBefore $installId)) {
+        $expectedOwnedExe = Join-Path $pixiHomeBefore "bin\pixi.exe"
+        if ([IO.Path]::GetFullPath($pixiBefore).Equals([IO.Path]::GetFullPath($expectedOwnedExe), [StringComparison]::OrdinalIgnoreCase)) {
+            $pixiHashBefore = Get-SetupFileHash $pixiBefore
+        }
+    }
 
     Write-Host "Delegating to upstream install_windows.bat (installs Pixi as needed and the CLI's tools)..."
     Push-Location $appDir
     try {
-        if ($sourceReplaced) {
-            $transaction.InstallerStarted = $true
-            $transaction.EnvsDir = $pixiEnvsDirNew
+        if ($pixiHashBefore) {
+            $transaction.OwnedPixiHome = $pixiHomeBefore
+            $transaction.OwnedPixiPath = $pixiBefore
+            $transaction.OwnedPixiHashBefore = $pixiHashBefore
+        }
+        if ($sourceReplaced -or $pixiHashBefore) {
+            if ($sourceReplaced) {
+                $transaction.InstallerStarted = $true
+                $transaction.EnvsDir = $pixiEnvsDirNew
+            }
             Save-AppSetupTransaction $journal $transaction
         }
         $env:WIN_PD_OVERRIDE_LOCAL_APPDATA = $installerConfigRoot
+        $env:WGSEXTRACT_INSTALL_DIR = $installDir
         & $env:ComSpec /d /c "call `"$installBat`""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally {
         $env:WIN_PD_OVERRIDE_LOCAL_APPDATA = $previousConfigRoot
+        $env:WGSEXTRACT_INSTALL_DIR = $previousInstallDirEnv
         Pop-Location
     }
 
@@ -527,6 +546,9 @@ try {
     # A rerun of setup finds what the first run installed already there; it is
     # still the app's to remove. So is what an earlier version's setup recorded
     # in the workspace's runtime.
+    $pixiHashAfter = if ($pixiHashBefore -and (Test-Path -LiteralPath $pixi -PathType Leaf)) {
+        Get-SetupFileHash $pixi
+    } else { $null }
     $manifestPath = Join-Path $installDir "install-manifest.json"
     $previousManifests = @($manifestPath)
     if ($movesLegacyRuntime) { $previousManifests += Join-Path $legacyRuntime "install-manifest.json" }
@@ -543,6 +565,13 @@ try {
             if (-not ($manifestItems | Where-Object { "$($_.type)|$($_.path)|$($_.root)" -eq $key })) {
                 $copy = @{}
                 foreach ($property in $item.PSObject.Properties) { $copy[$property.Name] = $property.Value }
+                if ($pixiHashBefore -and $pixiHashAfter -and ($pixiHashAfter -cne $pixiHashBefore) -and
+                    $copy["type"] -in "directory", "userPathEntry" -and
+                    $copy["binaryHash"] -ceq $pixiHashBefore -and
+                    (Test-SetupDirectoryOwner $pixiHomeBefore $installId) -and
+                    $copy["path"] -in $pixiHomeBefore, (Join-Path $pixiHomeBefore "bin")) {
+                    $copy["binaryHash"] = $pixiHashAfter
+                }
                 $manifestItems.Add($copy)
             }
         }
@@ -561,7 +590,7 @@ try {
     $stagedManifest = Join-Path $workDir "install-manifest.json"
     Set-Content -LiteralPath $stagedManifest -Encoding UTF8 -Value ($manifest | ConvertTo-Json -Depth 5)
     $hadManifest = [IO.File]::Exists($manifestPath)
-    if ($sourceReplaced) {
+    if ($sourceReplaced -or $pixiHashBefore) {
         $transaction.PublishingManifest = $true
         $transaction.HadManifest = $hadManifest
         Save-AppSetupTransaction $journal $transaction
@@ -572,7 +601,7 @@ try {
         [IO.File]::Move($stagedManifest, $manifestPath)
     }
     Write-Utf8File -LiteralPath (Join-Path $appDir ".wgsextract-release-tag") -Value "$installedRef`n"
-    if ($sourceReplaced) {
+    if ($sourceReplaced -or $pixiHashBefore) {
         $transaction.Committed = $true
         Save-AppSetupTransaction $journal $transaction
     }

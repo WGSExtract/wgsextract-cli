@@ -284,6 +284,160 @@ def test_1138_installer_rejects_old_pixi_before_replacing_existing_app(
     assert "0.69.0" in binary.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("ownership", ["embedded-on-path", "created-user-home"])
+def test_installer_updates_owned_old_pixi_in_place(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, ownership: str
+) -> None:
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
+        '[workspace]\nrequires-pixi = ">=0.82.0"\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
+    )
+    home = tmp_path / "home"
+    home.mkdir()
+    installation = tmp_path / "installation"
+    installation.mkdir()
+    if ownership == "embedded-on-path":
+        binary = installation / ".pixi/bin/pixi"
+    else:
+        binary = home / ".pixi/bin/pixi"
+        (installation / "install-layout.txt").write_text(
+            f"created_user_pixi_home\t{home / '.pixi'}\n",
+            encoding="utf-8",
+        )
+    binary.parent.mkdir(parents=True)
+    binary.write_text(
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.69.0"; else exit 99; fi\n',
+        encoding="utf-8",
+    )
+    binary.chmod(0o755)
+
+    pixi_tarball = tmp_path / "pixi-update.tar.gz"
+    updated_script = (
+        b'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.82.0"; fi\n'
+    )
+    with tarfile.open(pixi_tarball, "w:gz", compresslevel=1) as tar:
+        info = tarfile.TarInfo("pixi")
+        info.size = len(updated_script)
+        info.mode = 0o755
+        tar.addfile(info, io.BytesIO(updated_script))
+
+    # Supply a fake sha256sum so install_embedded_pixi's pinned checksum passes
+    # without weakening verify_pixi_download or touching the network.
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    source_text = _install_script_text()
+    checksum_map = {
+        line.split(")", 1)[0].strip(): line.split('expected="', 1)[1].split('"', 1)[0]
+        for line in source_text.splitlines()
+        if 'expected="' in line and ")" in line
+    }
+    uname_s = subprocess.check_output(["uname", "-s"], text=True).strip()
+    uname_m = subprocess.check_output(["uname", "-m"], text=True).strip()
+    plat = (
+        "apple-darwin"
+        if uname_s == "Darwin"
+        else ("unknown-linux-gnu" if uname_m == "riscv64" else "unknown-linux-musl")
+    )
+    arch = (
+        "aarch64"
+        if uname_m in {"arm64", "aarch64"}
+        else ("riscv64gc" if uname_m == "riscv64" else uname_m)
+    )
+    expected_sha = checksum_map[f"pixi-{arch}-{plat}.tar.gz"]
+    fake_sha = fake_bin / "sha256sum"
+    fake_sha.write_text(
+        f"#!/bin/sh\nprintf '%s  -\\n' '{expected_sha}'\n", encoding="utf-8"
+    )
+    fake_sha.chmod(0o755)
+
+    path_parts = [str(fake_bin)]
+    if ownership == "embedded-on-path":
+        path_parts.append(str(binary.parent))
+    path_parts.append(os.defpath)
+    env = {
+        **{
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("WGSEXTRACT_")
+        },
+        "HOME": str(home),
+        "PATH": os.pathsep.join(path_parts),
+        "PIXI": "",
+        "PIXI_DOWNLOAD_URL": str(pixi_tarball),
+        "WGSEXTRACT_INSTALL_DIR": str(installation),
+        "WGSEXTRACT_ARCHIVE_URL": str(archive),
+        "WGSEXTRACT_NO_OPEN": "1",
+    }
+    result = subprocess.run(
+        [str(SH), str(ROOT / "install.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "updating WGS Extract's Pixi" in result.stdout
+    assert "0.82.0" in binary.read_text(encoding="utf-8")
+    assert (installation / "wgsextract").is_file()
+
+
+@pytest.mark.parametrize(
+    "attack", ["symlink-embedded", "external-env-home", "external-env-bin"]
+)
+def test_installer_refuses_unrecorded_external_or_symlinked_pixi(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, attack: str
+) -> None:
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
+        '[workspace]\nrequires-pixi = ">=0.82.0"\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
+        include_uninstall=False,
+    )
+    home = tmp_path / "home"
+    external_home = tmp_path / "external-pixi"
+    binary = external_home / "bin/pixi"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.69.0"; else exit 99; fi\n',
+        encoding="utf-8",
+    )
+    binary.chmod(0o755)
+    installation = tmp_path / "installation"
+    installation.mkdir()
+    env = {
+        **{
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("WGSEXTRACT_")
+        },
+        "HOME": str(home),
+        "PATH": str(binary.parent) + os.pathsep + os.defpath,
+        "PIXI": "",
+        "WGSEXTRACT_INSTALL_DIR": str(installation),
+        "WGSEXTRACT_ARCHIVE_URL": str(archive),
+    }
+    if attack == "symlink-embedded":
+        (installation / ".pixi").symlink_to(external_home, target_is_directory=True)
+    elif attack == "external-env-home":
+        env["WGSEXTRACT_PIXI_HOME"] = str(external_home)
+    else:
+        env["WGSEXTRACT_PIXI_BIN_DIR"] = str(binary.parent)
+
+    result = subprocess.run(
+        [str(SH), str(ROOT / "install.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=15,
+    )
+    assert result.returncode == 1
+    assert "self-update" in result.stderr
+    assert "0.69.0" in binary.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     "requirement",
     [None, 'requires-pixi = "unsupported"', 'requires-pixi = ">=0.82"'],

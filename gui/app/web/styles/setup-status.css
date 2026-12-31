@@ -37,6 +37,17 @@
   font-size: 0.82rem;
 }
 
+.setup-status-error {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
 .setup-step-list {
   display: grid;
   gap: 4px;

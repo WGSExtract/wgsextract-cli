@@ -45,11 +45,17 @@
       if (refresh && setup) {
         setup = {
           ...setup,
+          lastRunError: refreshed.lastRunError,
           cliRuntimeError: refreshed.cliRuntimeError,
           cliRuntimeErrorCode: refreshed.cliRuntimeErrorCode,
           cliRuntimeReady: refreshed.cliRuntimeReady,
         };
-      } else setup = refreshed;
+      } else {
+        setup = refreshed;
+        if (refreshed.lastRun === "failed" && refreshed.lastRunError) {
+          error = refreshed.lastRunError;
+        }
+      }
       if (!refresh && claimOneShotAutoRunSetup(autoRunSetup, setup, settings.network, consumeAutoRunSetup)) {
         void run(true);
       }
@@ -90,7 +96,11 @@
         status = outcome.status === "warning" ? t.setupWarning : t.setupDone;
         error = setupPersistenceError(outcome.persistenceError);
       }
-      setup = { ...setup, lastRun: outcome.status };
+      setup = {
+        ...setup,
+        lastRun: outcome.status,
+        lastRunError: outcome.status === "failed" ? outcome.error : undefined,
+      };
       if (outcome.status !== "failed") {
         finished();
       }

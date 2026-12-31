@@ -322,10 +322,18 @@ test("renders setup status for settings bundles with and without setup steps", a
   assert.match(html, /Run Setup/);
   assert.doesNotMatch(html, /Rerun Setup/);
 
-  // A real failed setupRun still demands attention even when cliRuntimeReady is true.
-  state.setupRun = { status: "failed", currentStepID: null, results: [] };
+  // A real failed setupRun still demands attention even when cliRuntimeReady is true,
+  // and surfaces its failure detail directly in the status card and global banner.
+  const pixiFailure =
+    "Pixi >=0.82.0 is required; found pixi 0.69.0 at /usr/local/bin/pixi. Update that Pixi installation (for example with '/usr/local/bin/pixi self-update'), then rerun setup.";
+  state.setupRun = { status: "failed", error: pixiFailure, currentStepID: null, results: [] };
   assert.equal(setupNeedsAttention(), true);
-  assert.match(renderSetupGlobalStatusBar(), /setup-global-banner/);
+  html = renderSetupStatusSection();
+  assert.match(html, /class="setup-status-error" role="alert"/);
+  assert.match(html, /pixi self-update/);
+  const failedBanner = renderSetupGlobalStatusBar();
+  assert.match(failedBanner, /setup-global-banner/);
+  assert.match(failedBanner, /pixi self-update/);
   state.cliRuntimeReady = false;
 
   state.manifest.setup.steps = [];
