@@ -147,16 +147,19 @@ present, `qc fastp` and `reads align` (including pet alignment) pass
 R1-derived stem `run.R1.sample_val_1`, despite different primary families.
 An optional three-digit chunk is retained. This applies only to `.fastq`, `.fq`
 and their `.gz` forms, including scripted CLI invocations with both flags.
-For `qc fastp --genome` with neither mate flag, a complete saved numeric pair
-also uses that correction when legacy naming would remove an earlier R1/R2
-run token (`saved_read_pair=True`). Ordinary saved numeric names such as
+For `qc fastp --genome` and human or pet `reads align --genome` with neither
+mate flag (nor `--input` for alignment), a complete saved numeric pair also uses
+that correction when legacy naming would remove an earlier R1/R2 run token
+(`saved_read_pair=True`). Ordinary saved numeric names such as
 `sample_1_val_1` / `sample_2_val_2` retain `sample_1_val`.
 Literal pairs, other compressed suffixes, inferred choices, one-flag overrides,
-direct API/app calls and saved alignment names retain their previous names.
+and direct API/app calls retain their previous names.
 The shared parser and automatic pairing rules do not change. Naming and
 unchanged fixture rows are tested in `tests/test_explicit_trim_galore_outputs.py`;
 `tests/test_saved_trim_galore_outputs.py` verifies sequential saved-pair fastp
 publication preserves each run's reads, reports and manifest.
+`tests/test_saved_align_outputs.py` checks saved human and pet alignments in both
+mate orders, preserving RunA after RunB, existing files and read-group fields.
 
 `output_names.json` tests the actual Python output-name consumers, including
 `reads_stem` suffix stripping, through `fastp_stem` and `aligned_output_path`.
