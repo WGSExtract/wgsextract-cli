@@ -61,7 +61,12 @@ package gate passes its native executable explicitly to Windows CreateProcess:
 argv-only launch has a separate MAX_PATH module-name limit (#3004).
 
 An unavailable CPU ISA is reported explicitly, for example
-`not run: CPU lacks AVX512`; its mandatory binary comparison still runs. At least
+`not run: CPU/OS lacks AVX512BW`; its mandatory binary comparison still runs.
+The x64 BWA-MEM2 recipe compiles a build-only helper with the dispatcher's
+`__builtin_cpu_supports("avx512bw")` predicate, including OS-state support.
+Qualification requires that helper for the BW variant; missing, failing or
+invalid helper results fail the build rather than skipping runtime checks.
+The helper is not shipped, and the runtime dispatcher is unchanged. At least
 one current, hash-matched CPU variant and the dispatcher must actually pass their
 runtime checks. Results are written under the build's `out/native-paths/`.
 

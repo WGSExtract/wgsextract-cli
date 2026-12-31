@@ -78,6 +78,7 @@ LIBRARY = {
         "LibrarySelection",
         "LibraryFile",
         "LibraryReadiness",
+        "RepairTarget",
         "LibraryReadDiagnostics",
         "LibraryPerson",
         "Library",
@@ -132,7 +133,7 @@ NON_RESPONSES = {
     "LibraryScanRequest",
     "LibraryVisibility",
 }
-PENDING_MODELS = {"RepairTarget"}
+PENDING_MODELS: set[str] = set()
 
 # The interactive coverage bridge and per-file receipts share schema definitions
 # but have different established field order and optional-value semantics.
@@ -166,6 +167,7 @@ ALPHABETICAL_MODELS = {
     ("jobs", "LibraryImportItem"),
     ("jobs", "VariantPage"),
     ("library", "LibraryAvatarRemoval"),
+    ("library", "RepairTarget"),
     ("server", "Index"),
     ("server", "ErrorDetail"),
     ("server", "Error"),

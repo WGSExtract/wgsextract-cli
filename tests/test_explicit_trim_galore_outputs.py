@@ -1,4 +1,4 @@
-"""Part of #3233: only two typed CLI mate flags may change output names."""
+"""Part of #3233: explicit CLI naming and its saved-pair fastp exception."""
 
 import json
 import random
@@ -61,10 +61,8 @@ def test_fastp_direct_api_retains_base_output_name(tmp_path):
 
 
 @needs_tools("fastp")
-@pytest.mark.parametrize("both_flags", [False, True])
-def test_saved_cli_pair_and_unrelated_bad_catalogue_keep_base_behavior(
-    tmp_path, both_flags
-):
+@pytest.mark.parametrize("typed", ["neither", "both", "r1", "r2"])
+def test_saved_cli_pair_naming_ignores_unrelated_bad_catalogue(tmp_path, typed):
     _, r1, r2 = reads(tmp_path)
     root = tmp_path / "library"
     sample = root / "Sample"
@@ -85,7 +83,11 @@ def test_saved_cli_pair_and_unrelated_bad_catalogue_keep_base_behavior(
             {"mygenomes_library": str(root), "state_directory": str(tmp_path / "state")}
         )
     )
-    flags = ["--r1", str(r1), "--r2", str(r2)] if both_flags else []
+    flags = []
+    if typed in {"both", "r1"}:
+        flags += ["--r1", str(r1)]
+    if typed in {"both", "r2"}:
+        flags += ["--r2", str(r2)]
     code, stdout, stderr = run_cli(
         [
             "--config",
@@ -102,10 +104,15 @@ def test_saved_cli_pair_and_unrelated_bad_catalogue_keep_base_behavior(
             "--json",
         ]
     )
+    if typed == "r2":
+        assert code == 1, (stdout, stderr)
+        assert "missing mate" in json.loads(stdout)["error"]["message"]
+        assert not list(out.glob("*_fp_*.fastq.gz"))
+        return
     assert code == 0, (stdout, stderr)
-    stem = "run.R1.sample_val_1" if both_flags else "run.sample_1_val_1"
+    stem = "run.R1.sample_1_val_1" if typed == "r1" else "run.R1.sample_val_1"
     assert (out / f"{stem}_fp_1.fastq.gz").is_file()
-    assert (out / f"{stem}_fp_2.fastq.gz").is_file()
+    assert (out / f"{stem}_fp_2.fastq.gz").is_file() == (typed != "r1")
 
 
 @needs_tools("minimap2", "samtools")
@@ -261,6 +268,9 @@ def test_explicit_numeric_output_contract(extension, prefix, chunk, reverse):
     corrected = f"{prefix}sample{chunk}_val_1" if supported else legacy
     assert fastp_stem(first, second) == legacy
     assert fastp_stem(first, second, explicit_read_pair=True) == corrected
+    assert fastp_stem(first, second, saved_read_pair=True) == (
+        corrected if prefix else legacy
+    )
     assert (
         Path(
             aligned_output_path("out", first, second, "BAM", explicit_read_pair=True)
@@ -275,12 +285,13 @@ def test_explicit_numeric_output_contract(extension, prefix, chunk, reverse):
         (Path(__file__).parent / "fixtures/read_set/output_names.json").read_text()
     ),
 )
-def test_explicit_flag_preserves_all_shipped_output_fixture_rows(case):
+def test_cli_naming_flags_preserve_all_shipped_output_fixture_rows(case):
     from wgsextract_cli.commands.qc.commands import fastp_stem
 
     assert (
         fastp_stem(case["r1"], case["r2"], explicit_read_pair=True) == case["pair_stem"]
     )
+    assert fastp_stem(case["r1"], case["r2"], saved_read_pair=True) == case["pair_stem"]
 
 
 @pytest.mark.parametrize(

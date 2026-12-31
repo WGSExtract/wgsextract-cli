@@ -97,6 +97,12 @@ slices preserve null versus empty arrays, and the person envelope retains its
 existing avatar-before-sex-evidence byte order through package-specific metadata.
 `LibraryFile` and `LibraryReadiness` are generated too, with native-only file
 metadata and the open repair-hint representation described below.
+`RepairTarget` is generated in the library package for `makeRepairHint`, which
+constructs the three required repair fields. Its alphabetical field order keeps
+the former map writer's JSON bytes, including empty paths, false parameters and
+null versus empty parameter maps. The factory does not set consent fields.
+`LibraryReadiness.Repairs` remains `[]any`: decoding open hints still preserves
+unknown fields rather than narrowing them to this factory's generated record.
 
 Server `LibrarySuggestion` and `LibrarySuggestionEvidence` are generated too.
 The existing comparison validation and cancellation APIs remain unchanged; the
@@ -109,8 +115,8 @@ Raw-byte snapshots compare the previous map writer and the generated writer.
 
 ## Exclusions
 
-- `RepairTarget` remains an open schema base, not a separate Go reply.
-  `RepairHint` and `OnlineOnlyDisclosure` also remain open.
+- `RepairTarget`, `RepairHint` and `OnlineOnlyDisclosure` remain open schema
+  definitions. Generating their known fields does not close their schemas.
 - Desktop string errors, MCP errors, and native errors with extra payload
   fields (such as library `reason` and `path`) do not use the standard `Error`
   model. They keep their existing writers.
@@ -296,7 +302,7 @@ PossibleSources Go name. Its explicit Repairs []any representation override is
 necessary because RepairHint remains open: schema-valid nested extra properties
 must not disappear through a typed closed record. That override asserts the
 schema still references RepairHint and fails generation if the shape changes.
-RepairHint closure is outside this family. Native map-backed repair bytes, nested
+RepairHint closure is outside this family. Native repair-factory bytes, nested
 extras/nulls, false params and empty-list omission are checked against the former
 readiness writer in raw-byte snapshots.
 

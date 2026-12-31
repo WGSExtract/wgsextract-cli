@@ -895,6 +895,31 @@ def test_variant_page_is_closed_with_open_rows_and_map_order() -> None:
     ]
 
 
+def test_library_repair_target_generation_preserves_factory_wire_shape() -> None:
+    from scripts import gen_go_responses
+
+    defs = schema_defs()
+    rendered = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    assert "type RepairTarget struct {\n" in rendered
+    struct = rendered.split("type RepairTarget struct {\n")[1].split("\n}")[0]
+    assert [line.split() for line in struct.splitlines()] == [
+        ["Op", "string", '`json:"op"`'],
+        ["Params", "map[string]any", '`json:"params"`'],
+        ["Path", "string", '`json:"path"`'],
+    ]
+    assert defs["RepairTarget"].get("additionalProperties") is not False
+
+    defs["RepairTarget"]["properties"]["path"] = {"type": "integer"}
+    changed = gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library")
+    assert 'Path   int            `json:"path"`' in changed
+    # Constraint-only drift must also change the generated schema digest.
+    defs = schema_defs()
+    defs["RepairTarget"]["properties"]["op"]["enum"].append("future/repair")
+    assert (
+        gen_go_responses.render(defs, gen_go_responses.LIBRARY, "library") != rendered
+    )
+
+
 def test_closed_preflight_models_preserve_open_nested_data() -> None:
     from tests.server_contract_validation import _response_validator
 

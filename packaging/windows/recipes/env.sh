@@ -60,10 +60,16 @@ check_system_dlls() {
 # and verify it links only system DLLs.
 install_path_aware_exe() {
     local exe dest
+    local -a cpu_probe
     for exe in "$@"; do
         dest="$BIN/$(basename "${exe%.exe}").exe"
+        cpu_probe=()
+        if [ "$(basename "$exe")" = bwa-mem2.avx512bw.exe ]; then
+            cpu_probe=(--cpu-probe "$SRC_DIR/.wgse/bwa-mem2-cpu-probe.exe")
+        fi
         "$(cygpath -u "$BUILD_PREFIX")/python.exe" "$COMPAT/../native_paths.py" \
-            "$exe" "$dest" --result "$SRC_DIR/out/native-paths/$(basename "${exe%.exe}").json"
+            "$exe" "$dest" --result "$SRC_DIR/out/native-paths/$(basename "${exe%.exe}").json" \
+            "${cpu_probe[@]}"
         check_system_dlls "$dest"
     done
 }
