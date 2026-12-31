@@ -7,38 +7,72 @@ install tools, or change an existing workspace. It refuses to overwrite a
 destination. Create a fresh fixture if you want to undo changes made during a
 review.
 
-## Run the desktop host on Linux
+## Prepare the fixture on Linux
 
-From the repository root, with the CLI's default Pixi environment and GUI
-development dependencies already provisioned:
+**The desktop-host procedure is not yet qualified for the Go daemon.** The
+former Node entry point, `gui/app/dist/web/src/server/main.js`, is no longer
+built. There is no verified replacement launch recipe for this fixture here;
+the viewer and coverage commands below remain pending that qualification.
+
+Preparation requires the CLI's locked default Pixi environment, including
+`samtools`, `bgzip` and `bcftools`, already provisioned. From the repository root:
 
 ```sh
-npm --prefix gui/app run build
-npm --prefix gui/app run build:next
-pixi run --no-install --frozen python scripts/next_parity_fixture.py out/next-review
-
-fixture="$PWD/out/next-review"
-mkdir -p "$fixture/data" "$fixture/config" "$fixture/cache" "$fixture/tmp"
-HOME="$fixture/home" \
-XDG_DATA_HOME="$fixture/data" \
-XDG_CONFIG_HOME="$fixture/config" \
-XDG_CACHE_HOME="$fixture/cache" \
-TMPDIR="$fixture/tmp" \
-WGSEXTRACT_APP_DIR="$PWD" \
-node gui/app/dist/web/src/server/main.js \
-  --bundle gui/examples/WGSExtract --host 127.0.0.1 --port 8803 --ui next --locale en
+pixi run --locked --no-install python scripts/next_parity_fixture.py out/next-review
 ```
 
-Open `http://127.0.0.1:8803/next/` in Chromium and choose **Stay offline**
-in Setup. This runs the production Next build through the desktop's real Node
-host and CLI bridge, not the Vite preview. `HOME` and the XDG directories
-keep both the users workspace and app support data separate from your regular
-installation. Stop this process with Ctrl-C when finished.
+This creates the fixture without starting the desktop host.
 
-If running the same host with the installed app-data container instead of the
-development container, pass `--installed` to the fixture generator and
-`WGSEXTRACT_GUI_APP_DATA_NAME=WGSExtract-gui` to the host. Keep the same
-isolated `HOME` and XDG directories.
+## Current desktop launcher and remaining qualification
+
+The supported development entry point is `make -C gui run` (see
+[GUI development](../gui/README.md#getting-started)). It builds the Web UI and
+uses `node gui/app/scripts/run-daemon.mjs` to launch the local Go daemon,
+`wgsextractd`, rather than a Node server. The launcher accepts the daemon's
+`--bundle`, `--host`, `--port` and `--ui` flags; there is no `--locale` flag.
+**The normal development command is not an isolated fixture launch.**
+
+Prerequisites for that host and the checks below are:
+
+- Node.js and the locked GUI npm dependencies described in
+  [developer setup](../gui/devdocs/developer_setup.md), with Classic and Next
+  assets built by `npm --prefix gui/app run build` and
+  `npm --prefix gui/app run build:next` when calling the launcher directly.
+- A compatible existing `wgsextractd`, supplied with `WGSEXTRACTD_BIN`, or the
+  Go version declared in `daemon/go.mod` and its build dependencies. Without
+  the override, the launcher may compile or rebuild the daemon; starting it
+  is not necessarily a build-free operation.
+- An existing CLI Python runtime and the native tools needed by the fixture
+  and coverage jobs. Building the Web UI or daemon does not provision those
+  tools. The daemon accepts `--python` to select the worker interpreter.
+- The existing Playwright browser used by the viewer and coverage checks
+  (Chromium by default, or WebKit for `--browser webkit`).
+
+A daemon-based fixture launch still needs to verify these details:
+
+1. Keep `HOME` at the fixture's `home` directory and `XDG_DATA_HOME`,
+   `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `TMPDIR` in separate directories
+   inside the fixture. On Linux, the launcher derives its default app-support
+   folder from `XDG_DATA_HOME`; a fresh development container derives the
+   default users workspace as `$HOME/wgs-extract-dev`. These source defaults
+   support isolation, but have not been exercised end-to-end with this
+   fixture under the daemon. Any explicit storage paths must also point
+   inside the fixture.
+2. Match the generated state paths. The generator writes saved jobs and the
+   Library registry under `home/wgs-extract-dev/state/server/`; the daemon's
+   default paths are under the users workspace's `server/` directory instead.
+   It exposes `--jobs-dir` and `--library-registry`, but simply replacing the
+   old executable path does not establish that it reads all fixture records
+   correctly. Verify the workspace config, CLI runtime and saved results too.
+3. Verify Setup with **Stay offline**, the viewer check, and the complete
+   `installed-coverage.mjs` run against the isolated host before calling this
+   procedure qualified. The focused Vite/mock tooltip checks do not test
+   daemon startup or scientific jobs.
+
+The generator's `--installed` option selects `home/wgs-extract` instead of
+`home/wgs-extract-dev`. The corresponding `WGSExtract-gui` app-data container
+also needs separate qualification; do not treat the development and installed
+storage layouts as interchangeable.
 
 ## What to compare
 
@@ -63,8 +97,9 @@ the current host’s values, not the illustrative values from the mockups.
 
 ## Check that reads render
 
-With the development host running on this fixture, run the Chromium check
-from the repository root with `samtools` on `PATH`:
+After verifying isolated daemon startup and storage as described above, run the
+Chromium check from the repository root with `samtools` on `PATH`. The command
+assumes the fixture is served on loopback port 8803:
 
 ```sh
 node gui/app/scripts/verify-viewer-parity.mjs --url http://127.0.0.1:8803 \
@@ -84,10 +119,10 @@ log stay in the requested output directory.
 
 ## Check saved coverage
 
-Run this only against the disposable fixture host. The check runs regional sampled
-coverage and whole-file detailed coverage with depth bands, then checks the saved
-job pages, Reginald’s chart and table, and the Library depth. Pass `--browser webkit`
-to repeat with WebKit.
+Run this only against the disposable fixture host after verifying isolated
+daemon startup and storage. The check runs regional sampled coverage and whole-file detailed
+coverage with depth bands, then checks the saved job pages, Reginald’s chart and
+table, and the Library depth. Pass `--browser webkit` to repeat with WebKit.
 
 ```sh
 node gui/next/tests/installed-coverage.mjs --url http://127.0.0.1:8803 \
