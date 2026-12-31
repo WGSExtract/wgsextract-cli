@@ -4,7 +4,16 @@ import { registerHooks, stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { compileModule } from "svelte/compiler";
-import { createJobsApi, JobRequestError, type GlobalStreamUpdate, type Job, type JobsApi } from "../src/jobs/api.ts";
+import {
+  createJobsApi,
+  decodeGlobalFrame,
+  groupJobs,
+  JobRequestError,
+  type GlobalStreamUpdate,
+  type Job,
+  type JobsApi,
+} from "../src/jobs/api.ts";
+import { jobTimestamp } from "../src/jobs/format.ts";
 import { STREAM_RETRY_BASE_MS } from "../src/jobs/polling.ts";
 import type * as JobsStoreModule from "../src/jobs/store.svelte.ts";
 
@@ -160,6 +169,91 @@ test("#2785: compiled Svelte jobs store marks global SSE healthy, cleans up on d
   secondAttempt.onOpen?.();
   assert.equal(store.globalStreamHealthy, true, "reconnected global SSE must become healthy again");
 });
+
+for (const eventTime of ["2026-12-31T12:00:00+00:00", undefined, "invalid-time"]) {
+  test(`jobs store uses decoded finish time before a held list resolves (${eventTime ?? "missing"})`, async (t) => {
+    const { createJobsStore } = await loadCompiledJobsStore();
+    const timers = installFakeTimers(t);
+    const running: Job = {
+      id: "old-running",
+      op: "qc/coverage",
+      status: "running",
+      created: "2026-12-31T08:00:00+00:00",
+      started: "2026-12-31T09:00:00+00:00",
+    };
+    const recent: Job[] = Array.from({ length: 5 }, (_, index) => ({
+      id: `recent-${index}`,
+      op: running.op,
+      status: "succeeded",
+      created: `2026-12-31T10:0${index}:00+00:00`,
+      finished: "2026-12-31T11:00:00+00:00",
+    }));
+    let listed = [running, ...recent];
+    let listCalls = 0;
+    let finishList: ((jobs: Job[]) => void) | undefined;
+    let pushGlobal: ((event: GlobalStreamUpdate) => void) | undefined;
+    let openGlobal: (() => void) | undefined;
+    const store = createJobsStore(
+      makeFakeApi({
+        list() {
+          listCalls += 1;
+          if (listCalls === 2) {
+            return new Promise<Job[]>((resolve) => {
+              finishList = resolve;
+            });
+          }
+          return Promise.resolve(listed);
+        },
+        followGlobal(_signal, update, onOpen) {
+          pushGlobal = update;
+          openGlobal = onOpen;
+          return new Promise<{ unsupported?: boolean }>(() => undefined);
+        },
+      })
+    );
+    t.after(() => store.dispose());
+    store.start();
+    await timers.flushMicrotasks();
+    assert.ok(openGlobal);
+    openGlobal();
+    assert.ok(finishList, "hold the stream-open reconciliation until after completion");
+    assert.ok(pushGlobal);
+    const tiedHistory = groupJobs([...store.snapshot]).history.map((job) => job.id);
+    const decoded = decodeGlobalFrame(
+      "status",
+      JSON.stringify({ job_id: running.id, status: "succeeded", time: eventTime })
+    );
+    assert.ok(decoded);
+    pushGlobal(decoded);
+
+    const finished = store.jobs.get(running.id);
+    assert.ok(finished);
+    assert.equal(finished.status, "succeeded");
+    const validTime = eventTime !== undefined && Number.isFinite(Date.parse(eventTime));
+    assert.equal(finished.finished, validTime ? eventTime : undefined, "preserve the daemon finish timestamp");
+    assert.equal(jobTimestamp(finished), validTime ? eventTime : running.started);
+    const history = groupJobs([...store.snapshot]).history.map((job) => job.id);
+    assert.deepEqual(history, validTime ? [running.id, ...tiedHistory] : [...tiedHistory, running.id]);
+    if (validTime) assert.equal(history.slice(0, 5)[0], running.id, "newly finished job leads the preview immediately");
+
+    // The authoritative list still wins; an old replay must not replace its timestamp.
+    const savedFinished = "2026-12-31T12:00:01+00:00";
+    listed = [{ ...running, status: "succeeded", finished: savedFinished }, ...recent];
+    finishList(listed);
+    await store.refresh();
+    assert.equal(store.jobs.get(running.id)?.finished, savedFinished);
+    assert.deepEqual(
+      groupJobs([...store.snapshot]).history.map((job) => job.id),
+      [running.id, ...tiedHistory]
+    );
+    const callsBeforeReplay = listCalls;
+    pushGlobal(decoded);
+    await timers.flushMicrotasks();
+    assert.equal(store.jobs.get(running.id)?.finished, savedFinished);
+    assert.equal(listCalls, callsBeforeReplay, "replaying the finished status does not request another list");
+    assert.deepEqual(timers.entries(), [], "healthy global stream still replaces polling");
+  });
+}
 
 test("#2785: a global SSE removal drops a job another window removed without restarting polling", async (t) => {
   const { createJobsStore } = await loadCompiledJobsStore();
