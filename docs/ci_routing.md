@@ -793,7 +793,10 @@ packages against their locks and runs the existing tool-readiness probes without
 executing the plan. It does not provision a runner. Missing inputs return 2.
 Prepare each selected Pixi environment with `just certify-setup -e ENV` (for
 example, `-e dev` and `-e lint`); `pixi install` alone does not retain the pinned
-PyPI wheels required under `out/certify/inputs/wheels`. For app lint, prepare
+PyPI wheels required under `out/certify/inputs/wheels`. The `lint` setup also
+checks host prerequisites: the offline daemon Go module cache, plus Git Bash
+and PowerShell 7 on Windows. Prepare those before `just certify-setup -e lint`.
+For app lint, prepare
 `gui/.venv` with `uv sync --locked` in `gui/`; readiness checks it with
 `uv sync --locked --check --offline` without installing or syncing anything.
 These probes are not a guarantee

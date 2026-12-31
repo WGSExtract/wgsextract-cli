@@ -627,23 +627,23 @@ def main(argv: list[str] | None = None) -> int:
         help="Read --attempt's receipt with matching inputs; never start checks.",
     )
     args = parser.parse_args(argv)
-    if args.recover and not args.attempt:
+    if args.recover and args.attempt is None:
         parser.error("--recover requires --attempt")
-    if (args.check_ready and (args.attempt or args.list)) or (
-        args.attempt and args.list
+    if (args.check_ready and (args.attempt is not None or args.list)) or (
+        args.attempt is not None and args.list
     ):
         parser.error("--check-ready, --attempt and --list are separate modes")
     try:
         return run_preflight(args)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        if not (args.attempt or args.check_ready):
+        if args.attempt is None and not args.check_ready:
             raise
         print(f"Preflight has no complete result: {error}", file=sys.stderr)
         return 2
 
 
 def run_preflight(args: argparse.Namespace) -> int:
-    attempt = attempt_directory(args.attempt) if args.attempt else None
+    attempt = attempt_directory(args.attempt) if args.attempt is not None else None
     started = time.monotonic()
     if git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("commit or remove local changes first; CI tests commits")
@@ -653,7 +653,7 @@ def run_preflight(args: argparse.Namespace) -> int:
     bugs = closed_bugs(args.pr_body, args.bug) if "bugfix" in stages else ()
     # CI's Ubuntu lane has the widest Python selection, whatever this host is.
     head = head_selection(base, sha, "linux-x64")
-    if not head.paths and not (args.check_ready or args.attempt):
+    if not head.paths and not (args.check_ready or args.attempt is not None):
         print(f"Nothing changed since {args.base}.")
         return 0
     steps = [step for step in plan(head, base, sha, bugs) if step.stage in stages]

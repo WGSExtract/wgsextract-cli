@@ -191,6 +191,17 @@ def test_main_readiness_attempt_and_recovery_do_not_repeat_execution(
     assert ci_preflight.main([*args, "--attempt", "main", "--recover"]) == 2
 
 
+def test_main_empty_attempt_does_not_fall_back_to_default_execution(
+    tmp_path: Path,
+    main_checkout: tuple[str, list[Step]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    base, _ = main_checkout
+    assert ci_preflight.main(["--base", base, "--only", "gui", "--attempt", ""]) == 2
+    assert "Attempt name" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
 def test_main_inputs_changed_during_attempt_return_non_result(
     tmp_path: Path,
     main_checkout: tuple[str, list[Step]],
