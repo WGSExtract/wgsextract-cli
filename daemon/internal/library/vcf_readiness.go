@@ -248,9 +248,10 @@ func (s VariantVerdictsSnapshot) Lookup(path string, stamp FileStamp) (VariantVe
 	if v, ok := s.lookupForStamp(path, stamp); ok {
 		return v, true
 	}
-	// On Windows, pathname stat uses 64-bit FileIdInfo.VolumeSerialNumber while handle
-	// queries may use 32-bit ByHandleFileInformation.VolumeSerialNumber.
-	if stamp.Dev > 0xFFFFFFFF {
+	// Legacy Windows handle stamps can pair a 64-bit file index with a
+	// 32-bit volume serial. A wider file ID comes from FileIdInfo, which
+	// supplies the full serial too. Its low bits cannot identify the volume.
+	if stamp.Ino128 == "" && stamp.Dev > 0xFFFFFFFF {
 		lowDev := stamp
 		lowDev.Dev = uint64(uint32(stamp.Dev))
 		if v, ok := s.lookupForStamp(path, lowDev); ok {

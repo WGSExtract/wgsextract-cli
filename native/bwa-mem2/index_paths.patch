@@ -1,0 +1,121 @@
+--- a/FMI_search.cpp
++++ b/FMI_search.cpp
+@@ -0,0 +1 @@
++#include "index_output.h"
+@@ -47,2 +48 @@
+-    //strcpy(file_name, fname);
+-    strcpy_s(file_name, PATH_MAX, fname);
++    file_name = fname;
+@@ -148,4 +148 @@
+-    char outname[PATH_MAX];
+-
+-    strcpy_s(outname, PATH_MAX, ref_file_name);
+-    strcat_s(outname, PATH_MAX, CP_FILENAME_SUFFIX);
++    const std::string outname = std::string(ref_file_name) + CP_FILENAME_SUFFIX;
+@@ -154,2 +151 @@
+-    std::fstream outstream (outname, std::ios::out | std::ios::binary);
+-    outstream.seekg(0);
++    WgseIndexOutput outstream(outname);
+@@ -308 +304 @@
+-    char *prefix = file_name;
++    const char *prefix = file_name.c_str();
+@@ -314,3 +310 @@
+-    char pac_file_name[PATH_MAX];
+-    strcpy_s(pac_file_name, PATH_MAX, prefix);
+-    strcat_s(pac_file_name, PATH_MAX, ".pac");
++    const std::string pac_file_name = std::string(prefix) + ".pac";
+@@ -318 +312 @@
+-    pac2nt(pac_file_name, reference_seq);
++    pac2nt(pac_file_name.c_str(), reference_seq);
+@@ -325,3 +319 @@
+-    char binary_ref_name[PATH_MAX];
+-    strcpy_s(binary_ref_name, PATH_MAX, prefix);
+-    strcat_s(binary_ref_name, PATH_MAX, ".0123");
++    const std::string binary_ref_name = std::string(prefix) + ".0123";
+@@ -329,2 +321 @@
+-    std::fstream binary_ref_stream (binary_ref_name, std::ios::out | std::ios::binary);
+-    binary_ref_stream.seekg(0);
++    WgseIndexOutput binary_ref_stream(binary_ref_name);
+@@ -362,0 +354 @@
++    binary_ref_stream.close();
+@@ -396 +388 @@
+-    char *ref_file_name = file_name;
++    const char *ref_file_name = file_name.c_str();
+@@ -398,3 +390 @@
+-    char cp_file_name[PATH_MAX];
+-    strcpy_s(cp_file_name, PATH_MAX, ref_file_name);
+-    strcat_s(cp_file_name, PATH_MAX, CP_FILENAME_SUFFIX);
++    const std::string cp_file_name = std::string(ref_file_name) + CP_FILENAME_SUFFIX;
+@@ -404 +394 @@
+-    cpstream = fopen(cp_file_name,"rb");
++    cpstream = fopen(cp_file_name.c_str(),"rb");
+@@ -407 +397 @@
+-        fprintf(stderr, "ERROR! Unable to open the file: %s\n", cp_file_name);
++        fprintf(stderr, "ERROR! Unable to open the file: %s: %s\n", cp_file_name.c_str(), strerror(errno));
+@@ -412 +402 @@
+-        fprintf(stderr, "* Index file found. Loading index from %s\n", cp_file_name);
++        fprintf(stderr, "* Index file found. Loading index from %s\n", cp_file_name.c_str());
+--- a/FMI_search.h
++++ b/FMI_search.h
+@@ -39,0 +40 @@
++#include <string>
+@@ -170 +171 @@
+-        char file_name[PATH_MAX];
++        std::string file_name;
+--- a/bntseq.cpp
++++ b/bntseq.cpp
+@@ -31,0 +32 @@
++#include <string>
+@@ -75 +76 @@
+-	char str[PATH_MAX];
++	std::string str;
+@@ -80,2 +81,2 @@
+-		strcpy_s(str, PATH_MAX, prefix); strcat_s(str, PATH_MAX, ".ann");
+-		fp = xopen(str, "w");
++		str = std::string(prefix) + ".ann";
++		fp = xopen(str.c_str(), "w");
+@@ -94,2 +95,2 @@
+-		strcpy_s(str, PATH_MAX, prefix); strcat_s(str, PATH_MAX, ".amb");
+-		fp = xopen(str, "w");
++		str = std::string(prefix) + ".amb";
++		fp = xopen(str.c_str(), "w");
+@@ -190 +191,4 @@
+-	char ann_filename[PATH_MAX], amb_filename[PATH_MAX], pac_filename[PATH_MAX], alt_filename[PATH_MAX];
++	const std::string ann_filename = std::string(prefix) + ".ann";
++	const std::string amb_filename = std::string(prefix) + ".amb";
++	const std::string pac_filename = std::string(prefix) + ".pac";
++	const std::string alt_filename = std::string(prefix) + ".alt";
+@@ -194,4 +198 @@
+-	strcpy_s(ann_filename, PATH_MAX, prefix); strcat_s(ann_filename, PATH_MAX, ".ann");
+-	strcpy_s(amb_filename, PATH_MAX, prefix); strcat_s(amb_filename, PATH_MAX, ".amb");
+-	strcpy_s(pac_filename, PATH_MAX, prefix); strcat_s(pac_filename, PATH_MAX, ".pac");
+-	bns = bns_restore_core(ann_filename, amb_filename, pac_filename);
++	bns = bns_restore_core(ann_filename.c_str(), amb_filename.c_str(), pac_filename.c_str());
+@@ -199,2 +200 @@
+-    strcpy_s(alt_filename, PATH_MAX, prefix); strcat_s(alt_filename, PATH_MAX, ".alt");
+-	if ((fp = fopen(alt_filename, "r")) != 0) { // read .alt file if present
++	if ((fp = fopen(alt_filename.c_str(), "r")) != 0) { // read .alt file if present
+@@ -302 +302 @@
+-	char name[PATH_MAX];
++	const std::string name = std::string(prefix) + ".pac";
+@@ -325,2 +325 @@
+-	strcpy_s(name, PATH_MAX, prefix); strcat_s(name, PATH_MAX, ".pac");
+-	fp = xopen(name, "wb");
++	fp = xopen(name.c_str(), "wb");
+--- a/fastmap.cpp
++++ b/fastmap.cpp
+@@ -32,0 +33 @@
++#include <string>
+@@ -860,3 +861 @@
+-    char binary_seq_file[PATH_MAX];
+-    strcpy_s(binary_seq_file, PATH_MAX, argv[optind]);
+-    strcat_s(binary_seq_file, PATH_MAX, ".0123");
++    const std::string binary_seq_file = std::string(argv[optind]) + ".0123";
+@@ -865,2 +864,2 @@
+-    fprintf(stderr, "* Binary seq file = %s\n", binary_seq_file);
+-    FILE *fr = fopen(binary_seq_file, "r");
++    fprintf(stderr, "* Binary seq file = %s\n", binary_seq_file.c_str());
++    FILE *fr = fopen(binary_seq_file.c_str(), "r");
+@@ -869 +868 @@
+-        fprintf(stderr, "Error: can't open %s input file\n", binary_seq_file);
++        fprintf(stderr, "Error: can't open %s input file\n", binary_seq_file.c_str());
