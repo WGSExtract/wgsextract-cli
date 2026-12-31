@@ -1658,6 +1658,7 @@ type FakeLocator = {
   nth(index: number): FakeLocator;
   locator(query: string): FakeLocator;
   getByRole(role: string, options?: { name?: string | RegExp }): FakeLocator;
+  getByText(text: string, options?: { exact?: boolean }): FakeLocator;
   waitFor(options?: unknown): Promise<void>;
   click(options?: unknown): Promise<void>;
   fill(value: string, options?: unknown): Promise<void>;
@@ -1746,6 +1747,7 @@ function createStepHarness(hooks: StepHarnessHooks = {}): StepHarness {
     },
     locator: (query) => locator(`${path} ${query}`),
     getByRole: (role, options = {}) => locator(`${path} role=${role} name=${String(options.name ?? "")}`),
+    getByText: (text, options = {}) => locator(`${path} text=${text} exact=${String(options.exact)}`),
     async waitFor() {
       await hooks.onWait?.(path, harness);
       await nextTurn();
@@ -2893,4 +2895,54 @@ test("#3159: job-result polls only the recorded job after step state is cleared"
     else await assert.rejects(harness.run(step), /latest.*failed/);
     assert.deepEqual(polled, ["http://127.0.0.1:8787/v1/jobs/latest"]);
   }
+});
+
+test("validatePlan permits a nonempty region only on text assertions", () => {
+  const validateAssertion = (assertion: Record<string, unknown>) =>
+    validatePlan(
+      minimalValidPlan({
+        steps: [{ id: "inventory", kind: "navigate", route: "/next/references/examples", assertions: [assertion] }],
+      })
+    ).steps[0]?.assertions[0];
+  const scoped = { type: "text", region: "Small test genome", text: "Installed", exact: true };
+  assert.deepEqual(validateAssertion(scoped), scoped);
+  assert.deepEqual(validateAssertion({ type: "text", text: "Installed" }), { type: "text", text: "Installed" });
+  for (const region of ["", "  ", 1, null]) {
+    assert.throws(() => validateAssertion({ ...scoped, region }), /region.*non-empty string/);
+  }
+  assert.throws(
+    () => validateAssertion({ type: "heading", name: "Datasets", region: "Small test genome" }),
+    /region.*text/
+  );
+});
+
+test("executeBrowserStep scopes inventory text to the named region", async () => {
+  const waits: string[] = [];
+  const harness = createStepHarness({
+    onWait: (path) => {
+      waits.push(path);
+    },
+  });
+  const step = validatePlan(
+    minimalValidPlan({
+      steps: [
+        {
+          id: "inventory",
+          kind: "navigate",
+          route: "/next/references/examples",
+          assertions: [
+            { type: "text", region: "Small test genome", text: "Installed", exact: true },
+            { type: "text", text: "Datasets" },
+          ],
+        },
+      ],
+    })
+  ).steps[0];
+  assert.ok(step);
+  await harness.run(step);
+  assert.deepEqual(waits, [
+    "role=main name=",
+    "role=region name=Small test genome text=Installed exact=true",
+    "text=Datasets",
+  ]);
 });
