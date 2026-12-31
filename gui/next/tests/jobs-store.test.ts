@@ -4,7 +4,7 @@ import { registerHooks, stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { compileModule } from "svelte/compiler";
-import { JobRequestError, type GlobalStreamUpdate, type Job, type JobsApi } from "../src/jobs/api.ts";
+import { createJobsApi, JobRequestError, type GlobalStreamUpdate, type Job, type JobsApi } from "../src/jobs/api.ts";
 import { STREAM_RETRY_BASE_MS } from "../src/jobs/polling.ts";
 import type * as JobsStoreModule from "../src/jobs/store.svelte.ts";
 
@@ -266,6 +266,66 @@ test("jobs store reconciles a removal for an unseen job in an in-flight snapshot
   assert.equal(store.jobs.has(removedJob.id), false);
   assert.equal(listCalls, 3, "reconcile once after the in-flight snapshot settles");
   assert.deepEqual(timers.entries(), [], "the healthy stream must still replace periodic list polling");
+});
+
+test("jobs store clears a removed job when a connect snapshot is followed by a cached plain 304", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  const removedJob: Job = {
+    id: "removed-during-connect",
+    op: "qc/coverage",
+    status: "succeeded",
+    created: "2026-12-31",
+  };
+  let finishConnect: ((response: Response) => void) | undefined;
+  const connectResponse = new Promise<Response>((resolve) => {
+    finishConnect = resolve;
+  });
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
+    requests.push(url.search);
+    if (url.searchParams.get("connect") === "1") return connectResponse;
+    const etag = new Headers(init?.headers).get("if-none-match");
+    if (etag) {
+      assert.equal(etag, '"empty"');
+      return Promise.resolve(new Response(null, { status: 304 }));
+    }
+    return Promise.resolve(Response.json({ jobs: [], complete: true }, { headers: { etag: '"empty"' } }));
+  });
+  const api = createJobsApi(false, () => "tok");
+  let pushGlobal: ((event: GlobalStreamUpdate) => void) | undefined;
+  let openGlobal: (() => void) | undefined;
+  t.mock.method(api, "followGlobal", (_signal: AbortSignal, update: typeof pushGlobal, onOpen: typeof openGlobal) => {
+    pushGlobal = update;
+    openGlobal = onOpen;
+    return new Promise<{ unsupported?: boolean }>(() => undefined);
+  });
+  const store = createJobsStore(api);
+  t.after(() => store.dispose());
+  store.start();
+  await store.refresh();
+  assert.ok(openGlobal);
+  openGlobal();
+  await store.refresh();
+  assert.equal(store.globalStreamHealthy, true);
+  assert.deepEqual(store.snapshot, []);
+
+  const connecting = store.connect();
+  assert.equal(requests.at(-1), "?detail=1&connect=1");
+  assert.ok(pushGlobal);
+  assert.ok(finishConnect);
+  pushGlobal({ type: "removed", jobId: removedJob.id });
+  finishConnect(Response.json({ jobs: [removedJob], complete: true }, { headers: { etag: '"with-job"' } }));
+  await connecting;
+  // Drain the queued plain reconciliation, including a repeated same-URL 304.
+  await store.refresh();
+
+  assert.equal(requests.at(-1), "?detail=1");
+  assert.deepEqual(store.snapshot, [], "the plain cache must replace the stale connect snapshot");
+  assert.equal(store.jobs.has(removedJob.id), false);
+  assert.equal(api.lastListUnchanged(), true, "the repeated plain 304 keeps the optimization");
+  assert.deepEqual(timers.entries(), [], "healthy SSE still replaces periodic list polling");
 });
 
 test("#2785: each global stream connection reconciles once, even when it replays finished jobs", async (t) => {
