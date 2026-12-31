@@ -63,7 +63,10 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
     html_path = report_dir / f"{stem}_compare.html"
 
     if isinstance(summary, RawCompareSummary):
+        segments_path = report_dir / f"{stem}_segments.csv"
         summary = summary.with_mismatches_file(mismatches_path.name)
+        if summary.segment_match is not None:
+            summary = summary.with_segments_file(segments_path.name)
         with tempfile.TemporaryDirectory(
             dir=report_dir, prefix=".wgse_compare_"
         ) as work:
@@ -77,6 +80,10 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
                     newline="\n",
                 )
                 staged[staged_html] = html_path
+            if summary.segment_match is not None:
+                staged_csv = work_dir / segments_path.name
+                write_segments_csv(staged_csv, summary.segment_match)
+                staged[staged_csv] = segments_path
             staged_tsv = work_dir / mismatches_path.name
             write_mismatches_tsv(staged_tsv, summary)
             staged[staged_tsv] = mismatches_path
@@ -84,6 +91,8 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
 
         result.set_manifest_stem(folder / f"{stem}_compare")
         result.add_output(mismatches_path, "raw_compare_mismatches", kind="tsv")
+        if summary.segment_match is not None:
+            result.add_output(segments_path, "raw_compare_segments", kind="csv")
         if params.html:
             result.add_output(html_path, "raw_compare_html", kind="html")
 
@@ -101,22 +110,34 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
             )
 
         result.set_details(summary.to_dict())
-        result.add_metrics(
-            mode="microarray_vs_microarray",
-            file1_snps=summary.file1.total_snps,
-            file2_snps=summary.file2.total_snps,
-            common_snps=summary.common_snps,
-            comparable_snps=summary.comparable_snps,
-            exact_matches=summary.exact_matches,
-            partial_matches=summary.partial_matches,
-            mixed_indels=summary.mixed_indels,
-            mismatches=summary.mismatches,
-            matching_pct=round(summary.matching_pct, 3)
+        raw_metrics: dict[str, str | int | float | bool | None] = {
+            "mode": "microarray_vs_microarray",
+            "file1_snps": summary.file1.total_snps,
+            "file2_snps": summary.file2.total_snps,
+            "common_snps": summary.common_snps,
+            "comparable_snps": summary.comparable_snps,
+            "exact_matches": summary.exact_matches,
+            "partial_matches": summary.partial_matches,
+            "mixed_indels": summary.mixed_indels,
+            "mismatches": summary.mismatches,
+            "matching_pct": round(summary.matching_pct, 3)
             if summary.matching_pct is not None
             else None,
-            match_mode=summary.match_mode,
-            par_reconciled=summary.par_reconciled,
-        )
+            "match_mode": summary.match_mode,
+            "par_reconciled": summary.par_reconciled,
+        }
+        if summary.segment_match is not None:
+            sm = summary.segment_match
+            raw_metrics.update(
+                {
+                    "segment_count": sm.segment_count,
+                    "shared_cm_total": round(sm.total_shared_cm, 2),
+                    "shared_cm_full": round(sm.full_match_cm, 2),
+                    "shared_cm_half": round(sm.half_match_cm, 2),
+                    "largest_segment_cm": round(sm.largest_segment_cm, 2),
+                }
+            )
+        result.add_metrics(**raw_metrics)
         set_card_html(result, render_raw_compare_body_html(summary))
         human_output(render_raw_compare_text(summary))
         return

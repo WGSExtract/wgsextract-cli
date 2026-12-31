@@ -437,7 +437,7 @@ def test_raw_mismatch_limit_preserves_totals(tmp_path, compare, limit, mixed):
     if limit == 0:
         assert "1 mismatched SNPs; report limited to 0 rows" in text
         assert "1 mismatched SNPs; report limited to 0 rows" in html
-        assert "Full" not in text and "Full" not in html
+        assert "Full mismatches table" not in text and "Full table" not in html
     mismatch = next(
         Path(output.path)
         for output in result.outputs
@@ -500,7 +500,7 @@ def test_raw_mismatch_reports_keep_mixed_indel_total(tmp_path, limit):
     if limit < 2:
         note = f"2 mismatched SNPs; report limited to {limit} rows."
         assert note in text and note in html
-        assert "Full" not in text and "Full" not in html
+        assert "Full mismatches table" not in text and "Full table" not in html
     else:
         assert "Full mismatches table saved to: mismatches.tsv" in text
         assert "Full table also written to" in html
@@ -524,3 +524,153 @@ def test_3161_bad_optional_map_falls_back(tmp_path, damage):
     assert converter.bp_to_cm("chr1", 100, 1000) == fallback.bp_to_cm("chr1", 100, 1000)
     assert not converter.used_genetic_map
     assert converter._gmap_cache["1"] is None
+
+
+def test_raw_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
+    from wgsextract_cli.core.microarray.raw_compare_render import (
+        render_raw_compare_body_html,
+        render_raw_compare_html,
+        render_raw_compare_text,
+    )
+    from wgsextract_cli.core.raw.cfasta_compare import compare_cfasta_files
+
+    # Build two GRCh38 RAW files:
+    # - chr1: 50 markers across 1..25 Mb with identical genotypes (IBD2 / full match)
+    #   plus one isolated genotyping error after 35 clean markers (should bridge).
+    # - chr2: 40 markers across 1..20 Mb with half-identical genotypes (IBD1 / half match).
+    # - chr3: 40 markers across 1..20 Mb with alternating opposite homozygotes (no match).
+    header = "# build 38\n# rsid\tchromosome\tposition\tgenotype\n"
+    rows1: list[str] = []
+    rows2: list[str] = []
+    for i in range(50):
+        pos = 1_000_000 + i * 500_000
+        g1 = "AA" if i % 2 == 0 else "AG"
+        g2 = "GG" if i == 34 else g1
+        rows1.append(f"rs1_{i}\t1\t{pos}\t{g1}\n")
+        rows2.append(f"rs1_{i}\t1\t{pos}\t{g2}\n")
+    for i in range(40):
+        pos = 1_000_000 + i * 500_000
+        rows1.append(f"rs2_{i}\t2\t{pos}\tAA\n")
+        rows2.append(f"rs2_{i}\t2\t{pos}\tAG\n")
+    for i in range(40):
+        pos = 1_000_000 + i * 500_000
+        rows1.append(f"rs3_{i}\t3\t{pos}\tAA\n")
+        rows2.append(f"rs3_{i}\t3\t{pos}\t{'GG' if i % 2 == 0 else 'AA'}\n")
+
+    raw1 = tmp_path / "sample1.txt"
+    raw2 = tmp_path / "sample2.txt"
+    raw1.write_text(header + "".join(rows1), encoding="utf-8")
+    raw2.write_text(header + "".join(rows2), encoding="utf-8")
+
+    summary = compare_cfasta_files(raw1, raw2, min_cm=5.0)
+    assert summary.segment_match is not None
+    sm = summary.segment_match
+    assert sm.segment_count == 2
+    by_chr = {seg.chrom: seg for seg in sm.segments}
+    assert set(by_chr) == {"1", "2"}
+    assert by_chr["1"].match_type == "full"
+    assert by_chr["1"].mismatches == 1
+    assert by_chr["1"].length_cm > 20.0
+    assert by_chr["2"].match_type == "half"
+    assert by_chr["2"].length_cm > 15.0
+    assert sm.full_match_cm == pytest.approx(by_chr["1"].length_cm)
+    assert sm.half_match_cm == pytest.approx(by_chr["2"].length_cm)
+
+    # Higher min_cm threshold filters out the shorter chr2 segment.
+    filtered = compare_cfasta_files(raw1, raw2, min_cm=25.0)
+    assert filtered.segment_match is not None
+    assert [s.chrom for s in filtered.segment_match.segments] == ["1"]
+
+    # Renderers include the GEDMatch-style karyogram and cM stats.
+    text = render_raw_compare_text(summary)
+    body_html = render_raw_compare_body_html(summary)
+    full_html = render_raw_compare_html(summary, version="test")
+    assert "SHARED DNA SEGMENTS" in text
+    assert "Shared DNA Segments (GEDMatch-style)" in body_html
+    assert "Full Match (IBD2 / FIR)" in body_html
+    assert "Half Match (IBD1 / HIR)" in body_html
+    assert ".cfa-table" in full_html
+
+    # End-to-end CLI command writes *_segments.csv and records segment metrics.
+    outdir = tmp_path / "out"
+    result = compare(
+        ConsensusCompareParams(
+            input=raw1,
+            input2=raw2,
+            outdir=outdir,
+            min_cm=5.0,
+            html=True,
+        )
+    )
+    assert result.metrics["segment_count"] == 2
+    assert result.metrics["shared_cm_total"] > 35.0
+    seg_csvs = list(outdir.rglob("*_segments.csv"))
+    assert len(seg_csvs) == 1
+    csv_text = seg_csvs[0].read_text(encoding="utf-8")
+    assert "length_cm" in csv_text
+    assert ",full," in csv_text
+    assert ",half," in csv_text
+
+
+def test_cfasta_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
+    from wgsextract_cli.core.microarray.raw_compare_render import (
+        render_raw_compare_body_html,
+    )
+    from wgsextract_cli.core.raw.cfasta_compare import compare_cfasta_files
+
+    # Small synthetic cFASTA on chr1 (2 Mb) compared against a matching RAW file
+    # with markers spanning 1..2,000,000 bp (>= 1.0 cM at 1.2 cM/Mb = 2.4 cM).
+    cfa = tmp_path / "sample.cfa"
+    seq = "A" * 2_000_000
+    cfa.write_text(
+        f">1 [format=wgse-consensus-fasta/1]\n{seq}\n",
+        encoding="utf-8",
+    )
+    chip = tmp_path / "chip.txt"
+    rows = ["# rsid\tchromosome\tposition\tgenotype\n"]
+    for idx, pos in enumerate(range(100_000, 2_000_001, 100_000)):
+        rows.append(f"rs{idx}\t1\t{pos}\tAA\n")
+    chip.write_text("".join(rows), encoding="utf-8")
+
+    # Both input orders (cFASTA first, RAW first) should produce segments & karyogram.
+    for first, second in ((cfa, chip), (chip, cfa)):
+        summary = compare_cfasta_files(first, second, min_cm=1.0)
+        assert summary.segment_match is not None
+        assert summary.segment_match.segment_count == 1
+        seg = summary.segment_match.segments[0]
+        assert seg.chrom == "1"
+        assert seg.match_type == "full"
+        assert seg.length_cm >= 1.0
+        html = render_raw_compare_body_html(summary)
+        assert "Shared DNA Segments (GEDMatch-style)" in html
+
+    outdir = tmp_path / "out_cfasta_raw"
+    result = compare(
+        ConsensusCompareParams(
+            input=cfa,
+            input2=chip,
+            outdir=outdir,
+            min_cm=1.0,
+            html=True,
+        )
+    )
+    assert result.metrics["segment_count"] == 1
+    assert result.metrics["shared_cm_full"] >= 1.0
+    assert len(list(outdir.rglob("*_segments.csv"))) == 1
+
+
+def test_detect_marker_segments_folds_xy_par_into_x():
+    from wgsextract_cli.core.raw.bfa import IBS_EXACT
+    from wgsextract_cli.core.raw.segment_match import detect_marker_segments
+
+    markers = {
+        "XY": [(500_000, IBS_EXACT), (1_500_000, IBS_EXACT)],
+        "X": [(3_000_000, IBS_EXACT), (4_500_000, IBS_EXACT)],
+    }
+    summary = detect_marker_segments(markers, build="GRCh38", min_cm=1.0)
+    assert summary.segment_count == 1
+    seg = summary.segments[0]
+    assert seg.chrom == "X"
+    assert seg.start_bp == 500_000
+    assert seg.end_bp == 4_500_000
+    assert seg.called_sites == 4

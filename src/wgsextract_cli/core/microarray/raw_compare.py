@@ -32,6 +32,12 @@ from wgsextract_cli.core.microarray.raw_parse import (
 from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.core.microarray.templates import chr_to_int, sort_alleles
 from wgsextract_cli.core.par_regions import is_par_x
+from wgsextract_cli.core.raw.bfa import IBS_EXACT, IBS_MISMATCH, IBS_PARTIAL
+from wgsextract_cli.core.raw.segment_match import (
+    DEFAULT_MIN_CM,
+    SegmentMatchSummary,
+    detect_marker_segments,
+)
 
 INLINE_MISMATCH_LIMIT = 100
 
@@ -173,6 +179,7 @@ class RawCompareSummary:
     mismatch_records: tuple[MismatchRecord, ...]
     mismatches_file: str | None = None
     inline_mismatch_limit: int = INLINE_MISMATCH_LIMIT
+    segment_match: SegmentMatchSummary | None = None
 
     @property
     def matching_pct(self) -> float | None:
@@ -208,6 +215,13 @@ class RawCompareSummary:
 
     def with_mismatches_file(self, filename: str | None) -> RawCompareSummary:
         return replace(self, mismatches_file=filename)
+
+    def with_segments_file(self, filename: str) -> RawCompareSummary:
+        if self.segment_match is None:
+            return self
+        return replace(
+            self, segment_match=self.segment_match.with_segments_file(filename)
+        )
 
     @property
     def mismatches_count(self) -> int:
@@ -257,6 +271,11 @@ class RawCompareSummary:
             "mismatched_snps": [m.to_dict() for m in self.mismatch_records]
             if inline
             else [],
+            **(
+                {"segment_match": self.segment_match.to_dict()}
+                if self.segment_match is not None
+                else {}
+            ),
         }
 
 
@@ -604,6 +623,8 @@ def compare_raw_files(
     *,
     template_roots: Sequence[str] = (),
     compared_on: str | None = None,
+    min_cm: float = DEFAULT_MIN_CM,
+    reflib: Path | None = None,
 ) -> RawCompareSummary:
     """Compare two consumer microarray RAW files and compute concordance statistics."""
     with template_id_cache(template_roots):
@@ -631,6 +652,7 @@ def compare_raw_files(
     )
 
     per_chrom: dict[str, _ChromAccum] = {}
+    markers_by_chrom: dict[str, list[tuple[int, int]]] = {}
     identical_counts: Counter[str] = Counter()
     mismatch_records: list[MismatchRecord] = []
 
@@ -677,9 +699,11 @@ def compare_raw_files(
                 acc.exact += 1
                 if ident_gt is not None:
                     identical_counts[ident_gt] += 1
+                markers_by_chrom.setdefault(chrom, []).append((m1.pos, IBS_EXACT))
             elif category == "partial":
                 partial_matches += 1
                 acc.partial += 1
+                markers_by_chrom.setdefault(chrom, []).append((m1.pos, IBS_PARTIAL))
             elif category == "mixed_indel":
                 mixed_indels += 1
                 acc.mixed_indel += 1
@@ -702,6 +726,7 @@ def compare_raw_files(
             else:
                 mismatches += 1
                 acc.mismatch += 1
+                markers_by_chrom.setdefault(chrom, []).append((m1.pos, IBS_MISMATCH))
                 display_rsid = (
                     m1.rsid
                     if m1.rsid.startswith("rs")
@@ -758,6 +783,17 @@ def compare_raw_files(
     cov2 = (100.0 * common_snps / stats2.total_snps) if stats2.total_snps > 0 else 0.0
     stamp = compared_on or datetime.now().strftime("%Y-%m-%d %H:%M")
 
+    seg_summary = (
+        detect_marker_segments(
+            markers_by_chrom,
+            build=stats1.build or stats2.build,
+            reflib=reflib,
+            min_cm=min_cm,
+        )
+        if markers_by_chrom
+        else None
+    )
+
     return RawCompareSummary(
         compared_on=stamp,
         file1=stats1,
@@ -786,4 +822,5 @@ def compare_raw_files(
         chromosomes=tuple(chrom_stats),
         identical_distribution=identical_dist,
         mismatch_records=tuple(mismatch_records),
+        segment_match=seg_summary,
     )

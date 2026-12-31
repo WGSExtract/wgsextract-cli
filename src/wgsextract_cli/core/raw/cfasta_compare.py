@@ -593,13 +593,31 @@ def compare_cfasta_files(
             reflib=reflib,
         )
     if not c1 and not c2:
-        summary = compare_raw_files(p1, p2, template_roots=template_roots or [])
+        summary = compare_raw_files(
+            p1,
+            p2,
+            template_roots=template_roots or [],
+            min_cm=min_cm,
+            reflib=reflib,
+        )
     elif c1:
         summary = _compare_cfasta_as_microarray(
-            p1, p2, cfasta_is_first=True, region=region, template_roots=template_roots
+            p1,
+            p2,
+            cfasta_is_first=True,
+            region=region,
+            template_roots=template_roots,
+            min_cm=min_cm,
+            reflib=reflib,
         )
     else:
         summary = _compare_cfasta_as_microarray(
-            p2, p1, cfasta_is_first=False, region=region, template_roots=template_roots
+            p2,
+            p1,
+            cfasta_is_first=False,
+            region=region,
+            template_roots=template_roots,
+            min_cm=min_cm,
+            reflib=reflib,
         )
     return replace(summary, mismatch_records=summary.mismatch_records[:max_mismatches])

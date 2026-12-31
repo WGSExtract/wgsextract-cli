@@ -7,6 +7,7 @@ from pathlib import Path
 
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.microarray.raw_compare import RawCompareSummary, RawFileStats
+from wgsextract_cli.core.raw.segment_match import render_segment_painter_html
 
 
 def _fmt_pct(
@@ -120,6 +121,22 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
         f"{summary.comparable_snps:>10,} = "
         f"{_fmt_pct(summary.mismatch_pct, count=summary.mismatches, total=summary.comparable_snps):>7}"
     )
+
+    if summary.segment_match is not None:
+        sm = summary.segment_match
+        lines += [
+            "",
+            "SHARED DNA SEGMENTS",
+            "-------------------",
+            (
+                f"Segments:    {sm.segment_count:,} shared segment(s) >= {sm.min_cm:g} cM "
+                f"| Total: {sm.total_shared_cm:.2f} cM "
+                f"(Full/IBD2: {sm.full_match_cm:.2f} cM, Half/IBD1: {sm.half_match_cm:.2f} cM) "
+                f"| Largest: {sm.largest_segment_cm:.2f} cM"
+            ),
+        ]
+        if sm.segments_file:
+            lines.append(f"Segments CSV: {sm.segments_file}")
 
     show_mixed = summary.mixed_indels > 0
     lines += [
@@ -353,6 +370,12 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
             f"written to <code>{esc(target)}</code>.</p>"
         )
 
+    segments_section = (
+        f'<section class="raw-info-section">{render_segment_painter_html(summary.segment_match)}</section>'
+        if summary.segment_match is not None
+        else ""
+    )
+
     dist_tbody = "".join(dist_rows) or '<tr><td colspan="4">None</td></tr>'
     return (
         '<section class="raw-info-section">'
@@ -369,6 +392,7 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
         '<thead><tr><th>Category</th><th class="num">Count</th><th class="num">Comparable</th><th class="num">Percent</th></tr></thead>'
         f"<tbody>{match_html}</tbody></table></div>"
         "</section>"
+        f"{segments_section}"
         '<section class="raw-info-section">'
         f"<h2>Chromosome Summary ({len(summary.chromosomes)})</h2>"
         '<div class="table-wrap"><table class="data-table">'
@@ -436,20 +460,21 @@ header {{
 h1 {{ margin: 2px 0 0; font-size: 20px; font-weight: 600; }}
 .content {{ padding: 4px 20px 20px; }}
 h2 {{ font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 8px; }}
+h3 {{ font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 8px; }}
 .muted-note {{ margin: 0 0 8px; font-size: 12px; color: var(--muted); }}
 table {{ border-collapse: collapse; width: 100%; }}
-.facts th, .facts td {{ text-align: left; vertical-align: top; padding: 4px 0; border-bottom: 1px solid var(--line); }}
-.facts th {{ font-weight: 500; color: var(--muted); width: 20em; padding-right: 12px; }}
+.facts th, .facts td, .cfa-meta th, .cfa-meta td {{ text-align: left; vertical-align: top; padding: 4px 0; border-bottom: 1px solid var(--line); }}
+.facts th, .cfa-meta th {{ font-weight: 500; color: var(--muted); width: 20em; padding-right: 12px; }}
 .table-wrap {{ overflow-x: auto; }}
-.data-table {{ font-size: 13px; }}
-.data-table th, .data-table td {{
+.data-table, .cfa-table {{ font-size: 13px; }}
+.data-table th, .data-table td, .cfa-table th, .cfa-table td {{
   padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
 }}
-.data-table th {{
+.data-table th, .cfa-table th {{
   font-weight: 600; color: var(--muted); background: var(--code-bg); position: sticky; top: 0;
 }}
-.data-table tbody tr:nth-child(even) {{ background: var(--row-alt); }}
-.data-table tbody tr.total-row {{ background: var(--total-bg); font-weight: 600; }}
+.data-table tbody tr:nth-child(even), .cfa-table tbody tr:nth-child(even) {{ background: var(--row-alt); }}
+.data-table tbody tr.total-row, .cfa-table tbody tr.total-row {{ background: var(--total-bg); font-weight: 600; }}
 .num {{ text-align: right !important; font-variant-numeric: tabular-nums; }}
 .allele-code code, td code {{
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

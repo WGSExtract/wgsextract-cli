@@ -13,11 +13,14 @@ import csv
 import gzip
 import html
 import zlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import autosome_lengths, chromosome_name
+from wgsextract_cli.core.par_regions import get_par_regions
 
 from .bfa import IBS_EXACT, IBS_MISMATCH, IBS_PARTIAL
 
@@ -65,6 +68,13 @@ DEFAULT_WINDOW_BP = 10_000
 # In 30x WGS, IBD1 (half-match) has ~1,000 het differences (IBS1) per Mb (~0.1%),
 # whereas IBD2 (full-match) has only rare sequencing errors (<0.01%).
 _FULL_MATCH_MAX_PARTIAL_RATE = 0.00025
+# On polymorphic microarray markers, IBD2 (full-match) has <1-2% genotyping
+# error IBS1 calls, whereas IBD1 (half-match) typically has 25-50% IBS1.
+_MARKER_FULL_MATCH_MAX_PARTIAL_RATE = 0.05
+# Require at least this many clean matching markers before bridging a single
+# isolated IBS0 genotyping error on sparse microarray marker comparisons.
+_MARKER_ERROR_BRIDGE_CLEAN_SNPS = 30
+_HUMAN_SCALE_MIN_POS = 10_000_000
 
 
 @dataclass(frozen=True)
@@ -431,6 +441,166 @@ class ContigSegmentTracker:
             i = max(j + 1, seg_end + 1)
 
         return segments
+
+
+def _karyogram_contig_lengths(build: str | None) -> dict[str, int]:
+    """Return canonical chromosome lengths (1-22, X) for ``build``, if known."""
+    canon = canonical_build(build) if build else None
+    lengths = dict(autosome_lengths(canon) or {}) if canon else {}
+    par = get_par_regions(build) if build else None
+    if par is not None and par.x_length > 0:
+        lengths["X"] = par.x_length
+    return lengths
+
+
+def detect_marker_segments(
+    markers_by_chrom: Mapping[str, Sequence[tuple[int, int]]],
+    *,
+    build: str | None = None,
+    reflib: Path | None = None,
+    min_cm: float = DEFAULT_MIN_CM,
+    max_gap_bp: int = DEFAULT_MAX_GAP_BP,
+    full_match_max_partial_rate: float = _MARKER_FULL_MATCH_MAX_PARTIAL_RATE,
+    min_clean_markers_for_error_bridge: int = _MARKER_ERROR_BRIDGE_CLEAN_SNPS,
+) -> SegmentMatchSummary:
+    """Detect GEDMatch-style shared segments from sparse marker IBS calls.
+
+    ``markers_by_chrom`` maps chromosome names (``1``–``22``, ``X``, ``XY``, or
+    ``chr``-prefixed equivalents) to ``(pos_1based, ibs_cls)`` pairs where
+    ``ibs_cls`` is ``IBS_EXACT``, ``IBS_PARTIAL``, or ``IBS_MISMATCH``.
+    """
+    grouped: dict[str, list[tuple[int, int]]] = {}
+    for raw_chrom, entries in markers_by_chrom.items():
+        if not entries:
+            continue
+        upper = raw_chrom.strip().upper()
+        canon = (
+            "X" if upper in {"XY", "25"} else chromosome_name(raw_chrom, prefixed=False)
+        )
+        if canon not in _KARYOGRAM_RANK:
+            continue
+        grouped.setdefault(canon, []).extend(entries)
+
+    ref_lengths = _karyogram_contig_lengths(build)
+    if not ref_lengths and any(
+        pos >= _HUMAN_SCALE_MIN_POS
+        for entries in grouped.values()
+        for pos, _ in entries
+    ):
+        ref_lengths = _karyogram_contig_lengths("GRCh38")
+
+    converter = GeneticMapConverter(build=build, reflib=reflib)
+    contig_lengths: dict[str, int] = {}
+    all_segments: list[SharedSegment] = []
+
+    for canon in _KARYOGRAM_ORDER:
+        raw_entries = grouped.get(canon)
+        if not raw_entries:
+            continue
+        markers = sorted(raw_entries, key=lambda item: item[0])
+        max_pos = markers[-1][0]
+        contig_len = max(ref_lengths.get(canon, 0), max_pos)
+        contig_lengths[canon] = contig_len
+
+        n = len(markers)
+        i = 0
+        while i < n:
+            if markers[i][1] == IBS_MISMATCH:
+                i += 1
+                continue
+
+            seg_start = i
+            seg_end = i
+            clean_since_err = 1
+            j = i + 1
+
+            while j < n:
+                pos_j, cls_j = markers[j]
+                if pos_j - markers[j - 1][0] > max_gap_bp:
+                    break
+
+                if cls_j != IBS_MISMATCH:
+                    clean_since_err += 1
+                    seg_end = j
+                    j += 1
+                    continue
+
+                # Bridge an isolated single-marker genotyping error when
+                # preceded by a clean stretch and followed by clean markers.
+                has_next_clean = (
+                    j + 1 < n
+                    and markers[j + 1][0] - pos_j <= max_gap_bp
+                    and markers[j + 1][1] != IBS_MISMATCH
+                )
+                next_after_not_err = (
+                    j + 2 >= n
+                    or markers[j + 2][0] - markers[j + 1][0] > max_gap_bp
+                    or markers[j + 2][1] != IBS_MISMATCH
+                )
+                if (
+                    clean_since_err >= min_clean_markers_for_error_bridge
+                    and has_next_clean
+                    and next_after_not_err
+                ):
+                    clean_since_err = 0
+                    seg_end = j
+                    j += 1
+                    continue
+
+                break
+
+            s_called = seg_end - seg_start + 1
+            if s_called >= 2:
+                start_bp = markers[seg_start][0]
+                end_bp = markers[seg_end][0]
+                length_bp = end_bp - start_bp + 1
+                start_cm = converter.bp_to_cm(canon, start_bp, contig_len)
+                end_cm = converter.bp_to_cm(canon, end_bp, contig_len)
+                length_cm = max(0.0, end_cm - start_cm)
+                if length_cm >= min_cm:
+                    s_exact = 0
+                    s_partial = 0
+                    s_mismatch = 0
+                    for _, cls_k in markers[seg_start : seg_end + 1]:
+                        if cls_k == IBS_EXACT:
+                            s_exact += 1
+                        elif cls_k == IBS_PARTIAL:
+                            s_partial += 1
+                        elif cls_k == IBS_MISMATCH:
+                            s_mismatch += 1
+                    partial_rate = s_partial / s_called
+                    match_type = (
+                        "full"
+                        if partial_rate <= full_match_max_partial_rate
+                        else "half"
+                    )
+                    all_segments.append(
+                        SharedSegment(
+                            chrom=canon,
+                            start_bp=start_bp,
+                            end_bp=end_bp,
+                            length_bp=length_bp,
+                            start_cm=start_cm,
+                            end_cm=end_cm,
+                            length_cm=length_cm,
+                            match_type=match_type,
+                            called_sites=s_called,
+                            exact_matches=s_exact,
+                            partial_matches=s_partial,
+                            mismatches=s_mismatch,
+                        )
+                    )
+
+            i = max(j, seg_end + 1)
+            if i < n and markers[i][1] == IBS_MISMATCH:
+                i += 1
+
+    return SegmentMatchSummary(
+        min_cm=min_cm,
+        genetic_map_source=converter.source_label,
+        segments=tuple(all_segments),
+        contig_lengths=contig_lengths,
+    )
 
 
 def write_segments_csv(dest: Path, summary: SegmentMatchSummary) -> None:

@@ -30,6 +30,7 @@ from .consensus_codes import (
     strip_insertion_flag,
 )
 from .reader import ConsensusFastaReader, SiteCall
+from .segment_match import DEFAULT_MIN_CM
 
 
 def _microarray_alleles(genotype: str) -> tuple[str, str] | None:
@@ -182,6 +183,8 @@ def compare_cfasta_as_microarray(
     cfasta_is_first: bool,
     region: str | None = None,
     template_roots: list[str] | None = None,
+    min_cm: float = DEFAULT_MIN_CM,
+    reflib: Path | None = None,
 ) -> RawCompareSummary:
     """Convert ``cfasta_path`` to the same microarray form as ``chip_path`` and run
     a microarray-to-microarray comparison via :func:`compare_raw_files`."""
@@ -193,7 +196,13 @@ def compare_cfasta_as_microarray(
             cfasta_path, parsed_chip, projected_path, region=region
         )
         if cfasta_is_first:
-            summary = compare_raw_files(projected_path, chip_path, template_roots=roots)
+            summary = compare_raw_files(
+                projected_path,
+                chip_path,
+                template_roots=roots,
+                min_cm=min_cm,
+                reflib=reflib,
+            )
             f1 = replace(
                 summary.file1,
                 filename=cfasta_path.name,
@@ -201,7 +210,13 @@ def compare_cfasta_as_microarray(
                 build=cfasta_build or summary.file1.build,
             )
             return replace(summary, file1=f1)
-        summary = compare_raw_files(chip_path, projected_path, template_roots=roots)
+        summary = compare_raw_files(
+            chip_path,
+            projected_path,
+            template_roots=roots,
+            min_cm=min_cm,
+            reflib=reflib,
+        )
         f2 = replace(
             summary.file2,
             filename=cfasta_path.name,
