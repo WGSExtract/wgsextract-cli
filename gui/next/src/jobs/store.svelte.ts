@@ -200,7 +200,8 @@ export function createJobsStore(api: JobsApi) {
     if (event.type === "removed") {
       updates.delete(id);
       last.delete(id);
-      if (jobs.has(id)) void reconcile(false);
+      // An in-flight snapshot may still introduce this job after its removal.
+      if (jobs.has(id) || pending) void reconcile(false);
       return;
     }
     if (event.type === "progress") {
@@ -223,7 +224,7 @@ export function createJobsStore(api: JobsApi) {
     }
     if (isTerminalStatus(event.status)) {
       if (active(existing)) {
-        const nextJob: Job = { ...existing, status: event.status };
+        const nextJob: Job = { ...existing, status: event.status, ...(event.time ? { finished: event.time } : {}) };
         jobs.set(id, nextJob);
         serialized.set(id, JSON.stringify(nextJob));
         snapshot = [...jobs.values()];

@@ -52,3 +52,116 @@ test("mock ref/check success waits for every same-step job ID", async (t) => {
   t.mock.timers.tick(25);
   assert.equal(observer.getJobStatus(ids.at(-1)), "succeeded");
 });
+
+test("mock test-genome inventory becomes installed only when its download succeeds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const baseUrl = "http://127.0.0.1:8789";
+  const routes = new Map();
+  const page = {
+    once() {},
+    async addInitScript() {},
+    async route(pattern, handler) {
+      routes.set(pattern, handler);
+    },
+  };
+  const observer = await attachMockDesktopBridge(page, {
+    baseUrl,
+    allowNetwork: true,
+    workspace: "/fixture",
+    log() {},
+  });
+  const inventoryStatus = async () => {
+    let status;
+    await routes.get(`${baseUrl}/api/next/references/examples`)({
+      async fulfill({ json }) {
+        status = json.testGenome.status;
+      },
+    });
+    return status;
+  };
+  assert.equal(await inventoryStatus(), "missing");
+  await routes.get(`${baseUrl}/api/next/references/download`)({
+    request: () => ({ postDataJSON: () => ({ kind: "resource", id: "test-genome", approval: "fixture" }) }),
+    async fulfill() {},
+  });
+  assert.equal(observer.getObservedOps().get("library/examples/get"), "running");
+  assert.equal(await inventoryStatus(), "missing", "approval must not install the genome before job success");
+  t.mock.timers.tick(25);
+  assert.equal(observer.getObservedOps().get("library/examples/get"), "succeeded");
+  assert.equal(await inventoryStatus(), "installed");
+});
+
+for (const endpoint of ["/api/next/jobs/events", "/v1/jobs/events"]) {
+  test(`mock ${endpoint} reports completion after inventory changes and replays on reconnect`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const baseUrl = "http://127.0.0.1:8789";
+    const routes = new Map();
+    let close;
+    let closed = false;
+    const page = {
+      once(event, handler) {
+        assert.equal(event, "close");
+        close = handler;
+      },
+      isClosed: () => closed,
+      async addInitScript() {},
+      async route(pattern, handler) {
+        routes.set(pattern, handler);
+      },
+    };
+    const observer = await attachMockDesktopBridge(page, {
+      baseUrl,
+      allowNetwork: true,
+      workspace: "/fixture",
+      log() {},
+    });
+    const events = routes.get(`${baseUrl}${endpoint === "/v1/jobs/events" ? "/v1/**" : endpoint}`);
+    assert.equal(typeof events, "function", "mock bridge must handle the global job stream");
+    const responses = [];
+    const route = {
+      async continue() {},
+      request: () => ({ url: () => `${baseUrl}${endpoint}`, headers: () => ({}), method: () => "GET" }),
+      async fulfill(response) {
+        responses.push(response);
+      },
+    };
+    const waiting = events(route);
+    assert.deepEqual(responses, [], "an empty inventory must wait for a job event");
+    let jobId;
+    await routes.get(`${baseUrl}/api/next/references/download`)({
+      request: () => ({ postDataJSON: () => ({ kind: "resource", id: "test-genome", approval: "fixture" }) }),
+      async fulfill({ json }) {
+        jobId = json.job.id;
+      },
+    });
+    assert.deepEqual(responses, [], "submission alone must not report completion");
+    const pending = events(route);
+    t.mock.timers.tick(25);
+    await Promise.all([waiting, pending]);
+    assert.equal(observer.getJobStatus(jobId), "succeeded");
+    await routes.get(`${baseUrl}/api/next/references/examples`)({
+      async fulfill({ json }) {
+        assert.equal(json.testGenome.status, "installed");
+      },
+    });
+    const expected = {
+      contentType: "text/event-stream",
+      body: `event: status\ndata: ${JSON.stringify({ job_id: jobId, status: "succeeded" })}\n\n`,
+    };
+    assert.deepEqual(responses, [expected, expected]);
+    observer.clearStepOps();
+    await events(route);
+    assert.deepEqual(responses, [expected, expected, expected], "reconnect must replay completed jobs");
+    assert.equal(observer.getObservedOps().size, 0, "replay must not credit a later step with earlier work");
+
+    await routes.get(`${baseUrl}/api/next/references/check`)({
+      request: () => ({ postDataJSON: () => ({ file: "hg19.fa.gz", action: "verify" }) }),
+      async fulfill() {},
+    });
+    const interrupted = events(route);
+    closed = true;
+    close();
+    await interrupted;
+    assert.equal(responses.length, 3, "closing a page releases pending events without fulfilling a closed route");
+  });
+}

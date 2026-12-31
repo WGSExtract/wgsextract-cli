@@ -1512,7 +1512,11 @@ benchmark-only. `bwa_release_dense_sa` also checks alignment records with a
 production parser, so benchmark-enabled builds cannot hide missing public
 options. Metal tests are skipped when no Metal device is
 available. `.github/workflows/macos_aligners.yml` builds, tests and packages
-all four executables, and publishes them when run with a `macos-aligners-N` tag.
+all four executables without publishing. After qualification and owner approval,
+`.github/workflows/macos_aligner_promotion.yml` promotes the exact reviewed
+packages under a new `macos-aligners-N` tag, without rebuilding. Follow the
+[receipt and promotion procedure](../docs/macos-aligner-promotion.md); a new
+`main` candidate for #3247 must include the #3248 MEM2 path correction.
 
 ## Benchmarking on GitHub runners
 

@@ -79,7 +79,8 @@
       ],
       "assertions": [
         { "type": "heading", "name": "Datasets" },
-        { "type": "api-op", "op": "library/examples/get", "status": "succeeded" }
+        { "type": "api-op", "op": "library/examples/get", "status": "succeeded" },
+        { "type": "text", "region": "Small test genome", "text": "Installed", "exact": true }
       ],
       "timeoutMs": 60000
     },

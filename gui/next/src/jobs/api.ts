@@ -127,7 +127,12 @@ export type ProgressUpdate = Progress & { seq?: number };
 export type StreamUpdate =
   { type: "progress"; progress: ProgressUpdate } | { type: "status"; status: JobStatus | "cancelling" };
 /** ``removed`` reports that a job left the job list, for example after another window removed its history. */
-export type GlobalStreamUpdate = (StreamUpdate | { type: "removed" }) & { jobId: string; op?: string; seq?: number };
+export type GlobalStreamUpdate = (StreamUpdate | { type: "removed" }) & {
+  jobId: string;
+  op?: string;
+  seq?: number;
+  time?: string;
+};
 
 export function active(job: Job) {
   return job.status === "running" || job.status === "queued";
@@ -171,10 +176,8 @@ export function fraction(progress: Progress | undefined) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
 }
 
-export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set()) {
+function classifyJobAttention(jobs: Job[], dismissed: ReadonlySet<string>) {
   const ordered = [...jobs].sort((a, b) => a.created.localeCompare(b.created));
-  const analysis = ordered.filter((job) => job.lane !== "download");
-  const downloads = ordered.filter((job) => job.lane === "download");
   const handled = new Set(jobs.flatMap((job) => (job.rerun_of ? [job.rerun_of] : [])));
   const byID = new Map(jobs.map((job) => [job.id, job]));
   const resolved = new Set<string>();
@@ -193,6 +196,19 @@ export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set(
     !handled.has(job.id) &&
     !resolved.has(job.id) &&
     !dismissed.has(job.id);
+  return { ordered, resolved, needsAttention };
+}
+
+/** Sidebar attention does not need the finished-history projection or its timestamp sort. */
+export function jobsNeedingAttention(jobs: Job[], dismissed: ReadonlySet<string> = new Set()) {
+  const { ordered, needsAttention } = classifyJobAttention(jobs, dismissed);
+  return ordered.filter(needsAttention).reverse();
+}
+
+export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set()) {
+  const { ordered, resolved, needsAttention } = classifyJobAttention(jobs, dismissed);
+  const analysis = ordered.filter((job) => job.lane !== "download");
+  const downloads = ordered.filter((job) => job.lane === "download");
   return {
     resolved,
     running: analysis.filter((job) => job.status === "running"),
@@ -299,6 +315,7 @@ export function createJobsApi(
 
   let lastComplete = false;
   let lastUnchanged = false;
+  let lastListed: Job[] | undefined;
   const listCache = new Map<string, { etag: string; jobs: Job[]; complete: boolean }>();
 
   function resolveFullLogUrl(id: string, response: Response, previousUrl?: string): string | undefined {
@@ -323,13 +340,16 @@ export function createJobsApi(
       });
       if (response.status === 304 && cached) {
         lastComplete = cached.complete;
-        lastUnchanged = true;
+        // A 304 for one URL may differ from the last snapshot returned by the other.
+        lastUnchanged = lastListed === cached.jobs;
+        lastListed = cached.jobs;
         return cached.jobs;
       }
       await checkDesktopResponse(response, responseOptions);
       const data = await desktopJson<{ jobs: Job[]; complete?: boolean }>(response);
       lastComplete = data.complete === true;
       lastUnchanged = false;
+      lastListed = data.jobs;
       const etag = response.headers.get("etag");
       if (etag) {
         listCache.set(suffix, { etag, jobs: data.jobs, complete: lastComplete });
@@ -674,7 +694,9 @@ export function decodeGlobalFrame(event: string, data: string, id?: string): Glo
     }
     if (kind === "status") {
       const status = parseStreamStatus(record.status);
-      if (status) return { jobId, op, seq, type: "status", status };
+      const time =
+        typeof record.time === "string" && Number.isFinite(Date.parse(record.time)) ? record.time : undefined;
+      if (status) return { jobId, op, seq, type: "status", status, ...(time ? { time } : {}) };
     }
     if (kind === "removed") return { jobId, op, seq, type: "removed" };
   } catch {

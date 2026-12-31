@@ -68,9 +68,29 @@ try {
   const source = person?.files.find(({ kind }) => kind === "CRAM");
   assert.ok(source?.location);
   const params = { input: source.location, ref: resolve(values.ref) };
-  const caveat = page.getByText("Average depth does not guarantee usable calls at the selected markers.");
-  await go("dna-test");
-  await caveat.waitFor();
+  const caveatText = "Average depth does not guarantee usable calls at the selected markers.";
+
+  async function checkSourceCaveat() {
+    const info = page
+      .getByRole("region", { name: "Source file" })
+      .getByRole("button", { name: "Mean depth", exact: true });
+    await info.waitFor();
+    assert.equal(await info.getAttribute("aria-expanded"), "false");
+    await info.focus();
+    const tooltip = page.getByRole("tooltip");
+    await tooltip.waitFor();
+    assert.equal(await tooltip.innerText(), caveatText);
+    assert.equal(await info.getAttribute("aria-expanded"), "true");
+    assert.equal(await info.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
+    await page.keyboard.press("Escape");
+    await tooltip.waitFor({ state: "hidden" });
+    assert.equal(await info.getAttribute("aria-expanded"), "false");
+    assert.equal(await info.evaluate((button) => button === globalThis.document.activeElement), true);
+    await info.evaluate((button) => button.blur());
+  }
+
+  await go("task/microarray");
+  await checkSourceCaveat();
 
   async function coverageJob(label, options) {
     const { id } = await request("/v1/ops/qc/coverage", { ...params, ...options });
@@ -124,9 +144,15 @@ try {
   await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await shot("library-measured");
 
-  await go(`dna-test/${slugFor(person.id)}`);
-  await caveat.waitFor();
+  await go(`task/microarray/${slugFor(person.id)}`);
+  await checkSourceCaveat();
   await shot("dna-test-measured");
+
+  await go(`task/microarray/${slugFor(person.id)}?tool=microarray`);
+  const inlineCaveat = page.locator("p.source-note").filter({ hasText: caveatText });
+  await inlineCaveat.waitFor();
+  assert.equal(await inlineCaveat.innerText(), caveatText);
+  await shot("microarray-full-form-measured");
   console.log(`Installed coverage checks passed in ${values.browser}.`);
 } finally {
   await browser.close();

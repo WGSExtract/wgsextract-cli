@@ -46,3 +46,8 @@ done
 # The launcher picks one at run time (see runsimd_win.c).
 gcc -O2 -Wall -static -s "$(cygpath -u "$RECIPE_DIR")/runsimd_win.c" -o bwa-mem2.exe
 install_path_aware_exe bwa-mem2.exe
+
+# Preserve the original receipt outside rattler-build's temporary work folder.
+# CI retains it with the packages, but it is not installed or released.
+install -D -m 644 "$(cygpath -u "$SRC_DIR")/out/native-paths/bwa-mem2.avx512bw.json" \
+    "$cache_root/native-paths/bwa-mem2.avx512bw.json"

@@ -50,6 +50,83 @@ const ada: Person = { id: "p-ada", name: "Ada", files: [adaFile] };
 const people: Person[] = [gordon, ada];
 const inventory: GenomeFile[] = [gordonOrig, gordonMaking, adaFile, unassignedMaking];
 
+test("#2785: activeWork derives attention without reading finished-history timestamps", () => {
+  let finishedReads = 0;
+  const retained: Job[] = Array.from({ length: 64 }, (_, index) => ({
+    id: `retained-${index}`,
+    op: "reads/index",
+    status: "succeeded",
+    created: "2026-12-06T08:00:00Z",
+    get finished() {
+      finishedReads += 1;
+      return new Date(Date.UTC(2026, 11, 6, 8, 64 - index)).toISOString();
+    },
+  }));
+  const failed = (id: string, overrides: Partial<Job> = {}) =>
+    makeJob({
+      id,
+      op: "reads/index",
+      status: "failed",
+      created: "2026-12-06T09:00:00Z",
+      inputs: { paths: ["/fixture/gordon.bam"] },
+      ...overrides,
+    });
+  const tiedFirst = failed("tied-first");
+  const tiedLast = failed("tied-last", { status: "interrupted" });
+  const matchingSuccess = makeJob({
+    id: "matching-success",
+    op: "reads/index",
+    status: "succeeded",
+    created: "2026-12-06T10:00:00Z",
+    analysis_key: "matching-input",
+  });
+  const running = makeJob({
+    id: "running",
+    op: "reads/index",
+    inputs: { paths: ["/fixture/gordon.bam"] },
+  });
+  const retry = makeJob({ id: "retry", op: "reads/index", status: "queued", rerun_of: "retried" });
+  const sameTimeFailure = failed("same-time-failure", {
+    created: matchingSuccess.created,
+    analysis_key: matchingSuccess.analysis_key,
+    inputs: { paths: ["/fixture/ada.cram"] },
+  });
+  const jobs = [
+    ...retained,
+    tiedFirst,
+    tiedLast,
+    failed("dismissed"),
+    failed("resolved", { analysis_key: matchingSuccess.analysis_key }),
+    matchingSuccess,
+    sameTimeFailure,
+    failed("retried"),
+    retry,
+    running,
+    failed("background", { origin: { surface: "automatic" } }),
+  ];
+  const originalIds = jobs.map(({ id }) => id);
+  const rail = activeWork(jobs, people, inventory, new Set(["dismissed"]));
+
+  assert.equal(finishedReads, 0, "sidebar attention must not derive finished-history order");
+  assert.equal(rail.count, 2);
+  assert.equal(rail.attention, 3);
+  assert.equal(rail.attentionByPerson.get(gordon.id), tiedLast);
+  assert.equal(rail.attentionByPerson.get(ada.id), sameTimeFailure);
+  assert.equal(rail.activeByPerson.get(gordon.id), running);
+  assert.equal(rail.byPerson.get(gordon.id), running);
+  assert.equal(rail.byPerson.get(ada.id), sameTimeFailure);
+  assert.equal(rail.running?.job, running);
+  assert.deepEqual(
+    rail.runningJobs.map(({ job }) => job.id),
+    [running.id]
+  );
+  assert.deepEqual([...rail.activePaths], ["/fixture/gordon.bam"]);
+  assert.deepEqual(
+    jobs.map(({ id }) => id),
+    originalIds
+  );
+});
+
 test("#2286: Library hides only claimed progress views and batch progress while keeping unrendered jobs in the sidebar", () => {
   const realign = makeJob({
     id: "j-realign",

@@ -2,6 +2,7 @@
 
 import json
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -202,12 +203,122 @@ def test_3178_mem2_build_only_probe_matches_dispatcher_predicate():
     assert '"${cpu_probe[@]}"' in shared
 
 
+def test_3178_mem2_retains_original_receipt_after_dispatcher_qualification():
+    recipe = PACKAGING / "windows/recipes/bwa-mem2"
+    script = (recipe / "build.sh").read_text(encoding="utf-8")
+    receipt = "bwa-mem2.avx512bw.json"
+    copy = (
+        f'install -D -m 644 "$(cygpath -u "$SRC_DIR")/out/native-paths/{receipt}" '
+        f'\\\n    "$cache_root/native-paths/{receipt}"'
+    )
+    dispatcher = "install_path_aware_exe bwa-mem2.exe"
+    assert copy in script
+    assert dispatcher in script
+    assert script.index(copy) > script.index(dispatcher)
+    shared = (recipe.parent / "env.sh").read_text(encoding="utf-8")
+    assert '--result "$SRC_DIR/out/native-paths/' in shared
+
+
+def test_3178_windows_tools_retains_only_current_full_build_receipt():
+    workflow = yaml.safe_load(
+        (PACKAGING.parent / ".github/workflows/windows_tools.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    job = workflow["jobs"]["build"]
+    assert job["if"] == "${{ github.event.pull_request.draft != true }}"
+    build = next(
+        step for step in job["steps"] if step.get("name") == "Build the packages"
+    )
+    upload = next(
+        step
+        for step in job["steps"]
+        if step.get("with", {}).get("name") == "windows-tools"
+    )
+    # A compiler-cache hit must still run qualification; MEM3-only runs must not.
+    assert build["if"] == upload["if"] == "!inputs.bwa_mem3_only"
+    script = build["run"]
+    receipt = "bwa-mem2.avx512bw.json"
+    assert upload["with"]["path"].splitlines() == [
+        "out/conda/win-64/*.conda",
+        "!out/conda/win-64/wgse-bwa-mem3-*.conda",
+        "out/conda/win-64/msys2-packages-used.txt",
+        f"out/conda/win-64/{receipt}",
+    ]
+    assert upload["with"]["if-no-files-found"] == "error"
+    build_command = "pixi exec --spec rattler-build"
+    cleanup = "Remove-Item -LiteralPath $receipt -ErrorAction Stop"
+    build_failure = "if ($LASTEXITCODE) { throw"
+    copy = f"Copy-Item out/native-paths/{receipt} out/conda/win-64/ -ErrorAction Stop"
+    receipt_paths = [
+        f'"{directory}/{receipt}"'
+        for directory in ("out/native-paths", "out/conda/win-64")
+    ]
+    for statement in (build_command, cleanup, build_failure, copy, *receipt_paths):
+        assert statement in script
+    for path in receipt_paths:
+        assert script.index(path) < script.index(cleanup) < script.index(build_command)
+    assert (
+        script.index(build_command) < script.index(build_failure) < script.index(copy)
+    )
+    assert "--skip-existing" not in script
+
+
+def test_3178_compiler_cache_does_not_restore_qualification_receipts():
+    action = yaml.safe_load(
+        (PACKAGING.parent / ".github/actions/compiler-cache/action.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    restore = next(
+        step
+        for step in action["runs"]["steps"]
+        if step.get("uses", "").startswith("actions/cache/restore@")
+    )
+    assert restore["with"]["path"] == "out/compiler-cache"
+
+
+def test_3178_windows_tools_receipt_is_not_a_release_asset():
+    root = PACKAGING.parent
+    workflow = yaml.safe_load(
+        (root / ".github/workflows/windows_tools.yml").read_text(encoding="utf-8")
+    )
+    publish = next(
+        step
+        for step in workflow["jobs"]["publish"]["steps"]
+        if step.get("uses") == "./.github/actions/publish-native-release"
+    )["with"]
+    action = yaml.safe_load(
+        (root / ".github/actions/publish-native-release/action.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assets = publish.get("assets", action["inputs"]["assets"]["default"])
+    assert publish["extra-assets"] == "msys2-packages-used.txt"
+    assert not any(
+        fnmatchcase("bwa-mem2.avx512bw.json", pattern)
+        for pattern in (assets + " " + publish["extra-assets"]).split()
+    )
+
+
 def test_3058_wgse_bwa_source_builds_apply_the_path_patch_and_gate():
     root = PACKAGING.parent
     cmake = (root / "native/bwa/CMakeLists.txt").read_text(encoding="utf-8")
     assert "0003-length-sized-index-paths.patch" in cmake
     for script in ("packaging/wgse-bwa/build.sh", "scripts/macos-build/aligners.sh"):
         assert "native_paths.py" in (root / script).read_text(encoding="utf-8")
+
+
+def test_3248_macos_mem2_applies_path_fix_and_runs_native_gate():
+    root = PACKAGING.parent
+    cmake = (root / "native/bwa-mem2/CMakeLists.txt").read_text(encoding="utf-8")
+    assert "find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)" in cmake
+    assert 'bwa_mem2_index_paths COMMAND "${Python3_EXECUTABLE}"' in cmake
+    assert "index_paths.patch" in cmake
+    assert "add_test(NAME bwa_mem2_index_paths" in cmake
+    assert "packaging/windows/native_paths.py" in cmake
+    script = (root / "scripts/macos-build/aligners.sh").read_text(encoding="utf-8")
+    assert 'if [[ "$tool" == wgse-bwa || "$tool" == wgse-bwa-mem2 ]]; then' in script
 
 
 def test_3073_mem3_path_gate_rejects_missing_or_changed_index_sidecars(

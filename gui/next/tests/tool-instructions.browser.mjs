@@ -38,6 +38,35 @@ test("#2907 C4: additional lesson content still has its explanatory disclosure",
   assert.ok((await disclosure.locator("p").first().textContent()).length > 0);
 });
 
+test("#2907 C16: HIrisPlex-S full options keeps one introduction, its lesson and its disclosure", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage();
+  t.after(() => page.close());
+  await page.goto(`${url}${toolTaskHref("hirisplex-s", { op: "report/hirisplex-s" })}`);
+  const main = page.getByRole("main");
+  const disclosure = main.locator(".tool-caveat");
+  await disclosure.waitFor();
+  const introduction = "Make a CSV for the Erasmus MC colour prediction calculator.";
+  assert.equal(await main.getByText(introduction, { exact: true }).count(), 1);
+  assert.equal(await main.locator(".task-tool .summary").count(), 0);
+  assert.equal(
+    await disclosure.textContent(),
+    "WGS Extract creates the file locally and never sends it. To use the calculator, upload the CSV yourself at hirisplex.erasmusmc.nl. Uploading it shares the genotypes in the file with Erasmus MC."
+  );
+  const lesson = main
+    .locator("details.tool-disclosure")
+    .filter({ has: page.locator("summary", { hasText: "What is this for?" }) });
+  await lesson.locator("summary").click();
+  assert.equal(
+    await lesson.locator("p").first().textContent(),
+    "Writes a CSV formatted for Erasmus MC’s HIrisPlex-S web calculator. WGS Extract makes no prediction and sends nothing unless you upload the CSV yourself."
+  );
+  assert.equal(
+    await lesson.getByRole("link", { name: "Read the lesson", exact: true }).getAttribute("href"),
+    "/next/learn/files"
+  );
+});
+
 const person = { id: "a".repeat(32), name: "Mina" };
 const file = {
   id: "1".repeat(64),

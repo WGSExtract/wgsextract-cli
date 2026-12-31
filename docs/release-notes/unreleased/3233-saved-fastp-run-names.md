@@ -22,6 +22,17 @@
   Other compressed suffixes (`.bgz`, `.bgzf`, `.bz2`, `.ora`) retain their names.
   This is another part of #3233, not a complete automatic-pairing or app fix.
 
+  Saved numeric pairs used by `reads align --genome`, including pet alignment,
+  can still lose their run names. Different pairs targeting the same output
+  folder can replace the earlier alignment and its index; pet runs can also
+  replace the VCF and its index. Human alignment reruns when its input checks
+  detect changed reads, rather than refusing the shared output name.
+  For `.fastq`, `.fq` and their `.gz` forms, supply both `--r1` and `--r2` on the
+  command line to keep these run names, or use a separate `--outdir` for each
+  run. Use separate folders for the other compressed suffixes. Changing the
+  output name or folder does not move existing results or reuse the human
+  alignment's previous step journal.
+
   Alternative spellings can still share a stem: numeric
   `run.R1.sample_1_val_1` / `run.R1.sample_2_val_2` and explicit-mate
   `run.R1.sample_R1_val_1` / `run.R1.sample_R2_val_2` both produce

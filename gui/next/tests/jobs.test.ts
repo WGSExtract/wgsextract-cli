@@ -5,10 +5,12 @@ import {
   backgroundJobs,
   createJobsApi,
   decodeEvent,
+  decodeGlobalFrame,
   fraction,
   groupJobs,
   isBackgroundProbe,
   jobMayHaveStarted,
+  jobsNeedingAttention,
   JobRequestError,
   onlineOnlyName,
   readOnlineOnlyDisclosure,
@@ -202,8 +204,35 @@ test("#2009: only later, matching successes resolve independent attempts", () =>
     attention.map(({ id }) => id),
     ["newer-failure", "different-score"]
   );
+  assert.deepEqual(
+    jobsNeedingAttention(jobs, new Set(["dismissed"])).map(({ id }) => id),
+    ["newer-failure", "different-score"]
+  );
   assert.deepEqual([...resolved].sort(), ["ancestor", "resolved", "retry"]);
   assert.ok(history.some(({ id }) => id === "dismissed"));
+});
+
+test("#2785: attention projection preserves stable ties without changing grouped history", () => {
+  const jobs: Job[] = ["first", "second", "third"].map((id) => ({
+    id,
+    op: "reads/index",
+    status: "failed",
+    created: "2026-12-06T09:00:00Z",
+    finished: "2026-12-06T10:00:00Z",
+  }));
+  const original = [...jobs];
+  const dismissed = new Set(["first"]);
+  assert.deepEqual(jobsNeedingAttention(jobs, dismissed), [jobs[2], jobs[1]]);
+  assert.deepEqual(groupJobs(jobs, dismissed), {
+    resolved: new Set(),
+    running: [],
+    queued: [],
+    downloads: [],
+    attention: [jobs[2], jobs[1]],
+    history: [jobs[0]],
+  });
+  assert.deepEqual(groupJobs(jobs, new Set(jobs.map(({ id }) => id))).history, [...original].reverse());
+  assert.deepEqual(jobs, original);
 });
 
 test("A replayed measured step advances the bar, but a job boundary does not (#2001)", () => {
@@ -922,6 +951,66 @@ test("#2785: createJobsApi().log uses Range incremental tail (206 append, 416 un
   assert.equal(jobs2.length, 1);
   assert.equal(api.lastListUnchanged(), true);
   assert.deepEqual(ifNoneMatches, [null, '"rev-1"']);
+});
+
+test("jobs API compares cached 304 lists with the last returned snapshot across connect URLs", async (t) => {
+  const job: Job = { id: "j-connect", op: "qc/coverage", status: "succeeded", created: "2026-12-31" };
+  const requests: Array<{ connect: boolean; etag: string | null }> = [];
+  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input, "http://localhost");
+    const connect = url.searchParams.get("connect") === "1";
+    const etag = connect ? '"with-job"' : '"empty"';
+    const sent = new Headers(init?.headers).get("if-none-match");
+    requests.push({ connect, etag: sent });
+    return Promise.resolve(
+      sent === etag
+        ? new Response(null, { status: 304 })
+        : Response.json({ jobs: connect ? [job] : [], complete: !connect }, { headers: { etag } })
+    );
+  });
+  const api = createJobsApi(false, () => "tok");
+  const signal = new AbortController().signal;
+  const snapshots = new Map<boolean, Job[]>();
+  for (const connect of [false, true, false, true]) {
+    const listed = await api.list(signal, connect);
+    assert.equal(api.lastListUnchanged(), false, "switching cached snapshots must update the store");
+    assert.deepEqual(listed, connect ? [job] : []);
+    assert.equal(api.lastListComplete(), !connect);
+    const previous = snapshots.get(connect);
+    if (previous) assert.equal(listed, previous, "cross-URL 304 still reuses its own cached array");
+    snapshots.set(connect, listed);
+
+    assert.equal(await api.list(signal, connect), listed, "same-URL 304 reuses the returned array");
+    assert.equal(api.lastListUnchanged(), true, "same-URL 304 still avoids store reconciliation");
+  }
+  assert.deepEqual(requests, [
+    { connect: false, etag: null },
+    { connect: false, etag: '"empty"' },
+    { connect: true, etag: null },
+    { connect: true, etag: '"with-job"' },
+    { connect: false, etag: '"empty"' },
+    { connect: false, etag: '"empty"' },
+    { connect: true, etag: '"with-job"' },
+    { connect: true, etag: '"with-job"' },
+  ]);
+});
+
+test("global status decoder preserves valid daemon times and omits missing or invalid times", () => {
+  for (const status of ["succeeded", "failed", "cancelled", "interrupted"]) {
+    for (const time of ["2026-12-31T12:00:00+00:00", undefined, null, "", "invalid-time", 123]) {
+      const expected = {
+        type: "status",
+        jobId: "job-42",
+        op: "qc/coverage",
+        seq: 12,
+        status,
+        ...(typeof time === "string" && Number.isFinite(Date.parse(time)) ? { time } : {}),
+      };
+      const data = JSON.stringify({ type: "status", job_id: "job-42", op: "qc/coverage", status, time });
+      assert.deepEqual(decodeGlobalFrame("status", data, "12"), expected);
+      assert.deepEqual(decodeGlobalFrame("message", data, "12"), expected, "embedded status type keeps the time too");
+    }
+  }
 });
 
 test("#2785: createJobsApi().followGlobal decodes global SSE progress, status and removal updates and detects unsupported endpoints", async (t) => {
