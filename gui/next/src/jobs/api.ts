@@ -299,6 +299,7 @@ export function createJobsApi(
 
   let lastComplete = false;
   let lastUnchanged = false;
+  let lastListed: Job[] | undefined;
   const listCache = new Map<string, { etag: string; jobs: Job[]; complete: boolean }>();
 
   function resolveFullLogUrl(id: string, response: Response, previousUrl?: string): string | undefined {
@@ -323,13 +324,16 @@ export function createJobsApi(
       });
       if (response.status === 304 && cached) {
         lastComplete = cached.complete;
-        lastUnchanged = true;
+        // A 304 for one URL may differ from the last snapshot returned by the other.
+        lastUnchanged = lastListed === cached.jobs;
+        lastListed = cached.jobs;
         return cached.jobs;
       }
       await checkDesktopResponse(response, responseOptions);
       const data = await desktopJson<{ jobs: Job[]; complete?: boolean }>(response);
       lastComplete = data.complete === true;
       lastUnchanged = false;
+      lastListed = data.jobs;
       const etag = response.headers.get("etag");
       if (etag) {
         listCache.set(suffix, { etag, jobs: data.jobs, complete: lastComplete });
