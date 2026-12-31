@@ -2374,7 +2374,7 @@ for (const dismiss of ["Keep history", "Escape"]) {
 
 for (const navigateBeforeCompletion of [false, true]) {
   test(
-    `Jobs final history removal restores only its own page focus (navigate=${navigateBeforeCompletion})`,
+    `Jobs history removal restores only its own page focus (navigate=${navigateBeforeCompletion})`,
     { timeout: 60_000 },
     async (t) => {
       const { page, url } = await openBrowser(t);
@@ -2389,7 +2389,8 @@ for (const navigateBeforeCompletion of [false, true]) {
         finished: "2026-12-06T02:10:00Z",
         output_count: 1,
       };
-      let jobs = [job];
+      const retainedJob = { ...job, id: "retained-synthetic-job" };
+      let jobs = navigateBeforeCompletion ? [job, retainedJob] : [job];
       let releaseRemoval;
       const removalHeld = new Promise((resolve) => {
         releaseRemoval = resolve;
@@ -2408,7 +2409,7 @@ for (const navigateBeforeCompletion of [false, true]) {
         assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
         removalRequests.push({ method: request.method(), path: new URL(request.url()).pathname });
         await removalHeld;
-        jobs = [];
+        jobs = jobs.filter((listed) => listed.id !== job.id);
         await route.fulfill({ json: { removed: [job.id] } });
       });
       await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
@@ -2437,13 +2438,17 @@ for (const navigateBeforeCompletion of [false, true]) {
         // Return to a new Jobs instance: the old request must not focus its heading either.
         await page.getByRole("link", { name: "Jobs", exact: true }).click();
         await row.waitFor();
+        await history.locator(`[data-job-id="${retainedJob.id}"]`).waitFor();
         await main.focus();
+        assert.equal(await main.evaluate((el) => el === document.activeElement), true);
       }
       const removed = page.waitForResponse("**/v1/job-history/**");
       releaseRemoval();
       await (await removed).finished();
       await row.waitFor({ state: "detached" });
       if (navigateBeforeCompletion) {
+        await history.locator(`[data-job-id="${retainedJob.id}"]`).waitFor();
+        await history.getByRole("heading", { name: "History", exact: true }).waitFor();
         assert.equal(
           await main.evaluate((el) => el === document.activeElement),
           true,
