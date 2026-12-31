@@ -307,6 +307,16 @@
   async function confirmRemoveHistory() {
     const request = historyRemoval;
     if (!request || !canRemoveHistory || busy || store.disconnected) return;
+    let ids = request.ids;
+    if (request.mode === "all") {
+      // Clear narrows its captured set; explicit choices keep their original IDs.
+      const currentHistoryIds = new SvelteSet(groups.history.map((job) => job.id));
+      ids = ids.filter((id) => currentHistoryIds.has(id));
+    }
+    if (!ids.length) {
+      closeHistoryRemoval();
+      return;
+    }
     const opener = historyOpener;
     closeHistoryRemoval(false);
     busy = true;
@@ -314,7 +324,7 @@
     try {
       const singleId = request.mode === "single" ? request.ids[0] : undefined;
       const result =
-        singleId !== undefined ? await api.removeHistoryEntry(singleId) : await api.removeHistoryEntries(request.ids);
+        singleId !== undefined ? await api.removeHistoryEntry(singleId) : await api.removeHistoryEntries(ids);
       for (const id of result.removed) {
         selectedHistory.delete(id);
         openedRecovery.delete(id);
