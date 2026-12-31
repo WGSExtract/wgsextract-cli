@@ -289,7 +289,8 @@ def build(root: Path, runtime_home: str) -> None:
     library = workspace / "mygenomes"
     references = workspace / "references"
     output = workspace / "outputs"
-    state = workspace / "state"
+    # Match the desktop daemon defaults; CLI state uses the same disposable root.
+    state = workspace
     paths = alignments(library, references)
     calls, alex = other_inputs(library)
     write(workspace / ".users-workspace", "WGS Extract users workspace\n")
