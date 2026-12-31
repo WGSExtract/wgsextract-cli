@@ -100,6 +100,8 @@
   let historyConfirmation = $state<HTMLDialogElement>();
   let keepHistoryButton = $state<HTMLButtonElement>();
   let historyOpener: HTMLButtonElement | undefined;
+  let jobsHeading = $state<HTMLHeadingElement>();
+  let historyHeading = $state<HTMLHeadingElement>();
 
   async function askStop(job: Job) {
     target = job;
@@ -288,10 +290,17 @@
     keepHistoryButton?.focus();
   }
 
+  function restoreHistoryFocus(opener: HTMLButtonElement | undefined) {
+    // A pending removal may finish after navigation, even in a new Jobs instance.
+    if (!jobsHeading?.isConnected) return;
+    if (opener?.isConnected && !opener.disabled) opener.focus();
+    else (historyHeading?.isConnected ? historyHeading : jobsHeading).focus();
+  }
+
   function closeHistoryRemoval(restoreFocus = true) {
     if (historyConfirmation?.open) historyConfirmation.close();
     historyRemoval = undefined;
-    if (restoreFocus && historyOpener?.isConnected && !historyOpener.disabled) historyOpener.focus();
+    if (restoreFocus) restoreHistoryFocus(historyOpener);
     historyOpener = undefined;
   }
 
@@ -328,8 +337,7 @@
         busy = false;
       }
       await tick();
-      if (opener?.isConnected && !opener.disabled) opener.focus();
-      else document.getElementById("job-history-heading")?.focus();
+      restoreHistoryFocus(opener);
     }
   }
 
@@ -383,7 +391,7 @@
 <div class="jobs-page">
   <header class="heading">
     <div>
-      <h1>{text.jobs}</h1>
+      <h1 id="jobs-heading" tabindex="-1" bind:this={jobsHeading}>{text.jobs}</h1>
       <p>
         {text.intro}
         {uiText("next.ui.jobs.jobsPage.use")} <strong>{text.stop}</strong>
@@ -487,7 +495,7 @@
           </section>
         {/each}
         <section class="job-section" aria-label={text.history}>
-          <h2 id="job-history-heading" tabindex="-1">{text.history}</h2>
+          <h2 id="job-history-heading" tabindex="-1" bind:this={historyHeading}>{text.history}</h2>
           <p class="job-muted">{text.historyHelp}</p>
           {#if groups.history.length}
             {#if canRemoveHistory}

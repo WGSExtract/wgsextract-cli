@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 import { advancePoll, withPausedPollClock } from "./poll-clock.mjs";
 
@@ -2276,6 +2276,204 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   await page.getByText("Queued the new job.").waitFor();
   assert.equal(attempts, 2);
 });
+
+for (const dismiss of ["Keep history", "Escape"]) {
+  test(
+    `Jobs history cancellation restores focus when another window removes the opener (${dismiss})`,
+    { timeout: 60_000 },
+    async (t) => {
+      const { page, url } = await openBrowser(t, { installClock: true });
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+      });
+      let jobs = ["removed-elsewhere", "remaining"].map((id, index) => ({
+        id,
+        op: "qc/coverage",
+        status: "succeeded",
+        created: `2026-12-06T0${2 - index}:00:00Z`,
+        finished: `2026-12-06T0${2 - index}:10:00Z`,
+        output_count: 1,
+      }));
+      const removalRequests = [];
+      await page.route("**/api/next/settings", (route) =>
+        route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+      );
+      await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+      const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+      await page.route(listUrl, (route) => route.fulfill({ json: { jobs, complete: true } }));
+      await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+      await page.route("**/v1/job-history/**", (route) => {
+        removalRequests.push(route.request().url());
+        return route.fulfill({ json: { removed: [] } });
+      });
+      await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+      const history = page.getByRole("region", { name: "History" });
+      const removedRow = history.locator('[data-job-id="removed-elsewhere"]');
+      const remainingRow = history.locator('[data-job-id="remaining"]');
+      const opener = removedRow.locator(".history-remove");
+      const dialog = page.getByRole("dialog");
+      const keep = dialog.getByRole("button", { name: "Keep history" });
+      const cancel = () => (dismiss === "Escape" ? page.keyboard.press("Escape") : keep.click());
+      const heading = history.getByRole("heading", { name: "History", exact: true });
+      const jobsHeading = page.getByRole("heading", { name: "Jobs", level: 1, exact: true });
+      await remainingRow.getByRole("checkbox").check();
+
+      // Normal cancellation must still return to the original button and retain selection.
+      await opener.click();
+      await keep.waitFor();
+      await cancel();
+      assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
+      assert.equal(await remainingRow.getByRole("checkbox").isChecked(), true);
+
+      await opener.click();
+      jobs = jobs.filter((job) => job.id !== "removed-elsewhere");
+      const refreshed = page.waitForResponse(listUrl);
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+      await page.clock.runFor(100);
+      await refreshed;
+      await removedRow.waitFor({ state: "detached" });
+      assert.equal(
+        await keep.evaluate((el) => el === document.activeElement),
+        true,
+        "refresh must not steal dialog focus"
+      );
+      await cancel();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(
+        await heading.evaluate((el) => el === document.activeElement),
+        true,
+        "Cancel needs a stable fallback"
+      );
+      assert.equal(await remainingRow.getByRole("checkbox").isChecked(), true);
+
+      // The last row's removal also removes the History section; Jobs remains stable.
+      await remainingRow.locator(".history-remove").click();
+      jobs = [];
+      const emptied = page.waitForResponse(listUrl);
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+      await page.clock.runFor(100);
+      await emptied;
+      await remainingRow.waitFor({ state: "detached" });
+      await cancel();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(await jobsHeading.evaluate((el) => el === document.activeElement), true);
+      assert.equal(await jobsHeading.getAttribute("tabindex"), "-1", "the fallback is not an extra tab stop");
+      assert.deepEqual(removalRequests, [], "cancellation never removes history");
+
+      // Route navigation owns focus after the Jobs component is unmounted.
+      await page.getByRole("link", { name: "Library", exact: true }).click();
+      await page.getByRole("heading", { name: "Library", level: 1, exact: true }).waitFor();
+      await jobsHeading.waitFor({ state: "detached" });
+      const main = page.locator("#main-content");
+      await main.focus();
+      await page.clock.runFor(100);
+      assert.equal(await main.evaluate((el) => el === document.activeElement), true);
+    }
+  );
+}
+
+for (const navigateBeforeCompletion of [false, true]) {
+  test(
+    `Jobs history removal restores only its own page focus (navigate=${navigateBeforeCompletion})`,
+    { timeout: 60_000 },
+    async (t) => {
+      const { page, url } = await openBrowser(t);
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+      });
+      const job = {
+        id: "only-synthetic-job",
+        op: "qc/coverage",
+        status: "succeeded",
+        created: "2026-12-06T02:00:00Z",
+        finished: "2026-12-06T02:10:00Z",
+        output_count: 1,
+      };
+      const retainedJob = { ...job, id: "retained-synthetic-job" };
+      let jobs = navigateBeforeCompletion ? [job, retainedJob] : [job];
+      let releaseRemoval;
+      const removalHeld = new Promise((resolve) => {
+        releaseRemoval = resolve;
+      });
+      t.after(() => releaseRemoval());
+      const removalRequests = [];
+      await page.route("**/api/next/settings", (route) =>
+        route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+      );
+      await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+      const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+      await page.route(listUrl, (route) => route.fulfill({ json: { jobs, complete: true } }));
+      await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+      await page.route("**/v1/job-history/**", async (route) => {
+        const request = route.request();
+        assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
+        removalRequests.push({ method: request.method(), path: new URL(request.url()).pathname });
+        await removalHeld;
+        jobs = jobs.filter((listed) => listed.id !== job.id);
+        await route.fulfill({ json: { removed: [job.id] } });
+      });
+      await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+      const history = page.getByRole("region", { name: "History" });
+      const row = history.locator(`[data-job-id="${job.id}"]`);
+      const jobsHeading = page.getByRole("heading", { name: "Jobs", level: 1, exact: true });
+      const main = page.locator("#main-content");
+      await row.waitFor();
+      await main.focus();
+      await pressTab(page);
+      assert.equal(
+        await history.getByRole("checkbox", { name: "Select all" }).evaluate((el) => el === document.activeElement),
+        true,
+        "the Jobs heading must not add a normal Tab stop"
+      );
+      await row.locator(".history-remove").click();
+      const sent = page.waitForRequest("**/v1/job-history/**");
+      await page.getByRole("dialog").getByRole("button", { name: "Remove from history", exact: true }).click();
+      await sent;
+      assert.deepEqual(removalRequests, [{ method: "DELETE", path: "/v1/job-history/only-synthetic-job" }]);
+
+      if (navigateBeforeCompletion) {
+        await page.getByRole("link", { name: "Library", exact: true }).click();
+        await page.getByRole("heading", { name: "Library", level: 1, exact: true }).waitFor();
+        await jobsHeading.waitFor({ state: "detached" });
+        // Return to a new Jobs instance: the old request must not focus its heading either.
+        await page.getByRole("link", { name: "Jobs", exact: true }).click();
+        await row.waitFor();
+        await history.locator(`[data-job-id="${retainedJob.id}"]`).waitFor();
+        await main.focus();
+        assert.equal(await main.evaluate((el) => el === document.activeElement), true);
+      }
+      const removed = page.waitForResponse("**/v1/job-history/**");
+      releaseRemoval();
+      await (await removed).finished();
+      await row.waitFor({ state: "detached" });
+      if (navigateBeforeCompletion) {
+        await history.locator(`[data-job-id="${retainedJob.id}"]`).waitFor();
+        await history.getByRole("heading", { name: "History", exact: true }).waitFor();
+        assert.equal(
+          await main.evaluate((el) => el === document.activeElement),
+          true,
+          "old completion must not steal focus"
+        );
+      } else {
+        await page.getByText("Removed 1 entry from history. Saved output files were kept.").waitFor();
+        assert.equal(
+          await jobsHeading.evaluate((el) => el === document.activeElement),
+          true,
+          "last removal needs the Jobs fallback"
+        );
+        await pressTab(page);
+        assert.equal(
+          await page
+            .getByRole("button", { name: "Dismiss", exact: true })
+            .evaluate((el) => el === document.activeElement),
+          true,
+          "Tab continues to the removal notice action"
+        );
+      }
+      assert.deepEqual(removalRequests, [{ method: "DELETE", path: "/v1/job-history/only-synthetic-job" }]);
+    }
+  );
+}
 
 test(
   "#2203: local desktop removes single and bulk job history with output-preservation confirmation and hides controls remotely",
