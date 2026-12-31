@@ -1,18 +1,9 @@
 name: macOS Aligners
 
-# Builds the Apple Silicon rebuilds of BWA (wgse-bwa), BWA-MEM2
-# (wgse-bwa-mem2), bwa-mem3 (wgse-bwa-mem3) and minimap2 (wgse-minimap2), each
-# with an experimental --metal flag, from native/, and
-# publishes them to a prerelease when asked:
-# Actions > macOS Aligners > Run workflow, with a new tag such as macos-aligners-1.
-
+# Build-only: qualify the downloaded bytes, then use macOS Aligner Promotion.
+# Release preflight continues to use this build-and-test workflow.
 on:
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: New release tag to publish the packages under (empty builds only).
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -54,27 +45,3 @@ jobs:
           phase: save
           scope: aligners-metal
           recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml', 'scripts/macos-build/aligners.sh', 'scripts/macos-build/common.sh') }}
-
-  publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/publish-native-release
-        with:
-          tag: ${{ inputs.release_tag }}
-          tag-prefix: macos-aligners-
-          title: macOS aligners ${{ inputs.release_tag }}
-          source: native/ and packaging/macos-aligners
-          artifacts: macos-aligners
-          assets: "*.tar.gz *.conda"
-          description: |
-            Apple Silicon (macOS 13+, arm64) rebuilds of BWA 0.7.19, BWA-MEM2 2.3, bwa-mem3 0.16.0 and minimap2 2.31. The conda packages contain the same binaries as the standalone archives. wgse-bwa-mem2 is standalone only.
-            All align on the CPU by default. The EXPERIMENTAL --metal flags offload seeding, locate, seed extension and mate rescue (wgse-bwa), seeding, seed extension and mate rescue (wgse-bwa-mem2), seeding and seed extension (wgse-bwa-mem3), or base-level gap fills of long reads (wgse-minimap2) to the GPU.
-            See native/README.md for usage, benchmarks and licences.

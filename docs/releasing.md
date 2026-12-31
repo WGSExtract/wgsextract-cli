@@ -437,9 +437,11 @@ never become the latest release:
 - **Windows tools** (`windows-tools-N`): Actions > Windows Tools > Run
   workflow. See [windows.md](windows.md).
 - **macOS aligners** (`macos-aligners-N`): Actions > macOS Aligners > Run
-  workflow. It publishes the Apple Silicon `wgse-bwa`, `wgse-bwa-mem2`,
+  workflow builds without publishing. Qualify the exact downloaded packages,
+  then use the reviewed-receipt [promotion workflow](macos-aligner-promotion.md).
+  It promotes the Apple Silicon `wgse-bwa`, `wgse-bwa-mem2`,
   `wgse-bwa-mem3` and `wgse-minimap2` tarballs built from `native/` (see
-  [native/README.md](../native/README.md)). It also packages the same signed
+  [native/README.md](../native/README.md)). The build also packages the same signed
   executables and notices as `osx-arm64` conda packages, except `wgse-bwa-mem2`.
   Keep that one out of the default environment: it can change automatic selection.
   Qualify and pin each tool separately. Start with `wgse-bwa` only, after its
