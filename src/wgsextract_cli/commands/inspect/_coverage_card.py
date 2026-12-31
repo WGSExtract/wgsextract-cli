@@ -78,7 +78,7 @@ def render_coverage_card_html(data: dict[str, Any]) -> str:
     sex = data.get("gender")
     summary_bits: list[str] = []
     if isinstance(mean_ard, (int, float)) and mean_ard >= 0:
-        summary_bits.append(f"Mean nuclear depth: {mean_ard:.1f}×")
+        summary_bits.append(f"Mean mapped depth: {mean_ard:.1f}×")
     if isinstance(sex, str) and sex:
         summary_bits.append(f"Inferred sex: {sex}")
     if mito:
@@ -157,10 +157,11 @@ def _nuclear_svg(nuclear: list[tuple[str, float, str]]) -> str:
             f"{escape(label)}</text></g>"
         )
 
+    aria_summary = ", ".join(f"chr{label} {depth:.1f}x" for label, depth, _ in nuclear)
     return (
         f'<div style="overflow-x:auto;margin:8px 0;">'
         f'<svg viewBox="0 0 {total_w} {total_h}" width="{total_w}" height="{total_h}" '
         f'style="max-width:100%;height:auto;display:block;" '
-        'role="img" aria-label="Per-chromosome nuclear read depth bar chart">'
+        f'role="img" aria-label="Per-chromosome nuclear read depth: {escape(aria_summary)}">'
         f"{''.join(grid_lines)}{''.join(bars)}</svg></div>"
     )

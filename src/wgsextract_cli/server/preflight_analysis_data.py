@@ -229,10 +229,12 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
             reflib = pgs_reference.library_for(str(params.ref) if params.ref else None)
             ref_catalog = pgs_reference.catalog_folder(reflib)
             for pgs_id in ids:
-                has_meta = _present(ref_catalog / f"{pgs_id}.json") or _present(
-                    folder / f"{pgs_id}.json"
+                has_ref_pair = _present(ref_catalog / f"{pgs_id}.json") and _present(
+                    ref_catalog / f"{pgs_id}_{effective_build}.txt.gz"
                 )
-                if not has_meta:
+                if has_ref_pair:
+                    continue
+                if not _present(folder / f"{pgs_id}.json"):
                     missing.append(
                         Asset(
                             f"PGS Catalog metadata {pgs_id}",
@@ -243,10 +245,7 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
                             "Polygenic score data",
                         )
                     )
-                has_weights = _present(
-                    ref_catalog / f"{pgs_id}_{effective_build}.txt.gz"
-                ) or _present(folder / f"{pgs_id}_{effective_build}.txt.gz")
-                if not has_weights:
+                if not _present(folder / f"{pgs_id}_{effective_build}.txt.gz"):
                     missing.append(
                         Asset(
                             f"PGS Catalog scoring file {pgs_id} ({effective_build})",

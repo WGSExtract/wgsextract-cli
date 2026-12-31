@@ -296,11 +296,13 @@ def test_chip_detailed_and_list_default_implied_paths_and_outputs(
     assert result.metrics["probes"] == 2
     assert result.metrics["revisions"] == len(result.details["revisions"])
     expected_raw_page = (
-        (detailed_folder / "sample_raw_info.html").expanduser().absolute()
+        (detailed_folder / "reports" / "sample_raw_info.html").expanduser().absolute()
     )
     # with_config_defaults fills outdir from input (WGSEv6/ beside sample), so both
-    # HTML reports land together in detailed_folder.
-    expected_list_page = (detailed_folder / "known_chips.html").expanduser().absolute()
+    # HTML reports land together in detailed_folder/reports.
+    expected_list_page = (
+        (detailed_folder / "reports" / "known_chips.html").expanduser().absolute()
+    )
     assert {o.role: Path(o.path) for o in result.outputs} == {
         "raw_info_html": expected_raw_page,
         "chip_list_html": expected_list_page,

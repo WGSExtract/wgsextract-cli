@@ -94,22 +94,45 @@ def _manifest_matches_raw_imputation(vcf_path: Path, raw_input: Path) -> bool:
             continue
         if raw_stat is not None:
             recorded_size = item.get("size_bytes")
-            if recorded_size is not None and int(recorded_size) != raw_stat.st_size:
+            if recorded_size is None or int(recorded_size) != raw_stat.st_size:
                 return False
+            recorded_mtime = item.get("mtime_ns")
+            if (
+                recorded_mtime is not None
+                and int(recorded_mtime) != raw_stat.st_mtime_ns
+            ):
+                return False
+            recorded_sha = item.get("sha256")
+            if recorded_sha:
+                import hashlib
+
+                actual_sha = hashlib.sha256(raw_input.read_bytes()).hexdigest()
+                if actual_sha != str(recorded_sha):
+                    return False
         matched_input = True
         break
     if not matched_input:
         return False
     vcf_resolved = str(vcf_path.expanduser().resolve())
-    vcf_size = vcf_path.stat().st_size
+    vcf_stat = vcf_path.stat()
     outputs = payload.get("outputs") or []
-    return any(
-        isinstance(item, dict)
-        and item.get("role") == "imputed_variants"
-        and str(Path(str(item.get("path", ""))).expanduser().resolve()) == vcf_resolved
-        and (item.get("size_bytes") is None or int(item["size_bytes"]) == vcf_size)
-        for item in outputs
-    )
+    for item in outputs:
+        if not isinstance(item, dict) or item.get("role") != "imputed_variants":
+            continue
+        if str(Path(str(item.get("path", ""))).expanduser().resolve()) != vcf_resolved:
+            continue
+        recorded_out_size = item.get("size_bytes")
+        if recorded_out_size is None or int(recorded_out_size) != vcf_stat.st_size:
+            return False
+        recorded_out_sha = item.get("sha256")
+        if recorded_out_sha:
+            import hashlib
+
+            actual_out_sha = hashlib.sha256(vcf_path.read_bytes()).hexdigest()
+            if actual_out_sha != str(recorded_out_sha):
+                return False
+        return True
+    return False
 
 
 def _find_existing_imputed_vcf(raw_input: Path, outdir: Path) -> Path | None:
@@ -235,8 +258,6 @@ def run_pgs(params: HealthPgsParams) -> None:
         effective_params = replace(params, input=imputed_vcf)
         result.add_input(params.input, "raw_input")
         result.add_input(imputed_vcf, "imputed_vcf")
-        if newly_imputed:
-            result.add_output(imputed_vcf, "imputed_vcf")
         warn(
             "pgs_imputed_microarray",
             "Polygenic scores computed from an imputed microarray are less accurate "
@@ -419,8 +440,10 @@ def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFil
             )
         reflib = pgs_reference.library_for(str(params.ref) if params.ref else None)
         ref_catalog = pgs_reference.catalog_folder(reflib)
-        ref_cached = ref_catalog / f"{pgs_id}_{build}.txt.gz"
-        catalog_dir = ref_catalog if ref_cached.is_file() else outdir / "pgs_catalog"
+        has_ref_pair = (ref_catalog / f"{pgs_id}_{build}.txt.gz").is_file() and (
+            ref_catalog / f"{pgs_id}.json"
+        ).is_file()
+        catalog_dir = ref_catalog if has_ref_pair else outdir / "pgs_catalog"
         path = pgs.catalog_file(pgs_id, build, catalog_dir)
         scoring = pgs.ScoringFile(
             path, build, catalog_metadata=path.parent / f"{pgs_id}.json"

@@ -233,7 +233,7 @@ def _load_parent_cfasta(
             elif upper == "L":
                 calls[norm_key] = ("D", "I")
             elif upper in DELETION_CHARS:
-                calls[norm_key] = ("D", "D")
+                calls[norm_key] = ("D", "I")
             else:
                 a1, a2 = site_call.alleles
                 if a1 in SNV_BASES and a2 in SNV_BASES:

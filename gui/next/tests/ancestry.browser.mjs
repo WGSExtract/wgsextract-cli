@@ -563,7 +563,10 @@ test(
     await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
     assert.equal(await page.getByRole("table").count(), 0);
     await submitAndAwaitGuidedJob(page, url, () => page.getByRole("button", { name: "Estimate Mixture" }).click());
-    await page.getByRole("radio", { name: "Continental", exact: true }).press("ArrowRight");
+    await page
+      .getByRole("group", { name: "Level of detail" })
+      .getByRole("radio", { name: "Continental", exact: true })
+      .press("ArrowRight");
     assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
     await page.getByRole("rowheader", { name: "Component C", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
     await page.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");

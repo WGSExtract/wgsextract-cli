@@ -420,10 +420,17 @@ def parse_raw_file(
         (m.group(1) for pattern in _CHIP_CUES if (m := pattern.search(header_text))),
         None,
     )
+    build_header_text = "\n".join(
+        line
+        for line in header_text.splitlines()
+        if not line.lstrip("# ")
+        .lower()
+        .startswith(("source:", "generated from", "provenance:"))
+    )
     export = RawExport(
         vendor=_first(_VENDOR_CUES, header_text),
         declared_chip=declared_chip,
-        declared_build=_first(_BUILD_CUES, header_text),
+        declared_build=_first(_BUILD_CUES, build_header_text),
         export_month=_header_month(header_text),
         layout=layout,
         fingerprint=fingerprint(

@@ -231,6 +231,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     )
 
     ref_fasta = lib.fasta
+    original_input_path = input_path
     if (
         not is_cfasta
         and not getattr(params, "force", False)
@@ -387,7 +388,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     vcf_sample, gvcf = None, is_cfasta
     if is_vcf:
         vcf_sample, gvcf, params = _vcf_input_layout(params)
-    base_name = input_stem(input_path)
+    base_name = input_stem(original_input_path)
     if vcf_sample:
         base_name += "_" + re.sub(r"[^A-Za-z0-9._-]", "_", vcf_sample)
 

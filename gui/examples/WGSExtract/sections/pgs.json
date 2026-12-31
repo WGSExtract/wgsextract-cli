@@ -68,7 +68,13 @@
         "id": "pgs_id",
         "label": "controls.pgs.pgs_id.label",
         "kind": "text",
-        "tooltip": "controls.pgs.pgs_id.tooltip"
+        "tooltip": "controls.pgs.pgs_id.tooltip",
+        "visibleWhen": [
+          {
+            "placeholder": "pgs_trait",
+            "equals": ""
+          }
+        ]
       },
       {
         "id": "pgs_download",

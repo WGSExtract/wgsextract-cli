@@ -325,7 +325,7 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
     assert implied.get("outdir") == tmp_path / "WGSEv6"
     res_html = api.inspect.inspect(default_params)
     assert res_html.exit_code == 0
-    assert (tmp_path / "WGSEv6" / "t2t_x_cfasta_info.html").is_file()
+    assert (tmp_path / "WGSEv6" / "reports" / "t2t_x_cfasta_info.html").is_file()
 
 
 def test_cfasta_detailed_n_count_adjusted_called_pct(tmp_path: Path) -> None:
