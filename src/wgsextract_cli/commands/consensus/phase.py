@@ -16,12 +16,19 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.microarray.raw_parse import raw_stem
+from wgsextract_cli.core.output_location import reports_dir_for
 from wgsextract_cli.core.raw.cfasta_phase import phase_cfasta_trio
 from wgsextract_cli.core.raw.cfasta_phase_render import (
     render_phase_html,
     render_phase_text,
     render_phase_tsv,
 )
+from wgsextract_cli.core.raw.microarray_phase import (
+    microarray_output_suffix,
+    phase_microarray_trio,
+)
+from wgsextract_cli.core.raw.reader import is_cfasta_path, is_hfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError, get_resource_threads
@@ -58,23 +65,31 @@ def run_raw_phase(params: ConsensusPhaseParams) -> None:
         check_paths["--father"] = str(father_path)
     verify_paths_exist(check_paths)
 
-    tools = ["samtools"] + (["bgzip"] if params.compress else [])
-    verify_dependencies(tools)
-    log_dependency_info(tools)
+    is_cfasta = is_cfasta_path(proband_path) or is_hfasta_path(proband_path)
 
     folder = params.output_folder().expanduser().absolute()
     folder.mkdir(parents=True, exist_ok=True)
 
-    stem = input_stem(proband_path)
-    ext = ".cfa.gz" if params.compress else ".cfa"
+    if is_cfasta:
+        tools = ["samtools"] + (["bgzip"] if params.compress else [])
+        verify_dependencies(tools)
+        log_dependency_info(tools)
+        stem = input_stem(proband_path)
+        ext = ".cfa.gz" if params.compress else ".cfa"
+    else:
+        stem = raw_stem(proband_path)
+        ext = microarray_output_suffix(proband_path)
+
+    report_dir = reports_dir_for(folder)
+    report_dir.mkdir(parents=True, exist_ok=True)
     mat_out = folder / f"{stem}_maternal{ext}"
     pat_out = folder / f"{stem}_paternal{ext}"
-    tsv_out = folder / f"{stem}_phase.tsv"
-    html_out = folder / f"{stem}_phase.html"
+    tsv_out = report_dir / f"{stem}_phase.tsv"
+    html_out = report_dir / f"{stem}_phase.html"
     protected = _protected_phase_inputs(proband_path, mother_path, father_path)
-    for out_fasta in (mat_out, pat_out):
+    for out_file in (mat_out, pat_out):
         _reject_output_input_collisions(
-            out_fasta, compress=params.compress, protected=protected
+            out_file, compress=is_cfasta and params.compress, protected=protected
         )
     for report_out in (tsv_out, html_out):
         for label, src in protected:
@@ -82,22 +97,33 @@ def run_raw_phase(params: ConsensusPhaseParams) -> None:
                 raise WGSExtractError(
                     f"Output {report_out} would overwrite {label} ({src})."
                 )
-    threads = get_resource_threads(params.threads)
 
     logging.info(
         "Phasing %s into %s and %s...", proband_path.name, mat_out.name, pat_out.name
     )
-    phase_res = phase_cfasta_trio(
-        proband_path,
-        mother_path=mother_path,
-        father_path=father_path,
-        maternal_out=mat_out,
-        paternal_out=pat_out,
-        region=params.region,
-        unphased=params.unphased,
-        compress=params.compress,
-        threads=threads,
-    )
+    if is_cfasta:
+        threads = get_resource_threads(params.threads)
+        phase_res = phase_cfasta_trio(
+            proband_path,
+            mother_path=mother_path,
+            father_path=father_path,
+            maternal_out=mat_out,
+            paternal_out=pat_out,
+            region=params.region,
+            unphased=params.unphased,
+            compress=params.compress,
+            threads=threads,
+        )
+    else:
+        phase_res = phase_microarray_trio(
+            proband_path,
+            mother_path=mother_path,
+            father_path=father_path,
+            maternal_out=mat_out,
+            paternal_out=pat_out,
+            region=params.region,
+            unphased=params.unphased,
+        )
 
     with (
         safe_output(str(tsv_out)) as staged,
@@ -112,8 +138,8 @@ def run_raw_phase(params: ConsensusPhaseParams) -> None:
         result.add_input(mother_path, "mother")
     if father_path is not None:
         result.add_input(father_path, "father")
-    result.add_output(mat_out, "maternal_hfna")
-    result.add_output(pat_out, "paternal_hfna")
+    result.add_output(mat_out, "maternal_hfna" if is_cfasta else "maternal_microarray")
+    result.add_output(pat_out, "paternal_hfna" if is_cfasta else "paternal_microarray")
     result.add_output(tsv_out, "phase_tsv", kind="tsv")
 
     if params.html:

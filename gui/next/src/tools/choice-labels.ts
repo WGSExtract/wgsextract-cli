@@ -238,6 +238,7 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   revel: "next.data.recipe.revel",
   // Ancestral Roots painting levels
   continental: "next.guided.ancestry.continental",
+  subcontinental: "next.guided.ancestry.paintSubcontinental",
   regions: "next.guided.ancestry.regions",
   select: "next.data.choice.step-select",
   snp: "next.data.recipe.snps",
@@ -258,6 +259,7 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   imputation: "next.jobs.task.refImputation",
   "microarray-targets": "next.data.choice.resource-microarray-targets",
   mitoleaf: "next.jobs.task.refMitoleaf",
+  pgs: "next.data.choice.resource-pgs",
   extended: "next.data.choice.ystr-extended",
   somalier: "next.jobs.task.refSomalier",
   ybrowse: "next.data.choice.resource-ybrowse",

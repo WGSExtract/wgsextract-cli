@@ -368,6 +368,10 @@
           "type": ["string", "boolean", "number"],
           "description": "Scalar default: toggles use native TOML booleans, numeric defaults declare numeric settings, and other settings remain strings."
         },
+        "defaultValue": {
+          "type": "string",
+          "description": "Default path shown in the Classic UI input when unset and restored by the Use Default button."
+        },
         "placeholder": { "type": "string" },
         "tooltip": { "type": "string" },
         "options": {

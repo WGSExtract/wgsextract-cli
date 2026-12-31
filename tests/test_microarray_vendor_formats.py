@@ -145,9 +145,9 @@ def test_ancestry_splits_alleles_into_columns_and_writes_no_calls_as_zero(tmp_pa
     )
 
     assert out.splitlines()[1:] == [
+        "rsGone\t1\t1\t0\t0",
         "rs1\t1\t1000\tA\tC",
         "rsNo\t1\t4000\t0\t0",
-        "rsGone\t1\t1\t0\t0",
     ]
 
 

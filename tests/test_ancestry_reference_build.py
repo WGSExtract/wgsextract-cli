@@ -588,3 +588,26 @@ def test_regions_v2_counts_only_the_samples_in_the_genotype_file(
         info = json.loads(str(data["info"]))
     assert info["regions"][1]["populations"] == {"Somali": len(present)}
     assert info["training_samples"] == 5 + len(present)
+
+
+def test_painting_admixture_em_recovers_component_frequencies() -> None:
+    import numpy as np
+
+    from scripts.ancestry_reference.painting_admixture import estimate_p_em
+
+    rng = np.random.default_rng(42)
+    n_sites, n_samples, k = 120, 1200, 4
+    true_p = rng.uniform(0.05, 0.95, size=(n_sites, k)).astype(np.float32)
+    q = rng.dirichlet(np.full(k, 0.2), size=n_samples).astype(np.float32)
+    mu = true_p @ q.T
+    alt = rng.binomial(2, mu).astype(np.float32)
+    ref = (2.0 - alt).astype(np.float32)
+    # Introduce 5% missing genotypes.
+    missing = rng.random((n_sites, n_samples)) < 0.05
+    alt[missing] = 0.0
+    ref[missing] = 0.0
+
+    est = estimate_p_em(alt, ref, q)
+    assert est.shape == (n_sites, k)
+    assert np.all((est > 0.0) & (est < 1.0))
+    assert float(np.mean(np.abs(est - true_p))) < 0.025

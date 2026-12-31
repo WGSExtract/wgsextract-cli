@@ -248,8 +248,36 @@ class BundleSandbox:
             "selectedPath.microarray_input_source": bam,
             "selectedPath.cfasta_input_source": bam,
             "selectedPath.admixture_input_source": bam,
+            "selectedPath.pgs_input_source": vcf,
+            "selectedPath.raw_pgs_source": vcf,
             "selectedPath.raw_origins_source": bam,
             "selectedPath.yfull_input_source": bam,
+            "selectedPath.cfa_phase_child_source": bam,
+            "pgs_trait": "height",
+            "pgs_build": "GRCh38",
+            "pgs_id": "PGS000018",
+            "pgs_scoring_file": self._file("data/pgs_score.txt"),
+            "pgs_sample": "sample",
+            "pgs_min_match": "0.75",
+            "pgs_download": "--download",
+            "pgs_keep_ambiguous": "--keep-ambiguous",
+            "pgs_plink2_check": "--plink2-check",
+            "impute_chromosomes": "chr20",
+            "impute_sample": "sample",
+            "impute_build": "hg38",
+            "impute_min_gp": "0.95",
+            "impute_min_info": "0.8",
+            "impute_merge_original": "--merge-original",
+            "vcf_impute_chromosomes": "chr20",
+            "vcf_impute_sample": "sample",
+            "vcf_impute_min_gp": "0.95",
+            "vcf_impute_min_info": "0.8",
+            "raw_impute_file": self._file("data/chip.txt"),
+            "raw_impute_merge_original": "--merge-original",
+            "raw_impute_chromosomes": "chr20",
+            "raw_impute_build": "hg38",
+            "raw_impute_min_gp": "0.95",
+            "raw_impute_min_info": "0.8",
             "vcf_child": vcf,
             "vcf_mother": vcf,
             "vcf_father": vcf,
@@ -532,7 +560,11 @@ def script_name(path: str) -> str:
 
 
 # Option pairs the CLI accepts only one of.
-EXCLUSIVE_FLAGS = (("--tree", "--tree-file"), ("--public-key", "--allowed-signers"))
+EXCLUSIVE_FLAGS = (
+    ("--tree", "--tree-file"),
+    ("--public-key", "--allowed-signers"),
+    ("--trait", "--pgs-id"),
+)
 
 
 def _load_page(page_file: str) -> dict:

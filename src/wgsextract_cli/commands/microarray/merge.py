@@ -35,7 +35,9 @@ from wgsextract_cli.core.microarray.templates import (
     _PACKAGED_TEMPLATES,
     _resolve_templates_roots,
     convert_to_vendor_format,
+    format_provenance_line,
 )
+from wgsextract_cli.core.output_location import reports_dir_for
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.result_card import set_card_html
 from wgsextract_cli.core.results import current_result, human_output
@@ -199,8 +201,10 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
     roots = _template_roots(str(params.ref) if params.ref else None)
 
     folder, stem, superkit_path = _resolve_output_targets(params, input_paths[0])
-    conflicts_path = folder / f"{stem}_conflicts.tsv"
-    html_path = folder / f"{stem}_merge.html"
+    report_dir = reports_dir_for(folder)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    conflicts_path = report_dir / f"{stem}_conflicts.tsv"
+    html_path = report_dir / f"{stem}_merge.html"
 
     # When only vendor styles are requested (and not the bare default or sole
     # 23andMe), write one union file per selected vendor style; otherwise write
@@ -314,6 +318,12 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
                 include_indels=False,
             )
             indel_calls = _indel_calls_for_templates(merged_rows)
+            merge_source = (
+                "+".join(p.name for p in params.inputs[:3])
+                if len(params.inputs) <= 3
+                else f"{params.inputs[0].name} (+{len(params.inputs) - 1} files)"
+            )
+            merge_provenance = format_provenance_line(merge_source, version=__version__)
             for fmt_name, final_vendor in planned_template_paths:
                 staged_vendor = work_dir / final_vendor.name
                 tally = convert_to_vendor_format(
@@ -324,6 +334,7 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
                     indel_calls=indel_calls,
                     quirks="corrected",
                     source_build=summary.build,
+                    provenance_line=merge_provenance,
                 )
                 staged_map[staged_vendor] = final_vendor
                 vendor_exports.append(

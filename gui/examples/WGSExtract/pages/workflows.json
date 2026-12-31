@@ -4,7 +4,6 @@
   "summary": "pages.workflows.summary",
   "sidebarGroup": "sidebar.groups.tasks",
   "advancedOnly": true,
-  "viewerNavigationBefore": true,
   "iconName": "workflow",
   "textIcon": "🧭",
   "sections": [

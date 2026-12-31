@@ -215,6 +215,7 @@ def save(
     if autosomal is not None:
         document["autosomal"] = _tally_json(autosomal)
     try:
+        unit.sidecar.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(
             unit.sidecar,
             (json.dumps(document, indent=2) + "\n").encode("utf-8"),

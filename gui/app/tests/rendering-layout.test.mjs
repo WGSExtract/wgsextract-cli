@@ -171,18 +171,18 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
   const { renderActions } = await clientView();
   const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", wgsExtractRoot), "utf8"));
   const manifest = localizeManifest(await loadWgsExtractManifest(), table);
-  const infoBam = manifest.pages.find(({ id }) => id === "info-bam");
-  const ySection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis");
-  const mtSection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis-mt");
-  const admSection = infoBam.sections.find(({ id }) => id === "admixture-calculator");
+  const origins = manifest.pages.find(({ id }) => id === "origins");
+  const ySection = origins.sections.find(({ id }) => id === "haplogroup-analysis");
+  const mtSection = origins.sections.find(({ id }) => id === "haplogroup-analysis-mt");
+  const admSection = origins.sections.find(({ id }) => id === "admixture-calculator");
   const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
   for (const [mode, admixture, y, mt, dnaFiles] of [
-    ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Generate"],
-    ["advanced", "Run Ancestral Roots", "Run Yleaf", "Run Mito Haplogrep", "Generate"],
+    ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Generate RAW"],
+    ["advanced", "Run Ancestral Roots", "Run Yleaf", "Run Mito Haplogrep", "Generate RAW"],
   ]) {
-    const yHtml = renderActions(visibleActions(ySection.actions, mode), {}, { pageID: "info-bam", sectionID: ySection.id });
-    const mtHtml = renderActions(visibleActions(mtSection.actions, mode), {}, { pageID: "info-bam", sectionID: mtSection.id });
-    const admHtml = renderActions(visibleActions(admSection.actions, mode), {}, { pageID: "info-bam", sectionID: admSection.id });
+    const yHtml = renderActions(visibleActions(ySection.actions, mode), {}, { pageID: "origins", sectionID: ySection.id });
+    const mtHtml = renderActions(visibleActions(mtSection.actions, mode), {}, { pageID: "origins", sectionID: mtSection.id });
+    const admHtml = renderActions(visibleActions(admSection.actions, mode), {}, { pageID: "origins", sectionID: admSection.id });
     const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "dna-test-files", sectionID: microarray.id });
     assert.match(admHtml, /class="action-button ready[^"]*" data-action-id="run-admixture"/);
     assert.match(yHtml, /class="action-button ready[^"]*" data-action-id="run-yleaf"/);
@@ -476,18 +476,19 @@ test("setup's first step reports the app's own update check", async () => {
   assert.deepEqual(appRow(), ["pending", "Off"]);
 });
 
-test("Setup ends with Network mode and Allow check for updates, greyed out and unchecked while Off", async () => {
-  // Owner request: Network mode sits at the bottom of Setup, with a separate update-check checkbox.
-  const { state, renderSetupStatusSection } = await clientView();
-  state.labels = { networkMode: "Network mode" };
+test("Allowed Folders to Access ends with Allowed Network Access and Allow check for updates, greyed out and unchecked while Off", async () => {
+  // Owner request: Allowed Network Access sits at the bottom of Allowed Folders to Access, with a separate update-check checkbox.
+  const { state, renderAllowedFoldersSection, renderSetupStatusSection } = await clientView();
+  state.labels = { networkMode: "Allowed Network Access" };
   state.manifest = { id: "demo", pages: [], setup: { steps: [{ id: "tool", kind: "pathTool", label: "Tool", value: "x" }] } };
   state.setupRun = { status: "ok", results: [] };
   state.setupExpanded = false;
-  const checkbox = () => /<input type="checkbox" data-network-setting="allowUpdateChecks"[^>]*>/.exec(renderSetupStatusSection())?.[0] ?? "";
+  const checkbox = () => /<input type="checkbox" data-network-setting="allowUpdateChecks"[^>]*>/.exec(renderAllowedFoldersSection())?.[0] ?? "";
   state.networkSettings = { consent: "accepted", allowUpdateChecks: true, mode: "low", detectedCost: "unknown" };
-  const html = renderSetupStatusSection();
-  assert.match(html, /id="network-mode-picker"/, "visible even with the steps collapsed");
-  assert.ok(html.indexOf("network-mode-picker") < html.indexOf("allowUpdateChecks"), "the checkbox is below Network mode");
+  const html = renderAllowedFoldersSection();
+  assert.match(html, /id="network-mode-picker"/, "visible in Allowed Folders to Access");
+  assert.ok(html.indexOf("network-mode-picker") < html.indexOf("allowUpdateChecks"), "the checkbox is below Allowed Network Access");
+  assert.doesNotMatch(renderSetupStatusSection(), /id="network-mode-picker"/, "moved out of Setup");
   assert.match(checkbox(), / checked/);
   assert.doesNotMatch(checkbox(), /disabled/);
   state.networkSettings.allowUpdateChecks = false;
@@ -522,14 +523,14 @@ test("the app version turns red when out of date, and a development run always i
 test("Standard UI Options starts collapsed and opens with its toggle", async () => {
   // Owner request: Standard UI Options is collapsible, collapsed by default.
   const { state, renderStandardOptionsAccessory } = await clientView();
-  state.labels = { standardOptionsSectionTitle: "Standard UI Options", networkMode: "Network mode" };
+  state.labels = { standardOptionsSectionTitle: "Standard UI Options", networkMode: "Allowed Network Access" };
   const html = () => renderStandardOptionsAccessory();
   assert.match(html(), /data-section-toggle="settings\/standard-ui-options" aria-expanded="false"/);
   assert.doesNotMatch(html(), /data-locale-picker|data-icon-set-picker/);
   state.toggledSections.add("settings/standard-ui-options");
   assert.match(html(), /aria-expanded="true"/);
   assert.match(html(), /data-icon-set-picker/);
-  assert.doesNotMatch(html(), /network-mode-picker/, "Network mode lives in Setup");
+  assert.doesNotMatch(html(), /network-mode-picker/, "Allowed Network Access lives in Allowed Folders to Access");
 });
 
 test("a top page leads the sidebar, and the selection badge names the picked entry until cleared", async () => {
@@ -1104,4 +1105,135 @@ test("M18 collapsible sections retain section header actions", async () => {
   assert.ok(buttons, "expanded header actions need a flex row before the body");
   assert.deepEqual([...buttons.matchAll(/data-action-id="([^"]+)"/g)].map((m) => m[1]), ["back", "edit", "add"]);
   assert.doesNotMatch(renderSection({ ...section, actions: [] }, page), /section-header-actions/);
+});
+
+test("Classic settings shows defaults in path inputs, adds Use Default after Choose, and omits Current workspace row", async () => {
+  const { state } = await clientView();
+  const { renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
+  const {
+    configSettingRestoreDefaultValue,
+    normalizeConfigSettingInput,
+    renderConfigSetting,
+  } = await import("../dist/web/src/client/view/config-editor.js");
+
+  state.bundleRootPath = "/app-data/WGSExtract";
+  state.usersWorkspacePath = "/workspace/wgs-extract";
+  state.labels = {
+    ...state.labels,
+    chooseButtonTitle: "Choose",
+    workspaceLocationFolderLabel: "Change {{usersWorkspace}}",
+    workspaceLocationMoveTitle: "Move",
+    workspaceLocationUseDefaultTitle: "Use Default",
+    workspaceLocationNote: "Holds settings.",
+  };
+  state.workspaceLocation = { workspaceRoot: "/workspace/wgs-extract", defaultRoot: "/workspace/wgs-extract", usingDefault: true };
+
+  const wsHtml = renderWorkspaceLocationRows();
+  assert.doesNotMatch(wsHtml, /data-workspace-location-current/);
+  assert.match(wsHtml, /data-workspace-location-input[^>]*value="\/workspace\/wgs-extract"/);
+
+  const control = { id: "wgs_settings", kind: "configEditor", label: "Settings" };
+  const loc = { pageID: "settings", sectionID: "settings-paths" };
+  const outSetting = {
+    id: "out_dir",
+    key: "output_directory",
+    label: "Output Directory",
+    kind: "path",
+    defaultValue: "",
+    placeholder: "{{inputs}}/WGSEv6",
+    moveContents: true,
+  };
+  const refSetting = {
+    id: "ref_path",
+    key: "reference_library",
+    label: "Reference Data Library",
+    kind: "path",
+    defaultValue: "{{usersWorkspace}}/reference",
+    moveContents: true,
+  };
+
+  // Unset output directory shows its default in the input box and disables Use Default.
+  state.configValues["wgs_settings.out_dir"] = "";
+  const outDefaultHtml = renderConfigSetting(control, outSetting, loc);
+  assert.match(outDefaultHtml, /value="\{\{inputs\}\}\/WGSEv6"/);
+  assert.match(outDefaultHtml, /data-config-path-prompt="wgs_settings:out_dir"[\s\S]*data-config-path-default="wgs_settings:out_dir" disabled/);
+
+  // Custom output directory enables Use Default.
+  state.configValues["wgs_settings.out_dir"] = "/volumes/dna/out";
+  const outCustomHtml = renderConfigSetting(control, outSetting, loc);
+  assert.match(outCustomHtml, /value="\/volumes\/dna\/out"/);
+  assert.match(outCustomHtml, /data-config-path-default="wgs_settings:out_dir">Use Default</);
+
+  // Reference library at default disables Use Default; custom path enables it.
+  state.configValues["wgs_settings.ref_path"] = "/workspace/wgs-extract/reference";
+  const refDefaultHtml = renderConfigSetting(control, refSetting, loc);
+  assert.match(refDefaultHtml, /value="\{\{usersWorkspace\}\}\/reference"/);
+  assert.match(refDefaultHtml, /data-config-path-default="wgs_settings:ref_path" disabled/);
+
+  state.configValues["wgs_settings.ref_path"] = "/volumes/dna/ref";
+  const refCustomHtml = renderConfigSetting(control, refSetting, loc);
+  assert.match(refCustomHtml, /data-config-path-default="wgs_settings:ref_path">Use Default</);
+
+  const roots = { bundle: state.bundleRootPath, users: state.usersWorkspacePath };
+  assert.equal(configSettingRestoreDefaultValue(outSetting, roots), "");
+  assert.equal(configSettingRestoreDefaultValue(refSetting, roots), "/workspace/wgs-extract/reference");
+  assert.equal(normalizeConfigSettingInput(outSetting, "{{inputs}}/WGSEv6"), "");
+  assert.equal(normalizeConfigSettingInput(outSetting, "/volumes/dna/out"), "/volumes/dna/out");
+});
+
+test("Settings places Expand all just above Setup and tracks Setup + Standard UI Options expansion", async () => {
+  const { state, renderPage } = await clientView();
+  state.uiMode = "advanced";
+  state.labels = {
+    ...state.labels,
+    sectionExpandAllLabel: "Expand all",
+    sectionCollapseAllLabel: "Collapse all",
+    setupTitle: "Setup",
+    standardOptionsSectionTitle: "Standard UI Options",
+  };
+  const settingsPage = {
+    id: "settings",
+    title: "Settings",
+    summary: "Configure.",
+    sections: [
+      { id: "report-issue", title: "Report Issue", collapsed: true, controls: [], actions: [] },
+    ],
+  };
+  state.manifest = {
+    id: "demo",
+    pages: [settingsPage],
+    setup: { steps: [{ id: "tool", kind: "pathTool", label: "Tool", value: "x" }] },
+  };
+  state.setupRun = { status: "ok", results: [] };
+  state.setupExpanded = false;
+
+  const collapsedHtml = renderPage(settingsPage);
+  assert.ok(
+    collapsedHtml.indexOf("storage-summary-card") < collapsedHtml.indexOf("data-expand-all-sections")
+      && collapsedHtml.indexOf("data-expand-all-sections") < collapsedHtml.indexOf("setup-status-card"),
+    "Expand all sits between Storage Used and Setup",
+  );
+  assert.match(collapsedHtml, /data-expand-all-mode="expand">Expand all</);
+
+  // Expanding Setup, Standard UI Options, and manifest sections flips Expand all to Collapse all.
+  state.setupExpanded = true;
+  state.sectionExpansion["settings/standard-ui-options"] = true;
+  state.sectionExpansion["settings/report-issue"] = true;
+  const expandedHtml = renderPage(settingsPage);
+  assert.match(expandedHtml, /data-expand-all-mode="collapse">Collapse all</);
+
+  // Collapsing Setup alone flips the button back to Expand all.
+  state.setupExpanded = false;
+  assert.match(renderPage(settingsPage), /data-expand-all-mode="expand">Expand all</);
+});
+
+test("Setup renders Intended use dropdown with Personal selected by default and New UI tooltip", async () => {
+  const { state, renderSetupStatusSection } = await clientView();
+  state.manifest = { id: "demo", pages: [], setup: { steps: [] } };
+  const html = renderSetupStatusSection();
+  assert.match(html, /for="setup-use-type-picker">Intended use/);
+  assert.match(html, /Some optional third-party programs and reference datasets are licensed only for personal or academic use\. This is your own statement, stays on this computer, and takes effect right away\./);
+  assert.match(html, /<option value="personal" selected>Personal<\/option>/);
+  assert.match(html, /<option value="academic" >Academic<\/option>/);
+  assert.match(html, /<option value="commercial" >Commercial<\/option>/);
 });

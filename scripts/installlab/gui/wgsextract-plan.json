@@ -180,7 +180,7 @@
     {
       "id": "mt_haplo",
       "kind": "action",
-      "pageID": "info-bam",
+      "pageID": "origins",
       "sectionID": "haplogroup-analysis-mt",
       "actionID": "run-haplogrep",
       "timeoutSeconds": 3600,

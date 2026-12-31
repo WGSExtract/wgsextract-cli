@@ -1670,86 +1670,6 @@
       ]
     },
     {
-      "id": "vcf-to-cfasta",
-      "title": "sections.vcf.vcf-to-cfasta.title",
-      "subtitle": "sections.vcf.vcf-to-cfasta.subtitle",
-      "iconName": "fasta",
-      "textIcon": "🧬",
-      "controls": [
-        {
-          "id": "vcf_cfasta_region",
-          "label": "controls.cli.fasta_region.label",
-          "kind": "text",
-          "tooltip": "controls.cli.fasta_region.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "vcf_cfasta_uncalled",
-          "label": "controls.cli.fasta_uncalled.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "n",
-              "title": "options.cli.value.n.title"
-            },
-            {
-              "id": "ref",
-              "title": "options.cli.value.ref.title"
-            }
-          ],
-          "tooltip": "controls.cli.fasta_uncalled.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "vcf-gvcf-to-cfasta",
-          "role": "primary",
-          "title": "actions.vcf.vcf-to-cfasta.vcf-gvcf-to-cfasta.title",
-          "tooltip": "actions.vcf.vcf-to-cfasta.vcf-gvcf-to-cfasta.tooltip",
-          "disabledTooltip": "actions.vcf.vcf-management.vcf-gvcf-to-vcf.notGvcfTooltip",
-          "estimatedDurationMinutes": 20,
-          "disabledWhen": [
-            {
-              "placeholder": "vcf_path.isGvcf",
-              "notEquals": "true"
-            }
-          ],
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "consensus",
-              "cfasta",
-              "--input",
-              "{{vcf_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--region",
-                "{{vcf_cfasta_region}}"
-              ],
-              [
-                "--uncalled",
-                "{{vcf_cfasta_uncalled}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        }
-      ]
-    },
-    {
       "id": "phasing",
       "title": "sections.cli.phasing.title",
       "subtitle": "sections.cli.phasing.subtitle",
@@ -1838,6 +1758,86 @@
               [
                 "--qc-min-depth",
                 "{{qc_min_depth}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "vcf-to-cfasta",
+      "title": "sections.vcf.vcf-to-cfasta.title",
+      "subtitle": "sections.vcf.vcf-to-cfasta.subtitle",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "vcf_cfasta_region",
+          "label": "controls.cli.fasta_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.fasta_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "vcf_cfasta_uncalled",
+          "label": "controls.cli.fasta_uncalled.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "n",
+              "title": "options.cli.value.n.title"
+            },
+            {
+              "id": "ref",
+              "title": "options.cli.value.ref.title"
+            }
+          ],
+          "tooltip": "controls.cli.fasta_uncalled.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "vcf-gvcf-to-cfasta",
+          "role": "primary",
+          "title": "actions.vcf.vcf-to-cfasta.vcf-gvcf-to-cfasta.title",
+          "tooltip": "actions.vcf.vcf-to-cfasta.vcf-gvcf-to-cfasta.tooltip",
+          "disabledTooltip": "actions.vcf.vcf-management.vcf-gvcf-to-vcf.notGvcfTooltip",
+          "estimatedDurationMinutes": 20,
+          "disabledWhen": [
+            {
+              "placeholder": "vcf_path.isGvcf",
+              "notEquals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "consensus",
+              "cfasta",
+              "--input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--region",
+                "{{vcf_cfasta_region}}"
+              ],
+              [
+                "--uncalled",
+                "{{vcf_cfasta_uncalled}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
               ]
             ]
           }

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import zipfile
 from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from dataclasses import replace
@@ -390,10 +391,7 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
     assert roles == {
         "sample_CHM13_report.json": "chm13_report",
         combined.name: "combined_kit",
-        **{
-            f"sample_AADR_1240k.{ext}": "aadr"
-            for ext in ("bed", "bim", "fam", "geno", "ind", "snp")
-        },
+        "sample_AADR_1240k.zip": "aadr",
     }
     assert [
         line.split("\t")[3]
@@ -405,9 +403,10 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
         "--",
         "--",
     ]
-    assert (out / "sample_AADR_1240k.geno").read_text(
-        encoding="utf-8"
-    ).splitlines() == list("19999")
+    with zipfile.ZipFile(out / "sample_AADR_1240k.zip") as zf:
+        assert zf.read("sample_AADR_1240k.geno").decode("utf-8").splitlines() == list(
+            "19999"
+        )
     # Without a configured library nothing is cached, least of all beside --ref.
     assert not list(tmp_path.rglob("sites-v1-*.bin"))
     report = json.loads((out / "sample_CHM13_report.json").read_text(encoding="utf-8"))
@@ -435,9 +434,10 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
         "1",
         indel_bindings={"23andMe_V5": str(manifest)},
     )
-    assert (out / "sample_AADR_1240k.geno").read_text(
-        encoding="utf-8"
-    ).splitlines() == list("91999")
+    with zipfile.ZipFile(out / "sample_AADR_1240k.zip") as zf:
+        assert zf.read("sample_AADR_1240k.geno").decode("utf-8").splitlines() == list(
+            "91999"
+        )
     masked_report = json.loads(
         (out / "sample_CHM13_report.json").read_text(encoding="utf-8")
     )
@@ -458,9 +458,10 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
         args, SimpleNamespace(root=str(tmp_path)), str(fasta), str(out), "1"
     )
     assert combined.read_bytes() == original
-    assert (out / "sample_AADR_1240k.geno").read_text(
-        encoding="utf-8"
-    ).splitlines() == list("99999")
+    with zipfile.ZipFile(out / "sample_AADR_1240k.zip") as zf:
+        assert zf.read("sample_AADR_1240k.geno").decode("utf-8").splitlines() == list(
+            "99999"
+        )
     updated = json.loads((out / "sample_CHM13_report.json").read_text(encoding="utf-8"))
     assert updated["call_reasons"]["unsupported_indel"] == 3
     source.write_text(

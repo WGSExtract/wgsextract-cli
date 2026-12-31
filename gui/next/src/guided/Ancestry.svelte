@@ -50,6 +50,7 @@
   let input = $state("");
   let reference = $state("");
   let build = $state<"" | "hg19" | "hg38" | "t2t">("");
+  let paint = $state<"" | "continental" | "subcontinental">("");
   let buildManual = false;
   let buildAutoFilled = false;
   const catalog = useLibraryCatalog();
@@ -103,7 +104,8 @@
     "lineage/y": optionsByOp.get("lineage/y")?.extend(kitParams),
     "lineage/mt": optionsByOp.get("lineage/mt")?.extend(kitParams),
   });
-  const ancestryParams = $derived(optionsByOp.get("ancestry/admixture")?.extend(kitParams));
+  const ancestryBaseParams = $derived(kitParams && paint ? { ...kitParams, paint } : kitParams);
+  const ancestryParams = $derived(optionsByOp.get("ancestry/admixture")?.extend(ancestryBaseParams));
   const strParams = $derived(optionsByOp.get("lineage/y-str")?.extend(params));
   const ancestryRun = $derived(runs.get(runKey("ancestry/admixture", ancestryParams)));
   const completed = $derived(
@@ -370,12 +372,14 @@
   {#key input}
     <AncestryProportions
       kit={source === "kit"}
+      alignment={acceptsAlignment(input)}
       {lookup}
       {saved}
       {metrics}
       details={result?.details}
       params={ancestryParams}
       {runs}
+      bind:paint
     />
     <AncestryLineage
       {input}

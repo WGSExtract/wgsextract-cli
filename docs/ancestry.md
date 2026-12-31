@@ -113,32 +113,29 @@ Asia. People from there get shares of the nearest regions that are present.
 
 ### The painting reference
 
-A third file, `wgsextract-ancestry-painting-hgdp1kg-v2.npz` (about 33 MB), in
-release `ancestry-painting-2`, is used only by `--paint`. It holds the
-allele frequencies of the seven continental groups painting shows. Each
-group's frequency is the sample-weighted mean of its HGDP+1KG regions'. The
-groups are given at two sets of sites:
-
-- **The first file's 187,417 sites**, row for row. Whole genomes paint here.
-- **1,478,599 sites that chips test.** The 187,417 sites are LD-pruned, and a
-  consumer chip tests only 20,000–37,000 of them, which is too few to paint
-  with. These sites are the union of WGSE's chip templates (2.0M autosomal
-  sites), restricted to biallelic SNVs with a minor allele frequency of at
-  least 1%. They cover GRCh38, GRCh37 (1,475,287 sites) and T2T-CHM13
-  (1,036,724). Their frequencies come from gnomAD's SHAPEIT5-phased HGDP+1KG
-  genotypes (CC0 1.0), over the same training samples as the regions (2,655
-  of 2,659; the phased release dropped four).
+A third file, `wgsextract-ancestry-painting-hgdp1kg-v3.npz` (about 80 MB), in
+release `ancestry-painting-3`, is used by `--paint` on chip-density inputs
+(microarrays and sparse VCFs/alignments). Whole genomes paint directly from the
+base reference's 187,417 LD-pruned sites (`P7` and `P12`). Because a consumer
+chip tests only 20,000–37,000 of those LD-pruned sites, the painting reference
+holds K=7 (`P7`) and K=12 (`P12`) ADMIXTURE allele frequencies at **1,745,599
+sites that chips test**—the union of WGSE's chip templates
+(`All_SNPs_GRCh38_chr.tab.gz`, 2.43M autosomal sites) restricted to biallelic
+SNVs with MAF >= 1% over the training samples—covering GRCh38, GRCh37
+(1,740,935 sites) and T2T-CHM13 (1,234,343). Their frequencies are estimated by
+fixed-Q ADMIXTURE EM from gnomAD's SHAPEIT5-phased HGDP+1KG genotypes
+(CC0 1.0) over the 3,125 in-panel training samples, matching the base
+reference's K=7 and K=12 components column for column.
 
 The file pins the first file's SHA-256.
 
-`data get ancestry` installs it with the other two files. It also
-removes the files development builds used for painting,
-`wgsextract-ancestry-regions-hgdp1kg-v1.npz` and
-`wgsextract-ancestry-painting-hgdp1kg-v1.npz`. A painting run downloads it
-when downloads are allowed, and otherwise stops and says how to add it.
-`build.py painting-continental` rebuilds it from those two published files
-(see `continental.py`), and `build.py dense` rebuilds the chip-site
-frequencies they hold (see `dense.py`).
+`data get ancestry` installs it with the other two files. It also removes
+earlier painting files (`wgsextract-ancestry-regions-hgdp1kg-v1.npz`,
+`wgsextract-ancestry-painting-hgdp1kg-v1.npz`, and
+`wgsextract-ancestry-painting-hgdp1kg-v2.npz`). A chip-density painting run
+downloads it when downloads are allowed, and otherwise stops and says how to
+add it. `build.py painting-admixture` rebuilds it from the phased BCFs and
+training `Q` matrices (see `painting_admixture.py`).
 
 Without a verified local reference, the default command errors without a
 connection attempt and asks for `--download`. See [privacy](privacy.md) for
@@ -287,21 +284,20 @@ the full regions:
 
 ## Chromosome painting (`--paint`)
 
-`--paint continental` also paints each autosome: it estimates which
-continental group each stretch of each chromosome copy comes from, and draws a
-karyogram on the card. It paints the seven gnomAD genetic regions:
-Sub-Saharan African, Middle Eastern and North African, European, Central and
-South Asian, East Asian, Indigenous American and Oceanian. They come from
-the [painting reference](#the-painting-reference). Painting uses these
-supervised groups, not the K=7 or K=12 components. Those are learned without
-labels, so one population carries several of them along its whole genome
-(reference Europeans carry about a quarter "Middle Eastern"), and a painting
-would show that as noise.
+`--paint continental` (K=7) and `--paint subcontinental` (K=12) also paint each
+autosome: they estimate which ADMIXTURE component each stretch of each
+chromosome copy comes from, and draw a karyogram on the card. Both views use
+the same K=7 and K=12 ADMIXTURE components as the genome-wide tables above:
+whole genomes paint at the base reference's 187,417 sites, and microarrays or
+sparse inputs paint at the 1.75M chip sites in the
+[painting reference](#the-painting-reference) (tempered at 0.25 for linkage
+disequilibrium). Discrete local-ancestry tracts can still differ slightly from
+genome-wide averages on anciently blended ancestry.
 
-Painting doesn't paint regions. On mosaics of real held-out haplotypes,
-region-level painting put the right pair of regions on only 9–56% of a whole
-genome, and almost none of it confidently, at every site set tested. That
-held for the 37 HGDP+1KG regions at 182,000 sites and at 216,000 denser
+Painting doesn't paint the 58 fine-scale regions. On mosaics of real held-out
+haplotypes, region-level painting put the right pair of regions on only 9–56%
+of a whole genome, and almost none of it confidently, at every site set tested.
+That held for the 37 HGDP+1KG regions at 182,000 sites and at 216,000 denser
 sites, and for a chip at 460,000. Neighbouring regions' frequencies are too
 alike to tell apart over one stretch of a chromosome, and the 58-region view
 packs its regions more tightly still. The regions are reported as genome-wide
@@ -311,8 +307,10 @@ measurements.
 
 ```sh
 wgsextract ancestry admixture --input me.cfa.gz --paint continental
+wgsextract ancestry admixture --input me.cfa.gz --paint subcontinental
 wgsextract ancestry admixture --input me.cram --paint continental
 wgsextract ancestry admixture --input 23andme_raw.txt --paint continental
+wgsextract ancestry admixture --input 23andme_raw.txt --paint subcontinental
 ```
 
 **How it works.** A hidden Markov model walks along each chromosome

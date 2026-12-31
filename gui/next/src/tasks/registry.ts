@@ -573,7 +573,7 @@ export const tasks: readonly TaskDefinition[] = [
       kinds: [...genomes],
       page: "tools",
       parts: [{ tool: "phase" }, { tool: "impute" }],
-      aliases: "Phase VCF imputation",
+      aliases: "Phase VCF imputation Glimpse Impute",
     },
     "next.tasks.impute.name",
     "next.tasks.impute.about"

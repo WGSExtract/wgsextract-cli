@@ -322,7 +322,11 @@ def _run_detailed(params: MicroarrayIdentifyParams) -> None:
 
     stem_name = f"{_raw_stem(Path(input_file))}_raw_info"
     if (folder := params.detailed_page_folder()) is not None:
-        page = folder.expanduser().absolute() / f"{stem_name}.html"
+        from wgsextract_cli.core.output_location import reports_dir_for
+
+        base_folder = folder.expanduser().absolute()
+        report_dir = reports_dir_for(base_folder)
+        page = report_dir / f"{stem_name}.html"
         page.parent.mkdir(parents=True, exist_ok=True)
         html_doc = render_raw_info_html(summary, version=__version__)
         with tempfile.TemporaryDirectory(
@@ -331,7 +335,7 @@ def _run_detailed(params: MicroarrayIdentifyParams) -> None:
             staged_page = Path(work) / page.name
             staged_page.write_text(html_doc, encoding="utf-8", newline="\n")
             publish_output_set({staged_page: page})
-        result.set_manifest_stem(page.with_suffix(""))
+        result.set_manifest_stem(base_folder / stem_name)
         result.add_output(page, "raw_info_html", kind="html")
     human_output(render_raw_info_text(summary))
 
@@ -346,11 +350,15 @@ def _run_list(params: MicroarrayIdentifyParams, *, combined: bool = False) -> No
         result.set_details({"revisions": revisions_json})
     result.add_metrics(revisions=len(revisions))
     if (folder := params.list_page_folder()) is not None:
-        page = folder.expanduser().absolute() / "known_chips.html"
+        from wgsextract_cli.core.output_location import reports_dir_for
+
+        base_folder = folder.expanduser().absolute()
+        report_dir = reports_dir_for(base_folder)
+        page = report_dir / "known_chips.html"
         page.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(page, _html_catalogue(revisions).encode("utf-8"), new_mode=0o666)
         if not combined:
-            result.set_manifest_stem(page.with_suffix(""))
+            result.set_manifest_stem(base_folder / "known_chips")
         result.add_output(page, "chip_list_html")
     catalogue_text = _render_catalogue(revisions)
     if combined:

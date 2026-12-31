@@ -728,6 +728,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         "annotations": annotations,
         "acmgData": _acmg_status(reflib),
         "vepCache": _vep_cache_status(lib.vep_cache, reflib),
+        "pgs": _pgs_status(reflib),
         "pharmcat": _pharmcat_status(reflib),
         "genomes": _genome_status(reflib),
         "ploidy": _ploidy_status(reflib),
@@ -757,6 +758,21 @@ def _ancestry_status(reflib: str) -> dict[str, Any]:
             and ancestry_reference.painting_installed(reflib),
             "file": str(painting),
         },
+    }
+
+
+def _pgs_status(reflib: str) -> dict[str, Any]:
+    from wgsextract_cli.core import pgs_reference
+
+    folder = pgs_reference.folder(reflib)
+    cal = pgs_reference.path(reflib)
+    cal_ok = read_scope.may_follow(cal) and pgs_reference.installed(reflib)
+    curated_ok = pgs_reference.curated_catalog_installed(reflib)
+    return {
+        "installed": cal_ok and curated_ok,
+        "calibrationInstalled": cal_ok,
+        "curatedInstalled": curated_ok,
+        "file": str(folder),
     }
 
 

@@ -106,28 +106,26 @@ func TestWGSExtractManifestExpandsCommonOriginsPane(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifestFromRoot failed: %v", err)
 	}
-	wantSubOrder := []string{"origins-pane", "admixture-calculator", "haplogroup-analysis", "haplogroup-analysis-mt"}
-	for _, pageID := range []string{"origins", "info-bam", "raw"} {
-		var found *BundlePage
-		for i := range manifest.Pages {
-			if manifest.Pages[i].ID == pageID {
-				found = &manifest.Pages[i]
-				break
+	wantSubOrder := []string{"admixture-calculator", "haplogroup-analysis", "haplogroup-analysis-mt"}
+	var found *BundlePage
+	for i := range manifest.Pages {
+		if manifest.Pages[i].ID == "origins" {
+			found = &manifest.Pages[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("page %q not found in manifest", "origins")
+	}
+	var ids []string
+	for _, sec := range found.Sections {
+		for _, w := range wantSubOrder {
+			if sec.ID == w {
+				ids = append(ids, sec.ID)
 			}
 		}
-		if found == nil {
-			t.Fatalf("page %q not found in manifest", pageID)
-		}
-		var ids []string
-		for _, sec := range found.Sections {
-			for _, w := range wantSubOrder {
-				if sec.ID == w {
-					ids = append(ids, sec.ID)
-				}
-			}
-		}
-		if strings.Join(ids, ",") != strings.Join(wantSubOrder, ",") {
-			t.Errorf("page %q Origins section order = %v, want %v", pageID, ids, wantSubOrder)
-		}
+	}
+	if strings.Join(ids, ",") != strings.Join(wantSubOrder, ",") {
+		t.Errorf("page %q Origins section order = %v, want %v", "origins", ids, wantSubOrder)
 	}
 }

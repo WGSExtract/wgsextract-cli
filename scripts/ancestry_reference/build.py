@@ -48,6 +48,10 @@ Steps:
   chromosome painting's one file (continental.py): the seven continental
   groups at the base sites and the chip sites, derived from the published v1
   regions file and the dense step's file.
+- ``painting-admixture --base FILE --phased DIR --sites FILE --config FILE``:
+  chip-site K=7 and K=12 ADMIXTURE allele-frequency tables for chromosome
+  painting (painting_admixture.py, #3231), estimated by fixed-Q EM against the
+  training samples' ADAMIXTURE Q matrices and gnomAD's phased HGDP+1KG BCFs.
 
 The base data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
 released by gnomAD without access restrictions under CC0 1.0. The v2 view also
@@ -346,7 +350,7 @@ def main() -> None:
         choices=(
             "fetch", "export", "prepare", "train", "package", "regions",
             "validate-regions", "regions-v2", "validate-regions-v2", "dense",
-            "painting-continental",
+            "painting-continental", "painting-admixture",
         ),
     )  # fmt: skip
     parser.add_argument("--work", type=Path, required=True)
@@ -474,6 +478,32 @@ def main() -> None:
         from scripts.ancestry_reference.continental import build_continental
 
         build_continental(args.work, args.base, args.regions_file, args.painting_v1)
+    elif args.step == "painting-admixture":
+        missing = [
+            flag
+            for flag, value in (
+                ("--base", args.base),
+                ("--phased", args.phased),
+                ("--sites", args.sites),
+                ("--config", args.config),
+            )
+            if value is None or not value.exists()
+        ]
+        if missing:
+            parser.error(f"painting-admixture requires {', '.join(missing)}")
+        from scripts.ancestry_reference.painting_admixture import (
+            build_painting_admixture,
+        )
+
+        build_painting_admixture(
+            args.work,
+            args.phased,
+            args.sites,
+            args.base,
+            args.k,
+            reference_fastas(args.config),
+            args.threads,
+        )
     else:
         if args.config is None:
             parser.error(

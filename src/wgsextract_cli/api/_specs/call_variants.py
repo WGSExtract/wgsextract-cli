@@ -749,6 +749,16 @@ class CallImputeParams(Params):
         help="Opt-in INFO/DR2 site filter; meaningful only for multi-sample cohorts.",
         minimum=0.0,
     )
+    emit_raw: bool | None = param(
+        None,
+        help="Also write an imputed microarray file for --raw-input (default: true).",
+        action="boolean_optional",
+    )
+    merge_original: bool = param(
+        False,
+        help="Merge original calls back into imputed output (keeps X/Y/MT/non-panel).",
+        action="store_true",
+    )
 
     @property
     def gp_threshold(self) -> float:
@@ -773,6 +783,16 @@ class CallImputeParams(Params):
             raise UsageError("--sample requires --vcf-input.")
         if self.build is not None and self.raw_input is None:
             raise UsageError("--build requires --raw-input.")
+        if self.emit_raw is not None and self.raw_input is None:
+            raise UsageError("--emit-raw/--no-emit-raw requires --raw-input.")
+        if self.merge_original and self.raw_input is None and self.vcf_input is None:
+            raise UsageError("--merge-original requires --raw-input or --vcf-input.")
+        if (
+            self.merge_original
+            and self.raw_input is not None
+            and self.emit_raw is False
+        ):
+            raise UsageError("--merge-original cannot be combined with --no-emit-raw.")
 
     def write_folders(self) -> Iterator[Path]:
         if self.outdir is None:

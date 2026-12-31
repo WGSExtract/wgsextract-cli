@@ -6,6 +6,7 @@ import shutil
 import tarfile
 import tempfile
 import time
+import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -169,13 +170,25 @@ def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(
         input=Path(source), ref=ref, outdir=out, formats="aadr_ho", threads=1
     )
     api.microarray.make(params)
-    genotype = out / "sample_AADR_ho.geno"
-    assert genotype.read_text(encoding="utf-8").splitlines()[0] == "2"
+    aadr_zip = out / "sample_AADR_ho.zip"
+    assert (
+        zipfile.ZipFile(aadr_zip)
+        .read("sample_AADR_ho.geno")
+        .decode("utf-8")
+        .splitlines()[0]
+        == "2"
+    )
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 1000 + 0 900 chr1 1000 + 100 1000 1\n900\n\n")
     )
     result = api.microarray.make(params)
-    assert genotype.read_text(encoding="utf-8").splitlines()[0] == "0"
+    assert (
+        zipfile.ZipFile(aadr_zip)
+        .read("sample_AADR_ho.geno")
+        .decode("utf-8")
+        .splitlines()[0]
+        == "0"
+    )
     assert all(not output.metrics.get("reused") for output in result.outputs)
 
 
@@ -478,35 +491,33 @@ def test_sparse_vcf_2m_only_hit_does_not_reference_fill_legacy_panels(
     assert result.provenance.reference is not None
     assert result.provenance.reference.path == str(fasta.absolute())
     assert result.provenance.reference.build == "hg19"
-    baseline = {
-        path.name: path.read_bytes()
-        for path in (tmp_path / "legacy").glob("input_AADR_*")
-        if not path.name.endswith(".inputs.json")  # run inputs, not panel data
-    }
+
+    def _zip_members(folder: Path, prefix: str) -> dict[str, bytes]:
+        with zipfile.ZipFile(folder / f"{prefix}.zip") as zf:
+            return {
+                name: zf.read(name)
+                for name in zf.namelist()
+                if not name.endswith(".provenance.txt")
+            }
+
+    baseline_ho = _zip_members(tmp_path / "legacy", "input_AADR_ho")
+    baseline_1240k = _zip_members(tmp_path / "legacy", "input_AADR_1240k")
     args.formats = "aadr_2m,aadr_1240k,aadr_ho"
     args.outdir = str(tmp_path / "mixed")
     microarray.run(args)
+    mixed_ho = _zip_members(tmp_path / "mixed", "input_AADR_ho")
+    mixed_1240k = _zip_members(tmp_path / "mixed", "input_AADR_1240k")
+    mixed_2m = _zip_members(tmp_path / "mixed", "input_AADR_2m")
     if legacy_alt == "AT":
-        dosages = (
-            (tmp_path / "mixed" / "input_AADR_ho.geno")
-            .read_text(encoding="utf-8")
-            .splitlines()
-        )
+        dosages = mixed_ho["input_AADR_ho.geno"].decode("utf-8").splitlines()
         assert dosages[:2] == ["9", "9"]  # rs1 is indel-only; rs2 is absent.
-    assert len(baseline) == 12
-    assert all(
-        (tmp_path / "mixed" / name).read_bytes() == data
-        for name, data in baseline.items()
-    )
-    assert (tmp_path / "mixed/input_AADR_ho.geno").read_text(
-        encoding="utf-8"
-    ).splitlines()[-1] == "9"
-    snps = (
-        (tmp_path / "mixed/input_AADR_2m.snp").read_text(encoding="utf-8").splitlines()
-    )
-    genotypes = (
-        (tmp_path / "mixed/input_AADR_2m.geno").read_text(encoding="utf-8").splitlines()
-    )
+    assert len(baseline_ho) == 6
+    assert len(baseline_1240k) == 6
+    assert mixed_ho == baseline_ho
+    assert mixed_1240k == baseline_1240k
+    assert mixed_ho["input_AADR_ho.geno"].decode("utf-8").splitlines()[-1] == "9"
+    snps = mixed_2m["input_AADR_2m.snp"].decode("utf-8").splitlines()
+    genotypes = mixed_2m["input_AADR_2m.geno"].decode("utf-8").splitlines()
     projected = {
         snp.split()[0]: genotype for snp, genotype in zip(snps, genotypes, strict=True)
     }
@@ -742,7 +753,8 @@ def test_aadr_dispatch_uses_input_build_calls_without_reverse_chain(tmp_path, ma
         start_total=time.time(),
         aadr_liftover=LiftOver(str(chain)),
     )
-    assert (tmp_path / "input_AADR_ho.geno").read_text(encoding="utf-8") == "2\n9\n9\n"
+    with zipfile.ZipFile(tmp_path / "input_AADR_ho.zip") as zf:
+        assert zf.read("input_AADR_ho.geno").decode("utf-8") == "2\n9\n9\n"
     assert not (tmp_path / "input_CombinedKit_hg19.txt").exists()
 
 
@@ -844,7 +856,8 @@ def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
         **policy,
     )
     microarray.run(args)
-    assert (out / "input_AADR_ho.geno").read_text(encoding="utf-8") == expected
+    with zipfile.ZipFile(out / "input_AADR_ho.zip") as zf:
+        assert zf.read("input_AADR_ho.geno").decode("utf-8") == expected
     if records.count("chr1\t100\t") == 2:
         working = list(out.glob("AADR_*/AADR_targets_*.tab.gz"))
         assert len(working) == 1
@@ -855,13 +868,12 @@ def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
         microarray.run(args)
         assert first_kit.read_bytes() == first_bytes
         assert len(list(out.glob("AADR_*/input_CombinedKit.txt"))) == 2
-        assert (
-            len(
-                (out / "input_AADR_1240k.geno").read_text(encoding="utf-8").splitlines()
+        with zipfile.ZipFile(out / "input_AADR_1240k.zip") as zf:
+            assert (
+                len(zf.read("input_AADR_1240k.geno").decode("utf-8").splitlines()) == 5
             )
-            == 5
-        )
-        assert (out / "input_AADR_ho.geno").read_text(encoding="utf-8") == expected
+        with zipfile.ZipFile(out / "input_AADR_ho.zip") as zf:
+            assert zf.read("input_AADR_ho.geno").decode("utf-8") == expected
 
 
 @needs_tools("bcftools", "bgzip", "tabix", "samtools")

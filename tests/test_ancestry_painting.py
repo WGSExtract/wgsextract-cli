@@ -461,39 +461,34 @@ def test_paint_writes_segments_metrics_and_a_karyogram(_painted_cfasta_run):
     rows = _segments(table)
     assert rows and {r["chromosome"] for r in rows} == {"1", "2", "3"}
     painted = {r["copy_1"] for r in rows} | {r["copy_2"] for r in rows}
-    assert painted == {"Sub-Saharan African", "European"}
+    assert painted == {"Component 1 of 7", "Component 2 of 7"}
     metrics = result.metrics
     assert metrics["ancestry_painting_view"] == "continental"
     assert metrics["ancestry_painting_sites"] == 3300
-    assert metrics["ancestry_painting_sub_saharan_african"] == pytest.approx(
-        0.5, abs=0.1
-    )
-    assert metrics["ancestry_painting_sub_saharan_african"] + metrics[
-        "ancestry_painting_european"
+    assert metrics["ancestry_painting_component_1_of_7"] == pytest.approx(0.5, abs=0.1)
+    assert metrics["ancestry_painting_component_1_of_7"] + metrics[
+        "ancestry_painting_component_2_of_7"
     ] == pytest.approx(1.0, abs=1e-3)
     assert any(o.role == "ancestry_painting" for o in result.outputs)
     card = render_card(result)
-    assert "Chromosome painting: Continental" in card
+    assert "Chromosome painting: Continental (K=7)" in card
     assert "isn't phased" in card
 
 
-def test_painting_groups_are_sample_weighted_means_of_their_regions(groups):
+def test_painting_v3_holds_k7_and_k12_admixture_frequencies(sample, groups):
     reference = ancestry_reference.PaintingReference(groups["file"])
-    with np.load(groups["regions"]) as data:
-        p = data["P"].astype(np.float64) / 65535.0
-    components = reference.components()
-    names = [c.name for c in components]
-    assert names[:3] == [
-        "Sub-Saharan African",
-        "European",
-        "Middle Eastern and North African",
-    ]
-    base = reference.base_frequencies()
-    assert np.allclose(base[:, 0], p[:, 0], atol=1e-4)
-    csa = names.index("Central and South Asian")
-    assert np.allclose(base[:, csa], (p[:, 3] + p[:, 7]) / 2, atol=1e-4)
-    assert components[csa].top_populations == {"Region 4": 10.0, "Region 8": 10.0}
-    assert np.allclose(reference.frequencies(), base)
+    base_ref = ancestry_reference.AncestryReference(
+        sample["reflib"] / "ancestry" / ancestry_reference.NAME
+    )
+    for k in (7, 12):
+        assert [c.name for c in reference.components(k)] == [
+            c.name for c in base_ref.components(k)
+        ]
+        assert np.allclose(reference.frequencies(k), base_ref.frequencies(k), atol=1e-4)
+    assert np.allclose(
+        reference.allele_frequency(), reference.frequencies(7).mean(axis=1)
+    )
+    assert reference.temper == pytest.approx(0.25)
 
 
 @needs_htslib
@@ -820,3 +815,67 @@ def test_empty_chip_overlap_uses_base_painting_sites(
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_painting_reference"] == "base"
     assert result.metrics["ancestry_painting_sites"] > 0
+
+
+@needs_htslib
+def test_continental_painting_card_uses_k7_admixture_note(_painted_cfasta_run):
+    result, _ = _painted_cfasta_run
+    assert result.exit_code == 0, result.error
+    html = render_card(result)
+    assert "Chromosome painting: Continental (K=7)" in html
+    assert "K=7 ADMIXTURE components" in html
+    assert "anciently blended ancestry" in html
+    assert "different reference grouping" not in html
+
+
+@needs_htslib
+def test_whole_genome_painting_works_without_painting_file(
+    tmp_path, sample, person_cfasta, monkeypatch, run_admixture
+):
+    # Both continental (K=7) and sub-continental (K=12) painting use the base
+    # reference directly on whole-genome inputs and do not require the
+    # chip-site painting reference file.
+    monkeypatch.setattr(ancestry_reference, "load_painting", lambda *a, **kw: None)
+    path = _copy_cfasta(person_cfasta, tmp_path / "person.cfa.gz")
+    for view, title, k_label in (
+        ("continental", "Chromosome painting: Continental (K=7)", "K=7"),
+        ("subcontinental", "Chromosome painting: Sub-continental (K=12)", "K=12"),
+    ):
+        result = run_admixture(sample, path, tmp_path / f"out_{view}", paint=view)
+        assert result.exit_code == 0, result.error
+        assert result.metrics["ancestry_painting_view"] == view
+        assert result.metrics["ancestry_painting_reference"] == "base"
+        html = render_card(result)
+        assert title in html
+        assert f"{k_label} ADMIXTURE components" in html
+
+
+@needs_htslib
+def test_subcontinental_painting_paints_microarray_and_sparse_inputs_at_chip_sites(
+    tmp_path, sample, raw_kit, person_cfasta, groups, monkeypatch, run_admixture
+):
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 0.9)
+    raw = Path(shutil.copyfile(raw_kit, tmp_path / "kit.txt"))
+    kit_res = run_admixture(sample, raw, tmp_path / "kit_out", paint="subcontinental")
+    assert kit_res.exit_code == 0, kit_res.error
+    assert kit_res.metrics["ancestry_painting_view"] == "subcontinental"
+    assert kit_res.metrics["ancestry_painting_reference"] == "chip"
+    assert (tmp_path / "kit_out" / "kit.ancestry.painting.tsv").is_file()
+
+    # Sparse non-microarray input also falls back to chip sites for K=12.
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 1.01)
+    path = _copy_cfasta(person_cfasta, tmp_path / "sparse.cfa.gz")
+    sparse_res = run_admixture(
+        sample, path, tmp_path / "sparse_out", paint="subcontinental"
+    )
+    assert sparse_res.exit_code == 0, sparse_res.error
+    assert sparse_res.metrics["ancestry_painting_view"] == "subcontinental"
+    assert sparse_res.metrics["ancestry_painting_reference"] == "chip"
+
+    # Without the painting reference, microarray subcontinental painting fails cleanly.
+    groups["file"].unlink()
+    missing_res = run_admixture(
+        sample, raw, tmp_path / "missing_out", paint="subcontinental"
+    )
+    assert missing_res.exit_code != 0
+    assert "chromosome painting reference" in str(missing_res.error)

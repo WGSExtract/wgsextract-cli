@@ -399,7 +399,7 @@ test(
               ready: () => page.getByRole("heading", { name: `Ancestry and lineage for ${person.name}` }).waitFor(),
             }
           );
-          await page.getByText("Continental", { exact: true }).click();
+          await page.getByText("Continental", { exact: true }).first().click();
           const row = page
             .getByRole("row")
             .filter({ has: page.getByRole("rowheader", { name: "European", exact: true }) }); // locator-guard: dynamic — fixture result value
@@ -415,7 +415,7 @@ test(
           await capture(page, `${person.id}-k7`, directory);
           await page.emulateMedia({ colorScheme: "light" });
           await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
-          await page.getByText("Sub-continental", { exact: true }).click();
+          await page.getByText("Sub-continental", { exact: true }).first().click();
           const northernEuropean = page.getByRole("rowheader", { name: "Northern European", exact: true }); // locator-guard: dynamic — fixture result value
           assert.equal(await colourOf(northernEuropean.locator(".ancestry-swatch")), swatch);
           await capture(page, `${person.id}-k12`, directory);
@@ -527,7 +527,7 @@ test(
     await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
     await page.getByText("Synthetic sample result").waitFor();
     await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
-    assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).count(), 0);
+    assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).count(), 1);
     await page
       .getByRole("region", { name: "Ancestral Roots (an Admixture calculator)", exact: true })
       .getByText("From a microarray:")
@@ -563,14 +563,15 @@ test(
     await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
     assert.equal(await page.getByRole("table").count(), 0);
     await submitAndAwaitGuidedJob(page, url, () => page.getByRole("button", { name: "Estimate Mixture" }).click());
-    await page.getByRole("radio", { name: "Continental", exact: true }).press("ArrowRight");
-    assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
+    const detailGroup = page.getByRole("group", { name: "Level of detail" });
+    await detailGroup.getByRole("radio", { name: "Continental", exact: true }).press("ArrowRight");
+    assert.equal(await detailGroup.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
     await page.getByRole("rowheader", { name: "Component C", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
-    await page.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");
-    assert.equal(await page.getByRole("radio", { name: "Regions" }).isChecked(), true);
+    await detailGroup.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");
+    assert.equal(await detailGroup.getByRole("radio", { name: "Regions" }).isChecked(), true);
     await page.getByRole("rowheader", { name: "Region E", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
     assert.equal(await page.getByRole("rowheader", { name: "version", exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata must not render as a row
-    await page.getByRole("radio", { name: "Regions" }).press("ArrowLeft");
+    await detailGroup.getByRole("radio", { name: "Regions" }).press("ArrowLeft");
     await capture(page, "ancestry");
 
     const library = await (await fetch(`${url}/v1/library`)).json();

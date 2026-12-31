@@ -314,20 +314,23 @@ def test_cfasta_aadr_export_matches_gvcf(
     )
     assert res.exit_code == 0
 
-    for suffix in (".geno", ".snp", ".ind", ".bed", ".bim", ".fam"):
-        g_file = gvcf_out / f"sample_AADR_ho{suffix}"
-        d_file = cfa_out / f"sample_AADR_ho{suffix}"
-        assert d_file.is_file(), f"Missing {d_file.name}"
-        assert d_file.read_bytes() == g_file.read_bytes()
-    # Explicit EIGENSTRAT dosage check: 0/0->2, 0/1->1, 1/1->0, unread(40)->9.
-    assert (cfa_out / "sample_AADR_ho.geno").read_text(
-        encoding="utf-8"
-    ).splitlines() == [
-        "2",
-        "1",
-        "0",
-        "9",
-    ]
+    import zipfile
+
+    g_zip = gvcf_out / "sample_AADR_ho.zip"
+    d_zip = cfa_out / "sample_AADR_ho.zip"
+    assert g_zip.is_file(), f"Missing {g_zip.name}"
+    assert d_zip.is_file(), f"Missing {d_zip.name}"
+    with zipfile.ZipFile(g_zip) as gz, zipfile.ZipFile(d_zip) as dz:
+        for suffix in (".geno", ".snp", ".ind", ".bed", ".bim", ".fam"):
+            member = f"sample_AADR_ho{suffix}"
+            assert dz.read(member) == gz.read(member)
+        # Explicit EIGENSTRAT dosage check: 0/0->2, 0/1->1, 1/1->0, unread(40)->9.
+        assert dz.read("sample_AADR_ho.geno").decode("utf-8").splitlines() == [
+            "2",
+            "1",
+            "0",
+            "9",
+        ]
 
 
 def test_cfasta_microarray_rejects_sample_and_dp_gq_flags(tmp_path: Path) -> None:

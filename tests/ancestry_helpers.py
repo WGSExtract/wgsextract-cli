@@ -299,33 +299,29 @@ def regions_file(
 
 
 def painting_file(regions: Path, dest: Path, base: Path, temper: float = 0.25) -> str:
-    """Chromosome painting's file at ``dest``, as build.py painting-continental
-    makes it: the continental groups of the row-for-row regional view
-    ``regions`` at the base reference's sites (``P_base``) and, standing in for
-    the chip sites, at those same sites again (``P``), pinned to ``base``.
-    Returns its SHA-256."""
-    from scripts.ancestry_reference.continental import groups
-
+    """Chromosome painting's v3 file at ``dest``, as build.py painting-admixture
+    makes it: K=7 and K=12 ADMIXTURE allele frequencies (``P7``, ``P12``) at
+    the base reference's sites (standing in for the chip sites), pinned to
+    ``base``. ``regions`` is accepted for caller compatibility. Returns its
+    SHA-256."""
+    _ = regions
     with np.load(base) as data:
         sites = {
             k: data[k]
             for k in data.files
             if k.startswith(("chrom_", "pos_", "ref", "alt"))
         }
-    with np.load(regions) as data:
-        p = data["P"].astype(np.float64) / 65535.0
-        regions_info = json.loads(str(data["info"]))
-    weights, records = groups(regions_info["regions"])
-    columns = np.round(np.clip(p @ weights, 0, 1) * 65535).astype(np.uint16)
+        p7 = data["P7"]
+        p12 = data["P12"]
+        base_info = json.loads(str(data["info"]))
     info = {
-        "version": 2,
+        "version": 3,
         "base_sha256": hashlib.sha256(base.read_bytes()).hexdigest(),
-        "groups": records,
+        "ks": [7, 12],
+        "components": base_info["components"],
         "temper": temper,
     }
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("wb") as f:
-        np.savez_compressed(
-            f, P=columns, P_base=columns, info=np.array(json.dumps(info)), **sites
-        )
+        np.savez_compressed(f, P7=p7, P12=p12, info=np.array(json.dumps(info)), **sites)
     return hashlib.sha256(dest.read_bytes()).hexdigest()

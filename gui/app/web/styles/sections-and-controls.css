@@ -217,13 +217,11 @@ input[type="checkbox"] {
   opacity: 1;
 }
 
-[data-workspace-location-current] {
-  font-size: 0.86rem;
-  overflow-wrap: anywhere;
-}
-
-.workspace-location-row {
-  grid-template-columns: minmax(180px, 1fr) auto auto auto;
+.workspace-location-row,
+.config-path-row {
+  grid-template-columns: minmax(180px, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
 }
 
 .secondary-button {

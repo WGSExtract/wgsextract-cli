@@ -98,7 +98,7 @@ export function renderNavigation() {
         });
     }
     return `
-    ${topPages.length ? `<div class="nav-top">${renderNavigationGroups(topPages, false)}</div>` : ""}
+    ${topPages.length ? `<div class="nav-top">${renderNavigationGroups(topPages, true)}</div>` : ""}
     <div class="nav-primary">${renderNavigationEntries(entries)}</div>
     ${bottomPages.length || updateItem || uiSwitch ? `<div class="nav-bottom">${updateItem}${renderNavigationGroups(bottomPages, false)}${uiSwitch}</div>` : ""}
   `;

@@ -714,16 +714,18 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     )
     reference = ancestry_reference.load(reflib, cancel=cancel_event())
     regions = ancestry_reference.load_regions(reflib, cancel=cancel_event())
-    # Painting has its own file; see ancestry_reference's docstring.
+    # Whole-genome painting uses P7/P12 from the base reference directly;
+    # microarrays and sparse inputs need the chip-site painting reference.
     groups = (
         ancestry_reference.load_painting(reflib, cancel=cancel_event())
-        if params.paint
+        if params.paint and kind == "microarray"
         else None
     )
-    if params.paint and groups is None:
+    if params.paint and kind == "microarray" and groups is None:
         raise WGSExtractError(
-            "--paint needs the chromosome painting reference; run 'wgsextract data get "
-            "ancestry' (or add --download) to add it."
+            f"--paint {params.paint} needs the chromosome painting reference on "
+            "microarray inputs; run 'wgsextract data get ancestry' (or add "
+            "--download) to add it."
         )
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
@@ -804,7 +806,15 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             return microarray_genotypes(params, sites)
 
         genotypes, source, fasta = read(reference)
-        if groups is not None and _painting.chip_density(genotypes):
+        if params.paint and _painting.chip_density(genotypes):
+            if groups is None:
+                groups = ancestry_reference.load_painting(reflib, cancel=cancel_event())
+                if groups is None:
+                    raise WGSExtractError(
+                        f"--paint {params.paint} needs the chromosome painting "
+                        "reference on chip-density inputs; run "
+                        "'wgsextract data get ancestry' (or add --download) to add it."
+                    )
             logging.info("Reading the painting reference's chip sites...")
             candidate = read(groups, genotypes.read_error)[0]
             if len(candidate.rows):
@@ -936,7 +946,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     result.set_details({"reference_populations": populations})
     _report(views, genotypes, n)
     painted = ""
-    if params.paint and groups is not None:
+    if params.paint:
         painted = _painting.run(
             params.paint,
             genotypes,
@@ -944,6 +954,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             groups,
             outdir / f"{stem}.painting.tsv",
             chip,
+            proportions=projections[_painting.VIEW_K[params.paint]].proportions,
         )
     set_card_title(result, "Ancestral Roots")
     set_card_html(

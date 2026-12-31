@@ -334,12 +334,12 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const selectAction = datasets.sections.find((section) => section.id === "mygenomes-library").controls
     .find((control) => control.id === "mygenomes_entries").rowActions.find((action) => action.id === "mygenomes-select");
   assert.deepEqual(Object.keys(selectAction.setFields).filter((id) => !id.startsWith("mygenomes_")).sort(),
-    ["bam_path", "chip_file", "fastq_r1", "fastq_r2", "vcf_path"]);
+    ["bam_path", "cfasta_info_file", "chip_file", "fastq_r1", "fastq_r2", "vcf_path"]);
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder[0], "datasets", "My Genomes sits first");
   // Common Tasks (including Explore/Workflows) come before By File Type, followed by Reference/Tools/Settings.
   assert.deepEqual(pageOrder.slice(1, pageOrder.indexOf("reference-genomes")), [
-    "origins", "dna-test-files", "cfasta", "workflows",
+    "origins", "dna-test-files", "cfasta", "pgs", "impute", "workflows",
     "fastq", "extract-fastq", "info-bam", "extract", "vcf", "extract-vcf", "raw", "extract-raw",
   ]);
   const taskAndFilePages = bundle.manifest.pages.slice(1, pageOrder.indexOf("reference-genomes"));
@@ -347,6 +347,8 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     ["Common Tasks", "Origins", "Origins"],
     ["Common Tasks", "Microarray RAW", "Microarray RAW"],
     ["Common Tasks", "Consensus FASTA", "Consensus FASTA"],
+    ["Common Tasks", "Polygenic Scores", "Polygenic Scores"],
+    ["Common Tasks", "Glimpse Impute", "Glimpse Impute"],
     ["Common Tasks", "Workflows", "Workflows"],
     ["By File Type", "FASTQ", "Analyze & Report"], ["By File Type", "FASTQ", "Extract & Transform"],
     ["By File Type", "BAM / CRAM", "Analyze & Report"], ["By File Type", "BAM / CRAM", "Extract & Transform"],
@@ -372,7 +374,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const cfaCommands = (id) => bundle.manifest.pages.find((page) => page.id === id).sections
     .find((section) => section.id === "consensus-fasta").actions.map((action) => action.command.arguments.slice(0, 4).join(" "));
   assert.deepEqual(cfaCommands("cfasta"), ["consensus cfasta --input {{selectedPath.cfasta_input_source}}"]);
-  assert.deepEqual(cfaCommands("extract-raw"), ["consensus to-gvcf --input {{cfa_fasta_input}}"]);
+  assert.deepEqual(cfaCommands("extract-raw"), ["consensus to-gvcf --input {{cfasta_info_file}}"]);
   assert.ok(!sectionIds("extract").includes("consensus-fasta"));
   assert.ok(!sectionIds("extract-vcf").includes("consensus-fasta"));
   const cfasta = bundle.manifest.pages.find((page) => page.id === "cfasta");
@@ -382,7 +384,6 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   // Gene Region BED is a Workflows section, and the viewers stay just before Workflows in Explore.
   const workflows = bundle.manifest.pages.find((page) => page.id === "workflows");
   assert.ok(sectionIds("workflows").includes("panel"));
-  assert.equal(workflows.viewerNavigationBefore, true);
   // Advanced mode opens every collapsible section collapsed: none starts open.
   const openSections = bundle.manifest.pages.flatMap((page) => (page.sections ?? []).filter((section) => section.collapsible === "open").map((section) => `${page.id}/${section.id}`));
   assert.deepEqual(openSections, []);

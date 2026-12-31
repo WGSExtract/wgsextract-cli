@@ -90,6 +90,7 @@ from wgsextract_cli.core.microarray.targets import (
 )
 from wgsextract_cli.core.microarray.templates import (
     GenotypeTally,
+    format_provenance_line,
     get_template_format,
 )
 from wgsextract_cli.core.paths import absolute_path
@@ -199,6 +200,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     is_vcf = is_vcf_path(input_path)
     is_cfasta = not is_vcf and is_cfasta_file(input_path)
     is_variant_input = is_vcf or is_cfasta
+    original_input_name = Path(input_path).name
     if is_cfasta:
         params = prepare_cfasta_microarray_params(params)
     elif params.sample and not is_vcf:
@@ -229,6 +231,109 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     )
 
     ref_fasta = lib.fasta
+    original_input_path = input_path
+    if (
+        not is_cfasta
+        and not getattr(params, "force", False)
+        and not params.region
+        and not params.ref_vcf_tab
+        and not params.ploidy_file
+        and params.min_dp is None
+        and params.min_gq is None
+        and ref_fasta
+    ):
+        from dataclasses import replace as _replace
+
+        from wgsextract_cli.commands.ancestry._cfasta import find_existing_cfasta
+        from wgsextract_cli.core.results import manifest_path_for
+
+        probe_sample: str | None = None
+        can_probe_cfasta = True
+        if is_vcf:
+            from wgsextract_cli.core.vcf_samples import list_samples
+
+            samples = list_samples(input_path)
+            if len(samples) > 1 and not params.sample:
+                can_probe_cfasta = False
+            else:
+                probe_sample = params.sample or (samples[0] if samples else None)
+
+        reused_cfasta = (
+            find_existing_cfasta(
+                input_path,
+                Path(outdir),
+                ref=ref_fasta,
+                sample=probe_sample,
+                require_provenance=True,
+            )
+            if can_probe_cfasta
+            else None
+        )
+        if reused_cfasta is not None:
+            # Only reuse a cFASTA whose manifest confirms at least the default
+            # microarray DP>=10 / GQ>=20 quality thresholds so reuse never
+            # weakens VCF/BAM quality filtering.
+            req_dp = int(settings.get("microarray_min_dp", 10) or 10)
+            req_gq = int(settings.get("microarray_min_gq", 20) or 20)
+            manifest_file = manifest_path_for(reused_cfasta)
+            thresholds_ok = False
+            if manifest_file.is_file():
+                try:
+                    import json as _json
+
+                    meta = _json.loads(manifest_file.read_text(encoding="utf-8"))
+                    m_params = (meta.get("provenance") or {}).get("params") or {}
+                    c_dp = int(m_params.get("min_dp") or 0)
+                    c_gq = int(m_params.get("min_gq") or 0)
+                    thresholds_ok = c_dp == req_dp and c_gq == req_gq
+                except (OSError, ValueError, TypeError):
+                    thresholds_ok = False
+            if not thresholds_ok:
+                reused_cfasta = None
+        if reused_cfasta is not None:
+            logging.info(
+                f"Reusing validated consensus FASTA {reused_cfasta.name} instead of "
+                f"re-calling from {Path(input_path).name}."
+            )
+            current_result().add_input(Path(input_path), "source_input")
+            input_path = str(reused_cfasta)
+            is_cfasta = True
+            is_vcf = False
+            is_variant_input = True
+            params = prepare_cfasta_microarray_params(
+                _replace(params, input=reused_cfasta, sample=None)
+            )
+        elif not is_vcf:
+            from wgsextract_cli.api._specs.consensus import ConsensusCfastaParams
+            from wgsextract_cli.commands.consensus.cfasta import _cached_gvcf_valid
+            from wgsextract_cli.commands.vcf._naming import vcf_output_name
+
+            probe_params = ConsensusCfastaParams(
+                input=Path(input_path),
+                ref=Path(ref_fasta),
+                outdir=Path(outdir),
+            )
+            reused_gvcf: Path | None = None
+            for types in (("snp", "indel", "cnv"), ("snp", "indel")):
+                expected = vcf_output_name(Path(input_path), types, gvcf=True)
+                for folder in dict.fromkeys((Path(outdir), Path(input_path).parent)):
+                    candidate = folder / expected
+                    if _cached_gvcf_valid(candidate, probe_params, ref_fasta, outdir):
+                        reused_gvcf = candidate
+                        break
+                if reused_gvcf is not None:
+                    break
+            if reused_gvcf is not None:
+                logging.info(
+                    f"Reusing validated gVCF {reused_gvcf.name} instead of "
+                    f"re-calling from {Path(input_path).name}."
+                )
+                current_result().add_input(Path(input_path), "source_input")
+                input_path = str(reused_gvcf)
+                is_vcf = True
+                is_variant_input = True
+                params = _replace(params, input=reused_gvcf)
+
     ref_vcf_tab = str(params.ref_vcf_tab) if params.ref_vcf_tab else lib.ref_vcf_tab
     if params.ref_vcf_tab and not Path(params.ref_vcf_tab).is_file():
         raise WGSExtractError(f"--ref-vcf-tab not found: {params.ref_vcf_tab}")
@@ -283,13 +388,16 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     vcf_sample, gvcf = None, is_cfasta
     if is_vcf:
         vcf_sample, gvcf, params = _vcf_input_layout(params)
-    base_name = input_stem(input_path)
+    base_name = input_stem(original_input_path)
     if vcf_sample:
         base_name += "_" + re.sub(r"[^A-Za-z0-9._-]", "_", vcf_sample)
 
+    mean_depth: float | None = None
+
     def check_depth() -> None:
+        nonlocal mean_depth
         if not is_variant_input:
-            warn_low_depth(
+            depths = warn_low_depth(
                 input_path,
                 region_targets(params.region),
                 outdir=outdir,
@@ -297,6 +405,26 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
                 min_depth=params.qc_min_depth,
                 region=params.region,
             )
+            if depths:
+                mean_depth = depths.get("autosomal") or next(
+                    iter(depths.values()), None
+                )
+        elif is_cfasta and mean_depth is None:
+            from wgsextract_cli.core.raw.reader import ConsensusFastaReader
+
+            try:
+                with ConsensusFastaReader(input_path) as reader:
+                    mods = reader.metadata
+                    for key in ("mean_dp", "depth", "dp"):
+                        raw_val = mods.get(key)
+                        if raw_val:
+                            mean_depth = float(raw_val.rstrip("xX"))
+                            break
+            except (OSError, ValueError):
+                pass
+
+    def build_provenance_line() -> str:
+        return format_provenance_line(original_input_name, read_depth=mean_depth)
 
     if legacy_requested and not params.ref_vcf_tab:
         # Templates, chains and all-sites targets all come from bootstrap v1.
@@ -336,6 +464,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
                 base_name=base_name,
                 sample=vcf_sample,
                 gvcf=gvcf,
+                provenance_line=build_provenance_line(),
             )
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise WGSExtractError(f"CHM13 microarray failed: {error}") from error
@@ -480,6 +609,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
             ref_fasta=ref_fasta,
             start_total=time.time(),
             formats=[unit_formats[key] for key in stale],
+            provenance_line=build_provenance_line(),
             resolve_template_roots=_template_search_roots,
         )
         _finish_run(
@@ -590,6 +720,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         ref_fasta=ref_fasta,
         ref_vcf_tab=ref_vcf_tab,
         trim_identity_alts=gvcf or vcf_sample is not None,
+        provenance_line=build_provenance_line(),
     )
     legacy_combined_kit_txt = None
     if legacy_target and legacy_workdir:
@@ -606,6 +737,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
             ref_vcf_tab=legacy_target,
             restrict_reference_fill=True,
             trim_identity_alts=gvcf or vcf_sample is not None,
+            provenance_line=build_provenance_line(),
         )
     tallies = _convert_microarray_outputs(
         params=params,
@@ -622,6 +754,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
         legacy_combined_kit_txt=legacy_combined_kit_txt,
         # The combined kit was just written; skip the up-to-date kits.
         formats=[unit_formats[key] for key in stale if key in unit_formats],
+        provenance_line=build_provenance_line(),
         resolve_template_roots=_template_search_roots,
     )
     if table_format:
@@ -708,25 +841,32 @@ def _output_units(
     keeps something of its own: the combined kit (not kept beside AADR files,
     which are called in a scratch directory) or the genotype table."""
 
+    from wgsextract_cli.core.result_files import manifest_dir_for
+
+    sidecar_dir = (
+        manifest_dir_for(outdir)
+        if Path(outdir).name.lower() in {"wgsev6", "wgse"}
+        else Path(outdir)
+    )
     units: dict[str, reuse.Unit] = {}
     formats: dict[str, str] = {}
     if not aadr or table_format:
         units[reuse.COMBINED] = reuse.Unit(
             reuse.COMBINED,
-            Path(outdir, f"{base_name}_CombinedKit.txt{reuse.SIDECAR_SUFFIX}"),
+            sidecar_dir / f"{base_name}_CombinedKit.txt{reuse.SIDECAR_SUFFIX}",
             {"table_format": table_format},
         )
     for item in params.formats.split(","):
         if panel := aadr_panel(item):
             key = f"aadr_{panel}"
-            sidecar = Path(outdir, f"{base_name}_AADR_{panel}{reuse.SIDECAR_SUFFIX}")
+            sidecar = sidecar_dir / f"{base_name}_AADR_{panel}{reuse.SIDECAR_SUFFIX}"
             extra: dict[str, object] = {
                 "aadr_sample_id": params.aadr_sample_id,
                 "aadr_sex": params.aadr_sex,
             }
         elif real := resolve_format_key(item):
             key = real
-            sidecar = Path(outdir, f"{base_name}_{real}.zip{reuse.SIDECAR_SUFFIX}")
+            sidecar = sidecar_dir / f"{base_name}_{real}.zip{reuse.SIDECAR_SUFFIX}"
             extra = {"indel_manifest": reuse.file_identity(indel_bindings.get(real))}
         else:
             continue

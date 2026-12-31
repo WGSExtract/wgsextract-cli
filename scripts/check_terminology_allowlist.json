@@ -136,13 +136,6 @@
       "reason": "Classic UI page header 'RAW: Extract & Transform' inherited from WGS Extract v4."
     },
     {
-      "path": "gui/examples/WGSExtract/strings/strings.en.toml",
-      "rule": "ai-marketing-verbs",
-      "location": "sections.cli.cfa-generate.subtitle",
-      "match": "Transform",
-      "reason": "Reference to the Classic UI 'RAW: Extract & Transform' page name."
-    },
-    {
       "path": "gui/resources/BuiltinStrings/strings.en.toml",
       "rule": "ai-marketing-verbs",
       "location": "next.jobs.allowRerunHelp",

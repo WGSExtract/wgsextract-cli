@@ -202,7 +202,7 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   }
   assert.deepEqual(
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
-    ["raw-merge"],
+    ["raw-inputs", "raw-merge"],
   );
   // Generate cFASTA is a Basic task (its region and quality options stay Advanced); cFASTA to gVCF on RAW is Advanced.
   assert.ok(basicPages.includes("cfasta"));
@@ -271,7 +271,14 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     // Origins (Ancestral Roots + Haplogroups) reads a microarray or cFASTA file and selects mito trees in Basic mode.
     "origins/chip_file",
     "origins/cfasta_path",
+    "origins/cfasta_info_file",
     "origins/haplogrep_tree",
+    // PGS and Extract: RAW read microarray and cFASTA files in Basic mode.
+    "pgs/chip_file",
+    "pgs/cfasta_info_file",
+    "impute/chip_file",
+    "extract-raw/chip_file",
+    "extract-raw/cfasta_info_file",
     // Owner request: Y Tree and Mito tree selectors are available in Basic mode.
     "info-bam/haplogrep_tree",
     // Owner request: core VCF annotations (VEP, ClinVar, gnomAD) and Chain are available in Basic mode.
@@ -292,9 +299,9 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     }
   }
   assert.deepEqual(leaks.filter((leak) => !promoted.has(leak)), []);
-  const infoBam = manifest.pages.find((page) => page.id === "info-bam");
-  const haplogroupSection = infoBam.sections.find((sec) => sec.id === "haplogroup-analysis");
-  const mtdnaSection = infoBam.sections.find((sec) => sec.id === "haplogroup-analysis-mt");
+  const originsPage = manifest.pages.find((page) => page.id === "origins");
+  const haplogroupSection = originsPage.sections.find((sec) => sec.id === "haplogroup-analysis");
+  const mtdnaSection = originsPage.sections.find((sec) => sec.id === "haplogroup-analysis-mt");
   const basicYIds = visibleControls(haplogroupSection, "basic").map((control) => control.id);
   const basicMtIds = visibleControls(mtdnaSection, "basic").map((control) => control.id);
   assert.ok(basicYIds.includes("yleaf_tree"), "Y Tree is visible in Basic mode");

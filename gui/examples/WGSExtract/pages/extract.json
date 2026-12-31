@@ -406,6 +406,74 @@
           }
         },
         {
+          "id": "bam-to-wes",
+          "title": "actions.info-bam.bam-commands.bam-to-wes.title",
+          "tooltip": "actions.info-bam.bam-commands.bam-to-wes.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "notEquals": "true"
+            },
+            {
+              "placeholder": "bam_path.isYOnly",
+              "notEquals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "subset",
+              "--input",
+              "{{bam_path}}",
+              "--wes"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "bam-to-pos",
+          "title": "actions.info-bam.bam-commands.bam-to-pos.title",
+          "tooltip": "actions.info-bam.bam-commands.bam-to-pos.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "bam_path.isUnaligned",
+              "notEquals": "true"
+            },
+            {
+              "placeholder": "bam_path.isYOnly",
+              "equals": "true"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "extract",
+              "--input",
+              "{{bam_path}}",
+              "--region",
+              "y",
+              "--poz"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
           "id": "repair-ftdna-bam",
           "title": "actions.info-bam.bam-commands.repair-ftdna-bam.title",
           "tooltip": "actions.info-bam.bam-commands.repair-ftdna-bam.tooltip",
@@ -453,330 +521,6 @@
           "advancedOnly": true
         }
       ]
-    },
-    {
-      "id": "extract-inputs",
-      "title": "sections.extract.extract-inputs.title",
-      "iconName": "extract",
-      "textIcon": "✂️",
-      "actions": [
-        {
-          "id": "region-mt",
-          "role": "primary",
-          "iconName": "mt-dna",
-          "title": "actions.extract.extract-inputs.region-mt.title",
-          "tooltip": "actions.extract.extract-inputs.region-mt.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "reads",
-              "region",
-              "--input",
-              "{{bam_path}}",
-              "--target",
-              "mt",
-              "--formats",
-              "{{extract_formats}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "region-y",
-          "title": "actions.extract.extract-inputs.region-y.title",
-          "tooltip": "actions.extract.extract-inputs.region-y.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "reads",
-              "region",
-              "--input",
-              "{{bam_path}}",
-              "--target",
-              "y",
-              "--formats",
-              "{{extract_formats}}"
-            ],
-            "optionalArguments": [
-              [
-                "{{extract_poz}}"
-              ],
-              [
-                "{{extract_ybrowse}}"
-              ],
-              [
-                "{{extract_y_scope}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "region-ymt",
-          "iconName": "mt-dna",
-          "title": "actions.extract.extract-inputs.region-ymt.title",
-          "tooltip": "actions.extract.extract-inputs.region-ymt.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "reads",
-              "region",
-              "--input",
-              "{{bam_path}}",
-              "--target",
-              "ymt",
-              "--formats",
-              "{{extract_formats}}"
-            ],
-            "optionalArguments": [
-              [
-                "{{extract_y_scope}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
-          "id": "unmapped",
-          "title": "actions.extract.extract-inputs.unmapped.title",
-          "tooltip": "actions.extract.extract-inputs.unmapped.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "reads",
-              "extract",
-              "--region",
-              "unmapped",
-              "--input",
-              "{{bam_path}}",
-              "--fastq"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          },
-          "iconName": "fastq"
-        }
-      ],
-      "controls": [
-        {
-          "id": "extract_formats",
-          "label": "controls.extract.extract-formats.extract_formats.label",
-          "kind": "checkboxGroup",
-          "layout": "rows",
-          "options": [
-            {
-              "id": "fasta",
-              "title": "options.extract.extract-formats.extract_formats.fasta.title"
-            },
-            {
-              "id": "bam",
-              "title": "options.extract.extract-formats.extract_formats.bam.title",
-              "selected": true
-            },
-            {
-              "id": "vcf",
-              "title": "options.extract.extract-formats.extract_formats.vcf.title"
-            }
-          ],
-          "tooltip": "controls.extract.extract-formats.extract_formats.tooltip"
-        },
-        {
-          "id": "extract_y_scope",
-          "label": "controls.extract.extract-formats.extract_y_scope.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--y-scope=associated",
-              "title": "controls.extract.extract-formats.extract_y_scope.label"
-            }
-          ],
-          "tooltip": "controls.extract.extract-formats.extract_y_scope.tooltip"
-        },
-        {
-          "id": "extract_poz",
-          "label": "controls.extract.post-v063.poz.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--poz",
-              "title": "controls.extract.post-v063.poz.label",
-              "disabledWhen": [
-                {
-                  "placeholder": "extract_y_scope",
-                  "equals": "--y-scope=associated"
-                }
-              ],
-              "disabledTooltip": "controls.extract.extract-formats.extract_y_scope.conflict"
-            }
-          ],
-          "tooltip": "controls.extract.post-v063.poz.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "extract_ybrowse",
-          "label": "controls.extract.post-v063.ybrowse.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--ybrowse",
-              "title": "controls.extract.post-v063.ybrowse.label",
-              "disabledWhen": [
-                {
-                  "placeholder": "extract_y_scope",
-                  "equals": "--y-scope=associated"
-                }
-              ],
-              "disabledTooltip": "controls.extract.extract-formats.extract_y_scope.conflict"
-            }
-          ],
-          "tooltip": "controls.extract.post-v063.ybrowse.tooltip",
-          "advancedOnly": true
-        }
-      ]
-    },
-    {
-      "id": "extract-more",
-      "subsection": true,
-      "controls": [
-        {
-          "id": "extract_region",
-          "label": "controls.extract.extract-inputs.extract_region.label",
-          "kind": "text",
-          "placeholder": "controls.extract.extract-inputs.extract_region.placeholder",
-          "tooltip": "controls.extract.extract-inputs.extract_region.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "extract_extra",
-          "label": "controls.extract.extract-inputs.extract_extra.label",
-          "kind": "text",
-          "placeholder": "controls.extract.extract-inputs.extract_extra.placeholder",
-          "tooltip": "controls.extract.extract-inputs.extract_extra.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "extract_wes",
-          "label": "controls.extract.extract-inputs.extract_wes.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--wes",
-              "title": "controls.extract.extract-inputs.extract_wes.label"
-            }
-          ],
-          "tooltip": "controls.extract.extract-inputs.extract_wes.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "extract_gene",
-          "label": "controls.cli.extract_gene.label",
-          "kind": "text",
-          "tooltip": "controls.cli.extract_gene.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "bam-subset",
-          "role": "primary",
-          "title": "actions.extract.extract-inputs.bam-subset.title",
-          "tooltip": "actions.extract.extract-inputs.bam-subset.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "reads",
-              "subset",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--fraction",
-                "{{extract_extra}}"
-              ],
-              [
-                "{{extract_wes}}"
-              ],
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--region",
-                "{{extract_region}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--gene",
-                "{{extract_gene}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        },
-        {
-          "id": "custom",
-          "title": "actions.extract.extract-inputs.custom.title",
-          "tooltip": "actions.extract.extract-inputs.custom.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "reads",
-              "extract",
-              "--input",
-              "{{bam_path}}",
-              "--region",
-              "{{extract_region}}"
-            ],
-            "optionalArguments": [
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ],
-              [
-                "--gene",
-                "{{extract_gene}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        }
-      ],
-      "advancedOnly": true
     },
     {
       "id": "realign-commands",
@@ -2277,6 +2021,455 @@
       ]
     },
     {
+      "id": "extract-inputs",
+      "title": "sections.extract.extract-inputs.title",
+      "iconName": "extract",
+      "textIcon": "✂️",
+      "actions": [
+        {
+          "id": "region-mt",
+          "role": "primary",
+          "iconName": "mt-dna",
+          "title": "actions.extract.extract-inputs.region-mt.title",
+          "tooltip": "actions.extract.extract-inputs.region-mt.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "region",
+              "--input",
+              "{{bam_path}}",
+              "--target",
+              "mt",
+              "--formats",
+              "{{extract_formats}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "region-y",
+          "title": "actions.extract.extract-inputs.region-y.title",
+          "tooltip": "actions.extract.extract-inputs.region-y.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "region",
+              "--input",
+              "{{bam_path}}",
+              "--target",
+              "y",
+              "--formats",
+              "{{extract_formats}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{extract_poz}}"
+              ],
+              [
+                "{{extract_ybrowse}}"
+              ],
+              [
+                "{{extract_y_scope}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "region-ymt",
+          "iconName": "mt-dna",
+          "title": "actions.extract.extract-inputs.region-ymt.title",
+          "tooltip": "actions.extract.extract-inputs.region-ymt.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "region",
+              "--input",
+              "{{bam_path}}",
+              "--target",
+              "ymt",
+              "--formats",
+              "{{extract_formats}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{extract_y_scope}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "unmapped",
+          "title": "actions.extract.extract-inputs.unmapped.title",
+          "tooltip": "actions.extract.extract-inputs.unmapped.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "extract",
+              "--region",
+              "unmapped",
+              "--input",
+              "{{bam_path}}",
+              "--fastq"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          },
+          "iconName": "fastq"
+        }
+      ],
+      "controls": [
+        {
+          "id": "extract_formats",
+          "label": "controls.extract.extract-formats.extract_formats.label",
+          "kind": "checkboxGroup",
+          "layout": "rows",
+          "options": [
+            {
+              "id": "fasta",
+              "title": "options.extract.extract-formats.extract_formats.fasta.title"
+            },
+            {
+              "id": "bam",
+              "title": "options.extract.extract-formats.extract_formats.bam.title",
+              "selected": true
+            },
+            {
+              "id": "vcf",
+              "title": "options.extract.extract-formats.extract_formats.vcf.title"
+            }
+          ],
+          "tooltip": "controls.extract.extract-formats.extract_formats.tooltip"
+        },
+        {
+          "id": "extract_y_scope",
+          "label": "controls.extract.extract-formats.extract_y_scope.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--y-scope=associated",
+              "title": "controls.extract.extract-formats.extract_y_scope.label"
+            }
+          ],
+          "tooltip": "controls.extract.extract-formats.extract_y_scope.tooltip"
+        },
+        {
+          "id": "extract_poz",
+          "label": "controls.extract.post-v063.poz.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--poz",
+              "title": "controls.extract.post-v063.poz.label",
+              "disabledWhen": [
+                {
+                  "placeholder": "extract_y_scope",
+                  "equals": "--y-scope=associated"
+                }
+              ],
+              "disabledTooltip": "controls.extract.extract-formats.extract_y_scope.conflict"
+            }
+          ],
+          "tooltip": "controls.extract.post-v063.poz.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "extract_ybrowse",
+          "label": "controls.extract.post-v063.ybrowse.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--ybrowse",
+              "title": "controls.extract.post-v063.ybrowse.label",
+              "disabledWhen": [
+                {
+                  "placeholder": "extract_y_scope",
+                  "equals": "--y-scope=associated"
+                }
+              ],
+              "disabledTooltip": "controls.extract.extract-formats.extract_y_scope.conflict"
+            }
+          ],
+          "tooltip": "controls.extract.post-v063.ybrowse.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "extract-more",
+      "subsection": true,
+      "controls": [
+        {
+          "id": "extract_region",
+          "label": "controls.extract.extract-inputs.extract_region.label",
+          "kind": "text",
+          "placeholder": "controls.extract.extract-inputs.extract_region.placeholder",
+          "tooltip": "controls.extract.extract-inputs.extract_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "extract_extra",
+          "label": "controls.extract.extract-inputs.extract_extra.label",
+          "kind": "text",
+          "placeholder": "controls.extract.extract-inputs.extract_extra.placeholder",
+          "tooltip": "controls.extract.extract-inputs.extract_extra.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "extract_wes",
+          "label": "controls.extract.extract-inputs.extract_wes.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--wes",
+              "title": "controls.extract.extract-inputs.extract_wes.label"
+            }
+          ],
+          "tooltip": "controls.extract.extract-inputs.extract_wes.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "extract_gene",
+          "label": "controls.cli.extract_gene.label",
+          "kind": "text",
+          "tooltip": "controls.cli.extract_gene.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "bam-subset",
+          "role": "primary",
+          "title": "actions.extract.extract-inputs.bam-subset.title",
+          "tooltip": "actions.extract.extract-inputs.bam-subset.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "subset",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--fraction",
+                "{{extract_extra}}"
+              ],
+              [
+                "{{extract_wes}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--region",
+                "{{extract_region}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--gene",
+                "{{extract_gene}}"
+              ]
+            ]
+          },
+          "advancedOnly": true
+        },
+        {
+          "id": "custom",
+          "title": "actions.extract.extract-inputs.custom.title",
+          "tooltip": "actions.extract.extract-inputs.custom.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "extract",
+              "--input",
+              "{{bam_path}}",
+              "--region",
+              "{{extract_region}}"
+            ],
+            "optionalArguments": [
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--gene",
+                "{{extract_gene}}"
+              ]
+            ]
+          },
+          "advancedOnly": true
+        }
+      ],
+      "advancedOnly": true
+    },
+    {
+      "id": "bam-tools",
+      "title": "sections.cli.bam-tools.title",
+      "iconName": "tools",
+      "textIcon": "🧰",
+      "advancedOnly": true,
+      "controls": [
+        {
+          "id": "merge_input_1",
+          "label": "controls.cli.merge_input_1.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.merge_input_1.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "merge_input_2",
+          "label": "controls.cli.merge_input_2.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.merge_input_2.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "merge_input_3",
+          "label": "controls.cli.merge_input_3.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.merge_input_3.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "merge_input_4",
+          "label": "controls.cli.merge_input_4.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.cli.merge_input_4.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "merge_output",
+          "label": "controls.cli.merge_output.label",
+          "kind": "text",
+          "tooltip": "controls.cli.merge_output.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "merge_cram",
+          "label": "controls.cli.merge_cram.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--cram",
+              "title": "controls.cli.merge_cram.label"
+            }
+          ],
+          "tooltip": "controls.cli.merge_cram.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "merge_attach_rg",
+          "label": "controls.cli.merge_attach_rg.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--attach-rg",
+              "title": "controls.cli.merge_attach_rg.label"
+            }
+          ],
+          "tooltip": "controls.cli.merge_attach_rg.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "merge_sample",
+          "label": "controls.cli.merge_sample.label",
+          "kind": "text",
+          "tooltip": "controls.cli.merge_sample.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "bam-merge",
+          "role": "primary",
+          "title": "actions.cli.bam-merge.title",
+          "tooltip": "actions.cli.bam-merge.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "reads",
+              "merge",
+              "{{merge_input_1}}",
+              "{{merge_input_2}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{merge_input_3}}"
+              ],
+              [
+                "{{merge_input_4}}"
+              ],
+              [
+                "--output",
+                "{{merge_output}}"
+              ],
+              [
+                "{{merge_cram}}"
+              ],
+              [
+                "{{merge_attach_rg}}"
+              ],
+              [
+                "--sample",
+                "{{merge_sample}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "methylation",
       "title": "sections.vcf.v066.methylation.title",
       "subtitle": "sections.vcf.v066.methylation.subtitle",
@@ -2418,131 +2611,6 @@
         }
       ],
       "advancedOnly": true
-    },
-    {
-      "id": "bam-tools",
-      "title": "sections.cli.bam-tools.title",
-      "iconName": "tools",
-      "textIcon": "🧰",
-      "advancedOnly": true,
-      "controls": [
-        {
-          "id": "merge_input_1",
-          "label": "controls.cli.merge_input_1.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.merge_input_1.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_input_2",
-          "label": "controls.cli.merge_input_2.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.merge_input_2.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_input_3",
-          "label": "controls.cli.merge_input_3.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.merge_input_3.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_input_4",
-          "label": "controls.cli.merge_input_4.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.merge_input_4.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_output",
-          "label": "controls.cli.merge_output.label",
-          "kind": "text",
-          "tooltip": "controls.cli.merge_output.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_cram",
-          "label": "controls.cli.merge_cram.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--cram",
-              "title": "controls.cli.merge_cram.label"
-            }
-          ],
-          "tooltip": "controls.cli.merge_cram.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_attach_rg",
-          "label": "controls.cli.merge_attach_rg.label",
-          "kind": "checkboxGroup",
-          "options": [
-            {
-              "id": "--attach-rg",
-              "title": "controls.cli.merge_attach_rg.label"
-            }
-          ],
-          "tooltip": "controls.cli.merge_attach_rg.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "merge_sample",
-          "label": "controls.cli.merge_sample.label",
-          "kind": "text",
-          "tooltip": "controls.cli.merge_sample.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "bam-merge",
-          "role": "primary",
-          "title": "actions.cli.bam-merge.title",
-          "tooltip": "actions.cli.bam-merge.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "reads",
-              "merge",
-              "{{merge_input_1}}",
-              "{{merge_input_2}}"
-            ],
-            "optionalArguments": [
-              [
-                "{{merge_input_3}}"
-              ],
-              [
-                "{{merge_input_4}}"
-              ],
-              [
-                "--output",
-                "{{merge_output}}"
-              ],
-              [
-                "{{merge_cram}}"
-              ],
-              [
-                "{{merge_attach_rg}}"
-              ],
-              [
-                "--sample",
-                "{{merge_sample}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        }
-      ]
     }
   ]
 }

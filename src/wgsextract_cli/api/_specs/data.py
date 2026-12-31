@@ -43,6 +43,7 @@ DATASETS: tuple[str, ...] = (
     "imputation",
     "microarray-targets",
     "mitoleaf",
+    "pgs",
     "pharmgkb",
     "phylop",
     "regulatory",
@@ -580,6 +581,10 @@ class DataGetParams(_DatasetOperation):
             from wgsextract_cli.core import ancestry_reference
 
             yield ancestry_reference.folder(os.fspath(self.library()))
+        elif ds == "pgs":
+            from wgsextract_cli.core import pgs_reference
+
+            yield pgs_reference.folder(os.fspath(self.library()))
         elif ds == "yleaf":
             yield self.library() / "yleaf"
         elif ds == "haplogrep":
@@ -752,6 +757,10 @@ class DataRemoveParams(_DatasetOperation):
             from wgsextract_cli.core import ancestry_reference
 
             yield ancestry_reference.folder(os.fspath(self.library()))
+        elif ds == "pgs":
+            from wgsextract_cli.core import pgs_reference
+
+            yield pgs_reference.folder(os.fspath(self.library()))
         elif ds == "yleaf":
             yield self.library() / "yleaf"
         elif ds == "haplogrep":

@@ -34,12 +34,17 @@ def run_raw_info(params: InspectParams) -> None:
     )
 
     if summary.detailed and params.html is not False:
+        from wgsextract_cli.core.output_location import reports_dir_for
+
         folder = params.detailed_html_folder()
-        folder.mkdir(parents=True, exist_ok=True)
+        report_dir = reports_dir_for(folder)
+        report_dir.mkdir(parents=True, exist_ok=True)
         stem = _strip_raw_suffixes(input_path)
         tag = "hfasta_info" if summary.is_haploid else "cfasta_info"
-        html_path = folder / f"{stem}_{tag}.html"
-        with tempfile.TemporaryDirectory(dir=folder, prefix=f".wgse_{tag}_") as work:
+        html_path = report_dir / f"{stem}_{tag}.html"
+        with tempfile.TemporaryDirectory(
+            dir=report_dir, prefix=f".wgse_{tag}_"
+        ) as work:
             staged_html = Path(work, html_path.name)
             staged_html.write_text(
                 render_cfasta_info_html(summary, version=__version__),

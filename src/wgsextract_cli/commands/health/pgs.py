@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import json
+import logging
 import tempfile
 from contextlib import ExitStack
+from dataclasses import replace
+from datetime import UTC
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from wgsextract_cli.api._runtime import cancel_event, report
 from wgsextract_cli.api._specs.health import HealthPgsParams
@@ -28,14 +32,248 @@ from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.variant_files import is_vcf_path
 from wgsextract_cli.policy import (
     require_allowed_pgs_license_text,
     require_allowed_pgs_score,
 )
 
 
+def _is_microarray_raw(path: Path) -> bool:
+    """True when *path* is neither a cFASTA nor a VCF/BCF file."""
+    return not is_cfasta_path(path) and not is_vcf_path(path)
+
+
+def _vcf_header_matches_imputed_sample(vcf_path: Path, expected_sample: str) -> bool:
+    """True when *vcf_path* carries ``##wgsextract_imputation=`` for *expected_sample*."""
+    if not vcf_path.is_file() or vcf_path.stat().st_size == 0:
+        return False
+    opener = gzip.open if vcf_path.suffix in (".gz", ".bgz") else open
+    has_imputation_tag = False
+    try:
+        with opener(vcf_path, "rt", encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                if line.startswith("##wgsextract_imputation="):
+                    has_imputation_tag = True
+                elif line.startswith("#CHROM"):
+                    samples = line.rstrip("\r\n").split("\t")[9:]
+                    return has_imputation_tag and expected_sample in samples
+                elif not line.startswith("#"):
+                    break
+    except OSError:
+        return False
+    return False
+
+
+def _manifest_record_matches_file(item: dict[str, object], path: Path) -> bool:
+    """Verify a manifest file record against *path*'s size, mtime and fingerprint."""
+    from datetime import datetime
+
+    from wgsextract_cli.core.results import fingerprint
+
+    try:
+        resolved = str(path.expanduser().resolve())
+        recorded_path = str(Path(str(item.get("path", ""))).expanduser().resolve())
+    except OSError:
+        return False
+    if recorded_path != resolved:
+        return False
+    try:
+        stat_info = path.stat()
+    except OSError:
+        return False
+    recorded_size = item.get("size_bytes")
+    if recorded_size is None or int(str(recorded_size)) != stat_info.st_size:
+        return False
+    recorded_mtime = item.get("mtime")
+    if not isinstance(recorded_mtime, str) or not recorded_mtime:
+        return False
+    actual_mtime = datetime.fromtimestamp(stat_info.st_mtime, UTC).isoformat()
+    if recorded_mtime != actual_mtime:
+        return False
+    recorded_fp = item.get("fingerprint")
+    if not isinstance(recorded_fp, str) or not recorded_fp:
+        return False
+    actual_fp = fingerprint(path)
+    return actual_fp is not None and actual_fp == recorded_fp
+
+
+_ALL_AUTOSOMES = frozenset(f"chr{i}" for i in range(1, 23))
+
+
+def _manifest_imputation_settings_compatible(
+    payload: dict[str, Any],
+    output_item: dict[str, Any],
+    *,
+    required_chroms: frozenset[str] = _ALL_AUTOSOMES,
+) -> bool:
+    """Verify the cached imputation run covered *required_chroms* with
+    PGS-compatible quality thresholds (not a single-chromosome or filtered subset)."""
+    metrics: dict[str, Any] = {}
+    for source in (payload.get("metrics"), output_item.get("metrics")):
+        if isinstance(source, dict):
+            metrics.update(source)
+    raw_chroms = metrics.get("chromosomes")
+    if not isinstance(raw_chroms, str) or not raw_chroms.strip():
+        return False
+    covered = {
+        c if c.startswith("chr") else f"chr{c}"
+        for part in raw_chroms.split(",")
+        if (c := part.strip())
+    }
+    if not (required_chroms <= covered):
+        return False
+    if metrics.get("min_info") is not None:
+        return False
+    min_gp = metrics.get("min_gp")
+    if min_gp is not None:
+        try:
+            if float(min_gp) > 0.95:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
+def _manifest_matches_raw_imputation(vcf_path: Path, raw_input: Path) -> bool:
+    """Require a successful sibling result manifest confirming *vcf_path* was
+    imputed from the current *raw_input* (matching path, size, mtime, fingerprint,
+    autosomal chromosome coverage, and compatible thresholds)."""
+    from wgsextract_cli.core import online_only, read_scope
+    from wgsextract_cli.core.results import manifest_path_for
+
+    manifest = manifest_path_for(vcf_path)
+    if (
+        not read_scope.may_follow(manifest)
+        or not online_only.may_read(manifest)
+        or not manifest.is_file()
+    ):
+        return False
+    try:
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if payload.get("status") != "ok":
+        return False
+    inputs = payload.get("inputs") or []
+    matched_input = any(
+        isinstance(item, dict)
+        and item.get("role") == "raw_input"
+        and _manifest_record_matches_file(item, raw_input)
+        for item in inputs
+    )
+    if not matched_input:
+        return False
+    outputs = payload.get("outputs") or []
+    return any(
+        isinstance(item, dict)
+        and item.get("role") == "imputed_variants"
+        and _manifest_record_matches_file(item, vcf_path)
+        and _manifest_imputation_settings_compatible(payload, item)
+        for item in outputs
+    )
+
+
+def _find_existing_imputed_vcf(raw_input: Path, outdir: Path) -> Path | None:
+    """Locate an existing imputed VCF previously created from *raw_input*."""
+    from wgsextract_cli.core import online_only, read_scope
+    from wgsextract_cli.core.microarray.raw_to_vcf import _sanitize_sample_name
+
+    stem = input_stem(raw_input)
+    expected_sample = _sanitize_sample_name(raw_input)
+    raw_mtime = raw_input.stat().st_mtime if raw_input.is_file() else 0.0
+    candidates = (
+        outdir / f"{stem}_imputed.vcf.gz",
+        raw_input.parent / f"{stem}_imputed.vcf.gz",
+        outdir / f"{stem}_imputed" / "imputed.vcf.gz",
+        raw_input.parent / f"{stem}_imputed" / "imputed.vcf.gz",
+        outdir / "imputed.vcf.gz",
+        raw_input.parent / "imputed.vcf.gz",
+    )
+    for candidate in candidates:
+        if not read_scope.may_follow(candidate) or not online_only.may_read(candidate):
+            continue
+        if not _vcf_header_matches_imputed_sample(candidate, expected_sample):
+            continue
+        if candidate.stat().st_mtime < raw_mtime:
+            continue
+        if not _manifest_matches_raw_imputation(candidate, raw_input):
+            continue
+        return candidate
+    return None
+
+
+def run_auto_impute(impute_params: Any) -> Any:
+    from wgsextract_cli.api._runtime import execute
+    from wgsextract_cli.commands.call.imputation import run_impute
+
+    return execute(impute_params, run_impute)
+
+
+def _resolve_microarray_imputed_vcf(
+    params: HealthPgsParams, outdir: Path
+) -> tuple[Path, bool]:
+    """Return ``(imputed_vcf, newly_imputed)`` for a consumer microarray input."""
+    if params.build != "GRCh38":
+        raise UsageError(
+            "Microarray PGS scoring imputes to GRCh38; pass --build GRCh38."
+        )
+    existing = _find_existing_imputed_vcf(params.input, outdir)
+    if existing is not None:
+        logging.info("Reusing existing imputed VCF for PGS: %s", existing)
+        return existing, False
+    report("pgs", "Imputing microarray raw file to GRCh38 VCF before scoring")
+    from wgsextract_cli.api._specs.call_variants import CallImputeParams
+
+    impute_outdir = outdir / f"{input_stem(params.input)}_imputed"
+    impute_result = run_auto_impute(
+        CallImputeParams(
+            raw_input=params.input,
+            ref=params.ref,
+            outdir=impute_outdir,
+            emit_raw=False,
+        )
+    )
+    imputed_vcf = next(
+        (
+            Path(out.path)
+            for out in impute_result.outputs
+            if out.role == "imputed_variants"
+        ),
+        impute_outdir / "imputed.vcf.gz",
+    )
+    if not imputed_vcf.is_file():
+        raise WGSExtractError(f"Automatic imputation did not produce {imputed_vcf}.")
+    return imputed_vcf, True
+
+
+def _resolve_pgs_build(
+    params: HealthPgsParams, *, is_cfasta: bool, is_microarray: bool
+) -> Literal["GRCh37", "GRCh38"]:
+    """Determine ``GRCh37`` or ``GRCh38`` from ``--build`` or the input file."""
+    from wgsextract_cli.core.pgs_inputs import resolve_pgs_input_build
+
+    resolved = resolve_pgs_input_build(
+        params.input,
+        params.build,
+        is_cfasta=is_cfasta,
+        is_microarray=is_microarray,
+    )
+    return "GRCh37" if resolved == "GRCh37" else "GRCh38"
+
+
 def run_pgs(params: HealthPgsParams) -> None:
     is_cfasta = is_cfasta_path(params.input)
+    is_microarray = _is_microarray_raw(params.input)
+    resolved_build = _resolve_pgs_build(
+        params, is_cfasta=is_cfasta, is_microarray=is_microarray
+    )
+    if params.build is None:
+        params = replace(params, build=resolved_build)
+    if is_microarray and resolved_build != "GRCh38":
+        raise UsageError(
+            "Microarray PGS scoring imputes to GRCh38; pass --build GRCh38."
+        )
     if params.confident_bed and not params.ref and not is_cfasta:
         raise UsageError("--confident-bed requires an indexed --ref FASTA.")
     tools = [
@@ -48,12 +286,27 @@ def run_pgs(params: HealthPgsParams) -> None:
     outdir.mkdir(parents=True, exist_ok=True)
     scorings = _scoring_files(params, outdir)
     confident = (
-        pgs.ConfidentBed(params.confident_bed, params.build)
+        pgs.ConfidentBed(params.confident_bed, resolved_build)
         if params.confident_bed
         else None
     )
     result = current_result()
-    result.add_input(params.input, "vcf")
+    effective_params = params
+    if is_microarray:
+        imputed_vcf, newly_imputed = _resolve_microarray_imputed_vcf(params, outdir)
+        effective_params = replace(params, input=imputed_vcf)
+        result.add_input(params.input, "raw_input")
+        result.add_input(imputed_vcf, "imputed_vcf")
+        warn(
+            "pgs_imputed_microarray",
+            "Polygenic scores computed from an imputed microarray are less accurate "
+            "than scores from direct whole-genome sequencing (VCF/gVCF/cFASTA).",
+            source=str(params.input),
+            imputed_vcf=str(imputed_vcf),
+            reused_existing_imputation=not newly_imputed,
+        )
+    else:
+        result.add_input(params.input, "cfasta" if is_cfasta else "vcf")
     for scoring in scorings:
         result.add_input(scoring.path, "pgs_scoring_file")
     if params.confident_bed:
@@ -71,21 +324,21 @@ def run_pgs(params: HealthPgsParams) -> None:
             handles.callback(reference.close)
         directory = Path(work)
         genotypes = pgs.Genotypes(
-            params.input,
+            effective_params.input,
             directory / "calls.sqlite",
-            params.sample,
-            params.build,
+            effective_params.sample,
+            resolved_build,
             scorings,
         )
         handles.callback(genotypes.close)
         states = (
             None
             if is_cfasta
-            else _reference_evidence(params, genotypes, reference, directory)
+            else _reference_evidence(effective_params, genotypes, reference, directory)
         )
         projection = _Projection()
         for index, scoring in enumerate(scorings):
-            calibration, reference_problem = _calibration(scoring, params)
+            calibration, reference_problem = _calibration(scoring, effective_params)
             report("pgs", "Matching alleles and summing effect dosages")
             plink_work = directory / f"plink-{index}"
             if params.plink2_check:
@@ -105,13 +358,16 @@ def run_pgs(params: HealthPgsParams) -> None:
             data["reference_evidence"] = (
                 states[0].describe(states[1], index) if states else None
             )
+            if is_microarray:
+                data["imputed_from_microarray"] = True
+                data["imputed_vcf"] = str(effective_params.input)
             if (
                 calibration is not None
                 and data["match_rate"] >= data["minimum_match_rate"]
             ):
                 projection.project(
                     calibration.reference,
-                    params,
+                    effective_params,
                     genotypes.sample,
                     directory,
                     confident,
@@ -171,8 +427,19 @@ def needs_calibration_reference(
     without treating them as required in estimates. A cached online-only
     Catalog file falls back to its ID.
     """
+    effective_build = params.build
+    if effective_build is None:
+        try:
+            is_cfasta = is_cfasta_path(params.input)
+            effective_build = _resolve_pgs_build(
+                params,
+                is_cfasta=is_cfasta,
+                is_microarray=_is_microarray_raw(params.input),
+            )
+        except Exception:
+            effective_build = "GRCh38"
     return pgs_reference.needs_calibration_reference_for(
-        build=params.build,
+        build=effective_build,
         scoring_file=params.scoring_file,
         pgs_id=params.pgs_id,
         pgs_ids=params.pgs_ids,
@@ -184,13 +451,15 @@ def needs_calibration_reference(
 
 
 def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFile]:
+    build = params.build
+    assert build is not None
     ids = selected_pgs_ids(params, strict=True)
     if not params.scoring_file and not ids:
         raise UsageError("Choose --trait, --pgs-id, --pgs-ids or --scoring-file.")
     warn("pgs_research_only", pgs.DISCLAIMER)
     report("pgs", "Reading scoring files")
     if params.scoring_file:
-        scoring = pgs.ScoringFile(params.scoring_file, params.build)
+        scoring = pgs.ScoringFile(params.scoring_file, build)
         if score_id := scoring.metadata.get("pgs_id"):
             require_allowed_pgs_score(score_id)
         if license_header := scoring.metadata.get("license"):
@@ -208,9 +477,15 @@ def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFil
                 "This PGS ID is not in the curated list; review its publication and licence.",
                 **({"pgs_id": pgs_id} if len(ids) > 1 else {}),
             )
-        path = pgs.catalog_file(pgs_id, params.build, outdir / "pgs_catalog")
+        reflib = pgs_reference.library_for(str(params.ref) if params.ref else None)
+        ref_catalog = pgs_reference.catalog_folder(reflib)
+        has_ref_pair = (ref_catalog / f"{pgs_id}_{build}.txt.gz").is_file() and (
+            ref_catalog / f"{pgs_id}.json"
+        ).is_file()
+        catalog_dir = ref_catalog if has_ref_pair else outdir / "pgs_catalog"
+        path = pgs.catalog_file(pgs_id, build, catalog_dir)
         scoring = pgs.ScoringFile(
-            path, params.build, catalog_metadata=path.parent / f"{pgs_id}.json"
+            path, build, catalog_metadata=path.parent / f"{pgs_id}.json"
         )
         if scoring.metadata.get("pgs_id") != pgs_id:
             raise UsageError(
@@ -365,6 +640,7 @@ def _reference_evidence(
             "and stay missing.",
         )
     report("pgs", "Reading reference evidence (gVCF) at the scored sites")
+    assert params.build is not None
     states = pgs.EvidenceStates(
         gvcf_read,
         genotypes.db,
@@ -480,6 +756,8 @@ def _calibration(
 ) -> tuple[_Calibration | None, str | None]:
     """The calibration of this exact scoring file, when the reference has one,
     or why the reference couldn't be loaded."""
+    if params.build is None:
+        return None, None
     pgs_id = pgs_reference.calibrated_score_id(
         scoring.provenance()["sha256"], params.build
     )

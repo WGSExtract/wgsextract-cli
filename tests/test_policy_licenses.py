@@ -148,6 +148,7 @@ def test_rights_json_and_yleaf_trees_have_zero_drift_with_licenses_json() -> Non
         "ancestry-regions-1",
         "ancestry-painting-1",
         "ancestry-painting-2",
+        "ancestry-painting-3",
     ):
         assert ancestry.license == rights[entry_id]["license"]
         assert ancestry.license_url == rights[entry_id]["license_url"]
