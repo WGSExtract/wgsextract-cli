@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, webkit } from "playwright";
 import { slugFor } from "./browser.mjs";
+import { assertLibraryCoverage, libraryPersonRow } from "./installed-coverage-library.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -61,8 +62,8 @@ try {
     await offline.waitFor({ state: "hidden" });
     await go("");
   }
-  const fileRow = page.getByRole("row").filter({ hasText: "reginald-mcdonald.GRCh38.30x.cram" });
-  await fileRow.waitFor();
+  const personRow = libraryPersonRow(page, "Reginald");
+  await personRow.waitFor();
   const library = await request("/v1/library?include_unlisted=1");
   const person = library.people.find(({ name }) => name === "Reginald");
   const source = person?.files.find(({ kind }) => kind === "CRAM");
@@ -99,7 +100,7 @@ try {
       const job = await request(`/api/next/jobs/${id}`, undefined, Math.max(1, deadline - Date.now()));
       if (job.status === "succeeded") {
         await go(`jobs/${id}`);
-        return;
+        return id;
       }
       assert.ok(["queued", "running"].includes(job.status), JSON.stringify(job.error));
       await new Promise((resolve) => setTimeout(resolve, Math.min(300, Math.max(0, deadline - Date.now()))));
@@ -114,7 +115,7 @@ try {
   assert.equal(await result.getByText("Mean depth", { exact: true }).count(), 0);
   await shot("sampled-job-result");
 
-  await coverageJob("exact", { with_bins: true, table_format: "tsv" });
+  const exactJobId = await coverageJob("exact", { with_bins: true, table_format: "tsv" });
   await result.getByText("Whole file · Measured").waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
   await result.getByText("Reference N gaps not excluded", { exact: true }).first().waitFor();
   await result.getByRole("table", { name: "Chromosome coverage" }).getByRole("cell", { name: "<0.1×" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
@@ -141,7 +142,10 @@ try {
   await shot("person-table");
 
   await go("");
-  await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
+  const exactOutcome = await request(`/api/next/jobs/${exactJobId}/coverage`);
+  const measuredLibrary = await request("/v1/library?include_unlisted=1");
+  assertLibraryCoverage(measuredLibrary, person.id, source.id, exactJobId, exactOutcome);
+  await personRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await shot("library-measured");
 
   await go(`task/microarray/${slugFor(person.id)}`);
