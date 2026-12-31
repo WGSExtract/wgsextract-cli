@@ -2597,7 +2597,9 @@ def test_2290_fixture_repo_fails_without_tests(
         == 1
     )
     guidance = summary.read_text(encoding="utf-8")
-    assert "docs/ci_routing.md#bugfix-redgreen-check-2290-2607" in guidance
+    # Keep the document path separate from its anchor for input discovery.
+    guide_path = "docs/ci_routing.md"
+    assert f"{guide_path}#bugfix-redgreen-check-2290-2607" in guidance
     assert "owner or an owner-account agent" in guidance
     assert "documented good-faith best effort" in guidance
     assert "Do not use it to dismiss failures" in guidance

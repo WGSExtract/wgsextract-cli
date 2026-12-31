@@ -240,8 +240,9 @@ def test_distinct_files_and_single_inputs_keep_original_paths(tmp_path, monkeypa
         r1=alias, r2=second, species="dog", ref=tmp_path / "ref.fa"
     )
 
-    def record_pet(params, *, explicit_read_pair=False):
+    def record_pet(params, *, explicit_read_pair=False, saved_read_pair=False):
         assert explicit_read_pair is False
+        assert saved_read_pair is False
         calls.append(params)
 
     monkeypatch.setattr(pet, "run_pet", record_pet)
