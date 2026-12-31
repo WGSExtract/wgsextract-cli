@@ -203,8 +203,9 @@ def evaluate_policy(
             return PolicyDecision(
                 status="error-unapproved-exemption",
                 bug_issues=bugs,
-                error=f"Only the repository owner ({EXEMPT_LABEL_OWNER}) may apply "
-                f"'{EXEMPT_LABEL}'. Ask the owner to review the reason and apply the label.",
+                error=f"Only the '{EXEMPT_LABEL_OWNER}' account may apply "
+                f"'{EXEMPT_LABEL}'. After documenting the evidence, have the "
+                "owner or an owner-account agent apply the label.",
             )
         return PolicyDecision(
             status="error-missing-reason",

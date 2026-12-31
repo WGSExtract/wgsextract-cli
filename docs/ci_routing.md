@@ -2111,8 +2111,10 @@ for timing, slots and exceptions.
    and resolve conflicts at that point. Before merging a bug topic, record the
    regression selector, the base and topic SHAs and the matching red and green
    logs. The hosted gate accepts matching assertion failures, not collection
-   errors or timeouts. It supports Python, GUI Node or browser tests; Go alone
-   cannot qualify. Accept a topic only when its handoff's
+   errors or timeouts. It supports Python, GUI Node or browser tests, Go daemon
+   tests and supported tool tests under the [replay rules](#bugfix-redgreen-check-2290-2607).
+   Go daemon tests can qualify without a Python or GUI red, but cannot excuse
+   failures on head, crashed parent runs or timeouts. Accept a topic only when its handoff's
    `Wait handed to supervisor:` line is `none`; launch any other wait and
    resume the topic when it ends ([agent handoffs](developer_setup.md#agent-handoffs)).
 2. Before opening the draft, run the [batch preflight](#batch-preflight),
@@ -2120,14 +2122,17 @@ for timing, slots and exceptions.
    and before readiness. Start the PR body with one line,
    `(AI): Closes #123, Closes #456`, repeating `Closes` for each issue whose
    acceptance criteria the batch meets. Use `Part of #N` for partial work.
-   Include one row per bug with links to its evidence or an owner-approved
-   reason: the hosted gate proves only one matching failure per PR. Open one
-   draft PR and start a fresh accumulator from `main`. Post an `(AI):` comment
+   Include one row per bug with links to its red/green evidence: the hosted
+   gate proves only one matching failure per PR. Put a fix that needs an
+   exemption in a separate PR from testable fixes and follow the
+   [exemption procedure](#bugfix-redgreen-check-2290-2607); the label is PR-wide.
+   Open one draft PR and start a fresh accumulator from `main`. Post an `(AI):` comment
    on each included issue with the draft link and validation evidence.
 3. Before readiness, copy each retained topic's commit subject and issue
    number into the PR body's `Topics` section. The squash commit uses the PR
    title and description. Keep closing keywords on the first line, not in
-   `Topics`. Do not split routine batches into per-issue PRs.
+   `Topics`. Do not split routine batches into per-issue PRs, except to keep
+   fixes needing an exemption separate from testable fixes.
 4. Fix failures on the batch branch. If a topic breaks the batch and has no
    quick fix, revert its merge with `git revert -m 1` and defer dependent
    topics. Remove the affected closing references, red/green rows and `Topics`

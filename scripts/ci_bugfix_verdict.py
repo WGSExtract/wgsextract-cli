@@ -62,9 +62,14 @@ VerdictClass = Literal[
 VerdictOutcome = Literal["pass", "fail"]
 RECOVERY_HINT = (
     "Add or strengthen a test that reproduces the bug on the parent. "
-    "For an unsupported or untestable fix, put a 'No-regression-test: <reason>' "
-    f"line in the PR body and wait for the owner to apply '{EXEMPT_LABEL}' before "
-    "re-running all checks. Agents must never apply or remove that label."
+    "For an unsupported or untestable fix, follow the exemption procedure in "
+    "docs/ci_routing.md#bugfix-redgreen-check-2290-2607. After documented good-faith "
+    "best effort, record concrete attempts, why no meaningful red is available, "
+    "alternate validation and limitations, and a 'No-regression-test: <reason>' "
+    "line in the PR body. The owner or an owner-account agent may then apply "
+    f"'{EXEMPT_LABEL}' without individual owner sign-off before re-running all checks. "
+    "Do not use it to dismiss failures or because of cost alone; keep testable "
+    "fixes in a separate PR and retain all other gates."
 )
 
 
