@@ -38,6 +38,7 @@
     query,
     href,
     moreLabel,
+    displayedIntroduction,
     library,
     jobsApi,
     jobs,
@@ -58,6 +59,7 @@
     /** A link to this tool on the same task page. */
     href: (op?: string, matrix?: boolean) => string;
     moreLabel?: string;
+    displayedIntroduction?: string;
     library?: Library;
     jobsApi: JobsApi;
     jobs?: ReadonlyMap<string, Job>;
@@ -256,6 +258,7 @@
         repair={query.get("repair")}
         selector={query.get("selector")}
         {moreLabel}
+        {displayedIntroduction}
         {onEdited}
         {onSubmitted}
       />

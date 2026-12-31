@@ -453,6 +453,9 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
     const timer = setTimeout(() => {
       pendingTimers.delete(timer);
       job.status = "succeeded";
+      if (op === "library/examples/get" && params.id === "test-genome") {
+        state.testGenomeInstalled = true;
+      }
       job.finished = new Date().toISOString();
       job.result = { status: "succeeded", metrics: {}, outputs: [] };
       if (generation === mockStepGeneration) {
@@ -570,9 +573,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
       });
     }
     const op = referenceDownloadOp(payload);
-    if (op === "library/examples/get") {
-      state.testGenomeInstalled = true;
-    } else if (op === "data/get" && (targetId === "aadr" || targetId === "microarray-targets")) {
+    if (op === "data/get" && (targetId === "aadr" || targetId === "microarray-targets")) {
       state.aadrInstalled = true;
     } else if (op === "ref/get") {
       state.installedGenomes.add(targetId);
@@ -1523,7 +1524,8 @@ async function runAssertion(page, assertion, { observer, timeoutMs, signal, log 
       break;
     }
     case "text": {
-      const target = page.getByText(assertion.text, { exact: assertion.exact }).first();
+      const scope = assertion.region ? page.getByRole("region", { name: assertion.region, exact: true }) : page;
+      const target = scope.getByText(assertion.text, { exact: assertion.exact }).first();
       await target.waitFor({ state: "visible", timeout: timeoutMs });
       log(`Assert text: "${assertion.text}"`);
       break;

@@ -89,12 +89,20 @@ jobs:
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
+          # Never retain a receipt from a previous build, even if this build fails.
+          foreach ($receipt in @("out/native-paths/bwa-mem2.avx512bw.json", "out/conda/win-64/bwa-mem2.avx512bw.json")) {
+            if (Test-Path -LiteralPath $receipt -ErrorAction Stop) {
+              Remove-Item -LiteralPath $receipt -ErrorAction Stop
+            }
+          }
           $recipes = Get-ChildItem packaging/windows/recipes -Directory |
             Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2', 'wgse-deepvariant', 'bwa-mem3' } |
             ForEach-Object { '--recipe'; $_.FullName }
           pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id @recipes `
             --output-dir out/conda --target-platform win-64
+          if ($LASTEXITCODE) { throw "Windows tools package build failed" }
           Copy-Item out/msys2-packages-used.txt out/conda/win-64/
+          Copy-Item out/native-paths/bwa-mem2.avx512bw.json out/conda/win-64/ -ErrorAction Stop
 
       - name: Qualify the unpublished bwa-mem3 candidate
         if: github.event_name == 'pull_request' || inputs.release_tag == '' || inputs.bwa_mem3_only
@@ -139,6 +147,7 @@ jobs:
             out/conda/win-64/*.conda
             !out/conda/win-64/wgse-bwa-mem3-*.conda
             out/conda/win-64/msys2-packages-used.txt
+            out/conda/win-64/bwa-mem2.avx512bw.json
           if-no-files-found: error
 
   cuda-aligners:

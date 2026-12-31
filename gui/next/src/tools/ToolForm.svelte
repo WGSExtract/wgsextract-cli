@@ -95,6 +95,7 @@
     repair,
     selector,
     moreLabel,
+    displayedIntroduction,
     onEdited,
     onSubmitted,
   }: {
@@ -108,6 +109,7 @@
     jobsApi: JobsApi;
     linkedFiles?: string[];
     moreLabel?: string;
+    displayedIntroduction?: string;
     onEdited?: () => void;
     onSubmitted?: (id: string) => void;
   } = $props();
@@ -889,7 +891,7 @@
 {:else if !operation}
   <p role="status">{formText.loadingToolOptions}</p>
 {:else}
-  <ToolInstructions {slug} {recipe} />
+  <ToolInstructions {slug} {recipe} {displayedIntroduction} />
   {#if opRestrictions.length}
     <UseTypeNotice restrictions={opRestrictions} />
   {/if}

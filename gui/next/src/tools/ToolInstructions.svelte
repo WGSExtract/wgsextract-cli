@@ -5,12 +5,13 @@
   import { toolLearnHref } from "./learn-links.ts";
   import type { Recipe } from "./recipe-types.ts";
 
-  let { slug, recipe }: { slug: string; recipe?: Recipe } = $props();
+  let { slug, recipe, displayedIntroduction }: { slug: string; recipe?: Recipe; displayedIntroduction?: string } =
+    $props();
   const lessonHref = $derived(toolLearnHref(slug, recipe?.topic));
   const additionalLesson = $derived(recipe?.lesson && recipe.lesson !== recipe.summary ? recipe.lesson : undefined);
 </script>
 
-{#if recipe?.summary}<p class="summary">{recipe.summary}</p>{/if}
+{#if recipe?.summary && recipe.summary !== displayedIntroduction}<p class="summary">{recipe.summary}</p>{/if}
 {#if recipe?.externalLink}
   <p class="external-guide">
     {#if recipe.externalLink.intro}{recipe.externalLink.intro}

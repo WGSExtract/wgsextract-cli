@@ -301,6 +301,7 @@
           {query}
           href={(op?: string, matrix?: boolean) => partHref(active.tool.slug, op, matrix)}
           moreLabel={guidedKind ? undefined : t.allOptions}
+          displayedIntroduction={task?.id === "hirisplex-s" ? task.about : undefined}
           onEdited={() => (edited = inferenceContext)}
           {...tools}
         />

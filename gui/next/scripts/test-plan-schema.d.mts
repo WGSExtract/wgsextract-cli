@@ -42,6 +42,7 @@ export interface PlanAction {
 
 export interface PlanAssertion {
   type: string;
+  region?: string;
   pattern?: string;
   name?: string;
   text?: string;
