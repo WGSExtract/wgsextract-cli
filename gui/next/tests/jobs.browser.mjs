@@ -2475,6 +2475,84 @@ for (const navigateBeforeCompletion of [false, true]) {
   );
 }
 
+test(
+  "Jobs selected history removal keeps hidden selections and the dialog snapshot",
+  { timeout: 60_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t, { installClock: true });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const finishedJob = (index) => ({
+      id: `h${index}`,
+      op: "qc/coverage",
+      status: "succeeded",
+      created: `2026-12-06T0${8 - index}:00:00Z`,
+      finished: `2026-12-06T0${8 - index}:10:00Z`,
+      output_count: 1,
+    });
+    let jobs = Array.from({ length: 7 }, (_, index) => finishedJob(index + 1));
+    const requests = [];
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+    await page.route(listUrl, (route) => route.fulfill({ json: { jobs, complete: true } }));
+    await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+    await page.route("**/v1/job-history/**", (route) => {
+      const request = route.request();
+      assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
+      const ids = request.postDataJSON()?.ids ?? [];
+      requests.push({ method: request.method(), ids });
+      const removed = jobs.filter((job) => ids.includes(job.id)).map((job) => job.id);
+      jobs = jobs.filter((job) => !removed.includes(job.id));
+      return route.fulfill({ json: { removed } });
+    });
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+    const history = page.getByRole("region", { name: "History", exact: true });
+    const more = history.locator(".history-more");
+    const h7 = history.locator('[data-job-id="h7"]');
+    const h5 = history.locator('[data-job-id="h5"]');
+    const h0 = history.locator('[data-job-id="h0"]');
+    await more.click();
+    await h7.getByRole("checkbox").check();
+    await more.click();
+    await h7.waitFor({ state: "detached" });
+    await h5.getByRole("checkbox").check();
+    const selected = history.getByRole("button", { name: "Remove selected (1)", exact: true });
+    await selected.click();
+    const dialog = page.getByRole("dialog");
+    const keep = dialog.getByRole("button", { name: "Keep history", exact: true });
+    await keep.waitFor();
+
+    jobs = [finishedJob(0), ...jobs];
+    const refreshed = page.waitForResponse(listUrl);
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await page.clock.runFor(100);
+    await refreshed;
+    await h0.waitFor();
+    await h5.waitFor({ state: "detached" });
+    assert.equal(await keep.evaluate((el) => el === document.activeElement), true);
+    await dialog.getByRole("button", { name: "Remove from history", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const heading = history.getByRole("heading", { name: "History", exact: true });
+    await page.waitForFunction((element) => element === document.activeElement, await heading.elementHandle());
+    assert.deepEqual(
+      requests,
+      [{ method: "POST", ids: ["h5"] }],
+      "confirm must use only visible IDs captured when opening"
+    );
+
+    await more.click();
+    await h7.waitFor();
+    assert.equal(await h7.getByRole("checkbox").isChecked(), true, "hidden selection remains remembered");
+    assert.equal(await h0.getByRole("checkbox").isChecked(), false, "new history was never selected");
+    assert.equal(await h5.count(), 0);
+    assert.deepEqual(jobs.map((job) => job.id).sort(), ["h0", "h1", "h2", "h3", "h4", "h6", "h7"]);
+  }
+);
+
 async function checkHistoryConfirmation(t, mode) {
   const { page, url } = await openBrowser(t, { installClock: true });
   await page.addInitScript(() => {
