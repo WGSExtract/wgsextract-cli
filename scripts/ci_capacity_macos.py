@@ -31,6 +31,9 @@ LOCAL_CALL = re.compile(
     r"""\buses['"]?\s*:\s*['"]?\./\.github/workflows/([\w.-]+\.ya?ml)"""
 )
 PENDING_MAC_EXCLUSIONS = {
+    "macos_aligner_promotion.yml": (
+        "Ubuntu-only validation and publication; no reusable workflow calls."
+    ),
     "os_tests.yml": "Reusable-only; the caller supplies and budgets the runner.",
 }
 
