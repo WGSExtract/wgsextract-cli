@@ -414,9 +414,8 @@ func TestDirectoryEnumerationProtectedByWithoutMaterialization(t *testing.T) {
 	}
 }
 
-// Finding 9 (P1): Native version matches Python combine_library() byte-for-byte,
-// Windows BirthTimeNs separates Python generation stamp from internal ChangeTime,
-// and native GET version is accepted by real Python LibraryRegistry.edit_person!
+// Python consumes browse fingerprints and implements the matching file-version format;
+// Go enforces versions. Windows BirthTimeNs separates Python generation stamps from ChangeTime.
 func TestPythonVersionCompatibilityAndBirthTimeStamp(t *testing.T) {
 	t.Run("FileStampBirthTimeVsChangeTime", func(t *testing.T) {
 		st1 := FileStamp{Dev: 1, Ino: 2, Size: 100, MtimeNs: 1000, CtimeNs: 2000, BirthTimeNs: 500}
@@ -434,18 +433,81 @@ func TestPythonVersionCompatibilityAndBirthTimeStamp(t *testing.T) {
 		}
 	})
 
-	t.Run("NativeVersionAcceptedByPythonEditPerson", func(t *testing.T) {
+	t.Run("NativeBrowseFileVersionMatchesPython", func(t *testing.T) {
 		pyBin, srcDir := findRepoPython(t)
-		if pyBin == "" {
-			t.Skip("repo Python environment not available")
+		bam := buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n")
+		// Fingerprints treat files as bytes. Vary the padding so an off-by-one
+		// middle sample changes the digest; an odd size exercises floor division.
+		sampled := make([]byte, 4*4096+1)
+		for i := range sampled {
+			sampled[i] = byte(i % 251)
 		}
+		copy(sampled, bam)
+		for _, tc := range []struct {
+			name string
+			data []byte
+		}{
+			{"WholeFile", bam},
+			{"OddSizeSampled", sampled},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root := realTempDir(t)
+				name := "josé-garcía.bam"
+				path := filepath.Join(root, name)
+				writeFile(t, path, tc.data)
+				dir, err := confined.OpenDirNoFollow(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer dir.Close()
+				fingerprint, stamp, err := ComputeBrowseFingerprint(dir, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				version := ComputeFileVersion(path, stamp, fingerprint)
+				if version == "" {
+					t.Fatal("native browse file version is empty")
+				}
 
+				// Call the surviving Python browse implementation, not a copy of its hashing logic.
+				cmd := exec.Command(pyBin, "-c", `
+import json, sys
+from pathlib import Path
+from wgsextract_cli.server.library_browse import _file_version, _fingerprint
+
+root = Path(sys.argv[1])
+name = sys.argv[2]
+path = root / name
+info = path.stat()
+with path.open("rb") as stream:
+    fingerprint = _fingerprint(stream, info)
+print(json.dumps({"fingerprint": fingerprint, "version": _file_version(root, (name,), info, fingerprint)}))
+`, root, name)
+				cmd.Env = append(os.Environ(), "PYTHONPATH="+srcDir)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("Python browse file version: %v\n%s\nInstall the locked dependencies from the repo root with `pixi install --locked -e dev`, then run `pixi run --locked -e dev go -C daemon test ./internal/library`.", err, out)
+				}
+				var result struct {
+					Fingerprint string `json:"fingerprint"`
+					Version     string `json:"version"`
+				}
+				if err := json.Unmarshal(bytes.TrimSpace(out), &result); err != nil {
+					t.Fatalf("unmarshal Python browse result %q: %v", out, err)
+				}
+				if result.Fingerprint != fingerprint || result.Version != version {
+					t.Fatalf("browse identity mismatch: Python=%+v Go fingerprint=%s version=%s", result, fingerprint, version)
+				}
+			})
+		}
+	})
+
+	t.Run("NativeVersionAcceptedByEditPerson", func(t *testing.T) {
 		root := realTempDir(t)
 		regDir := realTempDir(t)
 		regPath := filepath.Join(regDir, "library.json")
 
-		// Populate a realistic folder with BAM (with header build), uncompressed FASTQ (becomes needs_fix on enrichment),
-		// and a non-ASCII person folder name to exercise Python's ensure_ascii=True canonical JSON!
+		// Keep the original mixed-file, non-ASCII folder fixture for native snapshot/edit coverage.
 		personDir := filepath.Join(root, "josé-garcía")
 		writeFile(t, filepath.Join(personDir, "sample.bam"), buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n"))
 		writeFile(t, filepath.Join(personDir, "reads.fastq"), []byte("@r1\nACGT\n+\nIIII\n"))
@@ -463,46 +525,51 @@ func TestPythonVersionCompatibilityAndBirthTimeStamp(t *testing.T) {
 		}
 		personID := snap.People[0].ID
 
-		// Invoke REAL Python LibraryRegistry.edit_person with Go's snap.Version!
-		pyScript := `
-import json, sys
-from pathlib import Path
-from wgsextract_cli.server.library_registry import LibraryRegistry
-from wgsextract_cli.server.operations import PathGuard
-
-root, reg_path, person_id, go_version = sys.argv[1:5]
-guard = PathGuard([Path(root)])
-reg = LibraryRegistry(Path(reg_path))
-rev = reg.edit_person(person_id, go_version, {"name": "Jose Updated", "note": "Verified interop"}, guard, guard)
-print(json.dumps(rev))
-`
-		cmd := exec.Command(pyBin, "-c", pyScript, root, regPath, personID, snap.Version)
-		cmd.Env = append(os.Environ(), "PYTHONPATH="+srcDir)
-		out, err := cmd.CombinedOutput()
+		rev, err := svc.EditPerson(context.Background(), personID, EditPersonRequest{
+			Version: snap.Version, Name: "Jose Updated", Note: "Verified edit", HasNote: true,
+		})
 		if err != nil {
-			t.Fatalf("Python edit_person rejected native Go version %q:\n%s\nerr: %v", snap.Version, string(out), err)
+			t.Fatalf("EditPerson rejected native snapshot version %q: %v", snap.Version, err)
+		}
+		if rev.Version == "" || rev.Version == snap.Version || rev.RefreshRequired {
+			t.Fatalf("expected updated version after edit, got %+v (prev %q)", rev, snap.Version)
 		}
 
-		var pyRev struct {
-			Version string `json:"version"`
-		}
-		if err := json.Unmarshal(bytes.TrimSpace(out), &pyRev); err != nil {
-			t.Fatalf("unmarshal Python revision %q: %v", string(out), err)
-		}
-		if pyRev.Version == "" || pyRev.Version == snap.Version {
-			t.Fatalf("expected updated Python version after edit, got %q (prev %q)", pyRev.Version, snap.Version)
-		}
-
-		// Subsequent native Go Snapshot must see the updated name AND produce the EXACT same version Python returned!
+		// The next snapshot must match the edit receipt without manual invalidation.
 		snap2, err := svc.Snapshot(context.Background(), SnapshotOptions{})
 		if err != nil {
 			t.Fatalf("post-edit native Snapshot: %v", err)
 		}
-		if len(snap2.People) != 1 || snap2.People[0].Name != "Jose Updated" {
-			t.Fatalf("expected Jose Updated after Python edit, got %+v", snap2.People)
+		if len(snap2.People) != 1 || snap2.People[0].Name != "Jose Updated" || snap2.People[0].Note != "Verified edit" {
+			t.Fatalf("unexpected person after edit: %+v", snap2.People)
 		}
-		if snap2.Version != pyRev.Version {
-			t.Fatalf("post-edit version mismatch: go=%s python=%s", snap2.Version, pyRev.Version)
+		if snap2.Version != rev.Version {
+			t.Fatalf("post-edit version mismatch: snapshot=%s receipt=%s", snap2.Version, rev.Version)
+		}
+
+		persisted, err := os.ReadFile(regPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var registry RegistryFile
+		if err := json.Unmarshal(persisted, &registry); err != nil {
+			t.Fatal(err)
+		}
+		if person := registry.People[personID]; person.Name != "Jose Updated" || person.Note != "Verified edit" {
+			t.Fatalf("edit not persisted in fresh registry: %+v", person)
+		}
+		_, err = svc.EditPerson(context.Background(), personID, EditPersonRequest{
+			Version: snap.Version, Name: "Stale edit",
+		})
+		if ae, ok := AsAPIError(err); !ok || ae.Status != 409 || ae.Code != "library_changed" {
+			t.Fatalf("expected 409 library_changed for stale snapshot version, got %v", err)
+		}
+		after, err := os.ReadFile(regPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(after, persisted) {
+			t.Fatal("stale edit changed persisted registry bytes")
 		}
 	})
 }
@@ -511,13 +578,13 @@ func findRepoPython(t *testing.T) (string, string) {
 	t.Helper()
 	wd, err := os.Getwd()
 	if err != nil {
-		return "", ""
+		t.Fatal(err)
 	}
 	// daemon/internal/library -> repo root is 3 levels up.
 	repoRoot := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
 	srcDir := filepath.Join(repoRoot, "src")
-	if _, err := os.Stat(filepath.Join(srcDir, "wgsextract_cli", "server", "library_registry.py")); err != nil {
-		return "", ""
+	if _, err := os.Stat(filepath.Join(srcDir, "wgsextract_cli", "server", "library_browse.py")); err != nil {
+		t.Fatalf("Python browse source unavailable: %v", err)
 	}
 	candidates := []string{
 		filepath.Join(repoRoot, ".pixi", "envs", "default", "bin", "python"),
@@ -526,15 +593,14 @@ func findRepoPython(t *testing.T) (string, string) {
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
 			return c, srcDir
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("inspect repo Python %q: %v", c, err)
 		}
 	}
 	if p, err := testruntime.Python(t, "python3", "python"); err == nil {
-		cmd := exec.Command(p, "-c", "import wgsextract_cli.server.library_registry")
-		cmd.Env = append(os.Environ(), "PYTHONPATH="+srcDir)
-		if cmd.Run() == nil {
-			return p, srcDir
-		}
+		return p, srcDir
 	}
+	t.Skip("Python interpreter unavailable; from the repo root run `pixi install --locked -e dev`, then `pixi run --locked -e dev go -C daemon test ./internal/library`")
 	return "", ""
 }
 
