@@ -364,6 +364,36 @@ func TestVariantVerdictsLookupMatches64BitAnd32BitWindowsDevAndBirthTime(t *test
 	}
 }
 
+func TestVariantVerdictsRequireFullReFSVolumeSerial(t *testing.T) {
+	dir := realTempDir(t)
+	path := filepath.Join(dir, "combined.vcf.gz")
+	stamp := FileStamp{
+		Dev: 0x123456789abcdef0, Ino: 42, Ino128: "21510803604584929268072516",
+		Size: 1234, MtimeNs: 100, CtimeNs: 200, BirthTimeNs: 300,
+	}
+	// The file ID is unique only within its volume. Another volume can use
+	// the same ID and have a serial equal to the low half of this one.
+	other := stamp
+	other.Dev = 0x9abcdef0
+	cache := filepath.Join(dir, "library-variant-facts.json")
+	raw, err := json.Marshal(map[string][]string{
+		variantVerdictKeyWithTime(path, other, other.BirthTimeNs): {"variant_truncated", "saved on another volume"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cache, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := readVariantVerdictsFile(t.Context(), cache, nil)
+	if got, ok := saved.Lookup(path, other); !ok || got.Code != "variant_truncated" {
+		t.Fatalf("expected saved verdict for the original volume, got %+v, ok=%v", got, ok)
+	}
+	if got, ok := saved.Lookup(path, stamp); ok {
+		t.Fatalf("ReFS verdict matched only the low 32 bits of the volume serial: %+v", got)
+	}
+}
+
 // #2888: a plain VCF whose copy names are taken must never be offered a fix whose preflight refuses.
 func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
 	root := realTempDir(t)

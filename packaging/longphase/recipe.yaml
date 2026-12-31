@@ -10,12 +10,14 @@ source:
   sha256: 9590355281762a951e0a0cc11efdfa772bce9bb7494d77631d98ecb071ce586b
 
 build:
-  number: 2
+  number: 3
   string: ${{ target_platform | replace('-', '') }}_wgse_${{ build_number }}
   skip:
     - not (linux and (aarch64 or x86_64))
   script:
     - bash "$RECIPE_DIR/build.sh"
+  dynamic_linking:
+    overlinking_behavior: error
 
 requirements:
   build:
@@ -28,9 +30,13 @@ requirements:
     - pkg-config
   host:
     - bzip2
-    - libcurl
+    - libcurl ==8.23.0
+    - openssl ==3.6.5
     - xz
     - zlib
+  run:
+    # Both GNU and LLVM providers supply libgomp.so.1 in the locked environments.
+    - _openmp_mutex >=4.5
 
 tests:
   - requirements:

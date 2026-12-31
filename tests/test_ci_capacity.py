@@ -817,6 +817,29 @@ def test_1929_every_macos_workflow_has_a_pending_fan_out_rule() -> None:
     ), f"Runtime fallback cannot detect {sorted(undetected)}"
 
 
+def test_3247_macos_aligner_promotion_exclusion_is_ubuntu_only(capsys: Any) -> None:
+    name = "macos_aligner_promotion.yml"
+    workflow = yaml.load(
+        (ci_capacity_macos.WORKFLOW_DIR / name).read_text(encoding="utf-8"),
+        Loader=_YAML_LOADER,
+    )
+    assert set(workflow["jobs"]) == {"validate", "publish"}
+    for job in workflow["jobs"].values():
+        assert job["runs-on"] == "ubuntu-latest"
+        assert "uses" not in job, "The exclusion must not hide a reusable Mac path"
+
+    inventory = ci_capacity_macos.workflow_inventory()
+    # Artifact names still trigger the conservative scanner; do not weaken it.
+    assert name in inventory.mac_capable
+    assert name in ci_capacity_macos.PENDING_MAC_EXCLUSIONS
+    assert not inventory.needs_fallback(name)
+    dispatch = run(3, "workflow_dispatch", path=f".github/workflows/{name}")
+    fake = FakeActions(snapshot((dispatch, "queued", [])))
+    code, report, _ = invoke(fake, "--dispatch-macos", capsys=capsys)
+    assert code == ci_capacity.OK
+    assert report["macos"]["fan_out_pending"] == 0
+
+
 def test_1929_mac_workflow_inventory_follows_nested_reusable_calls(
     tmp_path: Path,
 ) -> None:

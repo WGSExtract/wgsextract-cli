@@ -309,6 +309,18 @@ def test_3058_wgse_bwa_source_builds_apply_the_path_patch_and_gate():
         assert "native_paths.py" in (root / script).read_text(encoding="utf-8")
 
 
+def test_3248_macos_mem2_applies_path_fix_and_runs_native_gate():
+    root = PACKAGING.parent
+    cmake = (root / "native/bwa-mem2/CMakeLists.txt").read_text(encoding="utf-8")
+    assert "find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)" in cmake
+    assert 'bwa_mem2_index_paths COMMAND "${Python3_EXECUTABLE}"' in cmake
+    assert "index_paths.patch" in cmake
+    assert "add_test(NAME bwa_mem2_index_paths" in cmake
+    assert "packaging/windows/native_paths.py" in cmake
+    script = (root / "scripts/macos-build/aligners.sh").read_text(encoding="utf-8")
+    assert 'if [[ "$tool" == wgse-bwa || "$tool" == wgse-bwa-mem2 ]]; then' in script
+
+
 def test_3073_mem3_path_gate_rejects_missing_or_changed_index_sidecars(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
