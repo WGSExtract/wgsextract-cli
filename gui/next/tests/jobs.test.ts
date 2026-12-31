@@ -5,6 +5,7 @@ import {
   backgroundJobs,
   createJobsApi,
   decodeEvent,
+  decodeGlobalFrame,
   fraction,
   groupJobs,
   isBackgroundProbe,
@@ -992,6 +993,24 @@ test("jobs API compares cached 304 lists with the last returned snapshot across 
     { connect: true, etag: '"with-job"' },
     { connect: true, etag: '"with-job"' },
   ]);
+});
+
+test("global status decoder preserves valid daemon times and omits missing or invalid times", () => {
+  for (const status of ["succeeded", "failed", "cancelled", "interrupted"]) {
+    for (const time of ["2026-12-31T12:00:00+00:00", undefined, null, "", "invalid-time", 123]) {
+      const expected = {
+        type: "status",
+        jobId: "job-42",
+        op: "qc/coverage",
+        seq: 12,
+        status,
+        ...(typeof time === "string" && Number.isFinite(Date.parse(time)) ? { time } : {}),
+      };
+      const data = JSON.stringify({ type: "status", job_id: "job-42", op: "qc/coverage", status, time });
+      assert.deepEqual(decodeGlobalFrame("status", data, "12"), expected);
+      assert.deepEqual(decodeGlobalFrame("message", data, "12"), expected, "embedded status type keeps the time too");
+    }
+  }
 });
 
 test("#2785: createJobsApi().followGlobal decodes global SSE progress, status and removal updates and detects unsupported endpoints", async (t) => {
