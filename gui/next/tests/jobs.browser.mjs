@@ -2277,6 +2277,84 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   assert.equal(attempts, 2);
 });
 
+test(
+  "Jobs history cancellation restores focus when disconnect disables the connected opener",
+  { timeout: 60_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t, { installClock: true });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const jobs = [
+      {
+        id: "disconnected-synthetic-job",
+        op: "qc/coverage",
+        status: "succeeded",
+        created: "2026-12-06T02:00:00Z",
+        finished: "2026-12-06T02:10:00Z",
+        output_count: 1,
+      },
+    ];
+    let disconnected = false;
+    const removalRequests = [];
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+    await page.route(listUrl, (route) =>
+      disconnected
+        ? route.fulfill({ status: 503, json: { error: { code: "job_server_unavailable" } } })
+        : route.fulfill({ json: { jobs, complete: true } })
+    );
+    await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+    await page.route("**/v1/job-history/**", (route) => {
+      removalRequests.push(route.request().url());
+      return route.fulfill({ json: { removed: [] } });
+    });
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+    const history = page.getByRole("region", { name: "History" });
+    const row = history.locator('[data-job-id="disconnected-synthetic-job"]');
+    const opener = row.locator(".history-remove");
+    const heading = history.getByRole("heading", { name: "History", exact: true });
+    await row.getByRole("checkbox").check();
+    await opener.click();
+    const originalOpener = await opener.elementHandle();
+    assert.ok(originalOpener);
+    t.after(() => originalOpener.dispose());
+    const dialog = page.getByRole("dialog");
+    const keep = dialog.getByRole("button", { name: "Keep history" });
+    await keep.waitFor();
+
+    // Unlike removal in another window, a disconnect keeps the same DOM button but disables it.
+    disconnected = true;
+    const failedRefresh = page.waitForResponse(listUrl);
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await page.clock.runFor(100);
+    assert.equal((await failedRefresh).status(), 503);
+    await row.locator(".history-remove:disabled").waitFor({ state: "attached" });
+    assert.equal(await originalOpener.evaluate((el) => el.isConnected && el.disabled), true);
+    assert.equal(await dialog.getByRole("button", { name: "Remove from history", exact: true }).isDisabled(), true);
+    assert.equal(
+      await keep.evaluate((el) => el === document.activeElement),
+      true,
+      "disconnect must not steal dialog focus"
+    );
+
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(
+      await heading.evaluate((el) => el === document.activeElement),
+      true,
+      "a connected disabled opener needs the History fallback"
+    );
+    assert.equal(await heading.getAttribute("tabindex"), "-1", "the fallback is not an extra tab stop");
+    assert.equal(await originalOpener.evaluate((el) => el.isConnected && el.disabled), true);
+    assert.equal(await row.getByRole("checkbox").isChecked(), true, "cancellation retains selection");
+    assert.deepEqual(removalRequests, [], "disconnected cancellation never removes history");
+  }
+);
+
 for (const dismiss of ["Keep history", "Escape"]) {
   test(
     `Jobs history cancellation restores focus when another window removes the opener (${dismiss})`,
