@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 import { advancePoll, withPausedPollClock } from "./poll-clock.mjs";
 
@@ -2368,6 +2368,104 @@ for (const dismiss of ["Keep history", "Escape"]) {
       await main.focus();
       await page.clock.runFor(100);
       assert.equal(await main.evaluate((el) => el === document.activeElement), true);
+    }
+  );
+}
+
+for (const navigateBeforeCompletion of [false, true]) {
+  test(
+    `Jobs final history removal restores only its own page focus (navigate=${navigateBeforeCompletion})`,
+    { timeout: 60_000 },
+    async (t) => {
+      const { page, url } = await openBrowser(t);
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+      });
+      const job = {
+        id: "only-synthetic-job",
+        op: "qc/coverage",
+        status: "succeeded",
+        created: "2026-12-06T02:00:00Z",
+        finished: "2026-12-06T02:10:00Z",
+        output_count: 1,
+      };
+      let jobs = [job];
+      let releaseRemoval;
+      const removalHeld = new Promise((resolve) => {
+        releaseRemoval = resolve;
+      });
+      t.after(() => releaseRemoval());
+      const removalRequests = [];
+      await page.route("**/api/next/settings", (route) =>
+        route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+      );
+      await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+      const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+      await page.route(listUrl, (route) => route.fulfill({ json: { jobs, complete: true } }));
+      await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+      await page.route("**/v1/job-history/**", async (route) => {
+        const request = route.request();
+        assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
+        removalRequests.push({ method: request.method(), path: new URL(request.url()).pathname });
+        await removalHeld;
+        jobs = [];
+        await route.fulfill({ json: { removed: [job.id] } });
+      });
+      await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+      const history = page.getByRole("region", { name: "History" });
+      const row = history.locator(`[data-job-id="${job.id}"]`);
+      const jobsHeading = page.getByRole("heading", { name: "Jobs", level: 1, exact: true });
+      const main = page.locator("#main-content");
+      await row.waitFor();
+      await main.focus();
+      await pressTab(page);
+      assert.equal(
+        await history.getByRole("checkbox", { name: "Select all" }).evaluate((el) => el === document.activeElement),
+        true,
+        "the Jobs heading must not add a normal Tab stop"
+      );
+      await row.locator(".history-remove").click();
+      const sent = page.waitForRequest("**/v1/job-history/**");
+      await page.getByRole("dialog").getByRole("button", { name: "Remove from history", exact: true }).click();
+      await sent;
+      assert.deepEqual(removalRequests, [{ method: "DELETE", path: "/v1/job-history/only-synthetic-job" }]);
+
+      if (navigateBeforeCompletion) {
+        await page.getByRole("link", { name: "Library", exact: true }).click();
+        await page.getByRole("heading", { name: "Library", level: 1, exact: true }).waitFor();
+        await jobsHeading.waitFor({ state: "detached" });
+        // Return to a new Jobs instance: the old request must not focus its heading either.
+        await page.getByRole("link", { name: "Jobs", exact: true }).click();
+        await row.waitFor();
+        await main.focus();
+      }
+      const removed = page.waitForResponse("**/v1/job-history/**");
+      releaseRemoval();
+      await (await removed).finished();
+      await row.waitFor({ state: "detached" });
+      if (navigateBeforeCompletion) {
+        assert.equal(
+          await main.evaluate((el) => el === document.activeElement),
+          true,
+          "old completion must not steal focus"
+        );
+      } else {
+        await page.getByText("Removed 1 entry from history. Saved output files were kept.").waitFor();
+        assert.equal(
+          await jobsHeading.evaluate((el) => el === document.activeElement),
+          true,
+          "last removal needs the Jobs fallback"
+        );
+        await pressTab(page);
+        assert.equal(
+          await page
+            .getByRole("button", { name: "Dismiss", exact: true })
+            .evaluate((el) => el === document.activeElement),
+          true,
+          "Tab continues to the removal notice action"
+        );
+      }
+      assert.deepEqual(removalRequests, [{ method: "DELETE", path: "/v1/job-history/only-synthetic-job" }]);
     }
   );
 }
