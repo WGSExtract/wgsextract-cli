@@ -48,12 +48,18 @@ def resolve_pgs_input_build(
         return explicit_build
     if is_microarray:
         return "GRCh38"
+    from wgsextract_cli.core import online_only, read_scope
     from wgsextract_cli.core.reference_resolver import (
         header_contig_lengths,
         read_fai_lengths,
     )
     from wgsextract_cli.core.utils import run_command
 
+    if not read_scope.may_follow(input_path) or not online_only.may_read(input_path):
+        raise UsageError(
+            f"Cannot read {input_path.name} locally to infer build; "
+            "pass --build GRCh37 or --build GRCh38."
+        )
     detected: str | None = None
     if is_cfasta:
         lengths = read_fai_lengths(str(input_path))

@@ -557,6 +557,7 @@ def _write_microarray_combined_kit(
     ref_vcf_tab: str,
     restrict_reference_fill: bool = False,
     trim_identity_alts: bool = False,
+    provenance_line: str | None = None,
 ) -> str:
     combined_kit_txt = str(Path(outdir, f"{base_name}_CombinedKit.txt"))
     logging.info(f"Extracting genotypes to {combined_kit_txt}...")
@@ -567,6 +568,8 @@ def _write_microarray_combined_kit(
     tmp_txt = combined_kit_txt + ".tmp"
     try:
         with open(tmp_txt, "w", encoding="utf-8", newline="\n") as f_out:
+            if provenance_line:
+                f_out.write(provenance_line.rstrip("\r\n") + "\n")
             f_out.write("# RSID\tCHROM\tPOS\tRESULT\n")
             if is_vcf:
                 _write_vcf_mode_kit(

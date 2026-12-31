@@ -408,7 +408,7 @@ class HealthPgsParams(DownloadParams):
 
     def write_folders(self) -> Iterator[Path]:
         # A calibrated score downloads its references into the library.
-        if self.build != "GRCh38":
+        if self.build not in (None, "GRCh38"):
             return
         from wgsextract_cli.core import ancestry_reference, pgs_reference
         from wgsextract_cli.core.paths import expand_path

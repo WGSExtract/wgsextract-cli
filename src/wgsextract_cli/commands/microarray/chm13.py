@@ -323,6 +323,7 @@ def run_chm13(
     base_name: str | None = None,
     sample: str | None = None,
     gvcf: bool = False,
+    provenance_line: str | None = None,
 ) -> Path:
     """Genotype a CHM13 input and project it onto GRCh37 kits; returns the
     combined kit (GRCh37 coordinates)."""
@@ -522,6 +523,8 @@ def run_chm13(
         destination = stack.enter_context(
             combined.open("w", encoding="utf-8", newline="\n")
         )
+        if provenance_line:
+            destination.write(provenance_line.rstrip("\r\n") + "\n")
         destination.write("# RSID\tCHROM\tPOS\tRESULT\n")
         reasons = (
             stack.enter_context(
@@ -571,6 +574,7 @@ def run_chm13(
                 sample_id=params.aadr_sample_id,
                 sex=params.aadr_sex,
                 reflib_dir=aadr_root,
+                provenance_line=provenance_line,
             )
             record_aadr(outdir, base, panel)
             continue
@@ -607,6 +611,7 @@ def run_chm13(
             lift_chain,
             identity=identity,
             quirks=quirks_mode(params),
+            provenance_line=provenance_line,
             indel_calls={
                 **vendor_no_calls(real_format, roots, rejected_ids),
                 **indel_calls.get(real_format, {}),

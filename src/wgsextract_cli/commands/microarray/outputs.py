@@ -131,6 +131,7 @@ def _convert_microarray_outputs(
     indel_calls: IndelCalls | None = None,
     legacy_combined_kit_txt: str | None = None,
     formats: list[str] | None = None,
+    provenance_line: str | None = None,
     resolve_template_roots: Callable[
         [str, ReferenceLibrary], list[str]
     ] = _template_search_roots,
@@ -151,6 +152,8 @@ def _convert_microarray_outputs(
         converter = functools.partial(converter, identity=identity)
     if quirks != "corrected":
         converter = functools.partial(converter, quirks=quirks)
+    if provenance_line:
+        converter = functools.partial(converter, provenance_line=provenance_line)
 
     template_search_roots = resolve_template_roots(ref_fasta, lib)
     liftover: dict[str, int] = {}
@@ -216,6 +219,7 @@ def _convert_microarray_outputs(
                     lifter=aadr_liftover,
                     vcf_nocalls=vcf_nocalls,
                     reflib_dir=resolve_aadr_resource_root(lib, panel),
+                    provenance_line=provenance_line,
                 )
             except (
                 OSError,

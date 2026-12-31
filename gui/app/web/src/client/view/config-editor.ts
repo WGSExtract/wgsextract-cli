@@ -17,7 +17,13 @@ function effectiveDefaultValue(setting: ConfigSetting, roots?: WorkspaceRoots): 
         setting.key === "reference_genome_library" &&
         setting.defaultValue === "{{usersWorkspace}}/genomes"
     ) {
-        const myGenomes = String(state.configValues?.mygenomes_library ?? "").trim();
+        const cfg = state.configValues ?? {};
+        const myGenomesRaw =
+            cfg["wgs_settings.mygenomes_library"] ??
+            cfg.mygenomes_library ??
+            Object.entries(cfg).find(([k]) => k.endsWith(".mygenomes_library"))?.[1] ??
+            "";
+        const myGenomes = String(myGenomesRaw).trim();
         const normMyGenomes = roots ? displayWorkspacePath(myGenomes, roots) : myGenomes;
         if (normMyGenomes === "{{usersWorkspace}}/genomes") {
             return "{{usersWorkspace}}/reference-genomes";

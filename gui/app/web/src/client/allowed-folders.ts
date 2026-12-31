@@ -113,7 +113,8 @@ export function ensureAllowedFoldersLoaded(): void {
                     : desktopText("desktop.allowedFolders.error");
             if (foldersState.error !== nextError) {
                 foldersState.error = nextError;
-                shouldRender = Boolean(document.querySelector("[data-allowed-folders]"));
+                shouldRender =
+                    typeof document !== "undefined" && Boolean(document.querySelector("[data-allowed-folders]"));
             }
         })
         .finally(() => {

@@ -33,6 +33,7 @@ RESOURCE_INSTALLS: dict[str, tuple[str, dict[str, Any], set[str]]] = {
     "microarray-targets": ("data/get", {"dataset": "bootstrap"}, {"ref"}),
     "aadr": ("data/get", {"dataset": "aadr"}, {"ref"}),
     "ancestry": ("data/get", {"dataset": "ancestry"}, set()),
+    "pgs": ("data/get", {"dataset": "pgs"}, {"ref"}),
     "ybrowse": ("data/get", {"dataset": "ybrowse"}, {"ref"}),
     "test-genome": ("library/examples/get", {"test_genome": True}, set()),
     "clinvar": ("data/get", {"dataset": "clinvar"}, {"ref"}),
@@ -144,6 +145,28 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
                 ancestry_reference.painting_path(library),
             ),
         ]
+    if ds == "pgs":
+        from wgsextract_cli.core import pgs, pgs_reference
+
+        library = str(get_params.library())
+        catalog = pgs_reference.catalog_folder(library)
+        pgs_files: list[tuple[str, Path]] = [
+            (pgs_reference.URL, pgs_reference.path(library)),
+        ]
+        for pgs_id in dict.fromkeys(pgs.CURATED.values()):
+            pgs_files.append(
+                (
+                    f"{pgs.CATALOG_ORIGIN}/rest/score/{pgs_id}/",
+                    catalog / f"{pgs_id}.json",
+                )
+            )
+            pgs_files.append(
+                (
+                    f"{pgs.WEIGHTS_ROOT}/{pgs_id}/",
+                    catalog / f"{pgs_id}_{pgs_reference.BUILD}.txt.gz",
+                )
+            )
+        return pgs_files
     if ds == "ybrowse":
         if not (get_params.snapshot or get_params.grch37):
             from wgsextract_cli.core.ybrowse import SOURCE_URL

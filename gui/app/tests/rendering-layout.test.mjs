@@ -171,18 +171,18 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
   const { renderActions } = await clientView();
   const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", wgsExtractRoot), "utf8"));
   const manifest = localizeManifest(await loadWgsExtractManifest(), table);
-  const infoBam = manifest.pages.find(({ id }) => id === "info-bam");
-  const ySection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis");
-  const mtSection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis-mt");
-  const admSection = infoBam.sections.find(({ id }) => id === "admixture-calculator");
+  const origins = manifest.pages.find(({ id }) => id === "origins");
+  const ySection = origins.sections.find(({ id }) => id === "haplogroup-analysis");
+  const mtSection = origins.sections.find(({ id }) => id === "haplogroup-analysis-mt");
+  const admSection = origins.sections.find(({ id }) => id === "admixture-calculator");
   const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
   for (const [mode, admixture, y, mt, dnaFiles] of [
-    ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Generate"],
-    ["advanced", "Run Ancestral Roots", "Run Yleaf", "Run Mito Haplogrep", "Generate"],
+    ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Generate RAW"],
+    ["advanced", "Run Ancestral Roots", "Run Yleaf", "Run Mito Haplogrep", "Generate RAW"],
   ]) {
-    const yHtml = renderActions(visibleActions(ySection.actions, mode), {}, { pageID: "info-bam", sectionID: ySection.id });
-    const mtHtml = renderActions(visibleActions(mtSection.actions, mode), {}, { pageID: "info-bam", sectionID: mtSection.id });
-    const admHtml = renderActions(visibleActions(admSection.actions, mode), {}, { pageID: "info-bam", sectionID: admSection.id });
+    const yHtml = renderActions(visibleActions(ySection.actions, mode), {}, { pageID: "origins", sectionID: ySection.id });
+    const mtHtml = renderActions(visibleActions(mtSection.actions, mode), {}, { pageID: "origins", sectionID: mtSection.id });
+    const admHtml = renderActions(visibleActions(admSection.actions, mode), {}, { pageID: "origins", sectionID: admSection.id });
     const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "dna-test-files", sectionID: microarray.id });
     assert.match(admHtml, /class="action-button ready[^"]*" data-action-id="run-admixture"/);
     assert.match(yHtml, /class="action-button ready[^"]*" data-action-id="run-yleaf"/);

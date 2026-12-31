@@ -202,7 +202,7 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   }
   assert.deepEqual(
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
-    ["raw-inputs", "raw-merge", "raw-impute"],
+    ["raw-inputs", "raw-merge"],
   );
   // Generate cFASTA is a Basic task (its region and quality options stay Advanced); cFASTA to gVCF on RAW is Advanced.
   assert.ok(basicPages.includes("cfasta"));
@@ -276,6 +276,7 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     // PGS and Extract: RAW read microarray and cFASTA files in Basic mode.
     "pgs/chip_file",
     "pgs/cfasta_info_file",
+    "impute/chip_file",
     "extract-raw/chip_file",
     "extract-raw/cfasta_info_file",
     // Owner request: Y Tree and Mito tree selectors are available in Basic mode.

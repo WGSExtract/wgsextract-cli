@@ -64,12 +64,38 @@ def _vcf_header_matches_imputed_sample(vcf_path: Path, expected_sample: str) -> 
     return False
 
 
+def _manifest_matches_raw_imputation(vcf_path: Path, raw_input: Path) -> bool | None:
+    """Verify a sibling result manifest when present: returns ``True`` if it
+    confirms *vcf_path* was imputed from *raw_input*, ``False`` if it conflicts
+    or failed, or ``None`` if no manifest exists."""
+    from wgsextract_cli.core.results import manifest_path_for
+
+    manifest = manifest_path_for(vcf_path)
+    if not manifest.is_file():
+        return None
+    try:
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if payload.get("status") != "ok":
+        return False
+    raw_resolved = str(raw_input.expanduser().resolve())
+    inputs = payload.get("inputs") or []
+    return any(
+        isinstance(item, dict)
+        and item.get("role") == "raw_input"
+        and str(Path(str(item.get("path", ""))).expanduser().resolve()) == raw_resolved
+        for item in inputs
+    )
+
+
 def _find_existing_imputed_vcf(raw_input: Path, outdir: Path) -> Path | None:
     """Locate an existing imputed VCF previously created from *raw_input*."""
     from wgsextract_cli.core.microarray.raw_to_vcf import _sanitize_sample_name
 
     stem = input_stem(raw_input)
     expected_sample = _sanitize_sample_name(raw_input)
+    raw_mtime = raw_input.stat().st_mtime if raw_input.is_file() else 0.0
     candidates = (
         outdir / f"{stem}_imputed.vcf.gz",
         raw_input.parent / f"{stem}_imputed.vcf.gz",
@@ -79,8 +105,14 @@ def _find_existing_imputed_vcf(raw_input: Path, outdir: Path) -> Path | None:
         raw_input.parent / "imputed.vcf.gz",
     )
     for candidate in candidates:
-        if _vcf_header_matches_imputed_sample(candidate, expected_sample):
-            return candidate
+        if not _vcf_header_matches_imputed_sample(candidate, expected_sample):
+            continue
+        if candidate.stat().st_mtime < raw_mtime:
+            continue
+        manifest_ok = _manifest_matches_raw_imputation(candidate, raw_input)
+        if manifest_ok is False:
+            continue
+        return candidate
     return None
 
 
@@ -350,11 +382,10 @@ def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFil
                 **({"pgs_id": pgs_id} if len(ids) > 1 else {}),
             )
         reflib = pgs_reference.library_for(str(params.ref) if params.ref else None)
-        ref_cached = pgs_reference.catalog_folder(reflib) / f"{pgs_id}_{build}.txt.gz"
-        if ref_cached.is_file():
-            path = ref_cached
-        else:
-            path = pgs.catalog_file(pgs_id, build, outdir / "pgs_catalog")
+        ref_catalog = pgs_reference.catalog_folder(reflib)
+        ref_cached = ref_catalog / f"{pgs_id}_{build}.txt.gz"
+        catalog_dir = ref_catalog if ref_cached.is_file() else outdir / "pgs_catalog"
+        path = pgs.catalog_file(pgs_id, build, catalog_dir)
         scoring = pgs.ScoringFile(
             path, build, catalog_metadata=path.parent / f"{pgs_id}.json"
         )

@@ -402,22 +402,24 @@ class ConsensusCompareParams(Params):
 
 @dataclass(frozen=True, kw_only=True)
 class ConsensusPhaseParams(Params):
-    """Phase a child's consensus FASTA (``.cfa`` / ``.cfa.gz``) into
-    maternal and paternal haploid FASTAs (``.hfna.gz``) using one or both parent
-    ``.cfa`` files via Mendelian transmission.
+    """Phase a child's consensus FASTA (``.cfa`` / ``.cfa.gz``) or microarray RAW
+    file into maternal and paternal phased outputs using one or both parent files
+    via Mendelian transmission.
     """
 
     COMMAND = "consensus phase"
 
-    input: Path = input_param("Child cFASTA (.cfa or .cfa.gz).")
+    input: Path = input_param(
+        "Child cFASTA (.cfa/.cfa.gz) or consumer microarray RAW file."
+    )
     mother: Path | None = param(
         None,
-        help="Maternal cFASTA (.cfa or .cfa.gz).",
+        help="Maternal cFASTA (.cfa/.cfa.gz) or microarray RAW file.",
         path="file",
     )
     father: Path | None = param(
         None,
-        help="Paternal cFASTA (.cfa or .cfa.gz).",
+        help="Paternal cFASTA (.cfa/.cfa.gz) or microarray RAW file.",
         path="file",
     )
     region: str | None = param(

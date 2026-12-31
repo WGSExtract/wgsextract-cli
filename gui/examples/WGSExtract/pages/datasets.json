@@ -2,6 +2,7 @@
   "id": "datasets",
   "title": "pages.datasets.title",
   "summary": "pages.datasets.summary",
+  "sidebarGroup": "sidebar.groups.library",
   "sidebarPlacement": "top",
   "sections": [
     {
