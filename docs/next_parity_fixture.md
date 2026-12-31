@@ -58,12 +58,16 @@ A daemon-based fixture launch still needs to verify these details:
    support isolation, but have not been exercised end-to-end with this
    fixture under the daemon. Any explicit storage paths must also point
    inside the fixture.
-2. Match the generated state paths. The generator writes saved jobs and the
-   Library registry under `home/wgs-extract-dev/state/server/`; the daemon's
-   default paths are under the users workspace's `server/` directory instead.
-   It exposes `--jobs-dir` and `--library-registry`, but simply replacing the
-   old executable path does not establish that it reads all fixture records
-   correctly. Verify the workspace config, CLI runtime and saved results too.
+2. Generate a fresh fixture with the current script. It writes saved jobs and
+   the Library registry under `home/wgs-extract-dev/server/`, matching the Go
+   daemon's workspace storage defaults. Its `state_directory` setting points
+   to the same disposable workspace so the CLI also uses that `server/`
+   directory. Older fixtures with `state/server/` are not migrated by the
+   generator; use a new destination. A focused native-daemon regression verifies
+   all seven saved job IDs and statuses, Reginald's CRAM, and the seeded family
+   relationships through the loopback API, with explicit isolated workspace
+   and config paths and networking off. This does not qualify the desktop
+   launcher, Setup, viewer or coverage jobs; verify those separately.
 3. Verify Setup with **Stay offline**, the viewer check, and the complete
    `installed-coverage.mjs` run against the isolated host before calling this
    procedure qualified. The focused Vite/mock tooltip checks do not test

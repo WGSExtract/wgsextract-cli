@@ -9,6 +9,7 @@ import {
   groupJobs,
   isBackgroundProbe,
   jobMayHaveStarted,
+  jobsNeedingAttention,
   JobRequestError,
   onlineOnlyName,
   readOnlineOnlyDisclosure,
@@ -202,8 +203,35 @@ test("#2009: only later, matching successes resolve independent attempts", () =>
     attention.map(({ id }) => id),
     ["newer-failure", "different-score"]
   );
+  assert.deepEqual(
+    jobsNeedingAttention(jobs, new Set(["dismissed"])).map(({ id }) => id),
+    ["newer-failure", "different-score"]
+  );
   assert.deepEqual([...resolved].sort(), ["ancestor", "resolved", "retry"]);
   assert.ok(history.some(({ id }) => id === "dismissed"));
+});
+
+test("#2785: attention projection preserves stable ties without changing grouped history", () => {
+  const jobs: Job[] = ["first", "second", "third"].map((id) => ({
+    id,
+    op: "reads/index",
+    status: "failed",
+    created: "2026-12-06T09:00:00Z",
+    finished: "2026-12-06T10:00:00Z",
+  }));
+  const original = [...jobs];
+  const dismissed = new Set(["first"]);
+  assert.deepEqual(jobsNeedingAttention(jobs, dismissed), [jobs[2], jobs[1]]);
+  assert.deepEqual(groupJobs(jobs, dismissed), {
+    resolved: new Set(),
+    running: [],
+    queued: [],
+    downloads: [],
+    attention: [jobs[2], jobs[1]],
+    history: [jobs[0]],
+  });
+  assert.deepEqual(groupJobs(jobs, new Set(jobs.map(({ id }) => id))).history, [...original].reverse());
+  assert.deepEqual(jobs, original);
 });
 
 test("A replayed measured step advances the bar, but a job boundary does not (#2001)", () => {
