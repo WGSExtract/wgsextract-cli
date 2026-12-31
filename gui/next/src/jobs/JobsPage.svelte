@@ -291,7 +291,10 @@
   function closeHistoryRemoval(restoreFocus = true) {
     if (historyConfirmation?.open) historyConfirmation.close();
     historyRemoval = undefined;
-    if (restoreFocus && historyOpener?.isConnected && !historyOpener.disabled) historyOpener.focus();
+    if (restoreFocus) {
+      if (historyOpener?.isConnected && !historyOpener.disabled) historyOpener.focus();
+      else (document.getElementById("job-history-heading") ?? document.getElementById("jobs-heading"))?.focus();
+    }
     historyOpener = undefined;
   }
 
@@ -383,7 +386,7 @@
 <div class="jobs-page">
   <header class="heading">
     <div>
-      <h1>{text.jobs}</h1>
+      <h1 id="jobs-heading" tabindex="-1">{text.jobs}</h1>
       <p>
         {text.intro}
         {uiText("next.ui.jobs.jobsPage.use")} <strong>{text.stop}</strong>
