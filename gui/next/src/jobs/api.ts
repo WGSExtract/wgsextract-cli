@@ -171,10 +171,8 @@ export function fraction(progress: Progress | undefined) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
 }
 
-export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set()) {
+function classifyJobAttention(jobs: Job[], dismissed: ReadonlySet<string>) {
   const ordered = [...jobs].sort((a, b) => a.created.localeCompare(b.created));
-  const analysis = ordered.filter((job) => job.lane !== "download");
-  const downloads = ordered.filter((job) => job.lane === "download");
   const handled = new Set(jobs.flatMap((job) => (job.rerun_of ? [job.rerun_of] : [])));
   const byID = new Map(jobs.map((job) => [job.id, job]));
   const resolved = new Set<string>();
@@ -193,6 +191,19 @@ export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set(
     !handled.has(job.id) &&
     !resolved.has(job.id) &&
     !dismissed.has(job.id);
+  return { ordered, resolved, needsAttention };
+}
+
+/** Sidebar attention does not need the finished-history projection or its timestamp sort. */
+export function jobsNeedingAttention(jobs: Job[], dismissed: ReadonlySet<string> = new Set()) {
+  const { ordered, needsAttention } = classifyJobAttention(jobs, dismissed);
+  return ordered.filter(needsAttention).reverse();
+}
+
+export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set()) {
+  const { ordered, resolved, needsAttention } = classifyJobAttention(jobs, dismissed);
+  const analysis = ordered.filter((job) => job.lane !== "download");
+  const downloads = ordered.filter((job) => job.lane === "download");
   return {
     resolved,
     running: analysis.filter((job) => job.status === "running"),
