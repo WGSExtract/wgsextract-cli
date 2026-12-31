@@ -790,8 +790,13 @@ when the branch lacks commits from `origin/main`.
 
 For an already prepared checkout, `--check-ready` checks the selected Pixi
 packages against their locks and runs the existing tool-readiness probes without
-executing the plan. It does not provision a runner. Missing inputs return 2;
-prepare them explicitly before running checks. These probes are not a guarantee
+executing the plan. It does not provision a runner. Missing inputs return 2.
+Prepare each selected Pixi environment with `just certify-setup -e ENV` (for
+example, `-e dev` and `-e lint`); `pixi install` alone does not retain the pinned
+PyPI wheels required under `out/certify/inputs/wheels`. For app lint, prepare
+`gui/.venv` with `uv sync --locked` in `gui/`; readiness checks it with
+`uv sync --locked --check --offline` without installing or syncing anything.
+These probes are not a guarantee
 that every tool will work: the checks still report compilation and runtime errors.
 
 `--attempt NAME` opts into prepared-only execution with a one-shot claim. It does
@@ -825,6 +830,9 @@ Submitting the same attempt again also only reads its receipt. A completed
 receipt returns the original exit code (including failed checks or missing
 inputs); it does not mean every stage was selected. Inspect its selection and
 `summary.txt`. Missing, partial, running or interrupted receipts return 2.
+Attempt and readiness modes also return 2 for dirty or changed inputs and other
+errors that prevent a complete result, including mismatched recovery inputs.
+Exit 1 is reserved for checks that executed and failed in those modes.
 
 An observer's SSH disconnect does not stop a worker launched by the coordinator's
 `--detach` service. Worker loss is different: a killed worker may leave a

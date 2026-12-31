@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -12,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from scripts import ci_preflight
+from scripts.ci_certify import HeadSelection
 from scripts.ci_preflight import Step
 from scripts.ci_preflight_attempt import (
     attempt_directory,
@@ -21,6 +24,197 @@ from scripts.ci_preflight_attempt import (
 )
 
 CI_POLICY = True
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="requires locked dev uv")
+@pytest.mark.parametrize("environment", ["missing", "stale", "ready"])
+def test_prepared_uv_readiness_checks_installed_environment_offline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+) -> None:
+    uv = shutil.which("uv")
+    assert uv is not None
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "readiness-example"\nversion = "1"\n'
+        'requires-python = ">=3.13"\n[tool.uv]\npackage = false\n',
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [uv, "lock", "--offline", "--python", sys.executable],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    if environment != "missing":
+        subprocess.run(
+            [uv, "sync", "--locked", "--offline", "--python", sys.executable],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+    if environment == "stale":
+        python = (
+            tmp_path
+            / ".venv"
+            / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        )
+        site = Path(
+            subprocess.check_output(
+                [
+                    str(python),
+                    "-c",
+                    "import sysconfig; print(sysconfig.get_path('purelib'))",
+                ],
+                text=True,
+            ).strip()
+        )
+        extra = site / "unwanted-1.dist-info"
+        extra.mkdir()
+        (extra / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: unwanted\nVersion: 1\n", encoding="utf-8"
+        )
+        (extra / "RECORD").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    before = sorted(
+        path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")
+    )
+    step = Step(
+        "gui",
+        "app-lint",
+        ["uv", "run", "--locked", "python"],
+        cwd=str(tmp_path),
+        host_node=True,
+    )
+    gaps = ci_preflight.check_ready(ci_preflight.prepared_steps([step]))
+    assert bool(gaps) == (environment != "ready")
+    assert (
+        sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*"))
+        == before
+    )
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("uv") is None, reason="POSIX uv executable link"
+)
+def test_prepared_readiness_finds_uv_only_in_pixi_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uv = shutil.which("uv")
+    assert uv is not None
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "readiness-example"\nversion = "1"\n'
+        'requires-python = ">=3.13"\n[tool.uv]\npackage = false\n',
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [uv, "sync", "--offline", "--python", sys.executable],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    bin_dir = tmp_path / ".pixi/envs/dev/bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "uv").symlink_to(uv)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    step = Step(
+        "gui",
+        "app-lint",
+        ["uv", "run", "--locked", "python"],
+        cwd=str(tmp_path),
+        host_node=True,
+    )
+    assert ci_preflight.check_ready(ci_preflight.prepared_steps([step])) == []
+
+
+@pytest.fixture
+def main_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, list[Step]]:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Test")
+    (tmp_path / ".gitignore").write_text("out/\n", encoding="utf-8")
+    source = tmp_path / "example.py"
+    source.write_text("first", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    source.write_text("second", encoding="utf-8")
+    git("commit", "-qam", "head")
+    monkeypatch.chdir(tmp_path)
+    head = HeadSelection(tmp_path, ["example.py"], frozenset(), [], (), False, [])
+    # Supply a small plan, retaining real Git, readiness, execution and receipts.
+    monkeypatch.setattr(ci_preflight, "head_selection", lambda *_: head)
+    steps = [
+        Step(
+            "gui",
+            "example",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; p = Path('out/executions'); "
+                "p.write_text(p.read_text() + 'run\\n' if p.exists() else 'run\\n')",
+            ],
+        )
+    ]
+    monkeypatch.setattr(ci_preflight, "plan", lambda *_: steps)
+    return base, steps
+
+
+def test_main_readiness_attempt_and_recovery_do_not_repeat_execution(
+    tmp_path: Path,
+    main_checkout: tuple[str, list[Step]],
+) -> None:
+    base, _ = main_checkout
+    args = ["--base", base, "--only", "gui", "--workers", "2"]
+    assert ci_preflight.main([*args, "--check-ready"]) == 0
+    assert not (tmp_path / "out/executions").exists()
+    assert ci_preflight.main([*args, "--attempt", "main"]) == 0
+    log = tmp_path / "out/preflight/attempts/main/example.log"
+    before = log.stat().st_mtime_ns
+    assert ci_preflight.main([*args, "--attempt", "main", "--recover"]) == 0
+    assert (tmp_path / "out/executions").read_text() == "run\n"
+    assert log.stat().st_mtime_ns == before
+    # Changed selection and dirty inputs are non-results, not failed checks.
+    assert (
+        ci_preflight.main(
+            ["--base", base, "--only", "gui", "--attempt", "main", "--recover"]
+        )
+        == 2
+    )
+    (tmp_path / "example.py").write_text("dirty", encoding="utf-8")
+    assert ci_preflight.main([*args, "--attempt", "main", "--recover"]) == 2
+
+
+def test_main_inputs_changed_during_attempt_return_non_result(
+    tmp_path: Path,
+    main_checkout: tuple[str, list[Step]],
+) -> None:
+    base, steps = main_checkout
+    steps[:] = [
+        Step(
+            "gui",
+            "changes-input",
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; Path('example.py').write_text('changed')",
+            ],
+        )
+    ]
+    args = ["--base", base, "--only", "gui", "--attempt", "changed"]
+    assert ci_preflight.main(args) == 2
+    receipt = json.loads(
+        (tmp_path / "out/preflight/attempts/changed/receipt.json").read_text()
+    )
+    assert receipt["state"] == "interrupted"
+    (tmp_path / "example.py").write_text("second", encoding="utf-8")
+    assert ci_preflight.main([*args, "--recover"]) == 2
 
 
 @pytest.mark.parametrize("name", ["../escape", "/absolute", "a/b", ".", "", "a" * 81])

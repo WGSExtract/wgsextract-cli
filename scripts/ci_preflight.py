@@ -42,6 +42,7 @@ from scripts.ci_certify import (  # noqa: E402
 )
 from scripts.ci_certify_inputs import (  # noqa: E402
     digest,
+    run_host_probe,
     validate_environments,
     validate_npm_dependencies,
 )
@@ -318,6 +319,14 @@ def failure_lines(log: Path, junit: Path) -> tuple[str, ...]:
     return tuple(named or [line for line in lines if line.strip()][-5:])
 
 
+def step_executable(step: Step, env: dict[str, str]) -> str | None:
+    """Resolve host Node tools while retaining the launching environment's uv."""
+    path = (
+        host_path() if step.host_node and step.command[0] != "uv" else env.get("PATH")
+    )
+    return shutil.which(step.command[0], path=path)
+
+
 def run_step(step: Step, directory: Path, workers: int | None) -> Outcome:
     if step.ready is not None:
         try:
@@ -342,8 +351,7 @@ def run_step(step: Step, directory: Path, workers: int | None) -> Outcome:
             f"--basetemp={basetemp}",
         ]
     # Resolved here for npm.cmd on Windows, and before PATH loses Pixi's uv.
-    path = host_path() if step.host_node and command[0] != "uv" else env.get("PATH")
-    command = [shutil.which(command[0], path=path) or command[0], *command[1:]]
+    command = [step_executable(step, env) or command[0], *command[1:]]
     if step.host_node:
         env["PATH"] = host_path()
     started = time.monotonic()
@@ -453,9 +461,34 @@ def check_ready(steps: list[Step]) -> list[str]:
             gaps.append(str(error))
     checked = set()
     for step in steps:
-        path = host_path() if step.host_node else None
-        if shutil.which(step.command[0], path=path) is None:
+        env = layer_command_env("generic", step.command, clean_pytest_env=True)
+        executable = step_executable(step, env)
+        if executable is None:
             gaps.append(f"{step.stage}/{step.name}: missing {step.command[0]}")
+        elif step.command[:2] == ["uv", "run"]:
+            if step.host_node:
+                env["PATH"] = host_path()
+            try:
+                # uv --check can succeed without creating an environment when
+                # there are no packages to install; prepared runs still need it.
+                if not (Path(step.cwd) / ".venv/pyvenv.cfg").is_file():
+                    raise ValueError("missing .venv/pyvenv.cfg")
+                run_host_probe(
+                    [executable, "sync", "--locked", "--check", "--offline"],
+                    cwd=Path(step.cwd),
+                    env=env,
+                    timeout=30,
+                )
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                detail = (
+                    error.stderr
+                    if isinstance(error, subprocess.CalledProcessError)
+                    else str(error)
+                )
+                gaps.append(
+                    f"{step.stage}/{step.name}: missing or stale uv environment; "
+                    f"run uv sync --locked in {step.cwd}: {detail}"
+                )
         if step.ready is not None and step.ready not in checked:
             checked.add(step.ready)
             try:
@@ -600,6 +633,16 @@ def main(argv: list[str] | None = None) -> int:
         args.attempt and args.list
     ):
         parser.error("--check-ready, --attempt and --list are separate modes")
+    try:
+        return run_preflight(args)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        if not (args.attempt or args.check_ready):
+            raise
+        print(f"Preflight has no complete result: {error}", file=sys.stderr)
+        return 2
+
+
+def run_preflight(args: argparse.Namespace) -> int:
     attempt = attempt_directory(args.attempt) if args.attempt else None
     started = time.monotonic()
     if git("status", "--porcelain", "--untracked-files=all"):
