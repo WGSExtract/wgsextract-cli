@@ -38,6 +38,13 @@ New gates need an owner, an incident or concrete threat model, a measurable
 cost, narrow scope and a dated keep/narrow/drop review. Keep safety gates
 until an owner approves a replacement.
 
+## Working with contributors
+
+- Make routine, reversible engineering decisions within the task and the authority already granted. Examples include setting up tools in your own workspace, narrowing permissions and removing verified disposable build products after archiving their evidence. Add or widen access only when someone who controls that access has explicitly delegated it for the task. Ask when a decision exceeds that scope or any project rule requires approval.
+- Write shared instructions and decisions in terms of roles, capabilities and project requirements. For example, specify the operating system and architecture a check needs, not a contributor's machine. Use the required `machine-*` labels for coordination without publishing host mappings. Keep local preferences and credentials private. Record project decisions, rationale and required approvals on the issue or PR without including private details.
+- A contributor can delegate only the access they control. Respect assignments and reservations. Work on another contributor's PR only as the PR ownership and collaborator rules allow, including explicit direction from a repository owner. This does not grant access to the contributor's systems.
+- Keep private data and infrastructure details out of public logs, artifacts, issues and pull requests. Use synthetic or public inputs for hosted checks. Do not expose internal services to make a task easier.
+
 ## Supervisor model and issue queue
 
 Long-running work is driven by a supervisor agent that works through GitHub issues.
