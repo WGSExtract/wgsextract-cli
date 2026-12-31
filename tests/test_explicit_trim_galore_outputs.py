@@ -277,6 +277,16 @@ def test_explicit_numeric_output_contract(extension, prefix, chunk, reverse):
         ).name
         == f"{corrected}_aligned.bam"
     )
+    saved = corrected if prefix else legacy
+    assert (
+        Path(
+            aligned_output_path("out", first, second, "BAM", saved_read_pair=True)
+        ).name
+        == f"{saved}_aligned.bam"
+    )
+    assert Path(aligned_output_path("out", first, second, "BAM")).name == (
+        f"{legacy}_aligned.bam"
+    )
 
 
 @pytest.mark.parametrize(
@@ -286,7 +296,17 @@ def test_explicit_numeric_output_contract(extension, prefix, chunk, reverse):
     ),
 )
 def test_cli_naming_flags_preserve_all_shipped_output_fixture_rows(case):
+    from wgsextract_cli.commands.alignment.common import aligned_output_path
     from wgsextract_cli.commands.qc.commands import fastp_stem
+
+    assert (
+        Path(
+            aligned_output_path(
+                "out", case["r1"], case["r2"], "BAM", saved_read_pair=True
+            )
+        ).name
+        == f"{case['pair_stem']}_aligned.bam"
+    )
 
     assert (
         fastp_stem(case["r1"], case["r2"], explicit_read_pair=True) == case["pair_stem"]
@@ -305,7 +325,17 @@ def test_cli_naming_flags_preserve_all_shipped_output_fixture_rows(case):
     ],
 )
 def test_explicit_near_misses_retain_base_names(first, second, stem):
+    from wgsextract_cli.commands.alignment.common import aligned_output_path
     from wgsextract_cli.commands.qc.commands import fastp_stem
+
+    assert (
+        Path(
+            aligned_output_path(
+                "out", first + ".fq.gz", second + ".fq.gz", "BAM", saved_read_pair=True
+            )
+        ).name
+        == f"{stem}_aligned.bam"
+    )
 
     assert (
         fastp_stem(first + ".fq.gz", second + ".fq.gz", explicit_read_pair=True) == stem

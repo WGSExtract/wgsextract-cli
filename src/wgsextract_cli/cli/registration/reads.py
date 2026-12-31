@@ -35,6 +35,7 @@ cmd_align = command_handler(
     "run_align",
     ReadsAlignParams,
     explicit_read_pair="_explicit_read_pair",
+    saved_read_pair="_saved_read_pair",
 )
 cmd_realign = command_handler(
     "wgsextract_cli.commands.reads.realign", "run_realign", ReadsRealignParams
@@ -79,6 +80,11 @@ def _post_parse_align(
 ) -> None:
     explicit: set[str] = getattr(args, "_explicit_dests", set())
     args._explicit_read_pair = {"r1", "r2"}.issubset(explicit)
+    # As with fastp, numeric-repeat families are never paired by inference.
+    # Only an unoverridden --genome selection can supply this saved pair.
+    args._saved_read_pair = bool(getattr(args, "genome", None)) and not (
+        {"r1", "r2", "input"} & explicit
+    )
     if getattr(args, "species", "human") != "human" and "input" not in explicit:
         args.input = None
 
