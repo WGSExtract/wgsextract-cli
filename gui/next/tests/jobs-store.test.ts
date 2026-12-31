@@ -192,6 +192,7 @@ test("#2785: a global SSE removal drops a job another window removed without res
   store.start();
   await timers.flushMicrotasks();
   openGlobal?.();
+  await timers.flushMicrotasks();
   assert.equal(store.globalStreamHealthy, true);
   assert.deepEqual(
     store.snapshot.map((job) => job.id),
@@ -211,6 +212,60 @@ test("#2785: a global SSE removal drops a job another window removed without res
 
   assert.equal(listCalls, callsBeforeRemoval + 1, "a removal event reconciles the job list once");
   assert.deepEqual(store.snapshot, [], "the removed job leaves the window");
+});
+
+test("jobs store reconciles a removal for an unseen job in an in-flight snapshot", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  const removedJob: Job = {
+    id: "removed-during-list",
+    op: "qc/coverage",
+    status: "succeeded",
+    created: "2026-12-16T00:00:00Z",
+  };
+  let listCalls = 0;
+  let finishSnapshot: ((jobs: Job[]) => void) | undefined;
+  let pushGlobal: ((event: GlobalStreamUpdate) => void) | undefined;
+  let openGlobal: (() => void) | undefined;
+  const store = createJobsStore(
+    makeFakeApi({
+      list() {
+        listCalls += 1;
+        if (listCalls === 2) {
+          return new Promise<Job[]>((resolve) => {
+            finishSnapshot = resolve;
+          });
+        }
+        return Promise.resolve([]);
+      },
+      followGlobal(_signal, update, onOpen) {
+        pushGlobal = update;
+        openGlobal = onOpen;
+        return new Promise<{ unsupported?: boolean }>(() => undefined);
+      },
+    })
+  );
+  t.after(() => store.dispose());
+  store.start();
+  await timers.flushMicrotasks();
+  openGlobal?.();
+  await timers.flushMicrotasks();
+  assert.equal(store.globalStreamHealthy, true);
+  assert.equal(listCalls, 2, "opening the stream starts a reconciliation snapshot");
+  assert.equal(store.jobs.has(removedJob.id), false);
+  assert.ok(finishSnapshot);
+  assert.ok(pushGlobal);
+
+  // The server captured this newly finished job before another window removed it.
+  // Its list response arrives after the removal event, so the local map is still empty.
+  pushGlobal({ type: "removed", jobId: removedJob.id });
+  finishSnapshot([removedJob]);
+  await timers.flushMicrotasks();
+
+  assert.deepEqual(store.snapshot, [], "a late snapshot must not leave the removed job listed");
+  assert.equal(store.jobs.has(removedJob.id), false);
+  assert.equal(listCalls, 3, "reconcile once after the in-flight snapshot settles");
+  assert.deepEqual(timers.entries(), [], "the healthy stream must still replace periodic list polling");
 });
 
 test("#2785: each global stream connection reconciles once, even when it replays finished jobs", async (t) => {
