@@ -31,6 +31,17 @@ endforeach()
 # Build from a patched copy so quote-included upstream headers can be changed.
 set(mem2_src "${generated}/mem2-src")
 file(COPY "${mem2_SOURCE_DIR}/src/" DESTINATION "${mem2_src}")
+# Patch only our private source copy, never a shared FetchContent source tree.
+set(index_paths_patch "${CMAKE_CURRENT_SOURCE_DIR}/index_paths.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${index_paths_patch}")
+foreach(name FMI_search.cpp FMI_search.h bntseq.cpp fastmap.cpp)
+    file(READ "${mem2_SOURCE_DIR}/src/${name}" original)
+    string(REPLACE "\r\n" "\n" original "${original}")
+    file(WRITE "${mem2_src}/${name}" "${original}")
+endforeach()
+# The patch omits context and trailing whitespace; upstream has CRLF/tabs.
+execute_process(COMMAND patch -l -p1 -i "${index_paths_patch}"
+    WORKING_DIRECTORY "${mem2_src}" COMMAND_ERROR_IS_FATAL ANY)
 set(WGSE_BATCH_SIZE 2048 CACHE STRING "Reads per BWA-MEM2 worker batch")
 file(READ "${mem2_SOURCE_DIR}/src/macro.h" macro_source)
 string(REGEX REPLACE "#define BATCH_SIZE 512" "#define BATCH_SIZE ${WGSE_BATCH_SIZE}"
@@ -84,11 +95,11 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/smem_lockstep.cpp.in")
 # GPU SMEM collection reads FMI_search's checkpoints in place, so they are
 # page-aligned for Metal.
-file(READ "${mem2_SOURCE_DIR}/src/FMI_search.h" fmi_header)
+file(READ "${mem2_src}/FMI_search.h" fmi_header)
 mem2_seam(fmi_header "    int64_t sentinel_index;\nprivate:"
     "    int64_t sentinel_index;\n    const int64_t *wgse_count() const { return count; }\n    const CP_OCC *wgse_cp_occ() const { return cp_occ; }\n    void wgse_getSMEMsOnePosLockstep(uint8_t *enc_qdb, int16_t *query_pos_array,\n        int32_t *min_intv_array, int32_t *rid_array, int32_t numReads, int32_t max_readlength,\n        int32_t minSeedLen, SMEM *matchArray, int64_t *__numTotalSmem, const bseq1_t *seq_,\n        int32_t *query_cum_len_ar);\n    int64_t wgse_bwtSeedStrategyLockstep(uint8_t *enc_qdb, int32_t *max_intv_array,\n        int32_t numReads, const bseq1_t *seq_, int32_t *query_cum_len_ar, int32_t minSeedLen,\n        SMEM *matchArray);\n    const void *wgse_prefixes();\nprivate:")
 file(WRITE "${mem2_src}/FMI_search.h" "${fmi_header}")
-file(READ "${mem2_SOURCE_DIR}/src/FMI_search.cpp" fmi_source)
+file(READ "${mem2_src}/FMI_search.cpp" fmi_source)
 # At the sentinel SA is zero, but the original row is still offset steps away.
 mem2_seam(fmi_source "if (b == 4) {\n            sa_entry = 0;"
     "if (b == 4) {\n            sa_entry = offset;")
@@ -193,7 +204,7 @@ file(WRITE "${mem2_src}/bwamem.cpp"
     "#include \"metal_backend.h\"\n#include \"rescue_backend.h\"\n${bwamem_source}")
 # bns_get_seq()'s unpacking loops (mate-rescue windows) and wgse_ref_window()
 # decode with NEON (native/bwa/pac_oracle.c.in).
-file(READ "${mem2_SOURCE_DIR}/src/bntseq.cpp" bntseq_source)
+file(READ "${mem2_src}/bntseq.cpp" bntseq_source)
 mem2_seam(bntseq_source "\t\t\tfor (k = end_f; k > beg_f; --k) {\n\t\t\t\tseq[l++] = 3 - _get_pac(pac, k);\n\t\t\t}"
     "\t\t\tif (wgse_exact_cpu()) wgse_unpack_pac_reverse(pac, beg_f, end_f, seq);\n\t\t\telse for (k = end_f; k > beg_f; --k) {\n\t\t\t\tseq[l++] = 3 - _get_pac(pac, k);\n\t\t\t}")
 mem2_seam(bntseq_source "\t\t\tfor (k = beg; k < end; ++k) {\n\t\t\t\tseq[l++] = _get_pac(pac, k);\n\t\t\t}"
@@ -231,7 +242,7 @@ mem2_seam(pair_source "${rescue_call}"
 file(READ "${bwa_dir}/rescue_oracle.c.in" rescue_oracle)
 file(WRITE "${mem2_src}/bwamem_pair.cpp"
     "#include \"rescue_backend.h\"\n${pair_source}\n${rescue_oracle}")
-file(READ "${mem2_SOURCE_DIR}/src/fastmap.cpp" fastmap_source)
+file(READ "${mem2_src}/fastmap.cpp" fastmap_source)
 string(REGEX REPLACE
     "void __cpuid\\(unsigned int i, unsigned int cpuid\\[4\\]\\) \\{[^}]+\\}"
     "void __cpuid(unsigned int, unsigned int cpuid[4]) {\n    memset(cpuid, 0, 4 * sizeof(unsigned int));\n}"
@@ -260,8 +271,8 @@ mem2_seam(fastmap_source "${process_call}" "            if (wgse_overlap)
                                            aux->pes0, w);
             else
 ${process_call}")
-mem2_seam(fastmap_source "    FILE *fr = fopen(binary_seq_file, \"r\");\n"
-    "    ref_string = 0;\n    aux.ref_string = 0;\n    if (!wgse_exact_cpu()) {\n    FILE *fr = fopen(binary_seq_file, \"r\");\n")
+mem2_seam(fastmap_source "    FILE *fr = fopen(binary_seq_file.c_str(), \"r\");\n"
+    "    ref_string = 0;\n    aux.ref_string = 0;\n    if (!wgse_exact_cpu()) {\n    FILE *fr = fopen(binary_seq_file.c_str(), \"r\");\n")
 mem2_seam(fastmap_source "    fprintf(stderr, \"* Ref file: %s\\n\", argv[optind]);\n"
     "    wgse_memory_preflight(argv[optind], fixed_chunk_size > 0 ? int64_t(fixed_chunk_size)\n        : int64_t(opt->chunk_size) * opt->n_threads);\n    fprintf(stderr, \"* Ref file: %s\\n\", argv[optind]);\n")
 mem2_seam(fastmap_source "    fprintf(stderr, \"* Reference genome size: %ld bp\\n\", rlen);\n"
@@ -320,11 +331,12 @@ target_compile_options(metal_backend PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(metal_backend PUBLIC mem2_core mem2_rescue_prune wgse_metal_common)
 add_executable(wgse-bwa-mem2 main.cpp)
 target_link_libraries(wgse-bwa-mem2 PRIVATE metal_backend)
-set(WGSE_BWA_MEM2_VERSION 0.5.5)
+set(WGSE_BWA_MEM2_VERSION 0.5.6)
 target_compile_definitions(wgse-bwa-mem2 PRIVATE WGSE_VERSION="${WGSE_BWA_MEM2_VERSION}")
 target_compile_options(wgse-bwa-mem2 PRIVATE -Wall -Wextra -Werror)
 
 if(BUILD_TESTING)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     target_compile_definitions(metal_backend PUBLIC WGSE_METAL_BENCHMARK_TOOLS=1)
     add_executable(extension_test tests/extension_test.cpp)
     target_link_libraries(extension_test PRIVATE metal_backend)
@@ -333,6 +345,10 @@ if(BUILD_TESTING)
     add_test(NAME metal_tiled_parity COMMAND extension_test tiled)
     add_test(NAME metal_striped_parity COMMAND extension_test striped)
     add_test(NAME bwa_mem2_capabilities COMMAND wgse-bwa-mem2 capabilities --json)
+    add_test(NAME bwa_mem2_index_paths COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/../packaging/windows/native_paths.py"
+        $<TARGET_FILE:wgse-bwa-mem2>
+        --result "${CMAKE_CURRENT_BINARY_DIR}/index-paths.json")
     add_test(NAME bwa_mem2_smoke COMMAND "${PROJECT_SOURCE_DIR}/tests/smoke.sh"
         $<TARGET_FILE:wgse-bwa-mem2> "${CMAKE_CURRENT_BINARY_DIR}/smoke" force-gpu)
     add_test(NAME bwa_mem2_contig_start COMMAND python3
