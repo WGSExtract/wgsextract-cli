@@ -16,12 +16,13 @@
   | `run.R1.sample_1_001_val_1.fq` | `run.sample_1_001_val_1` / `run.sample_2_001_val_2` | `run.R1.sample_001_val_1` |
   | `sample_1_val_1.fastq.gz` | `sample_1_val` / `sample_2_val` | `sample_val_1` |
 
-  Existing output files and journals are not renamed. An alignment whose output
-  name changes creates a new output and step journal rather than resuming the
-  journal stored under the old name.
+  Existing output files and journals are not renamed. A human alignment whose
+  output name changes creates a new output and step journal rather than resuming
+  the journal stored under the old name.
 
   Saved defaults retain their previous names except for the saved-pair
-  `qc fastp --genome` run-name fix described in the companion #3233 note.
+  `qc fastp --genome` and `reads align --genome` run-name fixes (including pet
+  alignment) described in the companion #3233 notes.
   Inferred reads, one-mate overrides and direct API calls retain their previous
   output names. Scripted CLI invocations that pass both
   flags, including benchmark steps, use the new names too. Automatic

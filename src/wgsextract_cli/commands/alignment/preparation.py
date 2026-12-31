@@ -188,7 +188,12 @@ def _prepare_alignment(
     input_path = job.input or job.r1
     outdir = job.outdir or str(absolute_path(input_path).parent)
     output = aligned_output_path(
-        outdir, job.r1, job.r2, job.format, explicit_read_pair=job.explicit_read_pair
+        outdir,
+        job.r1,
+        job.r2,
+        job.format,
+        explicit_read_pair=job.explicit_read_pair,
+        saved_read_pair=job.saved_read_pair,
     )
     guard_alignment_output(
         output,
@@ -232,7 +237,11 @@ def _prepare_alignment(
     if job.r2:
         # Both mates go into one output, so it shouldn't be named after R1.
         stem = pair_stem(
-            stem, job.r1, job.r2, explicit_read_pair=job.explicit_read_pair
+            stem,
+            job.r1,
+            job.r2,
+            explicit_read_pair=job.explicit_read_pair,
+            saved_read_pair=job.saved_read_pair,
         )
     setup = _AlignSetup(
         threads,

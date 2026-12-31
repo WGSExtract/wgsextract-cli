@@ -2577,6 +2577,34 @@ def test_2290_fixture_repo_fails_without_tests(
     assert (no_test.outcome, no_test.classification) == ("fail", "no-tests")
     assert not no_test.passed
 
+    summary = tmp_path / "summary.md"
+    assert (
+        bugfix_main(
+            [
+                "verify",
+                "--repo",
+                str(repo),
+                "--base",
+                base,
+                "--head",
+                no_test_head,
+                "--bug-issues",
+                "[125]",
+                "--summary",
+                str(summary),
+            ]
+        )
+        == 1
+    )
+    guidance = summary.read_text(encoding="utf-8")
+    # Keep the document path separate from its anchor for input discovery.
+    guide_path = "docs/ci_routing.md"
+    assert f"{guide_path}#bugfix-redgreen-check-2290-2607" in guidance
+    assert "owner or an owner-account agent" in guidance
+    assert "documented good-faith best effort" in guidance
+    assert "Do not use it to dismiss failures" in guidance
+    assert "re-running all checks" in guidance
+
 
 def test_2290_fixture_repo_fails_broken_head(tmp_path: Path) -> None:
     repo, base = _make_fixture_repo(tmp_path)

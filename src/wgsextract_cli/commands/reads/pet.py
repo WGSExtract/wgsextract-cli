@@ -63,12 +63,18 @@ class PetJob(AlignJob):
     species: str
 
 
-def run_pet(params: ReadsAlignParams, *, explicit_read_pair: bool = False) -> None:
+def run_pet(
+    params: ReadsAlignParams,
+    *,
+    explicit_read_pair: bool = False,
+    saved_read_pair: bool = False,
+) -> None:
     """The ``reads align --species dog|cat`` path (``api.reads.align``)."""
     current_result().certification = CertificationLevel.TESTED.value
     add_read_inputs(params.r1, params.r2)
     job = PetJob.of(params)
     job.explicit_read_pair = explicit_read_pair
+    job.saved_read_pair = saved_read_pair
     for field_name in ("r1", "r2"):
         path = getattr(job, field_name)
         if path:
@@ -142,7 +148,11 @@ def run(job: PetJob) -> None:
     if job.r2:
         # Both mates go into one output, so it shouldn't be named after R1.
         stem = pair_stem(
-            stem, job.r1, job.r2, explicit_read_pair=job.explicit_read_pair
+            stem,
+            job.r1,
+            job.r2,
+            explicit_read_pair=job.explicit_read_pair,
+            saved_read_pair=job.saved_read_pair,
         )
     base_name = f"{stem}_{job.species}"
     ext = ".cram" if job.format == "CRAM" else ".bam"
