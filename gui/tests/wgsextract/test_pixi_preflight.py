@@ -191,6 +191,48 @@ class PixiPreflightTests(unittest.TestCase):
                 self.assertEqual(explicit.returncode, 1)
                 self.assertIn("self-update", explicit.stderr)
 
+        # Symlinked $install_dir/.pixi or unrecorded WGSEXTRACT_PIXI_HOME/BIN_DIR
+        # must never treat an external Pixi as managed.
+        for attack in ("symlink-embedded", "external-env-home", "external-env-bin"):
+            with (
+                self.subTest(attack=attack),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                base = Path(directory)
+                home = base / "home"
+                external_home = base / "external-pixi"
+                binary = external_home / "bin/pixi"
+                binary.parent.mkdir(parents=True)
+                binary.write_text("#!/bin/sh\nprintf 'pixi 0.69.0\\n'\n")
+                binary.chmod(0o755)
+                install_dir = base / "runtime/wgsextract-cli"
+                install_dir.mkdir(parents=True)
+                env = {
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": str(binary.parent) + os.pathsep + os.defpath,
+                    "PIXI": "",
+                    "WGSEXTRACT_INSTALL_DIR": str(install_dir),
+                }
+                if attack == "symlink-embedded":
+                    (install_dir / ".pixi").symlink_to(
+                        external_home, target_is_directory=True
+                    )
+                elif attack == "external-env-home":
+                    env["WGSEXTRACT_PIXI_HOME"] = str(external_home)
+                else:
+                    env["WGSEXTRACT_PIXI_BIN_DIR"] = str(binary.parent)
+                result = subprocess.run(
+                    ["sh", str(SCRIPTS / "posix/check-preinstalled-pixi.sh")],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("self-update", result.stderr)
+
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is not installed")
     def test_windows_preflight_allows_owned_old_pixi_and_rejects_external(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -321,6 +363,91 @@ class PixiPreflightTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                 self.assertIn("Pixi updated:", result.stdout)
                 self.assertEqual(old_pixi.read_bytes(), new_payload.read_bytes())
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is not installed")
+    def test_windows_rollback_syncs_updated_owned_pixi_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            runtime = base / "runtime" / "wgsextract-cli"
+            app = runtime / "app"
+            work_dir = runtime / "tmp" / "install.00000000000000000000000000000001"
+            pixi_home = base / "home" / ".pixi"
+            pixi_bin = pixi_home / "bin"
+            for folder in (app, work_dir, pixi_bin):
+                folder.mkdir(parents=True)
+            install_id = "0123456789abcdef0123456789abcdef"
+            (runtime / ".wgsextract-install-id").write_text(
+                install_id, encoding="ascii"
+            )
+            (pixi_home / ".wgsextract-owner").write_text(
+                f"{install_id}\n{pixi_home.resolve()}",
+                encoding="utf-8",
+                newline="\n",
+            )
+            pixi_exe = pixi_bin / "pixi.exe"
+            pixi_exe.write_bytes(b"old-pixi-binary")
+            old_hash = hashlib.sha256(pixi_exe.read_bytes()).hexdigest().upper()
+            manifest_path = runtime / "install-manifest.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "format": 1,
+                        "installId": install_id,
+                        "items": [
+                            {
+                                "type": "directory",
+                                "path": str(pixi_home),
+                                "ownedBy": "install_windows.bat",
+                                "binaryHash": old_hash,
+                            },
+                            {
+                                "type": "userPathEntry",
+                                "path": str(pixi_bin),
+                                "ownedBy": "install_windows.bat",
+                                "binaryHash": old_hash,
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            journal = runtime / ".setup-transaction.json"
+            journal.write_text(
+                json.dumps(
+                    {
+                        "WorkDir": str(work_dir),
+                        "HadApp": True,
+                        "Environments": [],
+                        "OwnedPixiHome": str(pixi_home),
+                        "OwnedPixiPath": str(pixi_exe),
+                        "OwnedPixiHashBefore": old_hash,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # Simulate Pixi getting updated before a later setup step failed.
+            pixi_exe.write_bytes(b"new-pixi-binary")
+            new_hash = hashlib.sha256(pixi_exe.read_bytes()).hexdigest().upper()
+
+            tx_script = str(SCRIPTS / "windows/setup-transaction.ps1").replace(
+                "'", "''"
+            )
+            journal_arg = str(journal).replace("'", "''")
+            app_arg = str(app).replace("'", "''")
+            result = _pwsh(
+                [
+                    "-Command",
+                    f". '{tx_script}'; Complete-AppSetupTransaction '{journal_arg}' '{app_arg}'",
+                ],
+                dict(os.environ),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            updated = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [item["binaryHash"] for item in updated["items"]],
+                [new_hash, new_hash],
+            )
+            self.assertFalse(journal.exists())
 
 
 def _write_fake_pixi(directory: Path, version: str, *, force_exe: bool = False) -> Path:

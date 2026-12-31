@@ -958,6 +958,14 @@ if [ -z "$PIXI" ]; then
     fi
 fi
 
+canonical_dir_path() {
+    dir_path="$(absolute_path "$1")"
+    if [ -d "$dir_path" ]; then
+        dir_path="$(CDPATH= cd "$dir_path" 2>/dev/null && pwd -P)" || dir_path="$(absolute_path "$1")"
+    fi
+    trim_trailing_slashes "$dir_path"
+}
+
 canonical_file_path() {
     file_path="$(absolute_path "$1")"
     parent_dir="$(dirname "$file_path")"
@@ -971,13 +979,24 @@ is_owned_pixi() {
     [ "$PIXI_EXPLICIT" = "0" ] || return 1
     [ ! -L "$1" ] || return 1
     candidate_pixi="$(canonical_file_path "$1")"
-    configured_pixi_home="$(absolute_path "${WGSEXTRACT_PIXI_HOME:-$INSTALL_DIR/.pixi}")"
-    configured_pixi_bin="$(absolute_path "${WGSEXTRACT_PIXI_BIN_DIR:-$configured_pixi_home/bin}")"
-    if [ "$candidate_pixi" = "$(canonical_file_path "$configured_pixi_bin/pixi")" ] ||
-        [ "$candidate_pixi" = "$(canonical_file_path "$INSTALL_DIR/.pixi/bin/pixi")" ]; then
-        return 0
+
+    # Embedded Pixi inside this installation: reject symlinks along the
+    # embedded path so a symlinked $INSTALL_DIR/.pixi cannot redirect into
+    # an external user Pixi home.
+    if [ ! -L "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR/.pixi" ] &&
+        [ ! -L "$INSTALL_DIR/.pixi/bin" ] && [ ! -L "$INSTALL_DIR/.pixi/bin/pixi" ]; then
+        embedded_root="$(canonical_dir_path "$INSTALL_DIR")"
+        if [ "$candidate_pixi" = "$embedded_root/.pixi/bin/pixi" ]; then
+            return 0
+        fi
     fi
+
+    # External Pixi destinations (such as ~/.pixi or overridden WGSEXTRACT_PIXI_HOME)
+    # require an explicit ownership record from an earlier install.
     if [ -n "$CREATED_USER_PIXI_HOME" ] &&
+        [ ! -L "$CREATED_USER_PIXI_HOME" ] &&
+        [ ! -L "$CREATED_USER_PIXI_HOME/bin" ] &&
+        [ ! -L "$CREATED_USER_PIXI_HOME/bin/pixi" ] &&
         [ "$candidate_pixi" = "$(canonical_file_path "$CREATED_USER_PIXI_HOME/bin/pixi")" ]; then
         return 0
     fi

@@ -129,4 +129,51 @@ func TestSetupStreamPersistsFailureMessageForStatusCard(t *testing.T) {
 	if nextResp.LastRun != "failed" || !strings.Contains(nextResp.LastRunError, "self-update") {
 		t.Fatalf("expected persisted lastRunError in /api/next/setup, got %+v", nextResp)
 	}
+
+	// Simulate stale managed activation (wgsextract-activation.json pointing at an
+	// unexpected env so cliRuntimeErrorForManifest returns setup_required) and
+	// verify a failed setupRun is preserved across reloads.
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+	appDir := filepath.Join(support, "runtime", "wgsextract-cli", "app")
+	devPrefix := filepath.Join(appDir, ".pixi", "envs", "dev")
+	if err := os.MkdirAll(filepath.Join(devPrefix, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pyStub := filepath.Join(devPrefix, "bin", "python")
+	if runtime.GOOS == "windows" {
+		pyStub = filepath.Join(devPrefix, "python.exe")
+	}
+	if err := os.WriteFile(pyStub, []byte("must not execute"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	actRaw, _ := json.Marshal(map[string]any{"prefix": devPrefix})
+	if err := os.WriteFile(filepath.Join(appDir, ".pixi", "wgsextract-activation.json"), actRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.invalidateCLIRuntimeProbeCache()
+
+	nsRec2 := httptest.NewRecorder()
+	nsReq2 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/next/setup", strings.NewReader("{}"))
+	nsReq2.Host = "127.0.0.1:48201"
+	nsReq2.RemoteAddr = "127.0.0.1:54321"
+	nsReq2.Header.Set(auth.APITokenHeader, "tok-setup-err")
+	nsReq2.Header.Set("Content-Type", "application/json")
+	srv.Handler().ServeHTTP(nsRec2, nsReq2)
+	if nsRec2.Code != http.StatusOK {
+		t.Fatalf("POST /api/next/setup (stale activation) HTTP %d: %s", nsRec2.Code, nsRec2.Body.String())
+	}
+	var nextResp2 struct {
+		LastRun             string `json:"lastRun"`
+		LastRunError        string `json:"lastRunError"`
+		CLIRuntimeErrorCode string `json:"cliRuntimeErrorCode"`
+	}
+	if err := json.Unmarshal(nsRec2.Body.Bytes(), &nextResp2); err != nil {
+		t.Fatal(err)
+	}
+	if nextResp2.CLIRuntimeErrorCode == "" {
+		t.Fatalf("expected non-empty cliRuntimeErrorCode for stale managed runtime, got %+v", nextResp2)
+	}
+	if nextResp2.LastRun != "failed" || !strings.Contains(nextResp2.LastRunError, "self-update") {
+		t.Fatalf("stale activation cleared failed setupRun on reload: %+v", nextResp2)
+	}
 }

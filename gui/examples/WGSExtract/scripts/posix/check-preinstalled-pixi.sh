@@ -25,6 +25,18 @@ trim_trailing_slashes() {
   printf '%s\n' "$trimmed"
 }
 
+canonical_dir_path() {
+  dir_path="$1"
+  case "$dir_path" in
+    /*) ;;
+    *) dir_path="$(pwd -P)/$dir_path" ;;
+  esac
+  if [ -d "$dir_path" ]; then
+    dir_path="$(CDPATH= cd "$dir_path" 2>/dev/null && pwd -P)" || true
+  fi
+  trim_trailing_slashes "$dir_path"
+}
+
 canonical_file_path() {
   file_path="$1"
   case "$file_path" in
@@ -40,7 +52,7 @@ canonical_file_path() {
 
 layout_created_user_pixi_home() {
   layout_file="$1/install-layout.txt"
-  [ -f "$layout_file" ] || return 1
+  [ -f "$layout_file" ] && [ ! -L "$layout_file" ] || return 1
   target_home="$(trim_trailing_slashes "$2")"
   while IFS="$(printf '\t')" read -r key value; do
     if [ "$key" = "created_user_pixi_home" ] &&
@@ -51,20 +63,29 @@ layout_created_user_pixi_home() {
   return 1
 }
 
+matches_embedded_pixi() {
+  runtime_root="$1"
+  candidate_path="$2"
+  [ -d "$runtime_root" ] || return 1
+  [ ! -L "$runtime_root" ] && [ ! -L "$runtime_root/.pixi" ] &&
+    [ ! -L "$runtime_root/.pixi/bin" ] && [ ! -L "$runtime_root/.pixi/bin/pixi" ] || return 1
+  [ "$candidate_path" = "$(canonical_dir_path "$runtime_root")/.pixi/bin/pixi" ]
+}
+
 is_managed_pixi() {
   [ "$explicit_pixi" = "0" ] || return 1
   [ ! -L "$1" ] || return 1
   candidate="$(canonical_file_path "$1")"
-  configured_home="${WGSEXTRACT_PIXI_HOME:-$install_dir/.pixi}"
-  configured_bin="${WGSEXTRACT_PIXI_BIN_DIR:-$configured_home/bin}"
-  if [ "$candidate" = "$(canonical_file_path "$configured_bin/pixi")" ] ||
-    [ "$candidate" = "$(canonical_file_path "$install_dir/.pixi/bin/pixi")" ] ||
-    [ "$candidate" = "$(canonical_file_path "$legacy_runtime/.pixi/bin/pixi")" ]; then
+  if matches_embedded_pixi "$install_dir" "$candidate" ||
+    matches_embedded_pixi "$legacy_runtime" "$candidate"; then
     return 0
   fi
-  if [ "$candidate" = "$(canonical_file_path "${HOME%/}/.pixi/bin/pixi")" ]; then
-    if layout_created_user_pixi_home "$install_dir" "${HOME%/}/.pixi" ||
-      layout_created_user_pixi_home "$legacy_runtime" "${HOME%/}/.pixi"; then
+  user_pixi_home="${HOME%/}/.pixi"
+  if [ ! -L "$user_pixi_home" ] && [ ! -L "$user_pixi_home/bin" ] &&
+    [ ! -L "$user_pixi_home/bin/pixi" ] &&
+    [ "$candidate" = "$(canonical_file_path "$user_pixi_home/bin/pixi")" ]; then
+    if layout_created_user_pixi_home "$install_dir" "$user_pixi_home" ||
+      layout_created_user_pixi_home "$legacy_runtime" "$user_pixi_home"; then
       return 0
     fi
   fi

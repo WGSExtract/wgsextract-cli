@@ -294,18 +294,18 @@ func (s *Server) forgetStaleSetupRun(ctx context.Context, manifest *runner.Bundl
 	if ctx.Err() != nil {
 		return
 	}
-	// Activation repair is a derived status, not a change to the user's saved
-	// Setup result. Re-reading after a successful capture clears it automatically.
-	if s.cliRuntimeErrorForManifest(ctx, manifest) != nil {
-		bundleState["setupRun"] = nil
-		return
-	}
 	sr, ok := bundleState["setupRun"].(map[string]any)
 	if !ok || sr == nil {
 		return
 	}
 	status, _ := sr["status"].(string)
 	if status != "ok" && status != "warning" {
+		return
+	}
+	// Activation repair is a derived status, not a change to the user's saved
+	// Setup result. Re-reading after a successful capture clears it automatically.
+	if s.cliRuntimeErrorForManifest(ctx, manifest) != nil {
+		bundleState["setupRun"] = nil
 		return
 	}
 	if !runner.HasStaleSetupToolsWithOptions(ctx, manifest, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir, s.cfg.IsOnlineOnlyPath) {

@@ -449,9 +449,16 @@ try {
     Write-Host "Delegating to upstream install_windows.bat (installs Pixi as needed and the CLI's tools)..."
     Push-Location $appDir
     try {
-        if ($sourceReplaced) {
-            $transaction.InstallerStarted = $true
-            $transaction.EnvsDir = $pixiEnvsDirNew
+        if ($pixiHashBefore) {
+            $transaction.OwnedPixiHome = $pixiHomeBefore
+            $transaction.OwnedPixiPath = $pixiBefore
+            $transaction.OwnedPixiHashBefore = $pixiHashBefore
+        }
+        if ($sourceReplaced -or $pixiHashBefore) {
+            if ($sourceReplaced) {
+                $transaction.InstallerStarted = $true
+                $transaction.EnvsDir = $pixiEnvsDirNew
+            }
             Save-AppSetupTransaction $journal $transaction
         }
         $env:WIN_PD_OVERRIDE_LOCAL_APPDATA = $installerConfigRoot
@@ -583,7 +590,7 @@ try {
     $stagedManifest = Join-Path $workDir "install-manifest.json"
     Set-Content -LiteralPath $stagedManifest -Encoding UTF8 -Value ($manifest | ConvertTo-Json -Depth 5)
     $hadManifest = [IO.File]::Exists($manifestPath)
-    if ($sourceReplaced) {
+    if ($sourceReplaced -or $pixiHashBefore) {
         $transaction.PublishingManifest = $true
         $transaction.HadManifest = $hadManifest
         Save-AppSetupTransaction $journal $transaction
@@ -594,7 +601,7 @@ try {
         [IO.File]::Move($stagedManifest, $manifestPath)
     }
     Write-Utf8File -LiteralPath (Join-Path $appDir ".wgsextract-release-tag") -Value "$installedRef`n"
-    if ($sourceReplaced) {
+    if ($sourceReplaced -or $pixiHashBefore) {
         $transaction.Committed = $true
         Save-AppSetupTransaction $journal $transaction
     }

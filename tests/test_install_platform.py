@@ -384,6 +384,61 @@ def test_installer_updates_owned_old_pixi_in_place(
 
 
 @pytest.mark.parametrize(
+    "attack", ["symlink-embedded", "external-env-home", "external-env-bin"]
+)
+def test_installer_refuses_unrecorded_external_or_symlinked_pixi(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, attack: str
+) -> None:
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
+        '[workspace]\nrequires-pixi = ">=0.82.0"\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
+        include_uninstall=False,
+    )
+    home = tmp_path / "home"
+    external_home = tmp_path / "external-pixi"
+    binary = external_home / "bin/pixi"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.69.0"; else exit 99; fi\n',
+        encoding="utf-8",
+    )
+    binary.chmod(0o755)
+    installation = tmp_path / "installation"
+    installation.mkdir()
+    env = {
+        **{
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("WGSEXTRACT_")
+        },
+        "HOME": str(home),
+        "PATH": str(binary.parent) + os.pathsep + os.defpath,
+        "PIXI": "",
+        "WGSEXTRACT_INSTALL_DIR": str(installation),
+        "WGSEXTRACT_ARCHIVE_URL": str(archive),
+    }
+    if attack == "symlink-embedded":
+        (installation / ".pixi").symlink_to(external_home, target_is_directory=True)
+    elif attack == "external-env-home":
+        env["WGSEXTRACT_PIXI_HOME"] = str(external_home)
+    else:
+        env["WGSEXTRACT_PIXI_BIN_DIR"] = str(binary.parent)
+
+    result = subprocess.run(
+        [str(SH), str(ROOT / "install.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=15,
+    )
+    assert result.returncode == 1
+    assert "self-update" in result.stderr
+    assert "0.69.0" in binary.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
     "requirement",
     [None, 'requires-pixi = "unsupported"', 'requires-pixi = ">=0.82"'],
     ids=["no-minimum", "invalid-constraint", "incomplete-version"],
