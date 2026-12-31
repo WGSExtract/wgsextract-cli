@@ -24,7 +24,13 @@ for exact-head gates, local checks and hosted fallback.
    decline all findings in one locally validated batch push per review round.
    Stop for out-of-scope design decisions, unavailable credentials or
    persistent infrastructure failures. Follow the
-   [owner-only regression exemption rule](../../../AGENTS.md#supervisor-model-and-issue-queue).
+   [delegated regression exemption procedure](../../../docs/ci_routing.md#bugfix-redgreen-check-2290-2607):
+   the owner or an owner-account agent may apply or remove `no-regression-test`
+   without individual owner sign-off after documented good-faith best effort.
+   Before applying it, record concrete attempts, why no meaningful red is
+   available, alternate validation and limitations in the PR body. Separate
+   testable bugs; do not waive failures or use cost alone as the reason. Keep
+   all remaining gates and rerun all checks after exemption metadata changes.
 3. Use GitHub GraphQL for thread IDs and resolution. Resolve each handled thread
    only after its fix is on the remote head or you have posted a direct
    `(AI): Reason: <concise factual explanation>` reply declining the change.
