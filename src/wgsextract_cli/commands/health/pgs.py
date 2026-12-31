@@ -9,6 +9,7 @@ import logging
 import tempfile
 from contextlib import ExitStack
 from dataclasses import replace
+from datetime import UTC
 from pathlib import Path
 from typing import Any, Literal
 
@@ -64,9 +65,80 @@ def _vcf_header_matches_imputed_sample(vcf_path: Path, expected_sample: str) -> 
     return False
 
 
+def _manifest_record_matches_file(item: dict[str, object], path: Path) -> bool:
+    """Verify a manifest file record against *path*'s size, mtime and fingerprint."""
+    from datetime import datetime
+
+    from wgsextract_cli.core.results import fingerprint
+
+    try:
+        resolved = str(path.expanduser().resolve())
+        recorded_path = str(Path(str(item.get("path", ""))).expanduser().resolve())
+    except OSError:
+        return False
+    if recorded_path != resolved:
+        return False
+    try:
+        stat_info = path.stat()
+    except OSError:
+        return False
+    recorded_size = item.get("size_bytes")
+    if recorded_size is None or int(str(recorded_size)) != stat_info.st_size:
+        return False
+    recorded_mtime = item.get("mtime")
+    if not isinstance(recorded_mtime, str) or not recorded_mtime:
+        return False
+    actual_mtime = datetime.fromtimestamp(stat_info.st_mtime, UTC).isoformat()
+    if recorded_mtime != actual_mtime:
+        return False
+    recorded_fp = item.get("fingerprint")
+    if not isinstance(recorded_fp, str) or not recorded_fp:
+        return False
+    actual_fp = fingerprint(path)
+    return actual_fp is not None and actual_fp == recorded_fp
+
+
+_ALL_AUTOSOMES = frozenset(f"chr{i}" for i in range(1, 23))
+
+
+def _manifest_imputation_settings_compatible(
+    payload: dict[str, Any],
+    output_item: dict[str, Any],
+    *,
+    required_chroms: frozenset[str] = _ALL_AUTOSOMES,
+) -> bool:
+    """Verify the cached imputation run covered *required_chroms* with
+    PGS-compatible quality thresholds (not a single-chromosome or filtered subset)."""
+    metrics: dict[str, Any] = {}
+    for source in (payload.get("metrics"), output_item.get("metrics")):
+        if isinstance(source, dict):
+            metrics.update(source)
+    raw_chroms = metrics.get("chromosomes")
+    if not isinstance(raw_chroms, str) or not raw_chroms.strip():
+        return False
+    covered = {
+        c if c.startswith("chr") else f"chr{c}"
+        for part in raw_chroms.split(",")
+        if (c := part.strip())
+    }
+    if not (required_chroms <= covered):
+        return False
+    if metrics.get("min_info") is not None:
+        return False
+    min_gp = metrics.get("min_gp")
+    if min_gp is not None:
+        try:
+            if float(min_gp) > 0.95:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
 def _manifest_matches_raw_imputation(vcf_path: Path, raw_input: Path) -> bool:
     """Require a successful sibling result manifest confirming *vcf_path* was
-    imputed from the current *raw_input* (matching path, size, and mtime)."""
+    imputed from the current *raw_input* (matching path, size, mtime, fingerprint,
+    autosomal chromosome coverage, and compatible thresholds)."""
     from wgsextract_cli.core import online_only, read_scope
     from wgsextract_cli.core.results import manifest_path_for
 
@@ -83,56 +155,23 @@ def _manifest_matches_raw_imputation(vcf_path: Path, raw_input: Path) -> bool:
         return False
     if payload.get("status") != "ok":
         return False
-    raw_resolved = str(raw_input.expanduser().resolve())
-    raw_stat = raw_input.stat() if raw_input.is_file() else None
     inputs = payload.get("inputs") or []
-    matched_input = False
-    for item in inputs:
-        if not isinstance(item, dict) or item.get("role") != "raw_input":
-            continue
-        if str(Path(str(item.get("path", ""))).expanduser().resolve()) != raw_resolved:
-            continue
-        if raw_stat is not None:
-            recorded_size = item.get("size_bytes")
-            if recorded_size is None or int(recorded_size) != raw_stat.st_size:
-                return False
-            recorded_mtime = item.get("mtime_ns")
-            if (
-                recorded_mtime is not None
-                and int(recorded_mtime) != raw_stat.st_mtime_ns
-            ):
-                return False
-            recorded_sha = item.get("sha256")
-            if recorded_sha:
-                import hashlib
-
-                actual_sha = hashlib.sha256(raw_input.read_bytes()).hexdigest()
-                if actual_sha != str(recorded_sha):
-                    return False
-        matched_input = True
-        break
+    matched_input = any(
+        isinstance(item, dict)
+        and item.get("role") == "raw_input"
+        and _manifest_record_matches_file(item, raw_input)
+        for item in inputs
+    )
     if not matched_input:
         return False
-    vcf_resolved = str(vcf_path.expanduser().resolve())
-    vcf_stat = vcf_path.stat()
     outputs = payload.get("outputs") or []
-    for item in outputs:
-        if not isinstance(item, dict) or item.get("role") != "imputed_variants":
-            continue
-        if str(Path(str(item.get("path", ""))).expanduser().resolve()) != vcf_resolved:
-            continue
-        recorded_out_size = item.get("size_bytes")
-        if recorded_out_size is None or int(recorded_out_size) != vcf_stat.st_size:
-            return False
-        recorded_out_sha = item.get("sha256")
-        if recorded_out_sha:
-            import hashlib
-
-            actual_out_sha = hashlib.sha256(vcf_path.read_bytes()).hexdigest()
-            if actual_out_sha != str(recorded_out_sha):
-                return False
-        return True
-    return False
+    return any(
+        isinstance(item, dict)
+        and item.get("role") == "imputed_variants"
+        and _manifest_record_matches_file(item, vcf_path)
+        and _manifest_imputation_settings_compatible(payload, item)
+        for item in outputs
+    )
 
 
 def _find_existing_imputed_vcf(raw_input: Path, outdir: Path) -> Path | None:

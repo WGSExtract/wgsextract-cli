@@ -252,6 +252,7 @@ class BundleSandbox:
             "selectedPath.raw_pgs_source": vcf,
             "selectedPath.raw_origins_source": bam,
             "selectedPath.yfull_input_source": bam,
+            "selectedPath.cfa_phase_child_source": bam,
             "pgs_trait": "height",
             "pgs_build": "GRCh38",
             "pgs_id": "PGS000018",

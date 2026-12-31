@@ -228,11 +228,9 @@ def _load_parent_cfasta(
             upper = site_call.upper_code
             if upper == "I":
                 calls[norm_key] = ("I", "I")
-            elif upper == "E":
+            elif upper == "E" or site_call.is_hom_del:
                 calls[norm_key] = ("D", "D")
-            elif upper == "L":
-                calls[norm_key] = ("D", "I")
-            elif upper in DELETION_CHARS:
+            elif upper == "L" or upper in DELETION_CHARS:
                 calls[norm_key] = ("D", "I")
             else:
                 a1, a2 = site_call.alleles
