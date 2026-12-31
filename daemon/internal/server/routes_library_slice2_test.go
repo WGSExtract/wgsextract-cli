@@ -635,7 +635,7 @@ func TestWriteNativeLibraryProblemPreservesDeletedPaths(t *testing.T) {
 func TestRemovalSettingsSerializesPublication(t *testing.T) {
 	path := filepath.Join(realServerTempDir(t), "config.toml")
 	s := &Server{configFilePath: path}
-	err := s.withRemovalSettings(true, func() error {
+	err := s.withRemovalSettings(nil, true, func() error {
 		if s.jobRestartMu.TryLock() {
 			s.jobRestartMu.Unlock()
 			t.Fatal("permission publication not serialized")
@@ -667,7 +667,7 @@ func TestRemovalSettingsReadOnlyDirectory(t *testing.T) {
 	}
 	defer os.Chmod(dir, 0755)
 	s := &Server{configFilePath: path}
-	if err := s.withRemovalSettings(true, func() error { return nil }); err != nil {
+	if err := s.withRemovalSettings(nil, true, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 }
