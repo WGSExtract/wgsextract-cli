@@ -106,7 +106,6 @@
       </text>
     </svg>
     <figcaption>
-      <strong>{message("next.ui.routes.sequencing.illustration")}</strong>
       {message("next.ui.routes.sequencing.paired-end-reads-leave-the-middle")}
     </figcaption>
   </figure>
@@ -381,7 +380,6 @@
       </text>
     </svg>
     <figcaption>
-      <strong>{message("next.ui.routes.sequencing.illustration")}</strong>
       {message("next.ui.routes.sequencing.half-the-reads-here-support-g")}
     </figcaption>
   </figure>

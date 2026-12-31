@@ -124,7 +124,6 @@
       <text x="36" y="331" class="">{message("next.ui.routes.privacy.check-what-is-sent-and-to-2")}</text>
     </svg>
     <figcaption>
-      <strong>{message("next.ui.routes.privacy.illustration")}</strong>
       {message("next.ui.routes.privacy.public-data-downloads-tell-a-provider")}
     </figcaption>
   </figure>
