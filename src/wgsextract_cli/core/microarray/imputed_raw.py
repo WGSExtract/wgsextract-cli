@@ -201,8 +201,31 @@ def export_imputed_microarray(
                 raw_input,
                 working_raw,
             )
+            from wgsextract_cli.core.microarray.raw_parse import parse_raw_file
+            from wgsextract_cli.core.microarray.revisions import (
+                decode_text,
+                read_raw_bytes,
+            )
+
+            merge_source = raw_input
+            try:
+                parsed_orig = parse_raw_file(raw_input)
+                orig_key = build_key(parsed_orig.build)
+            except WGSExtractError:
+                orig_key = ""
+            if orig_key != source_key:
+                # Re-header a temporary copy with the resolved build so merge_raw_files
+                # accepts inputs whose build came from an explicit --build override.
+                patched_orig = work / f"{stem}_original_{build_tag}{ext}"
+                orig_text = decode_text(read_raw_bytes(raw_input))
+                patched_orig.write_text(
+                    f"# Reference build: {build_tag}\n{orig_text}",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                merge_source = patched_orig
             summary, rows = merge_raw_files(
-                [raw_input, working_raw],
+                [merge_source, working_raw],
                 conflict="priority",
             )
             with atomic_output(final_path, retire_indexes=False) as staged:

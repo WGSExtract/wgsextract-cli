@@ -9,32 +9,52 @@ import { renderDataSourceError, type ReportSetupRequired } from "./data-source-e
 import { pathInputAttributes } from "./path-input.js";
 import { renderStorageAdvisory } from "./storage-advisory.js";
 
-export function configSettingDefaultDisplay(setting: ConfigSetting): string {
+function effectiveDefaultValue(setting: ConfigSetting, roots?: WorkspaceRoots): string | undefined {
     if (typeof setting.defaultValue !== "string") {
+        return undefined;
+    }
+    if (
+        setting.key === "reference_genome_library" &&
+        setting.defaultValue === "{{usersWorkspace}}/genomes"
+    ) {
+        const myGenomes = String(state.configValues?.mygenomes_library ?? "").trim();
+        const normMyGenomes = roots ? displayWorkspacePath(myGenomes, roots) : myGenomes;
+        if (normMyGenomes === "{{usersWorkspace}}/genomes") {
+            return "{{usersWorkspace}}/reference-genomes";
+        }
+    }
+    return setting.defaultValue;
+}
+
+export function configSettingDefaultDisplay(setting: ConfigSetting): string {
+    const def = effectiveDefaultValue(setting, workspaceRoots());
+    if (typeof def !== "string") {
         return "";
     }
-    return setting.defaultValue || setting.placeholder || "";
+    return def || setting.placeholder || "";
 }
 
 export function isConfigSettingAtDefault(setting: ConfigSetting, rawValue: unknown, roots: WorkspaceRoots): boolean {
-    if (typeof setting.defaultValue !== "string") {
+    const def = effectiveDefaultValue(setting, roots);
+    if (typeof def !== "string") {
         return true;
     }
     const trimmed = String(rawValue ?? "").trim();
     if (!trimmed) {
         return true;
     }
-    if (!setting.defaultValue) {
+    if (!def) {
         return setting.placeholder ? trimmed === setting.placeholder.trim() : false;
     }
-    return displayWorkspacePath(trimmed, roots) === displayWorkspacePath(setting.defaultValue, roots);
+    return displayWorkspacePath(trimmed, roots) === displayWorkspacePath(def, roots);
 }
 
 export function configSettingRestoreDefaultValue(setting: ConfigSetting, roots: WorkspaceRoots): string {
-    if (typeof setting.defaultValue !== "string" || !setting.defaultValue) {
+    const def = effectiveDefaultValue(setting, roots);
+    if (typeof def !== "string" || !def) {
         return "";
     }
-    return resolveWorkspaceDisplayPath(setting.defaultValue, roots);
+    return resolveWorkspaceDisplayPath(def, roots);
 }
 
 export function normalizeConfigSettingInput(setting: ConfigSetting, input: string): string {

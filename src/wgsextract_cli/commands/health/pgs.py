@@ -70,23 +70,25 @@ def _find_existing_imputed_vcf(raw_input: Path, outdir: Path) -> Path | None:
 
     stem = input_stem(raw_input)
     expected_sample = _sanitize_sample_name(raw_input)
-    named_candidates = (
+    candidates = (
         outdir / f"{stem}_imputed.vcf.gz",
         raw_input.parent / f"{stem}_imputed.vcf.gz",
         outdir / f"{stem}_imputed" / "imputed.vcf.gz",
         raw_input.parent / f"{stem}_imputed" / "imputed.vcf.gz",
-    )
-    for candidate in named_candidates:
-        if candidate.is_file() and candidate.stat().st_size > 0:
-            return candidate
-    generic_candidates = (
         outdir / "imputed.vcf.gz",
         raw_input.parent / "imputed.vcf.gz",
     )
-    for candidate in generic_candidates:
+    for candidate in candidates:
         if _vcf_header_matches_imputed_sample(candidate, expected_sample):
             return candidate
     return None
+
+
+def run_auto_impute(impute_params: Any) -> Any:
+    from wgsextract_cli.api._runtime import execute
+    from wgsextract_cli.commands.call.imputation import run_impute
+
+    return execute(impute_params, run_impute)
 
 
 def _resolve_microarray_imputed_vcf(
@@ -102,11 +104,11 @@ def _resolve_microarray_imputed_vcf(
         logging.info("Reusing existing imputed VCF for PGS: %s", existing)
         return existing, False
     report("pgs", "Imputing microarray raw file to GRCh38 VCF before scoring")
-    from wgsextract_cli import api
+    from wgsextract_cli.api._specs.call_variants import CallImputeParams
 
     impute_outdir = outdir / f"{input_stem(params.input)}_imputed"
-    impute_result = api.call.impute(
-        api.CallImputeParams(
+    impute_result = run_auto_impute(
+        CallImputeParams(
             raw_input=params.input,
             ref=params.ref,
             outdir=impute_outdir,
@@ -130,47 +132,15 @@ def _resolve_pgs_build(
     params: HealthPgsParams, *, is_cfasta: bool, is_microarray: bool
 ) -> Literal["GRCh37", "GRCh38"]:
     """Determine ``GRCh37`` or ``GRCh38`` from ``--build`` or the input file."""
-    if params.build is not None:
-        return params.build
-    if is_microarray:
-        return "GRCh38"
-    from wgsextract_cli.core.builds import build_from_chr1_length
-    from wgsextract_cli.core.reference_resolver import read_fai_lengths
+    from wgsextract_cli.core.pgs_inputs import resolve_pgs_input_build
 
-    detected: str | None = None
-    if is_cfasta:
-        lengths = read_fai_lengths(str(params.input))
-        if lengths:
-            detected = build_from_chr1_length(lengths)
-    else:
-        import gzip
-        import re
-
-        contig_re = re.compile(r"##contig=<[^>]*ID=([^,>]+)[^>]*length=(\d+)")
-        lengths = {}
-        opener = (
-            gzip.open if str(params.input).lower().endswith((".gz", ".bgz")) else open
-        )
-        try:
-            with opener(params.input, "rt", encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if not line.startswith("#"):
-                        break
-                    m = contig_re.match(line)
-                    if m:
-                        lengths[m.group(1)] = int(m.group(2))
-        except OSError:
-            lengths = {}
-        if lengths:
-            detected = build_from_chr1_length(lengths)
-    if detected == "hg38":
-        return "GRCh38"
-    if detected == "hg19":
-        return "GRCh37"
-    raise UsageError(
-        f"Could not determine GRCh37 or GRCh38 coordinate build from "
-        f"{params.input.name}; pass --build GRCh37 or --build GRCh38."
+    resolved = resolve_pgs_input_build(
+        params.input,
+        params.build,
+        is_cfasta=is_cfasta,
+        is_microarray=is_microarray,
     )
+    return "GRCh37" if resolved == "GRCh37" else "GRCh38"
 
 
 def run_pgs(params: HealthPgsParams) -> None:

@@ -9,6 +9,8 @@ import re
 from html import escape
 from typing import Any
 
+from wgsextract_cli.core.chromosomes import chromosome_name
+
 _NUCLEAR_RE = re.compile(r"^(?:chr)?([1-9]|1\d|2[0-2]|X|Y)$", re.IGNORECASE)
 _MT_RE = re.compile(r"^(?:chr)?MT?$", re.IGNORECASE)
 
@@ -27,10 +29,11 @@ def _parse_depth(raw: str | None) -> float | None:
 
 
 def _short_label(seq_name: str) -> str:
-    m = _NUCLEAR_RE.match(seq_name)
+    canonical = chromosome_name(seq_name, prefixed=False)
+    m = _NUCLEAR_RE.match(canonical)
     if m:
         return m.group(1).upper()
-    if _MT_RE.match(seq_name):
+    if _MT_RE.match(canonical):
         return "MT"
     return seq_name
 
@@ -40,20 +43,32 @@ def render_coverage_card_html(data: dict[str, Any]) -> str:
     csv_text = data.get("chrom_table_csv")
     if not isinstance(csv_text, str) or not csv_text.strip():
         return ""
+    raw_depths = data.get("chromosome_depths")
+    precise_depths: dict[str, float] = {}
+    if isinstance(raw_depths, dict):
+        for k, v in raw_depths.items():
+            if isinstance(v, (int, float)) and v >= 0:
+                precise_depths[str(k)] = float(v)
+                precise_depths[chromosome_name(str(k), prefixed=False)] = float(v)
     nuclear: list[tuple[str, float, str]] = []
     mito: list[tuple[str, float, str]] = []
     for row in csv.DictReader(io.StringIO(csv_text)):
         seq = (row.get("Seq Name") or "").strip()
         if not seq:
             continue
-        depth = _parse_depth(row.get("Map ARD"))
+        canonical = chromosome_name(seq, prefixed=False)
+        depth = precise_depths.get(seq)
+        if depth is None:
+            depth = precise_depths.get(canonical)
+        if depth is None:
+            depth = _parse_depth(row.get("Map ARD"))
         if depth is None:
             continue
         breadth = (row.get("Breadth Coverage") or "").strip()
-        if _NUCLEAR_RE.match(seq):
-            nuclear.append((_short_label(seq), depth, breadth))
-        elif _MT_RE.match(seq):
-            mito.append((_short_label(seq), depth, breadth))
+        if _NUCLEAR_RE.match(canonical):
+            nuclear.append((_short_label(canonical), depth, breadth))
+        elif _MT_RE.match(canonical):
+            mito.append((_short_label(canonical), depth, breadth))
     if not nuclear and not mito:
         return ""
 

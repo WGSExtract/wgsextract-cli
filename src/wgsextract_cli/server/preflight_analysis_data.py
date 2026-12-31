@@ -202,13 +202,34 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
     from wgsextract_cli.core import ancestry_reference, pgs, pgs_reference
 
     params = with_config_defaults(params)
+    effective_build = params.build
+    if effective_build is None:
+        from wgsextract_cli.core.pgs_inputs import resolve_pgs_input_build
+        from wgsextract_cli.core.raw.reader import is_cfasta_path
+        from wgsextract_cli.core.variant_files import is_vcf_path
+
+        try:
+            is_cfasta = is_cfasta_path(params.input)
+            effective_build = resolve_pgs_input_build(
+                params.input,
+                params.build,
+                is_cfasta=is_cfasta,
+                is_microarray=not is_cfasta and not is_vcf_path(params.input),
+            )
+        except Exception:
+            effective_build = "GRCh38"
     missing: list[Asset] = []
     if not params.scoring_file:
         ids = selected_pgs_ids(params, strict=False)
         if ids:
             folder = (params.outdir or params.input.parent) / "pgs_catalog"
+            reflib = pgs_reference.library_for(str(params.ref) if params.ref else None)
+            ref_catalog = pgs_reference.catalog_folder(reflib)
             for pgs_id in ids:
-                if not _present(folder / f"{pgs_id}.json"):
+                has_meta = _present(ref_catalog / f"{pgs_id}.json") or _present(
+                    folder / f"{pgs_id}.json"
+                )
+                if not has_meta:
                     missing.append(
                         Asset(
                             f"PGS Catalog metadata {pgs_id}",
@@ -219,8 +240,10 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
                             "Polygenic score data",
                         )
                     )
-                effective_build = params.build or "GRCh38"
-                if not _present(folder / f"{pgs_id}_{effective_build}.txt.gz"):
+                has_weights = _present(
+                    ref_catalog / f"{pgs_id}_{effective_build}.txt.gz"
+                ) or _present(folder / f"{pgs_id}_{effective_build}.txt.gz")
+                if not has_weights:
                     missing.append(
                         Asset(
                             f"PGS Catalog scoring file {pgs_id} ({effective_build})",

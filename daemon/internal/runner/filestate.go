@@ -123,7 +123,7 @@ func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot st
 		resPath := ResolveUserPath(p, bundleRoot)
 		st, serr := os.Stat(resPath)
 		if serr != nil {
-			if errors.Is(serr, os.ErrNotExist) || isNotDirError(serr) {
+			if errors.Is(serr, os.ErrNotExist) || isNotDirError(serr) || isNameTooLongError(serr) {
 				continue
 			}
 			// Fail closed on unexpected stat errors.
@@ -268,12 +268,30 @@ func isYOnlyHeader(headerText string) bool {
 			switch {
 			case snTrim == "y" || strings.HasPrefix(sn, "nc_000024") || strings.HasPrefix(sn, "cp086569"):
 				hasY = true
-			case snTrim == "x" || (len(snTrim) >= 1 && len(snTrim) <= 2 && snTrim[0] >= '1' && snTrim[0] <= '9'):
+			case snTrim == "x" ||
+				(len(snTrim) >= 1 && len(snTrim) <= 2 && snTrim[0] >= '1' && snTrim[0] <= '9') ||
+				isAutosomeOrXAccession(sn):
 				hasOther = true
 			}
 		}
 	}
 	return hasY && !hasOther
+}
+
+func isAutosomeOrXAccession(sn string) bool {
+	if strings.HasPrefix(sn, "nc_0000") && len(sn) >= 9 {
+		num := sn[7:9]
+		if num >= "01" && num <= "23" {
+			return true
+		}
+	}
+	if strings.HasPrefix(sn, "cp0682") && len(sn) >= 8 {
+		num := sn[6:8]
+		if num >= "55" && num <= "77" {
+			return true
+		}
+	}
+	return strings.HasPrefix(sn, "cp086568")
 }
 
 func readSAMHeader(filePath string) (string, bool) {
@@ -652,6 +670,14 @@ func isNotDirError(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "not a directory")
+}
+
+func isNameTooLongError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "file name too long") || strings.Contains(msg, "filename or extension is too long")
 }
 
 type microarrayLineageCacheKey struct {

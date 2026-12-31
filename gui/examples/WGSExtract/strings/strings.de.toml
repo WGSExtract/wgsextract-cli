@@ -143,7 +143,7 @@
 "options.microarray.microarray-formats.microarray_formats.aadr-1240k.title" = "AADR 1240K"  # i18n-ignore i18n-source-hash:9ab152e9
 "options.microarray.microarray-formats.microarray_formats.human-origins-v1.title" = "Human Origins v1"  # i18n-ignore i18n-source-hash:ae8f0ce5
 "options.microarray.microarray-formats.microarray_formats.reich-combined.title" = "Reich Combined"  # i18n-ignore i18n-source-hash:8e60210a
-"actions.microarray.microarray-formats.microarray-generate.title" = "Erzeugen"  # i18n-source-hash:fc45f9b7
+"actions.microarray.microarray-formats.microarray-generate.title" = "RAW erzeugen"  # i18n-source-hash:0cecec9c
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simulieren Sie Verbraucher-Mikroarray-Dateien aus WGS-Daten für Formate wie 23andMe, AncestryDNA und FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Wählen Sie die BAM- oder CRAM-Datendatei aus, nicht ihren .bai- oder .crai-Index."  # i18n-source-hash:2d5c2c4d
 "sections.ancestry.haplogroup-analysis.title" = "Väterliche (Y) Haplogruppe"  # i18n-source-hash:4ea85058
@@ -1581,7 +1581,7 @@
 "controls.cfasta.vcf_path.label" = "gVCF"  # i18n-ignore
 "controls.cfasta.vcf_path.tooltip" = "Die umzuwandelnde gVCF (.g.vcf.gz). Eine VCF nur mit Varianten kennzeichnet jede andere Stelle als Referenz."  # i18n-source-hash:62c37fb5
 "sections.cli.cfa-generate.subtitle" = "Eine koordinatenerhaltende diploide Konsens-FASTA (.cfa) Ihres Genoms erstellen. Wählen Sie eine BAM/CRAM oder gVCF als Eingabe."  # i18n-source-hash:3f9f5529
-"actions.cli.generate-cfa.title" = "Diploide FASTA (.cfa.gz) erzeugen"  # i18n-source-hash:f4251404
+"actions.cli.generate-cfa.title" = "cFASTA erzeugen"  # i18n-source-hash:3fb46a35
 "actions.cli.generate-cfa.tooltip" = "Die gewählte BAM/CRAM oder gVCF in eine koordinatenerhaltende diploide Konsens-FASTA (.cfa.gz + .fai/.gzi) umwandeln. Bei einer BAM/CRAM wird zuerst ihre gVCF aufgerufen und daneben behalten."  # i18n-source-hash:723eb002
 "actions.cli.generate-cfa.disabledTooltip" = "Wählen Sie die BAM/CRAM oder gVCF selbst, nicht ihren Index."  # i18n-source-hash:669855bc
 "sections.cli.cfa-to-gvcf.title" = "cFASTA zu gVCF"  # i18n-source-hash:a414dd96

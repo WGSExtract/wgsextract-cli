@@ -124,6 +124,28 @@
         "advancedOnly": true
       },
       {
+        "id": "pgs_build",
+        "label": "controls.pgs.build.label",
+        "kind": "dropdown",
+        "value": "",
+        "tooltip": "controls.pgs.build.tooltip",
+        "advancedOnly": true,
+        "options": [
+          {
+            "id": "",
+            "title": "options.cli.default.title"
+          },
+          {
+            "id": "GRCh38",
+            "title": "options.pgs.build.GRCh38.title"
+          },
+          {
+            "id": "GRCh37",
+            "title": "options.pgs.build.GRCh37.title"
+          }
+        ]
+      },
+      {
         "id": "pgs_plink2_check",
         "label": "controls.pgs.plink2_check.label",
         "kind": "checkboxGroup",
@@ -187,11 +209,11 @@
               "{{pgs_keep_ambiguous}}"
             ],
             [
-              "{{pgs_plink2_check}}"
+              "--build",
+              "{{pgs_build}}"
             ],
             [
-              "--ref",
-              "{{ref_path}}"
+              "{{pgs_plink2_check}}"
             ],
             [
               "--outdir",

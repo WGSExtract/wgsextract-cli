@@ -203,12 +203,23 @@ def _ancestry_reference_files(
         (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
     ]
     if params.paint:
-        files += [
-            (
-                ancestry_reference.PAINTING_URL,
-                ancestry_reference.painting_path(library),
-            ),
-        ]
+        from wgsextract_cli.core.raw.reader import is_cfasta_path
+        from wgsextract_cli.core.variant_files import is_vcf_path
+
+        input_str = str(params.input) if params.input else ""
+        lower = input_str.lower()
+        is_chip_input = not input_str or (
+            not lower.endswith((".bam", ".cram", ".sam"))
+            and not is_cfasta_path(input_str)
+            and not is_vcf_path(input_str)
+        )
+        if is_chip_input:
+            files += [
+                (
+                    ancestry_reference.PAINTING_URL,
+                    ancestry_reference.painting_path(library),
+                ),
+            ]
     return files
 
 
@@ -319,6 +330,22 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         if not ids:
             return []
         folder = (pgs_params.outdir or pgs_params.input.parent) / "pgs_catalog"
+        effective_build = pgs_params.build
+        if effective_build is None:
+            from wgsextract_cli.core.pgs_inputs import resolve_pgs_input_build
+            from wgsextract_cli.core.raw.reader import is_cfasta_path
+            from wgsextract_cli.core.variant_files import is_vcf_path
+
+            try:
+                is_cfasta = is_cfasta_path(pgs_params.input)
+                effective_build = resolve_pgs_input_build(
+                    pgs_params.input,
+                    pgs_params.build,
+                    is_cfasta=is_cfasta,
+                    is_microarray=not is_cfasta and not is_vcf_path(pgs_params.input),
+                )
+            except Exception:
+                effective_build = "GRCh38"
         for id in ids:
             files.extend(
                 [
@@ -326,7 +353,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                     # The Catalog supplies the actual weights filename at run time.
                     (
                         f"{pgs.WEIGHTS_ROOT}/{id}/",
-                        folder / f"{id}_{pgs_params.build or 'GRCh38'}.txt.gz",
+                        folder / f"{id}_{effective_build}.txt.gz",
                     ),
                 ]
             )

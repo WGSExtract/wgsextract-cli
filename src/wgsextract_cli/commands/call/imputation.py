@@ -722,12 +722,31 @@ def run_impute(params: CallImputeParams) -> None:
             import shutil
 
             orig_vcf = str(Path(params.vcf_input).expanduser())
-            orig_work = work / "original_for_merge.vcf.gz"
+            orig_selected = work / "original_selected.vcf.gz"
             view_cmd = ["bcftools", "view"]
             if params.sample:
                 view_cmd += ["-s", params.sample]
-            view_cmd += ["-O", "z", "-o", str(orig_work), orig_vcf]
+            view_cmd += ["-O", "z", "-o", str(orig_selected), orig_vcf]
             run_command(view_cmd, check=True)
+            rename_map = work / "orig_chr_rename.txt"
+            rename_lines = [f"{c}\tchr{c}\n" for c in range(1, 23)]
+            rename_lines.extend(["X\tchrX\n", "Y\tchrY\n", "MT\tchrM\n", "M\tchrM\n"])
+            rename_map.write_text("".join(rename_lines), encoding="utf-8", newline="\n")
+            orig_work = work / "original_for_merge.vcf.gz"
+            run_command(
+                [
+                    "bcftools",
+                    "annotate",
+                    "--rename-chrs",
+                    str(rename_map),
+                    "-O",
+                    "z",
+                    "-o",
+                    str(orig_work),
+                    str(orig_selected),
+                ],
+                check=True,
+            )
             ensure_vcf_indexed(str(orig_work))
             imputed_copy = work / "imputed_before_merge.vcf.gz"
             shutil.copyfile(out_vcf, imputed_copy)

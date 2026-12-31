@@ -237,17 +237,29 @@ clients never scrape terminal logs.
   promoted to `stable` without linked validation evidence in the repository.
 - **Details:** [Result manifests](result-manifest.md), [Output contracts](output-contracts.md).
 
-### 6. Step-level resumability with integrity journaling
+### 6. Step-level resumability and artifact auto-reuse
 
-Multi-hour pipelines (`reads realign`, `call small --caller deepvariant`,
-`workflow run`, `annotate chain`) record each completed step in an internal
-JSON journal (`wgsextract.steps/1`).
+Commands and intermediate pipeline steps must check their inputs against
+existing manifest-validated outputs and intermediate artifacts and avoid
+recomputing whenever a valid result already exists:
 
-- Each step key hashes output-affecting settings, tool versions, and step
-  version while excluding non-semantic execution parameters (`--threads`,
-  memory limits) so runs can resume cleanly with different hardware budgets.
-- A step is skipped on rerun only when its key, all inputs (verified by size and
-  full or sampled digest), and all outputs match; otherwise that step and its
+- **Command-level auto-reuse:** Repeating an action with unchanged inputs,
+  reference, and settings reuses the existing validated output and displays its
+  result card unless the user explicitly forces a rerun (`--force`).
+- **Intermediate artifact reuse:** Multi-step and downstream commands (such as
+  `consensus cfasta`, `ancestry admixture`, and `microarray make`) check for
+  manifest-verified intermediate files (e.g., a sample's gVCF or whole-genome
+  consensus FASTA `.cfa.gz`) matching the exact source input fingerprint and
+  reference genome, and start from the fastest validated intermediate instead
+  of re-calling from a BAM/CRAM.
+- **Step-level integrity journaling:** Multi-hour pipelines (`reads realign`,
+  `call small --caller deepvariant`, `workflow run`, `annotate chain`) record
+  each completed step in an internal JSON journal (`wgsextract.steps/1`). Each
+  step key hashes output-affecting settings, tool versions, and step version
+  while excluding non-semantic execution parameters (`--threads`, memory
+  limits) so runs can resume cleanly with different hardware budgets. A step is
+  skipped on rerun only when its key, all inputs (verified by size and full or
+  sampled digest), and all outputs match; otherwise that step and its
   downstream dependents re-execute.
 - **Details:** [Resuming long workflows](step-resume.md).
 

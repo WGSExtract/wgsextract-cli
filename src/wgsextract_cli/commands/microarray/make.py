@@ -229,6 +229,71 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     )
 
     ref_fasta = lib.fasta
+    if (
+        not is_cfasta
+        and not getattr(params, "force", False)
+        and not params.region
+        and not params.ref_vcf_tab
+        and not params.ploidy_file
+        and params.min_dp is None
+        and params.min_gq is None
+        and ref_fasta
+    ):
+        from dataclasses import replace as _replace
+
+        from wgsextract_cli.commands.ancestry._cfasta import find_existing_cfasta
+
+        reused_cfasta = find_existing_cfasta(
+            input_path,
+            Path(outdir),
+            ref=ref_fasta,
+            sample=params.sample if is_vcf else None,
+            require_provenance=True,
+        )
+        if reused_cfasta is not None:
+            logging.info(
+                f"Reusing validated consensus FASTA {reused_cfasta.name} instead of "
+                f"re-calling from {Path(input_path).name}."
+            )
+            current_result().add_input(Path(input_path), "source_input")
+            input_path = str(reused_cfasta)
+            is_cfasta = True
+            is_vcf = False
+            is_variant_input = True
+            params = prepare_cfasta_microarray_params(
+                _replace(params, input=reused_cfasta, sample=None)
+            )
+        elif not is_vcf:
+            from wgsextract_cli.api._specs.consensus import ConsensusCfastaParams
+            from wgsextract_cli.commands.consensus.cfasta import _cached_gvcf_valid
+            from wgsextract_cli.commands.vcf._naming import vcf_output_name
+
+            probe_params = ConsensusCfastaParams(
+                input=Path(input_path),
+                ref=Path(ref_fasta),
+                outdir=Path(outdir),
+            )
+            reused_gvcf: Path | None = None
+            for types in (("snp", "indel", "cnv"), ("snp", "indel")):
+                expected = vcf_output_name(Path(input_path), types, gvcf=True)
+                for folder in dict.fromkeys((Path(outdir), Path(input_path).parent)):
+                    candidate = folder / expected
+                    if _cached_gvcf_valid(candidate, probe_params, ref_fasta, outdir):
+                        reused_gvcf = candidate
+                        break
+                if reused_gvcf is not None:
+                    break
+            if reused_gvcf is not None:
+                logging.info(
+                    f"Reusing validated gVCF {reused_gvcf.name} instead of "
+                    f"re-calling from {Path(input_path).name}."
+                )
+                current_result().add_input(Path(input_path), "source_input")
+                input_path = str(reused_gvcf)
+                is_vcf = True
+                is_variant_input = True
+                params = _replace(params, input=reused_gvcf)
+
     ref_vcf_tab = str(params.ref_vcf_tab) if params.ref_vcf_tab else lib.ref_vcf_tab
     if params.ref_vcf_tab and not Path(params.ref_vcf_tab).is_file():
         raise WGSExtractError(f"--ref-vcf-tab not found: {params.ref_vcf_tab}")

@@ -751,12 +751,12 @@ class CallImputeParams(Params):
     )
     emit_raw: bool | None = param(
         None,
-        help="When imputing --raw-input, also write an imputed microarray file in the same format and build (default: true for --raw-input).",
+        help="Also write an imputed microarray file for --raw-input (default: true).",
         action="boolean_optional",
     )
     merge_original: bool = param(
         False,
-        help="Merge the original input (microarray or VCF) back into the imputed output so chrX, chrY, mtDNA, and non-panel sites are preserved.",
+        help="Merge original calls back into imputed output (keeps X/Y/MT/non-panel).",
         action="store_true",
     )
 

@@ -36,6 +36,7 @@ type AllowedRootsResponse = {
 
 export type AllowedFoldersState = {
     loaded: boolean;
+    attempted: boolean;
     loading: boolean;
     busy: boolean;
     error: string;
@@ -52,6 +53,7 @@ export type AllowedFoldersState = {
 
 const foldersState: AllowedFoldersState = {
     loaded: false,
+    attempted: false,
     loading: false,
     busy: false,
     error: "",
@@ -70,21 +72,29 @@ export function allowedFoldersState(): Readonly<AllowedFoldersState> {
     return foldersState;
 }
 
+function applySettingsSnapshot(snapshot: NextSettingsSnapshot): void {
+    foldersState.path = snapshot.path ?? "";
+    foldersState.target = snapshot.target ?? "";
+    foldersState.workspace = snapshot.workspace ?? "";
+    foldersState.allowedRoots = snapshot.allowedRoots ?? [];
+    foldersState.allowedRootLabels = snapshot.allowedRootLabels ?? [];
+    foldersState.rootsRestartRequired = Boolean(snapshot.rootsRestartRequired);
+    foldersState.useType = parseUseType(snapshot.values?.use_type);
+    foldersState.useTypeError = "";
+    foldersState.error = "";
+    foldersState.loaded = true;
+    foldersState.attempted = true;
+}
+
 export function ensureAllowedFoldersLoaded(): void {
-    if (foldersState.loaded || foldersState.loading) return;
+    if (foldersState.loaded || foldersState.attempted || foldersState.loading) return;
     foldersState.loading = true;
+    foldersState.attempted = true;
+    let shouldRender = false;
     void api<NextSettingsSnapshot>("/api/next/settings", { body: {} })
         .then((snapshot) => {
-            foldersState.path = snapshot.path ?? "";
-            foldersState.target = snapshot.target ?? "";
-            foldersState.workspace = snapshot.workspace ?? "";
-            foldersState.allowedRoots = snapshot.allowedRoots ?? [];
-            foldersState.allowedRootLabels = snapshot.allowedRootLabels ?? [];
-            foldersState.rootsRestartRequired = Boolean(snapshot.rootsRestartRequired);
-            foldersState.useType = parseUseType(snapshot.values?.use_type);
-            foldersState.useTypeError = "";
-            foldersState.error = "";
-            foldersState.loaded = true;
+            applySettingsSnapshot(snapshot);
+            shouldRender = true;
             if (!snapshot.allowedRootsAccessOnly && snapshot.path && snapshot.target) {
                 void api<AllowedRootsResponse>("/api/next/settings/allowed-roots", {
                     body: {
@@ -97,14 +107,18 @@ export function ensureAllowedFoldersLoaded(): void {
             }
         })
         .catch((err: unknown) => {
-            foldersState.error =
+            const nextError =
                 err instanceof Error && err.message
                     ? `${desktopText("desktop.allowedFolders.error")} (${err.message})`
                     : desktopText("desktop.allowedFolders.error");
+            if (foldersState.error !== nextError) {
+                foldersState.error = nextError;
+                shouldRender = Boolean(document.querySelector("[data-allowed-folders]"));
+            }
         })
         .finally(() => {
             foldersState.loading = false;
-            scheduleRender();
+            if (shouldRender) scheduleRender();
         });
 }
 
@@ -113,13 +127,7 @@ export async function ensureFolderAllowed(folder: string, canonicalPath?: string
     if (!trimmed) return;
     try {
         const snapshot = await api<NextSettingsSnapshot>("/api/next/settings", { body: {} });
-        foldersState.path = snapshot.path ?? "";
-        foldersState.target = snapshot.target ?? "";
-        foldersState.workspace = snapshot.workspace ?? "";
-        foldersState.allowedRoots = snapshot.allowedRoots ?? [];
-        foldersState.allowedRootLabels = snapshot.allowedRootLabels ?? [];
-        foldersState.rootsRestartRequired = Boolean(snapshot.rootsRestartRequired);
-        foldersState.loaded = true;
+        applySettingsSnapshot(snapshot);
         const normalize = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
         const candidate = normalize(canonicalPath?.trim() || trimmed);
         const alreadyCovered = foldersState.allowedRoots.some((root) => {
@@ -156,13 +164,7 @@ export async function addAllowedFolder(): Promise<void> {
     try {
         if (!foldersState.loaded) {
             const snapshot = await api<NextSettingsSnapshot>("/api/next/settings", { body: {} });
-            foldersState.path = snapshot.path ?? "";
-            foldersState.target = snapshot.target ?? "";
-            foldersState.workspace = snapshot.workspace ?? "";
-            foldersState.allowedRoots = snapshot.allowedRoots ?? [];
-            foldersState.allowedRootLabels = snapshot.allowedRootLabels ?? [];
-            foldersState.rootsRestartRequired = Boolean(snapshot.rootsRestartRequired);
-            foldersState.loaded = true;
+            applySettingsSnapshot(snapshot);
         }
         const pickBody = {
             kind: "directory" as const,

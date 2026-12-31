@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli import api
+from wgsextract_cli.commands.health import pgs as pgs_cmd
 from wgsextract_cli.core.microarray.imputed_raw import export_imputed_microarray
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError
@@ -74,7 +75,7 @@ def test_pgs_microarray_reuses_existing_imputed_vcf(
             "api.call.impute must not be called when imputed VCF exists"
         )
 
-    monkeypatch.setattr(api.call, "impute", fail_if_called)
+    monkeypatch.setattr(pgs_cmd, "run_auto_impute", fail_if_called)
 
     result = api.health.pgs(
         api.HealthPgsParams(
@@ -112,7 +113,7 @@ def test_pgs_microarray_auto_invokes_imputer_when_missing(
         res.add_output(str(vcf), "imputed_variants")
         return res
 
-    monkeypatch.setattr(api.call, "impute", fake_impute)
+    monkeypatch.setattr(pgs_cmd, "run_auto_impute", fake_impute)
 
     result = api.health.pgs(
         api.HealthPgsParams(

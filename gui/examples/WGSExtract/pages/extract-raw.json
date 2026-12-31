@@ -418,6 +418,10 @@
             ],
             "optionalArguments": [
               [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
                 "--region",
                 "{{cfa_region}}"
               ],

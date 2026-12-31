@@ -392,7 +392,7 @@ func CheckOnlineOnlyPath(ctx context.Context, filePath, bundleRoot string, isOnl
 	resolved := ResolveUserPath(trimmed, bundleRoot)
 	info, err := os.Stat(resolved)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || isNotDirError(err) {
+		if errors.Is(err, os.ErrNotExist) || isNotDirError(err) || isNameTooLongError(err) {
 			return nil
 		}
 		return fmt.Errorf("%w: %s", ErrOnlineOnlyInput, resolved)

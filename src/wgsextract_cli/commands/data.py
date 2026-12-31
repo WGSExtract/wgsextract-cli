@@ -68,6 +68,7 @@ _DATASET_DESCRIPTIONS: dict[str, str] = {
     "mitoleaf": "mitoLEAF published mitogenomes (CC BY 4.0)",
     "imputation": "1000 Genomes 30x GRCh38 GLIMPSE2 imputation panel",
     "microarray-targets": "Genome-wide microarray target sites (from bootstrap)",
+    "pgs": "PGS Catalog curated weights and HGDP+1KG percentile reference (hg38)",
     "pharmgkb": "PharmGKB drug-response annotations (hg38)",
     "phylop": "UCSC PhyloP 100-way conservation bigWigs (hg19/hg38)",
     "regulatory": "ENCODE SCREEN v4 GRCh38 cCRE regulatory track",
