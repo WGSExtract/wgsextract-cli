@@ -127,7 +127,12 @@ export type ProgressUpdate = Progress & { seq?: number };
 export type StreamUpdate =
   { type: "progress"; progress: ProgressUpdate } | { type: "status"; status: JobStatus | "cancelling" };
 /** ``removed`` reports that a job left the job list, for example after another window removed its history. */
-export type GlobalStreamUpdate = (StreamUpdate | { type: "removed" }) & { jobId: string; op?: string; seq?: number };
+export type GlobalStreamUpdate = (StreamUpdate | { type: "removed" }) & {
+  jobId: string;
+  op?: string;
+  seq?: number;
+  time?: string;
+};
 
 export function active(job: Job) {
   return job.status === "running" || job.status === "queued";
@@ -689,7 +694,9 @@ export function decodeGlobalFrame(event: string, data: string, id?: string): Glo
     }
     if (kind === "status") {
       const status = parseStreamStatus(record.status);
-      if (status) return { jobId, op, seq, type: "status", status };
+      const time =
+        typeof record.time === "string" && Number.isFinite(Date.parse(record.time)) ? record.time : undefined;
+      if (status) return { jobId, op, seq, type: "status", status, ...(time ? { time } : {}) };
     }
     if (kind === "removed") return { jobId, op, seq, type: "removed" };
   } catch {

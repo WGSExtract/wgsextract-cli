@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, webkit } from "playwright";
+import { hideAlignmentTrack } from "./viewer-parity-track.mjs";
 
 const { values } = parseArgs({ options: {
     url: { type: "string" }, fixture: { type: "string" }, out: { type: "string" }, chromium: { type: "string" },
@@ -87,8 +88,7 @@ try {
     await page.waitForFunction(() => document.querySelector("#viewer-locus")?.value === "chr1:101-200");
 
     const track = page.getByRole("checkbox", { name: /Show track for Reginald/ });
-    await track.uncheck();
-    await viewer.locator('[data-track-type="alignment"]').waitFor({ state: "detached" });
+    await hideAlignmentTrack(track, alignmentTrack);
     await track.check();
     await cramLabel.waitFor();
     await clickRead(viewer);

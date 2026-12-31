@@ -224,7 +224,7 @@ export function createJobsStore(api: JobsApi) {
     }
     if (isTerminalStatus(event.status)) {
       if (active(existing)) {
-        const nextJob: Job = { ...existing, status: event.status };
+        const nextJob: Job = { ...existing, status: event.status, ...(event.time ? { finished: event.time } : {}) };
         jobs.set(id, nextJob);
         serialized.set(id, JSON.stringify(nextJob));
         snapshot = [...jobs.values()];
