@@ -173,6 +173,8 @@
     "origins.json",
     "dna-test-files.json",
     "cfasta.json",
+    "pgs.json",
+    "impute.json",
     "workflows.json",
     "fastq.json",
     "extract-fastq.json",

@@ -91,6 +91,12 @@ var refDataProvenance = map[string]Provenance{
 		Organization: "gnomAD v3.1 HGDP + 1KG (Broad Institute); components trained by WGS Extract",
 		License:      "CC0 1.0 (Public Domain Dedication); free for any use.",
 	},
+	"pgs-reference": {
+		Summary:      "Polygenic Score (PGS / PRS) ancestry-adjusted percentile calibration reference (HGDP + 1000 Genomes) and pre-fetched GRCh38 PGS Catalog weight files for the 11 curated traits.",
+		Source:       "https://www.pgscatalog.org/",
+		Organization: "PGS Catalog (EMBL-EBI / University of Cambridge) & gnomAD v3.1 HGDP + 1KG",
+		License:      "Calibration reference is CC0 1.0; individual PGS Catalog weight files carry their respective authors' licenses.",
+	},
 	"ybrowse": {
 		Summary:      "Sites-only GRCh38 Y-chromosome SNP names and haplogroup marker annotations (updated daily upstream).",
 		Source:       "https://ybrowse.org/",
@@ -475,6 +481,17 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 			downloadSize:    "~16 MB",
 			installedBytes:  sumFilePaths([]string{asString(asMap(details["ancestry"])["file"])}),
 			tooltip:         "Hash-pinned HGDP + 1000 Genomes reference that Ancestral Roots, an admixture calculator (ancestry admixture), needs.",
+		}),
+		buildRefDataRow(refDataRowSpec{
+			id:             "pgs-reference",
+			name:           "Polygenic Score Reference & Curated Traits",
+			installed:      isTruthy(asMap(details["pgs"])["installed"]),
+			version:        "v2 (11 curated traits)",
+			build:          "38",
+			usedFor:        "Polygenic scores (PGS / PRS) & ancestry-adjusted percentiles",
+			downloadSize:   "~50 MB",
+			installedBytes: RecursiveDirectoryBytes(asString(asMap(details["pgs"])["file"]), nil),
+			tooltip:        "HGDP + 1000 Genomes percentile calibration reference and pre-fetched GRCh38 PGS Catalog weights for the 11 curated traits.",
 		}),
 		buildRefDataRow(refDataRowSpec{
 			id:              "ybrowse",

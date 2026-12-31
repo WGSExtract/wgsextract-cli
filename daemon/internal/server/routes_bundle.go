@@ -1420,6 +1420,25 @@ func (s *Server) handleConfigSave(w http.ResponseWriter, r *http.Request, info r
 				val = runner.ExpandPathTokens(sv, snap.bundleRoot, wsDir, s.cfg.AppSupportDir, target)
 			}
 		}
+		if setting.Kind == "toggle" {
+			switch tv := val.(type) {
+			case bool:
+				val = tv
+			case string:
+				switch strings.ToLower(strings.TrimSpace(tv)) {
+				case "true":
+					val = true
+				case "false", "":
+					val = false
+				default:
+					writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("Invalid boolean value for %s.", key), Code: "usage"}, false)
+					return
+				}
+			default:
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("Invalid boolean value for %s.", key), Code: "usage"}, false)
+				return
+			}
+		}
 		updates[key] = val
 	}
 

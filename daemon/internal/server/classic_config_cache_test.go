@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -119,4 +121,49 @@ func TestClassicConfigDocumentCache(t *testing.T) {
 	load("")
 	writeConfig("output_directory = \"restored\"\n")
 	load("restored")
+}
+
+func TestClassicConfigSaveCoercesToggleToTOMLBool(t *testing.T) {
+	dir := realServerTempDir(t)
+	configPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(configPath, []byte("keep_awake = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"bundleID":"config-toggle","pages":[{"id":"settings","sections":[{"id":"settings","controls":[{"id":"wgs_settings","kind":"configEditor","configFile":{"path":"{{usersWorkspace}}/config.toml","format":"toml"},"settings":[{"id":"keep_awake","key":"keep_awake","kind":"toggle","value":false}]}]}]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{APIToken: testDesktopToken, BundleRoot: dir, WorkspaceDir: dir, ConfigFilePath: configPath, ExplicitConfigFile: true, AppSupportDir: filepath.Join(dir, "support")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	post := func(body string, want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, desktopJSONRequest(t.Context(), http.MethodPost, "/api/config/save", []byte(body), nil))
+		if rec.Code != want {
+			t.Fatalf("POST /api/config/save status=%d want=%d body=%s", rec.Code, want, rec.Body.String())
+		}
+	}
+
+	post(`{"controlID":"wgs_settings","values":{"keep_awake":"true"}}`, http.StatusOK)
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "keep_awake = true") || strings.Contains(string(raw), "'true'") || strings.Contains(string(raw), `"true"`) {
+		t.Fatalf("expected native TOML bool keep_awake = true, got:\n%s", string(raw))
+	}
+
+	post(`{"controlID":"wgs_settings","values":{"keep_awake":false}}`, http.StatusOK)
+	raw, err = os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "keep_awake = false") {
+		t.Fatalf("expected native TOML bool keep_awake = false, got:\n%s", string(raw))
+	}
+
+	post(`{"controlID":"wgs_settings","values":{"keep_awake":"not-a-bool"}}`, http.StatusBadRequest)
 }

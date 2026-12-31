@@ -166,6 +166,10 @@ h2 .icon-title-icon .wgse-icon {
   font-size: 0.86rem;
 }
 
+.inline-error[hidden] {
+  display: none;
+}
+
 .error-details {
   margin-block-start: 8px;
   font-size: 0.86rem;

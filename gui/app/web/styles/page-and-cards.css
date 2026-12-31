@@ -79,6 +79,17 @@
   gap: 10px;
 }
 
+.section-tabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-tabs-label {
+  flex: 0 0 auto;
+}
+
 .section-tabs {
   margin-top: 0;
 }

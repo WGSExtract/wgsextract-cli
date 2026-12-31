@@ -14,20 +14,29 @@ import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
 import { pageSetupErrors, renderDataSourceError, reportDataSourceSetupError, type ReportSetupRequired } from "./data-source-error.js";
 import { renderDisclosureHeader } from "./section-header.js";
-import { renderAllowedFoldersSection, renderSettingsStorageSection, renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
+import {
+    isSetupSectionCollapsible,
+    isSetupSectionExpanded,
+    isStandardOptionsExpanded,
+    renderAllowedFoldersSection,
+    renderSettingsStorageSection,
+    renderSetupStatusSection,
+    renderStandardOptionsAccessory,
+} from "./settings.js";
 import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./workspace-location.js";
 
 export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
     const setupErrors = pageSetupErrors();
     const shownMissingStatuses = new Set<string>();
     const sections = renderSections(page, invocations, setupErrors.report, shownMissingStatuses);
+    const settingsExpandAll = page.id === "settings" ? renderExpandAllButton(page) : "";
     const certification = state.manifest?.id === "wgs-extract"
         ? renderCertificationDirectory(page.id, [...invocations.values()].filter(({ reference }) => reference.pageID === page.id).map(({ action }) => action))
         : "";
     return `
     <article>
       ${renderPageHeader(page)}
-      ${page.id === "settings" ? `${renderAllowedFoldersSection()}${renderSettingsStorageSection()}${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
+      ${page.id === "settings" ? `${renderAllowedFoldersSection()}${renderSettingsStorageSection()}${settingsExpandAll}${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
       <div class="sections">
         ${setupErrors.render()}
         ${sections}
@@ -91,15 +100,22 @@ function renderSections(page: BundlePage, invocations: ActionInvocations, report
             }
         }
     }
+    const expandAll = page.id === "settings" ? "" : renderExpandAllButton(page, sections);
+    return `${expandAll}${rendered.join("")}`;
+}
+function renderExpandAllButton(page: BundlePage, sections = visibleSections(page, state.uiMode)): string {
     const collapsible = sections.filter((section) => !section.dialog && isSectionCollapsible(section));
-    const allExpanded = collapsible.length > 0 && collapsible.every((section) => isSectionExpanded(page, section));
+    if (state.uiMode !== "advanced" || (page.id !== "settings" && collapsible.length === 0)) {
+        return "";
+    }
+    const sectionsExpanded = collapsible.every((section) => isSectionExpanded(page, section));
+    const allExpanded = page.id === "settings"
+        ? sectionsExpanded && isStandardOptionsExpanded() && (!isSetupSectionCollapsible() || isSetupSectionExpanded())
+        : collapsible.length > 0 && sectionsExpanded;
     const toggleLabel = allExpanded
         ? (state.labels.sectionCollapseAllLabel || "Collapse all")
         : state.labels.sectionExpandAllLabel;
-    const expandAll = state.uiMode === "advanced" && (page.id === "settings" || collapsible.length > 0)
-        ? `<div><button type="button" class="secondary-button" data-expand-all-sections data-expand-all-mode="${allExpanded ? "collapse" : "expand"}">${escapeHTML(toggleLabel)}</button></div>`
-        : "";
-    return `${expandAll}${rendered.join("")}`;
+    return `<div><button type="button" class="secondary-button" data-expand-all-sections data-expand-all-mode="${allExpanded ? "collapse" : "expand"}">${escapeHTML(toggleLabel)}</button></div>`;
 }
 function sectionBodyID(section: PageSection): string {
     return `section-body-${section.id}`;

@@ -203,13 +203,21 @@ func scanMicroarrayRsID(path, targetLower string) (microarrayHit, bool, error) {
 	var found bool
 	err := withMicroarrayTable(path, func(f *os.File, meta confined.FileMeta) error {
 		var err error
-		hit, found, err = readMicroarrayRsID(f, targetLower)
-		if err != nil {
-			return err
-		}
-		return validateMicroarrayHandle(f, meta)
+		hit, found, err = scanMicroarrayRsIDHandle(f, meta, targetLower)
+		return err
 	})
 	if err != nil {
+		return microarrayHit{}, false, err
+	}
+	return hit, found, nil
+}
+
+func scanMicroarrayRsIDHandle(f *os.File, meta confined.FileMeta, targetLower string) (microarrayHit, bool, error) {
+	hit, found, err := readMicroarrayRsID(f, targetLower)
+	if err != nil {
+		return microarrayHit{}, false, err
+	}
+	if err := validateMicroarrayHandle(f, meta); err != nil {
 		return microarrayHit{}, false, err
 	}
 	return hit, found, nil

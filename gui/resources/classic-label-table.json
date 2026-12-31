@@ -118,7 +118,37 @@
     [
       "networkMode",
       "app.network.mode",
-      "Network mode"
+      "Allowed Network Access"
+    ],
+    [
+      "useTypeLabel",
+      "next.settings.useType",
+      "Intended use"
+    ],
+    [
+      "useTypeTooltip",
+      "next.settings.useTypeSettingsHelp",
+      "Some optional third-party programs and reference datasets are licensed only for personal or academic use. This is your own statement, stays on this computer, and takes effect right away."
+    ],
+    [
+      "useTypePersonal",
+      "next.settings.useTypeOption.personal",
+      "Personal"
+    ],
+    [
+      "useTypeAcademic",
+      "next.settings.useTypeOption.academic",
+      "Academic"
+    ],
+    [
+      "useTypeCommercial",
+      "next.settings.useTypeOption.commercial",
+      "Commercial"
+    ],
+    [
+      "useTypeSaveError",
+      "next.settings.useTypeError",
+      "Couldn’t save your intended use. Try again."
     ],
     [
       "nextUIClassicLabel",

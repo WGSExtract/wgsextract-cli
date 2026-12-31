@@ -32,8 +32,12 @@ cmd_vcf_qc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_vcf_qc"
 def _post_parse_fastp(
     args: argparse.Namespace, _parser: argparse.ArgumentParser
 ) -> None:
-    args._explicit_read_pair = {"r1", "r2"}.issubset(
-        getattr(args, "_explicit_dests", ())
+    typed = set(getattr(args, "_explicit_dests", ()))
+    args._explicit_read_pair = {"r1", "r2"}.issubset(typed)
+    # Numeric-repeat families cannot be paired by inference. With --genome and
+    # neither mate flag, a resolved numeric pair therefore has both mates saved.
+    args._saved_read_pair = bool(getattr(args, "genome", None)) and not (
+        {"r1", "r2"} & typed
     )
 
 

@@ -225,13 +225,32 @@ def _pgs_reference_files(params: HealthPgsParams) -> list[tuple[str, Path]]:
     ]
 
 
+def _effective_pgs_build(params: HealthPgsParams) -> str:
+    if params.build is not None:
+        return params.build
+    from wgsextract_cli.core.pgs_inputs import resolve_pgs_input_build
+    from wgsextract_cli.core.raw.reader import is_cfasta_path
+    from wgsextract_cli.core.variant_files import is_vcf_path
+
+    try:
+        is_cfasta = is_cfasta_path(params.input)
+        return resolve_pgs_input_build(
+            params.input,
+            params.build,
+            is_cfasta=is_cfasta,
+            is_microarray=not is_cfasta and not is_vcf_path(params.input),
+        )
+    except Exception:
+        return "GRCh38"
+
+
 def _pgs_needs_calibration(
     params: HealthPgsParams, *, will_refresh: bool = False
 ) -> bool | None:
     from wgsextract_cli.core.pgs_reference import needs_calibration_reference_for
 
     return needs_calibration_reference_for(
-        build=params.build,
+        build=_effective_pgs_build(params),
         scoring_file=params.scoring_file,
         pgs_id=params.pgs_id,
         pgs_ids=params.pgs_ids,
@@ -319,6 +338,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         if not ids:
             return []
         folder = (pgs_params.outdir or pgs_params.input.parent) / "pgs_catalog"
+        effective_build = _effective_pgs_build(pgs_params)
         for id in ids:
             files.extend(
                 [
@@ -326,7 +346,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                     # The Catalog supplies the actual weights filename at run time.
                     (
                         f"{pgs.WEIGHTS_ROOT}/{id}/",
-                        folder / f"{id}_{pgs_params.build}.txt.gz",
+                        folder / f"{id}_{effective_build}.txt.gz",
                     ),
                 ]
             )

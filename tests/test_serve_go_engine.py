@@ -7,6 +7,7 @@ import contextlib
 import http.client
 import json
 import os
+import platform
 import shutil
 import signal
 import stat
@@ -25,8 +26,10 @@ import pytest
 from tests.cli_helpers import get_cli_command
 from tests.home_isolation import isolated_home_env, state_directory_setting
 from tests.server_contract_validation import validate
+from tests.vep_pgs_helpers import bgzf_block
 from wgsextract_cli.cli import parser
 from wgsextract_cli.commands import serve as serve_cmd
+from wgsextract_cli.core.bgzf import regular_file_identity
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError
 
@@ -1251,6 +1254,122 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
         assert any(mygenomes.rglob("genome-config.toml"))
 
         assert _stop_serve_gracefully(proc) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_serve_engine_go_library_removable_outputs_preview_preserves_files(
+    tmp_path: Path, wgsextractd_binary: Path, record_property
+) -> None:
+    mygenomes = tmp_path / "mygenomes"
+    person = mygenomes / "Alice"
+    generated = person / "wgse" / "called.vcf.gz"
+    generated.parent.mkdir(parents=True)
+    original = person / "original.vcf"
+    index = generated.with_suffix(generated.suffix + ".tbi")
+    vcf = (
+        b"##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tALICE\n"
+        b"1\t10\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+    )
+    original.write_bytes(vcf)
+    generated.write_bytes(bgzf_block(vcf) + bgzf_block(b""))
+    # Preview discovers index ownership without parsing the index's contents.
+    index.write_bytes(b"TBI\x01")
+    catalog = person / "genome-config.toml"
+    catalog.write_text(
+        "[entry]\nname = 'Alice'\nkind = 'genome'\n"
+        "[[files]]\npath = 'original.vcf'\nrole = 'vcf'\norigin = 'lab'\n"
+        "[[files]]\npath = 'wgse/called.vcf.gz'\nrole = 'vcf'\n"
+        "origin = 'generated'\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(
+        state_directory_setting(tmp_path)
+        + f"mygenomes_library = {json.dumps(str(mygenomes))}\n",
+        encoding="utf-8",
+    )
+
+    fixture_root = mygenomes.resolve()
+    volumes = [
+        volume
+        for volume in psutil.disk_partitions(all=True)
+        if fixture_root.is_relative_to(Path(volume.mountpoint).resolve())
+    ]
+    assert volumes, f"No mounted filesystem found for {fixture_root}"
+    volume = max(volumes, key=lambda entry: len(Path(entry.mountpoint).parts))
+    assert volume.fstype
+    record_property("fixture_filesystem", volume.fstype)
+    record_property("fixture_mountpoint", volume.mountpoint)
+    record_property("fixture_path", str(fixture_root))
+    record_property("host_system", platform.system())
+    record_property(
+        "host_architecture",
+        os.environ.get("PROCESSOR_ARCHITEW6432") or platform.machine(),
+    )
+    record_property(
+        "process_architecture",
+        os.environ.get("PROCESSOR_ARCHITECTURE") or platform.machine(),
+    )
+    record_property("python_pointer_bits", sys.maxsize.bit_length() + 1)
+
+    files = (original, generated, index, catalog, config)
+    before = {}
+    for path in files:
+        identity = regular_file_identity(path)
+        assert identity is not None, f"No file identity for {path}"
+        before[path] = (path.read_bytes(), identity)
+    directories = (mygenomes, person, generated.parent)
+    directory_ids = {
+        path: (path.stat().st_dev, path.stat().st_ino) for path in directories
+    }
+    entries = set(mygenomes.rglob("*"))
+
+    def assert_fixtures_unchanged() -> None:
+        assert set(mygenomes.rglob("*")) == entries
+        for path in files:
+            assert (path.read_bytes(), regular_file_identity(path)) == before[path], (
+                path
+            )
+        for path in directories:
+            assert (path.stat().st_dev, path.stat().st_ino) == directory_ids[path], path
+
+    proc = _spawn_serve(
+        config,
+        ["--allow", str(mygenomes), "--port", "0", "--ready-json"],
+        tmp_path=tmp_path,
+        binary=wgsextractd_binary,
+    )
+    try:
+        info = _read_ready_json(proc)
+        base_url = info["url"].removesuffix("/v1")
+        headers = {"Authorization": f"Bearer {info['token']}"}
+        status, library = _http_request(base_url, "GET", "/v1/library", headers=headers)
+        assert status == 200, library
+        [alice] = library["people"]
+        assert alice["name"] == "Alice"
+        assert {file["origin"] for file in alice["files"]} == {"lab", "generated"}
+        route = f"/v1/library/people/{quote(alice['id'], safe='')}/removable-outputs"
+        previews = []
+        for _ in range(2):
+            status, preview = _http_request(base_url, "GET", route, headers=headers)
+            assert status == 200, preview
+            validate(preview, "LibraryRemovableOutputs")
+            assert preview["version"]
+            assert preview["destructive_allowed"] is False
+            [output] = preview["files"]
+            assert Path(output["path"]).resolve() == generated.resolve()
+            assert [Path(path).resolve() for path in output["indexes"]] == [
+                index.resolve()
+            ]
+            previews.append(preview)
+            assert_fixtures_unchanged()
+        assert previews[0] == previews[1]
+        assert _stop_serve_gracefully(proc) == 0
+        assert_fixtures_unchanged()
     finally:
         if proc.poll() is None:
             proc.kill()

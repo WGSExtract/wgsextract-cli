@@ -24,7 +24,7 @@
               "title": "sidebar.groups.bam"
             },
             {
-              "id": "cfasta_path",
+              "id": "cfasta_info_file",
               "title": "options.admixture.source.cfasta.title"
             },
             {
@@ -51,7 +51,7 @@
           ]
         },
         {
-          "id": "cfasta_path",
+          "id": "cfasta_info_file",
           "label": "controls.cli.cfa_fasta_input.label",
           "kind": "path",
           "pathType": "file",
@@ -60,7 +60,7 @@
           "visibleWhen": [
             {
               "placeholder": "admixture_input_source",
-              "equals": "cfasta_path"
+              "equals": "cfasta_info_file"
             }
           ]
         },

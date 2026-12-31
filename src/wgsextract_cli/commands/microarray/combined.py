@@ -518,8 +518,12 @@ def _write_reason_report(
                 fields = line.rstrip("\n").split("\t")
                 if len(fields) >= 4:
                     calls[(fields[1], fields[2])] = fields[3]
+    from wgsextract_cli.core.output_location import reports_dir_for
+
     evidence = {} if is_vcf else _read_evidence(params, targets, outdir, ref_fasta)
-    report = str(Path(combined).with_name(Path(combined).stem + "_reasons.tsv"))
+    report_dir = reports_dir_for(Path(combined).parent)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    report = str(report_dir / (Path(combined).stem + "_reasons.tsv"))
     staged = report + ".tmp"
     counts: dict[str, int] = {}
     try:
@@ -557,6 +561,7 @@ def _write_microarray_combined_kit(
     ref_vcf_tab: str,
     restrict_reference_fill: bool = False,
     trim_identity_alts: bool = False,
+    provenance_line: str | None = None,
 ) -> str:
     combined_kit_txt = str(Path(outdir, f"{base_name}_CombinedKit.txt"))
     logging.info(f"Extracting genotypes to {combined_kit_txt}...")
@@ -567,6 +572,8 @@ def _write_microarray_combined_kit(
     tmp_txt = combined_kit_txt + ".tmp"
     try:
         with open(tmp_txt, "w", encoding="utf-8", newline="\n") as f_out:
+            if provenance_line:
+                f_out.write(provenance_line.rstrip("\r\n") + "\n")
             f_out.write("# RSID\tCHROM\tPOS\tRESULT\n")
             if is_vcf:
                 _write_vcf_mode_kit(
@@ -627,6 +634,32 @@ def zip_kit(path: str) -> str:
     plain.unlink()
     # A sidecar from before kits were zipped would describe the deleted file.
     Path(str(plain) + SIDECAR_SUFFIX).unlink(missing_ok=True)
+    return str(target)
+
+
+_AADR_SUFFIXES = (".bed", ".bim", ".fam", ".snp", ".ind", ".geno", ".provenance.txt")
+
+
+def zip_aadr(output_prefix: str) -> str:
+    """Bundle an AADR panel's PLINK/EIGENSTRAT files and provenance into
+    ``<output_prefix>.zip`` and remove the loose files."""
+    members = [
+        Path(f"{output_prefix}{suffix}")
+        for suffix in _AADR_SUFFIXES
+        if Path(f"{output_prefix}{suffix}").is_file()
+    ]
+    target = Path(f"{output_prefix}.zip")
+    staged = target.with_name(target.name + ".tmp")
+    try:
+        with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED) as archive:
+            for member in members:
+                archive.write(member, arcname=member.name)
+        os.replace(staged, target)
+    except OSError:
+        staged.unlink(missing_ok=True)
+        raise
+    for member in members:
+        member.unlink(missing_ok=True)
     return str(target)
 
 

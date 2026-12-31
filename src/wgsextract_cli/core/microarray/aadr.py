@@ -31,6 +31,7 @@ from wgsextract_cli.core.microarray.targets import (
     _VERSION_LINE,
     HG19_TO_HG38_CHAIN,
 )
+from wgsextract_cli.core.microarray.templates import extract_provenance_line
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -316,6 +317,7 @@ def write_aadr_outputs(
     lifter: LiftOver | None = None,
     vcf_nocalls: set[tuple[str, int]] | None = None,
     reflib_dir: str | None = None,
+    provenance_line: str | None = None,
 ) -> dict[str, int]:
     """Write one diploid sample, retaining AADR order, alleles and genetic map."""
     validate_aadr_sample_id(sample_id)
@@ -377,6 +379,19 @@ def write_aadr_outputs(
         staged[".ind"].write_text(
             f"{sample_id}\t{sex}\tUnknown\n", encoding="utf-8", newline="\n"
         )
+        prov = provenance_line or extract_provenance_line(combined_kit)
+        if prov:
+            prov_staged = Path(workspace) / "kit.provenance.txt"
+            prov_staged.write_text(
+                f"{prov.strip()}\n"
+                f"panel={panel}\n"
+                f"sample_id={sample_id}\n"
+                f"markers={counts['markers']}\n"
+                f"called={counts['called']}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            staged[".provenance.txt"] = prov_staged
         publish_output_set(
             {path: Path(output_prefix + suffix) for suffix, path in staged.items()}
         )

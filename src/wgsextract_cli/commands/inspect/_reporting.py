@@ -4,6 +4,7 @@ import csv
 import io
 from typing import Any
 
+from wgsextract_cli.commands.inspect._coverage_card import render_coverage_card_html
 from wgsextract_cli.commands.inspect.metrics import (
     DEPTH_COUNTED,
     LONG_READ_MIN_LEN,
@@ -25,6 +26,7 @@ from wgsextract_cli.core.alignment.sequencing import (
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.command_messages.info import SYSTEM_MESSAGES
 from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.result_card import set_card_html
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.sample_types import is_platform
 
@@ -35,6 +37,9 @@ def _print_detailed(
     _note_mixed_platforms(data, *sample)
     _record_info(data, sample[0])
     _record_facts(data, *sample)
+    card_html = render_coverage_card_html(data)
+    if card_html:
+        set_card_html(current_result(), card_html)
     if not show:
         return
     if as_csv:

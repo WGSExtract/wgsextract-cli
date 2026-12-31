@@ -170,6 +170,8 @@ def missing_references(args: argparse.Namespace) -> list[MissingReference]:
                     missing.append(need.missing)
     if ancestry := ancestry_reference_need(command, args):
         missing.append(ancestry)
+    if pgs_need := pgs_reference_need(command, args):
+        missing.append(pgs_need)
     missing.extend(yleaf_need(command, args))
     missing.extend(haplogrep_need(command, args))
     missing.extend(mitoleaf_need(command, args))
@@ -759,6 +761,43 @@ def ancestry_reference_need(
             "data",
             "get",
             "ancestry",
+            *_library_option(_explicit_library(ref)),
+        ],
+    )
+
+
+def pgs_reference_need(
+    command: str, args: argparse.Namespace
+) -> MissingReference | None:
+    """The PGS calibration reference and curated trait weights ``health pgs``
+    reads, installed by ``wgsextract data get pgs``, when the library lacks
+    them and ``--download`` is not set."""
+    if command != "health pgs" or getattr(args, "download", False):
+        return None
+    if getattr(args, "scoring_file", None):
+        return None
+    from wgsextract_cli.core import pgs, pgs_reference
+
+    trait = getattr(args, "trait", None)
+    pgs_id = getattr(args, "pgs_id", None)
+    is_curated = bool(trait) or (pgs_id in pgs.CURATED.values())
+    if not is_curated:
+        return None
+    ref = _given_path(args, "ref")
+    reflib = pgs_reference.library_for(ref)
+    if pgs_reference.installed(reflib) and pgs_reference.curated_catalog_installed(
+        reflib
+    ):
+        return None
+    return MissingReference(
+        id="pgs-reference",
+        kind="annotation",
+        name="Polygenic Score Reference & Curated Traits",
+        reason=command,
+        install_arguments=[
+            "data",
+            "get",
+            "pgs",
             *_library_option(_explicit_library(ref)),
         ],
     )

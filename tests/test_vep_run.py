@@ -286,7 +286,7 @@ def test_vcf_run_writes_indexed_output_and_moves_report(tmp_path, fake_vep):
     out = tmp_path / "WGSEv6" / "s_vep.vcf.gz"
     assert _vcf_calls_fast(out) == [("1", "10", "A", "G", "0/1")]
     assert Path(f"{out}.tbi").exists()
-    assert (tmp_path / "WGSEv6" / "s_vep.vcf_summary.html").exists()
+    assert (tmp_path / "WGSEv6" / "reports" / "s_vep.vcf_summary.html").exists()
     assert not list((tmp_path / "WGSEv6").glob(".wgse_*"))
     [cmd] = fake_vep()
     assert _value(cmd, "-i") == vcf
@@ -1315,7 +1315,7 @@ def test_forced_vep_retires_obsolete_warning_report(tmp_path, fake_vep):
         input=Path(vcf), vep_cache=tmp_path, vep_assembly="GRCh37", force=True
     )
     api.annotate.vep(params)
-    stale = tmp_path / "WGSEv6" / "s_vep.vcf_warnings.txt"
+    stale = tmp_path / "WGSEv6" / "reports" / "s_vep.vcf_warnings.txt"
     stale.write_text("warnings from the previous run")
     result = api.annotate.vep(params)
     assert not stale.exists()

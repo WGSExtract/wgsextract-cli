@@ -74,6 +74,12 @@ const PROVENANCE = {
         organization: "gnomAD v3.1 HGDP + 1KG (Broad Institute); components trained by WGS Extract",
         license: "CC0 1.0 (Public Domain Dedication); free for any use.",
     },
+    "pgs-reference": {
+        summary: "Polygenic Score (PGS / PRS) ancestry-adjusted percentile calibration reference (HGDP + 1000 Genomes) and pre-fetched GRCh38 PGS Catalog weight files for the 11 curated traits.",
+        source: "https://www.pgscatalog.org/",
+        organization: "PGS Catalog (EMBL-EBI / University of Cambridge) & gnomAD v3.1 HGDP + 1KG",
+        license: "Calibration reference is CC0 1.0; individual PGS Catalog weight files carry their respective authors' licenses.",
+    },
     "yleaf-tables": {
         summary: "Every built-in Yleaf Y-DNA tree — YFull YTree, FamilyTreeDNA and ISOGG — with Yleaf's prediction tables and marker positions for all builds, so Y haplogroups can be called on any or all trees.",
         source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/yleaf-data-v4.1.9",
@@ -260,6 +266,17 @@ export async function items(document) {
             downloadSize: "~16 MB",
             installedBytes: sumPaths([details.ancestry?.file]),
             tooltip: "Hash-pinned HGDP + 1000 Genomes reference that Ancestral Roots, an admixture calculator (ancestry admixture), needs.",
+        }),
+        row({
+            id: "pgs-reference",
+            name: "Polygenic Score Reference & Curated Traits",
+            installed: Boolean(details.pgs?.installed),
+            version: "v2 (11 curated traits)",
+            build: "38",
+            usedFor: "Polygenic scores (PGS / PRS) & ancestry-adjusted percentiles",
+            downloadSize: "~50 MB",
+            installedBytes: details.pgs?.file ? recursiveDirectoryBytes(details.pgs.file) : 0,
+            tooltip: "HGDP + 1000 Genomes percentile calibration reference and pre-fetched GRCh38 PGS Catalog weights for the 11 curated traits.",
         }),
         row({
             id: "yleaf-tables",

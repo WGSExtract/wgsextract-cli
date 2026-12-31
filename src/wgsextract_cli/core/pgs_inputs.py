@@ -6,6 +6,7 @@ import struct
 from collections import OrderedDict
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Literal
 
 from wgsextract_cli.core.builds import (
     build_from_chr1_length,
@@ -33,6 +34,57 @@ def check_accessions(names: Iterable[str], build: str, source: str) -> None:
             f"{source} contig names disagree with --build: their accessions are "
             f"{display_build(min(wrong))}, not {build}."
         )
+
+
+def resolve_pgs_input_build(
+    input_path: Path,
+    explicit_build: Literal["GRCh37", "GRCh38"] | None,
+    *,
+    is_cfasta: bool,
+    is_microarray: bool,
+) -> Literal["GRCh37", "GRCh38"]:
+    """Determine ``GRCh37`` or ``GRCh38`` from *explicit_build* or *input_path*."""
+    if explicit_build is not None:
+        return explicit_build
+    if is_microarray:
+        return "GRCh38"
+    from wgsextract_cli.core import online_only, read_scope
+    from wgsextract_cli.core.reference_resolver import (
+        header_contig_lengths,
+        read_fai_lengths,
+    )
+    from wgsextract_cli.core.utils import run_command
+
+    if not read_scope.may_follow(input_path) or not online_only.may_read(input_path):
+        raise UsageError(
+            f"Cannot read {input_path.name} locally to infer build; "
+            "pass --build GRCh37 or --build GRCh38."
+        )
+    detected: str | None = None
+    if is_cfasta:
+        lengths = read_fai_lengths(str(input_path))
+        if lengths:
+            detected = build_from_chr1_length(lengths)
+    else:
+        try:
+            header_text = run_command(
+                ["bcftools", "view", "-h", str(input_path)],
+                capture_output=True,
+                check=True,
+            ).stdout
+            lengths = header_contig_lengths(header_text)
+        except (OSError, WGSExtractError):
+            lengths = {}
+        if lengths:
+            detected = build_from_chr1_length(lengths)
+    if detected == "hg38":
+        return "GRCh38"
+    if detected == "hg19":
+        return "GRCh37"
+    raise UsageError(
+        f"Could not determine GRCh37 or GRCh38 coordinate build from "
+        f"{input_path.name}; pass --build GRCh37 or --build GRCh38."
+    )
 
 
 class Reference:

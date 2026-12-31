@@ -31,7 +31,12 @@ export function conversionControls(op: string, to?: string) {
 }
 
 export function ancestryControls(op: string, kit: boolean) {
-  return ["input", "ref", ...(op === "ancestry/admixture" && kit ? ["build"] : [])];
+  return [
+    "input",
+    "ref",
+    ...(op === "ancestry/admixture" ? ["paint"] : []),
+    ...(op === "ancestry/admixture" && kit ? ["build"] : []),
+  ];
 }
 
 export function genomeExportControls(op: string) {

@@ -890,6 +890,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		},
 		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl},
 		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
+		{name: "library.RepairTarget", defName: "RepairTarget", full: library.RepairTarget{Op: "vcf/sort", Path: "a.vcf", Params: map[string]any{"input": "a.vcf", "new_copy": false}}, minimal: library.RepairTarget{Op: "reads/index", Params: map[string]any{}}},
 		{name: "jobs.WorkingCopyView", defName: "WorkingCopyView", full: jobs.WorkingCopyView{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}, minimal: jobs.WorkingCopyView{}},
 		{name: "jobs.PublicDownloadTarget", defName: "PublicDownloadTarget", full: jobs.PublicDownloadTarget{Kind: "resource", ID: "x", Label: "X", Options: &map[string]any{"flag": false, "build": "hg38"}}, minimal: jobs.PublicDownloadTarget{Kind: "analysis"}},
 		{name: "jobs.Diagnostic", defName: "Diagnostic", full: jobs.Diagnostic{Code: "missing", Field: "input", Severity: "error", Message: "Missing", Download: &jobs.PublicDownloadTarget{Kind: "reference"}, Environment: strPtr(""), Path: strPtr("a"), Tool: strPtr("tool"), RepairOp: strPtr("ref/get"), Repair: map[string]any{"op": "ref/get", "path": "a", "params": map[string]any{}, "future": true}}, minimal: jobs.Diagnostic{Severity: "warning"}},

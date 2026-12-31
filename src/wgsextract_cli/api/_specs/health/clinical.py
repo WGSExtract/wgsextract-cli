@@ -313,17 +313,23 @@ class HealthCallabilityParams(_VcfFileParams):
 
 @dataclass(frozen=True, kw_only=True)
 class HealthPgsParams(DownloadParams):
-    """Score one sample's VCF on the specified build. Research only, not
-    medical advice. Explicit calls and reference blocks are supported; a
-    variants-only VCF needs a matching confident BED and reference FASTA to
-    infer absent reference calls. Custom scoring files take precedence over
-    Catalog selection."""
+    """Score one sample's VCF/gVCF, cFASTA (.cfa), or consumer microarray raw
+    file on the specified build. Research only, not medical advice. Explicit
+    calls and reference blocks are supported; a variants-only VCF needs a
+    matching confident BED and reference FASTA to infer absent reference calls.
+    Microarray raw files are imputed to GRCh38 (reusing an existing imputed VCF
+    when present) and scored from the imputed VCF; scores from imputed
+    microarrays are less accurate than direct WGS. Custom scoring files take
+    precedence over Catalog selection."""
 
     COMMAND = "health pgs"
 
-    input: Path = input_param("Single-sample VCF/gVCF, or choose --sample.")
-    build: Literal["GRCh37", "GRCh38"] = param(
-        help="Input/scoring coordinate build (must match).",
+    input: Path = input_param(
+        "Single-sample VCF/gVCF, cFASTA (.cfa), or microarray raw file, or choose --sample."
+    )
+    build: Literal["GRCh37", "GRCh38"] | None = param(
+        None,
+        help="Input/scoring coordinate build (auto-detected from the input file when omitted).",
         choices=("GRCh37", "GRCh38"),
     )
     pgs_id: str | None = param(
@@ -402,7 +408,7 @@ class HealthPgsParams(DownloadParams):
 
     def write_folders(self) -> Iterator[Path]:
         # A calibrated score downloads its references into the library.
-        if self.build != "GRCh38":
+        if self.build not in (None, "GRCh38"):
             return
         from wgsextract_cli.core import ancestry_reference, pgs_reference
         from wgsextract_cli.core.paths import expand_path

@@ -545,7 +545,11 @@ def test_parallel_calling_writes_the_same_kit_in_natural_order(
     )
     parallel = (tmp_path / "parallel" / "male_CombinedKit.txt").read_text(encoding="utf-8")  # fmt: skip
     assert parallel == serial
-    chroms = [line.split("\t")[1] for line in serial.splitlines()[1:]]
+    chroms = [
+        line.split("\t")[1]
+        for line in serial.splitlines()
+        if line and not line.startswith("#") and not line.startswith("RSID\t")
+    ]
     assert list(dict.fromkeys(chroms)) == ["1", "X", "Y", "MT"]
     assert not list((tmp_path / "parallel").glob("chrom_chunks_*"))
 

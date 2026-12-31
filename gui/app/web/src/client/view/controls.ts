@@ -186,10 +186,15 @@ export function renderRadioControl(control: ControlSpec, context: CommandContext
     if (control.layout === "tabs") {
         const activeOption = options.find((option) => option.id === value);
         const description = typeof activeOption?.description === "string" ? activeOption.description.trim() : "";
+        const label = control.label
+            ? `<span class="row-label section-tabs-label">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</span>`
+            : "";
         return `
     <div class="section-tabs-control">
-      <div class="page-tabs section-tabs" role="tablist" aria-label="${escapeAttribute(control.label)}">
-        ${options
+      <div class="section-tabs-row">
+        ${label}
+        <div class="page-tabs section-tabs" role="tablist" aria-label="${escapeAttribute(control.label)}">
+          ${options
         .map((option) => {
         const disabled = optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
         const active = option.id === value;
@@ -197,6 +202,7 @@ export function renderRadioControl(control: ControlSpec, context: CommandContext
         return `<button type="button" role="tab" class="page-tab${active ? " active" : ""}" aria-selected="${active}" data-radio-tab="${escapeAttribute(control.id)}" data-option-id="${escapeAttribute(option.id)}"${tip ? ` data-tooltip="${escapeAttribute(tip)}" title="${escapeAttribute(tip)}"` : ""}${disabled ? " disabled" : ""}>${escapeHTML(displayOption(option))}</button>`;
     })
         .join("")}
+        </div>
       </div>
       ${description ? `<p class="section-tab-description">${escapeHTML(description)}</p>` : ""}
     </div>

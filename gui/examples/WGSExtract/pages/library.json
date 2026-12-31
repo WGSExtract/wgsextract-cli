@@ -418,6 +418,67 @@
               }
             },
             {
+              "id": "pgs-reference-install",
+              "title": "actions.library.row.install",
+              "tooltip": "actions.library.pgs-reference-install.tooltip",
+              "iconName": "download",
+              "textIcon": "⬇️",
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "pgs-reference"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "get",
+                  "pgs",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "pgs-reference-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "actions.library.pgs-reference-delete.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "confirm": {
+                "title": "actions.library.pgs-reference-delete.confirm.title",
+                "message": "actions.library.pgs-reference-delete.confirm.message",
+                "confirmButtonTitle": "actions.library.pgs-reference-delete.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.library.pgs-reference-delete.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "pgs-reference"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
+                  "pgs",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
               "id": "yleaf-tables-install",
               "title": "actions.library.row.install",
               "tooltip": "actions.library.yleaf-tables-install.tooltip",

@@ -1,0 +1,89 @@
+{
+  "id": "pgs",
+  "title": "pages.pgs.title",
+  "summary": "pages.pgs.summary",
+  "sidebarGroup": "sidebar.groups.tasks",
+  "viewerNavigationBefore": true,
+  "iconName": "report",
+  "textIcon": "📊",
+  "sections": [
+    {
+      "id": "inputs",
+      "collapsible": false,
+      "title": "sections.info-bam.inputs.title",
+      "iconName": "alignment-import",
+      "textIcon": "📥",
+      "controls": [
+        {
+          "id": "pgs_input_source",
+          "label": "controls.pgs.source.label",
+          "kind": "dropdown",
+          "value": "vcf_path",
+          "options": [
+            {
+              "id": "vcf_path",
+              "title": "sidebar.groups.vcf"
+            },
+            {
+              "id": "cfasta_info_file",
+              "title": "options.admixture.source.cfasta.title"
+            },
+            {
+              "id": "chip_file",
+              "title": "options.admixture.source.chip.title"
+            }
+          ]
+        },
+        {
+          "id": "vcf_path",
+          "label": "controls.vcf.vcf-inputs.vcf_path.label",
+          "kind": "path",
+          "multiple": true,
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.admixture.vcf_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "pgs_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "cfasta_info_file",
+          "label": "controls.cli.cfasta_info_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.cfasta_info_file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "pgs_input_source",
+              "equals": "cfasta_info_file"
+            }
+          ]
+        },
+        {
+          "id": "chip_file",
+          "label": "controls.cli.chip_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.chip_file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "pgs_input_source",
+              "equals": "chip_file"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sectionInclude": "pgs.json",
+      "includeParams": {
+        "INPUT": "selectedPath.pgs_input_source",
+        "KIT_SOURCE": "pgs_input_source"
+      }
+    }
+  ]
+}

@@ -254,6 +254,7 @@ def test_2615_server_installers_and_annotation_registries_covered() -> None:
         "microarray-targets": ("microarray-targets",),
         "aadr": ("aadr-2m",),
         "ancestry": ("ancestry-ref",),
+        "pgs": ("pgs-ref-2", "pgs-catalog-scores"),
         "ybrowse": ("ybrowse",),
         "test-genome": ("test-genome",),
         "clinvar": ("clinvar",),

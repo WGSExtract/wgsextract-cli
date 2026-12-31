@@ -4,14 +4,14 @@ import { state } from "../state.js";
 import { effectiveNetworkMode, networkPreferences } from "../../../../shared/network-settings.js";
 
 /**
- * The bottom of the Setup card: Network mode, the one switch for all network activity, and Allow check for
- * updates, which turns off only the update checks. Network mode Off greys the checkbox out, unchecked.
+ * The bottom of the Allowed Folders to Access card: Allowed Network Access, the one switch for all network
+ * activity, and Allow check for updates, which turns off only the update checks. Off greys the checkbox out, unchecked.
  */
 export function renderSetupNetworkControls() {
     const { labels, networkSettings } = state;
     const modes = { automatic: labels.networkModeAutomatic, full: labels.networkModeFull, low: labels.networkModeLow, off: labels.networkModeOff };
     const effectiveMode = effectiveNetworkMode(networkSettings);
-    const modeLabel = labels.networkMode ?? "Network mode";
+    const modeLabel = labels.networkMode ?? "Allowed Network Access";
     const checkLabel = labels.networkAllowUpdateChecks ?? "Allow check for updates";
     const off = effectiveMode === "off";
     return `

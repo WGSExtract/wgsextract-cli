@@ -799,10 +799,14 @@ def run_relate(params: AncestryRelateParams) -> None:
             checkpoint()
             sketches = [sketch for *_rest, sketch in published]
             predictions = _ancestry(labels, labelled, sketches, work)
-        reports = [outdir / "relate.html"]
+        from wgsextract_cli.core.output_location import reports_dir_for
+
+        report_dir = reports_dir_for(outdir)
+        report_dir.mkdir(parents=True, exist_ok=True)
+        reports = [report_dir / "relate.html"]
         move_file(work / "relate.html", reports[0])
         if predictions:
-            reports.append(outdir / "relate.ancestry.html")
+            reports.append(report_dir / "relate.ancestry.html")
             move_file(work / "ancestry.somalier-ancestry.html", reports[1])
 
     ped_sexes = {

@@ -140,17 +140,23 @@ and `s_rep_2` output stems. `s_R1.trimmed_val_1` paired with
 `s_R2.trimmed_val_2` keeps `s.trimmed_val_1`; `1_001`/`2_001` keeps `_001`.
 None of this changes content validation or explicit read selection.
 
-There is one CLI-only output-naming exception: when both `--r1` and `--r2` are
+There are two CLI-only output-naming exceptions. When both `--r1` and `--r2` are
 present, `qc fastp` and `reads align` (including pet alignment) pass
 `explicit_read_pair=True`. Matching numeric Trim Galore names such as
 `run.R1.sample_1_val_1.fq.gz` / `run.R1.sample_2_val_2.fq.gz` then use the
 R1-derived stem `run.R1.sample_val_1`, despite different primary families.
 An optional three-digit chunk is retained. This applies only to `.fastq`, `.fq`
 and their `.gz` forms, including scripted CLI invocations with both flags.
-Literal pairs, other compressed suffixes, saved/inferred choices, one-flag
-overrides and direct API calls retain their previous names. The shared parser
-and automatic pairing rules do not change. The CLI exception and unchanged
-fixture rows are tested in `tests/test_explicit_trim_galore_outputs.py`.
+For `qc fastp --genome` with neither mate flag, a complete saved numeric pair
+also uses that correction when legacy naming would remove an earlier R1/R2
+run token (`saved_read_pair=True`). Ordinary saved numeric names such as
+`sample_1_val_1` / `sample_2_val_2` retain `sample_1_val`.
+Literal pairs, other compressed suffixes, inferred choices, one-flag overrides,
+direct API/app calls and saved alignment names retain their previous names.
+The shared parser and automatic pairing rules do not change. Naming and
+unchanged fixture rows are tested in `tests/test_explicit_trim_galore_outputs.py`;
+`tests/test_saved_trim_galore_outputs.py` verifies sequential saved-pair fastp
+publication preserves each run's reads, reports and manifest.
 
 `output_names.json` tests the actual Python output-name consumers, including
 `reads_stem` suffix stripping, through `fastp_stem` and `aligned_output_path`.

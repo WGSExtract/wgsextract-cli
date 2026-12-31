@@ -257,7 +257,11 @@ export function saveConfig(
     const values = Object.fromEntries(
         settings
             .filter((setting) => state.uiMode === "advanced" || setting.advancedOnly !== true)
-            .map((setting) => [setting.key, state.configValues[configValueKey(control, setting)] ?? setting.value ?? ""]),
+            .map((setting) => {
+                const raw = state.configValues[configValueKey(control, setting)] ?? setting.value ?? "";
+                const serialized = setting.kind === "toggle" ? raw === true || raw === "true" : raw;
+                return [setting.key, serialized];
+            }),
     );
     return enqueueConfigSave(bundleToken, control.id, async () => {
         try {

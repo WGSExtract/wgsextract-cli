@@ -80,6 +80,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
     "next.data.recipe.record-unread-stretches-explicitly-in-the",
   ],
   emit_partition_vcfs: ["next.data.field.emit-partition-vcfs", "next.data.field.emit-partition-vcfs-help"],
+  emit_raw: ["next.data.field.emit-raw", "next.data.field.emit-raw-help"],
   emit_variants: ["next.data.field.emit-variants", "next.data.field.emit-variants-help"],
   emit_vcf: ["next.data.field.emit-vcf", "next.data.field.emit-vcf-help"],
   exclude: ["next.data.field.exclude", "next.data.field.exclude-help"],
@@ -137,6 +138,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
     "next.data.recipe.also-write-variants-rarer-than-this",
   ],
   max_distance: ["next.data.recipe.maximum-breakpoint-distance", "next.data.recipe.an-insertion-must-be-within-this"],
+  merge_original: ["next.data.field.merge-original", "next.data.field.merge-original-help"],
   min_cm: ["next.data.field.min-cm", "next.data.field.min-cm-help"],
   min_cpgs: ["next.data.field.min-cpgs", "next.data.field.min-cpgs-help"],
   min_fraction: [

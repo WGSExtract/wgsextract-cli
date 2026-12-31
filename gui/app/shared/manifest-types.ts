@@ -22,6 +22,7 @@ export interface ConfigSetting {
     key?: string;
     label?: string;
     value?: StateValue;
+    defaultValue?: string;
     options?: ControlOption[];
     dataSource?: LooseRecord;
     kind?: string;

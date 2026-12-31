@@ -132,6 +132,7 @@ export function entries(document) {
                 fastq_r1: primary.fastq_r1 ?? "",
                 fastq_r2: primary.fastq_r2 ?? "",
                 chip_file: entry.microarray ?? "",
+                cfasta_info_file: primary.fasta_cfasta ?? "",
             },
         };
     });

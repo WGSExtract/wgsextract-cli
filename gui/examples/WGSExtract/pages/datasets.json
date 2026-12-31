@@ -2,6 +2,7 @@
   "id": "datasets",
   "title": "pages.datasets.title",
   "summary": "pages.datasets.summary",
+  "sidebarGroup": "sidebar.groups.library",
   "sidebarPlacement": "top",
   "sections": [
     {
@@ -124,7 +125,8 @@
                 "vcf_path": "{{row.vcf_path}}",
                 "fastq_r1": "{{row.fastq_r1}}",
                 "fastq_r2": "{{row.fastq_r2}}",
-                "chip_file": "{{row.chip_file}}"
+                "chip_file": "{{row.chip_file}}",
+                "cfasta_info_file": "{{row.cfasta_info_file}}"
               },
               "visibleWhen": [
                 {
@@ -428,7 +430,8 @@
                 "vcf_path": "",
                 "fastq_r1": "",
                 "fastq_r2": "",
-                "chip_file": "{{row.path}}"
+                "chip_file": "{{row.path}}",
+                "cfasta_info_file": ""
               },
               "visibleWhen": [
                 {

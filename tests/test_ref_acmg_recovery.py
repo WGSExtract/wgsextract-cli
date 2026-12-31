@@ -330,10 +330,22 @@ def test_3157_gnomad_unknown_head_length_keeps_integrity_and_receipt(
                 assert stream.read().splitlines()[-1] == plain.splitlines()[-1]
 
 
+@pytest.fixture
+def retry_delays(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record stream retry backoff without replacing other modules' clocks."""
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import _acmg_data_tools
+
+    delays: list[float] = []
+    monkeypatch.setattr(_acmg_data_tools, "time", SimpleNamespace(sleep=delays.append))
+    return delays
+
+
 @pytest.mark.parametrize("known_size", [False, True])
 @pytest.mark.parametrize("range_kind", ["valid", "earlier", "short", "missing"])
 def test_3157_gnomad_resume_requires_exact_remaining_range(
-    tmp_path, monkeypatch, known_size, range_kind
+    tmp_path, monkeypatch, known_size, range_kind, retry_delays
 ):
     import hashlib
 
@@ -390,13 +402,14 @@ def test_3157_gnomad_resume_requires_exact_remaining_range(
                 stream_reduced(*args)
             assert not dest.exists()
         assert ("GET", "bytes=32-") in server.requests
+    assert retry_delays == [2]
 
 
 @pytest.mark.parametrize(
     "body_kind", ["complete", "block_boundary", "mid_block", "plain"]
 )
 def test_3157_unknown_length_stream_requires_independent_completion_proof(
-    tmp_path, monkeypatch, gnomad_stream, body_kind
+    tmp_path, monkeypatch, gnomad_stream, body_kind, retry_delays
 ):
     plain, bgzf = gnomad_stream
     bodies = {
@@ -426,6 +439,7 @@ def test_3157_unknown_length_stream_requires_independent_completion_proof(
                 stream_reduced(*args, attempts=2)
             assert not dest.exists()
             assert ("GET", f"bytes={len(data)}-") in server.requests
+    assert retry_delays == ([] if body_kind == "complete" else [2])
 
 
 def test_3157_unknown_length_plain_stream_accepts_matching_checksum(
@@ -455,7 +469,7 @@ def test_3157_unknown_length_plain_stream_accepts_matching_checksum(
 
 
 def test_3157_unknown_length_block_boundary_cut_resumes_with_strict_total(
-    tmp_path, monkeypatch, gnomad_stream
+    tmp_path, monkeypatch, gnomad_stream, retry_delays
 ):
     import hashlib
 
@@ -486,3 +500,4 @@ def test_3157_unknown_length_block_boundary_cut_resumes_with_strict_total(
             server.url_for("input.vcf.gz"), None, tmp_path / "reduced.vcf.gz", None
         ) == (hashlib.md5(bgzf, usedforsecurity=False).hexdigest(), len(bgzf))
         assert server.requests == [("GET", None), ("GET", f"bytes={boundary}-")]
+    assert retry_delays == [2]

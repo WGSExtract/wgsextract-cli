@@ -378,13 +378,29 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
     raise ValueError(f"No native path qualification for {name}")
 
 
-def unsupported_cpu(executable: Path) -> str | None:
+def unsupported_cpu(executable: Path, *, cpu_probe: Path | None = None) -> str | None:
+    if executable.name == "bwa-mem2.avx512bw.exe":
+        if cpu_probe is None:
+            raise RuntimeError("AVX512BW capability helper is required")
+        try:
+            probe = subprocess.run(
+                [str(cpu_probe)], capture_output=True, check=True, timeout=10
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError(
+                f"AVX512BW capability helper failed: {cpu_probe}"
+            ) from error
+        capability = probe.stdout.strip()
+        if capability not in {b"avx512bw=0", b"avx512bw=1"}:
+            raise RuntimeError(
+                f"Invalid AVX512BW capability helper output: {probe.stdout!r}"
+            )
+        return None if capability == b"avx512bw=1" else "not run: CPU/OS lacks AVX512BW"
     features = {
         "sse41": (37, "SSE4.1"),
         "sse42": (38, "SSE4.2"),
         "avx": (39, "AVX"),
         "avx2": (40, "AVX2"),
-        "avx512bw": (41, "AVX512"),
     }
     suffix = executable.stem.removeprefix("bwa-mem2.")
     if executable.stem.startswith("bwa-mem2.") and suffix in features:
@@ -394,12 +410,14 @@ def unsupported_cpu(executable: Path) -> str | None:
     return None
 
 
-def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
+def qualify(
+    original: Path, candidate: Path, root: Path, *, cpu_probe: Path | None = None
+) -> dict[str, object]:
     result: dict[str, object] = {
         "tool": candidate.name,
         "manifests": len(read_manifests(candidate)),
     }
-    if reason := unsupported_cpu(candidate):
+    if reason := unsupported_cpu(candidate, cpu_probe=cpu_probe):
         result["runtime"] = reason
         return result
     if candidate.stem == "wgse-deepvariant":
@@ -555,6 +573,11 @@ def main() -> None:
         help="Where to write the copy with the path manifest (Windows only)",
     )
     parser.add_argument("--result", type=Path, required=True)
+    parser.add_argument(
+        "--cpu-probe",
+        type=Path,
+        help="Build-only AVX512BW capability helper (Windows x64)",
+    )
     args = parser.parse_args()
     original = args.original.resolve(strict=True)
     if (args.destination is None) != (os.name == "posix"):
@@ -573,7 +596,9 @@ def main() -> None:
     embed(destination)
     verify_binary_unchanged(before, destination.read_bytes())
     with tempfile.TemporaryDirectory(prefix="wgse-paths-") as temporary:
-        result = qualify(original, destination, Path(temporary))
+        result = qualify(
+            original, destination, Path(temporary), cpu_probe=args.cpu_probe
+        )
     # The ARM64 build is one executable, qualified above, without CPU variants.
     if destination.stem == "bwa-mem2" and platform.machine().upper() != "ARM64":
         variants = [

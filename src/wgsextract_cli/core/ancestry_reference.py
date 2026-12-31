@@ -22,15 +22,15 @@ first file's sites it names in its own row index, and pinned to that file's
 SHA-256. ``data get ancestry`` installs both; ``ancestry admixture`` adds the
 regional view when it is installed (or downloads it with ``--download``).
 
-Chromosome painting (``--paint``, #2353) has one file of its own,
-``wgsextract-ancestry-painting-hgdp1kg-v2.npz``, pinned to the first file's
-SHA-256. It holds the seven continental groups' allele frequencies (each the
-sample-weighted mean of its HGDP+1KG regions') at the first file's sites, row
-for row, for whole genomes, and at about 1.5M sites that consumer chips test,
-for chips (the base sites are LD-pruned, and a chip tests only 20k-37k of
-them). Painting is continental only: region-level painting isn't reliable at
-any site set (docs/ancestry-painting-v2-options.md). The painting files
-development builds used, OBSOLETE_NAMES, are removed by ``data get ancestry``.
+Chromosome painting (``--paint``, #2353, #3231) uses the base reference's K=7
+(``continental``) and K=12 (``subcontinental``) ADMIXTURE allele frequencies
+directly on whole-genome inputs, and one chip-site file of its own,
+``wgsextract-ancestry-painting-hgdp1kg-v3.npz``, pinned to the first file's
+SHA-256, for chip-density inputs. It holds K=7 and K=12 ADMIXTURE allele
+frequencies at about 1.75M sites that consumer chips test (the base sites are
+LD-pruned, and a chip tests only 20k-37k of them). Region-level painting isn't
+reliable at any site set (docs/ancestry-painting-v2-options.md). Earlier
+painting files, OBSOLETE_NAMES, are removed by ``data get ancestry``.
 """
 
 from __future__ import annotations
@@ -67,23 +67,23 @@ REGIONS_URL = (
     f"ancestry-regions-2/{REGIONS_NAME}"
 )
 REGIONS_SHA256 = "b5ff4f846f072385e4a5001387fbcb930a5f3be7b406d5834d315cbb2967507e"
-PAINTING_NAME = "wgsextract-ancestry-painting-hgdp1kg-v2.npz"
+PAINTING_NAME = "wgsextract-ancestry-painting-hgdp1kg-v3.npz"
 PAINTING_URL = (
     "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
-    f"ancestry-painting-2/{PAINTING_NAME}"
+    f"ancestry-painting-3/{PAINTING_NAME}"
 )
-PAINTING_SHA256 = "0372e5facd28dc7c37f43883e632e34938e7c74486dedb04ac60ff0ca729c376"
+PAINTING_SHA256 = "58449cd3c4e834c2fb93376d3ea75406b8280bcc2f658fe4c544f31f3a63080d"
 # Rounded release-asset sizes advertised by docs/ancestry.md.
 APPROX_DOWNLOAD_SIZES = {
     URL: 16_000_000,
     REGIONS_URL: 1_500_000,
-    PAINTING_URL: 33_000_000,
+    PAINTING_URL: 80_000_000,
 }
-# Files development builds installed for painting: the v1 regional view
-# they painted with and its 37-region chip reference.
+# Earlier painting files replaced by v3; removed by `data get ancestry`.
 OBSOLETE_NAMES = (
     "wgsextract-ancestry-regions-hgdp1kg-v1.npz",
     "wgsextract-ancestry-painting-hgdp1kg-v1.npz",
+    "wgsextract-ancestry-painting-hgdp1kg-v2.npz",
 )
 # The reference's coordinate sets, by the CLI's canonical build names.
 BUILDS = {"hg38": "GRCh38", "hg19": "GRCh37", "t2t": "CHM13"}
@@ -180,41 +180,24 @@ class AncestryReference(SiteReference):
 
 
 class PaintingReference(SiteReference):
-    """Chromosome painting's file: the continental groups' frequencies at its
-    own (chip) sites, and at the base reference's sites row for row."""
+    """Chromosome painting's chip-site file: ADMIXTURE K=7 and K=12 allele
+    frequencies at the chip templates' union sites, matching the base
+    reference's components column for column."""
 
-    def frequencies(self) -> np.ndarray:
-        """(chip sites, groups) alt-allele frequency."""
+    def frequencies(self, k: int = 7) -> np.ndarray:
+        """(chip sites, K) alt-allele frequency of each component."""
         import numpy as np
 
-        p: np.ndarray = self._arrays["P"].astype(np.float64) / 65535.0
+        p: np.ndarray = self._arrays[f"P{k}"].astype(np.float64) / 65535.0
         return p
 
-    def base_frequencies(self) -> np.ndarray:
-        """(base reference sites, groups) alt-allele frequency."""
-        import numpy as np
-
-        p: np.ndarray = self._arrays["P_base"].astype(np.float64) / 65535.0
-        return p
-
-    def components(self) -> list[Component]:
-        """Each group, with its regions (and their training sample counts)
-        as ``top_populations``."""
-        return [
-            Component(
-                g["name"], g["region"], {r: float(n) for r, n in g["regions"].items()}
-            )
-            for g in self.info["groups"]
-        ]
+    def components(self, k: int = 7) -> list[Component]:
+        """Each ADMIXTURE component at K, matching the base reference."""
+        return [Component(**c) for c in self.info["components"][str(k)]]
 
     def allele_frequency(self) -> np.ndarray:
-        """The groups' frequencies weighted by their training samples."""
-        import numpy as np
-
-        weights = np.array(
-            [sum(g["regions"].values()) for g in self.info["groups"]], dtype=np.float64
-        )
-        frequency: np.ndarray = self.frequencies() @ (weights / weights.sum())
+        """Mean alt-allele frequency across the K=7 components."""
+        frequency: np.ndarray = self.frequencies(7).mean(axis=1)
         return frequency
 
     @property

@@ -1,0 +1,233 @@
+[
+  {
+    "id": "pgs-analysis",
+    "title": "sections.pgs.title",
+    "subtitle": "sections.pgs.subtitle",
+    "iconName": "report",
+    "textIcon": "📊",
+    "controls": [
+      {
+        "id": "pgs_trait",
+        "label": "controls.pgs.trait.label",
+        "kind": "dropdown",
+        "value": "height",
+        "tooltip": "controls.pgs.trait.tooltip",
+        "options": [
+          {
+            "id": "",
+            "title": "options.pgs.trait.none.title"
+          },
+          {
+            "id": "height",
+            "title": "options.pgs.trait.height.title",
+            "selected": true
+          },
+          {
+            "id": "cad",
+            "title": "options.pgs.trait.cad.title"
+          },
+          {
+            "id": "t2d",
+            "title": "options.pgs.trait.t2d.title"
+          },
+          {
+            "id": "bmi",
+            "title": "options.pgs.trait.bmi.title"
+          },
+          {
+            "id": "ldl-cholesterol",
+            "title": "options.pgs.trait.ldl-cholesterol.title"
+          },
+          {
+            "id": "triglycerides",
+            "title": "options.pgs.trait.triglycerides.title"
+          },
+          {
+            "id": "stroke",
+            "title": "options.pgs.trait.stroke.title"
+          },
+          {
+            "id": "breast-cancer",
+            "title": "options.pgs.trait.breast-cancer.title"
+          },
+          {
+            "id": "prostate-cancer",
+            "title": "options.pgs.trait.prostate-cancer.title"
+          },
+          {
+            "id": "lung-cancer",
+            "title": "options.pgs.trait.lung-cancer.title"
+          },
+          {
+            "id": "thyroid-cancer",
+            "title": "options.pgs.trait.thyroid-cancer.title"
+          }
+        ]
+      },
+      {
+        "id": "pgs_id",
+        "label": "controls.pgs.pgs_id.label",
+        "kind": "text",
+        "tooltip": "controls.pgs.pgs_id.tooltip",
+        "visibleWhen": [
+          {
+            "placeholder": "pgs_trait",
+            "equals": ""
+          }
+        ]
+      },
+      {
+        "id": "pgs_download",
+        "label": "controls.pgs.download.label",
+        "kind": "checkboxGroup",
+        "options": [
+          {
+            "id": "--download",
+            "title": "controls.pgs.download.label"
+          }
+        ],
+        "tooltip": "controls.pgs.download.tooltip"
+      },
+      {
+        "id": "pgs_scoring_file",
+        "label": "controls.pgs.scoring_file.label",
+        "kind": "path",
+        "pathType": "file",
+        "tooltip": "controls.pgs.scoring_file.tooltip",
+        "advancedOnly": true
+      },
+      {
+        "id": "pgs_sample",
+        "label": "controls.pgs.sample.label",
+        "kind": "text",
+        "tooltip": "controls.pgs.sample.tooltip",
+        "advancedOnly": true,
+        "visibleWhen": [
+          {
+            "placeholder": "{{@KIT_SOURCE}}",
+            "equals": "vcf_path"
+          }
+        ]
+      },
+      {
+        "id": "pgs_min_match",
+        "label": "controls.pgs.min_match.label",
+        "kind": "text",
+        "tooltip": "controls.pgs.min_match.tooltip",
+        "advancedOnly": true
+      },
+      {
+        "id": "pgs_keep_ambiguous",
+        "label": "controls.pgs.keep_ambiguous.label",
+        "kind": "checkboxGroup",
+        "options": [
+          {
+            "id": "--keep-ambiguous",
+            "title": "controls.pgs.keep_ambiguous.label"
+          }
+        ],
+        "tooltip": "controls.pgs.keep_ambiguous.tooltip",
+        "advancedOnly": true
+      },
+      {
+        "id": "pgs_build",
+        "label": "controls.pgs.build.label",
+        "kind": "dropdown",
+        "value": "",
+        "tooltip": "controls.pgs.build.tooltip",
+        "advancedOnly": true,
+        "options": [
+          {
+            "id": "",
+            "title": "options.cli.default.title"
+          },
+          {
+            "id": "GRCh38",
+            "title": "options.pgs.build.GRCh38.title"
+          },
+          {
+            "id": "GRCh37",
+            "title": "options.pgs.build.GRCh37.title"
+          }
+        ]
+      },
+      {
+        "id": "pgs_plink2_check",
+        "label": "controls.pgs.plink2_check.label",
+        "kind": "checkboxGroup",
+        "options": [
+          {
+            "id": "--plink2-check",
+            "title": "controls.pgs.plink2_check.label"
+          }
+        ],
+        "tooltip": "controls.pgs.plink2_check.tooltip",
+        "advancedOnly": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "run-pgs",
+        "role": "primary",
+        "resultCard": true,
+        "estimatedDurationMinutes": 10,
+        "title": "actions.pgs.run.title",
+        "tooltip": "actions.pgs.run.tooltip",
+        "confirm": {
+          "title": "actions.pgs.run.confirm.title",
+          "message": "actions.pgs.run.confirm.message",
+          "confirmButtonTitle": "actions.pgs.run.confirm.confirmButtonTitle",
+          "cancelButtonTitle": "actions.pgs.run.confirm.cancelButtonTitle"
+        },
+        "command": {
+          "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+          "arguments": [
+            "health",
+            "pgs",
+            "--input",
+            "{{{{@INPUT}}}}"
+          ],
+          "optionalArguments": [
+            [
+              "--trait",
+              "{{pgs_trait}}"
+            ],
+            [
+              "--pgs-id",
+              "{{pgs_id}}"
+            ],
+            [
+              "--scoring-file",
+              "{{pgs_scoring_file}}"
+            ],
+            [
+              "--sample",
+              "{{pgs_sample}}"
+            ],
+            [
+              "--min-match",
+              "{{pgs_min_match}}"
+            ],
+            [
+              "{{pgs_download}}"
+            ],
+            [
+              "{{pgs_keep_ambiguous}}"
+            ],
+            [
+              "--build",
+              "{{pgs_build}}"
+            ],
+            [
+              "{{pgs_plink2_check}}"
+            ],
+            [
+              "--outdir",
+              "{{out_dir}}"
+            ]
+          ]
+        }
+      }
+    ]
+  }
+]

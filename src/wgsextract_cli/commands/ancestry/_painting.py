@@ -1,13 +1,15 @@
 """`ancestry admixture --paint`: chromosome painting (core/painting.py) of
 the sample, its segment table, metrics and karyogram card section.
 
-Painting paints the seven continental groups from its own file
-(ancestry_reference.PaintingReference). Region-level painting isn't reliable
-at any site set the reference could ship (docs/ancestry-painting-v2-options.md),
-so the regions are reported only as genome-wide shares. Whole genomes paint at
-the base reference's LD-pruned sites; chip-density inputs, which cover only a
-fraction of those, paint at the file's chip sites, with each site's emission
-tempered for linkage disequilibrium.
+Painting paints the K=7 continental or K=12 sub-continental ADMIXTURE
+components—the same components as the genome-wide K=7 and K=12 tables.
+Region-level painting isn't reliable at any site set the reference could ship
+(docs/ancestry-painting-v2-options.md), so the regions are reported only as
+genome-wide shares. Whole genomes paint at the base reference's LD-pruned
+sites (``P7``/``P12`` in ``AncestryReference``); chip-density inputs, which
+cover only a fraction of those, paint at the chip-site painting reference's
+``P7``/``P12`` (``ancestry_reference.PaintingReference``), with each site's
+emission tempered for linkage disequilibrium.
 
 The card frame allows inline styles but no scripts, so the karyogram is
 ``div`` elements placed by inline percentages, like the share bars.
@@ -28,13 +30,16 @@ import numpy as np
 
 from wgsextract_cli.core import ancestry, ancestry_reference, painting
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.results import current_result, human_output
 
 if TYPE_CHECKING:
     from .admixture import Genotypes
 
 CONTINENTAL: Final = "continental"
-CHOICES: Final = (CONTINENTAL,)
+SUBCONTINENTAL: Final = "subcontinental"
+CHOICES: Final = (CONTINENTAL, SUBCONTINENTAL)
+VIEW_K: Final = {CONTINENTAL: 7, SUBCONTINENTAL: 12}
 # Inputs covering less than this share of the base sites are chip-density:
 # whole genomes cover over 90%, chips 12-20%.
 CHIP_DENSITY: Final = 0.5
@@ -184,10 +189,24 @@ def card_html(
         f"{escape(components[j].name)} {result.shares[j]:.1%}</span>"
         for j, colour in colours.items()
     )
-    title = "Continental"
+    if view == SUBCONTINENTAL:
+        title = "Sub-continental (K=12)"
+        model_note = (
+            "Uses the K=12 ADMIXTURE components in a local-ancestry HMM; "
+            "discrete local-ancestry tracts can still differ slightly from "
+            "the genome-wide K=12 averages above on anciently blended ancestry."
+        )
+    else:
+        title = "Continental (K=7)"
+        model_note = (
+            "Uses the K=7 ADMIXTURE components in a local-ancestry HMM; "
+            "discrete local-ancestry tracts can still differ slightly from "
+            "the genome-wide K=7 averages above on anciently blended ancestry."
+        )
     return (
         f"<section><h2>Chromosome painting: {escape(title)}</h2>"
-        '<p class="muted-note">Each autosome has two tracks, one per copy. The '
+        f'<p class="muted-note">{model_note} '
+        "Each autosome has two tracks, one per copy. The "
         "input isn't phased, so a track is not one parent's chromosome: where "
         "the copies differ, which colour sits on which track is arbitrary. "
         f"Faded stretches have a posterior below {CONFIDENT:.0%}. "
@@ -206,26 +225,39 @@ def run(
     view: str,
     genotypes: Genotypes,
     reference: ancestry_reference.AncestryReference,
-    groups: ancestry_reference.PaintingReference,
+    groups: ancestry_reference.PaintingReference | None,
     path: Path,
     chip: Genotypes | None = None,
+    proportions: np.ndarray | None = None,
 ) -> str:
-    """Paint with the continental groups of ``groups``, the painting file,
-    write the segment table at ``path``, record its metrics and return the
-    card section. ``chip`` is the sample's genotypes at the painting file's
-    chip sites: painting uses them, and the global shares that are its prior
-    still come from the base sites."""
-    components = groups.components()
-    base = groups.base_frequencies()
-    proportions = ancestry.project(
-        base[genotypes.rows], genotypes.likelihoods, bootstrap=0
-    ).proportions
+    """Paint chromosomes using the K=7 (``continental``) or K=12
+    (``subcontinental``) ADMIXTURE components, write the segment table at
+    ``path``, record its metrics and return the card section. Whole-genome
+    inputs paint at the base reference's sites; ``chip`` is the sample's
+    genotypes at the chip-site painting reference (``groups``), with the
+    global prior still from the base sites."""
+    k = VIEW_K[view]
+    components = reference.components(k)
+    base = reference.frequencies(k)
+    prior = (
+        proportions
+        if proportions is not None
+        else ancestry.project(
+            base[genotypes.rows], genotypes.likelihoods, bootstrap=0
+        ).proportions
+    )
     if chip is None:
-        result = paint_sample(view, genotypes, reference, base, proportions)
+        result = paint_sample(view, genotypes, reference, base, prior)
         sites = "base"
     else:
+        if groups is None:
+            raise WGSExtractError(
+                f"--paint {view} needs the chromosome painting reference on "
+                "microarray or sparse inputs; run 'wgsextract data get ancestry' "
+                "(or add --download) to add it."
+            )
         result = paint_sample(
-            view, chip, groups, groups.frequencies(), proportions, groups.temper
+            view, chip, groups, groups.frequencies(k), prior, groups.temper
         )
         sites = "chip"
     write_segments(path, result, components)

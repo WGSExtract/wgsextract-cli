@@ -74,6 +74,23 @@
   {#if showUseType}
     <UseTypeControl {settings} {changed} firstRun />
   {/if}
+  {#if canSwitchUI && !settings.remote}
+    <div class="setup-next utility-actions">
+      <button
+        type="button"
+        class="ui-button"
+        data-kind="quiet"
+        title={message("app.next.switchHelp")}
+        disabled={switching || $localWorkBusy}
+        onclick={switchToClassic}
+      >
+        <ArrowRightLeft size={16} aria-hidden="true" />{message("next.shell.switchClassic")}
+      </button>
+      {#if switchError}
+        <p role="alert">{message("app.next.switchSaveError")}</p>
+      {/if}
+    </div>
+  {/if}
   <ol class="sheet sheet-rows setup-steps" role="list">
     <li>
       <h2>{t.setupWorkspace}</h2>
@@ -118,37 +135,6 @@
       </a>
       {#if canAdd}<a class="ui-button" data-kind="quiet" href="/next/add">{t.addFirst}</a>{/if}
       <a class="ui-button" data-kind="quiet" href="/next/settings#network">{t.networkSettings}</a>
-      {#if canSwitchUI && !settings.remote}
-        <button
-          type="button"
-          class="ui-button"
-          data-kind="quiet"
-          title={message("app.next.switchHelp")}
-          disabled={switching || $localWorkBusy}
-          onclick={switchToClassic}
-        >
-          <ArrowRightLeft size={16} aria-hidden="true" />{message("next.shell.switchClassic")}
-        </button>
-      {/if}
-    </div>
-    {#if switchError}
-      <p role="alert">{message("app.next.switchSaveError")}</p>
-    {/if}
-  {:else if canSwitchUI && !settings.remote}
-    <div class="setup-next utility-actions">
-      <button
-        type="button"
-        class="ui-button"
-        data-kind="quiet"
-        title={message("app.next.switchHelp")}
-        disabled={switching || $localWorkBusy}
-        onclick={switchToClassic}
-      >
-        <ArrowRightLeft size={16} aria-hidden="true" />{message("next.shell.switchClassic")}
-      </button>
-      {#if switchError}
-        <p role="alert">{message("app.next.switchSaveError")}</p>
-      {/if}
     </div>
   {/if}
 </div>

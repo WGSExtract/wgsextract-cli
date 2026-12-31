@@ -888,26 +888,31 @@ def pair_stem(
     r2: str | None = None,
     *,
     explicit_read_pair: bool = False,
+    saved_read_pair: bool = False,
 ) -> str:
-    """Output stem with matching-family precedence and an explicit CLI exception.
+    """Output stem with matching-family precedence and CLI naming exceptions.
 
     With both --r1 and --r2 present (explicit_read_pair=True), matching numeric
     Trim Galore repeats use an R1-derived stem despite different primary families,
     for .fastq, .fq and their .gz forms. Other mismatches retain the caller's
-    suffix-stripped, shipped naming. This neither infers pairs nor validates reads.
+    suffix-stripped, shipped naming. Saved CLI fastp pairs may use the same
+    correction only when legacy naming removes an earlier R1/R2 run token.
+    This neither infers pairs nor validates reads.
     """
     if not r1 or not r2:
         return _legacy_pair_stem(stem)
     role1, family1, extension1 = read_name(Path(r1))
     role2, family2, extension2 = read_name(Path(r2))
+    markers = list(_LEGACY_EXPLICIT_MATE_RE.finditer(stem)) if saved_read_pair else []
+    loses_run_token = bool(markers and markers[-1].group().lower() in {"r1", "r2"})
     if (
-        explicit_read_pair
+        (explicit_read_pair or loses_run_token)
         and family1 != family2
         and {role1, role2} == {"r1", "r2"}
         and extension1 == extension2
         and extension1 in {".fastq", ".fq", ".fastq.gz", ".fq.gz"}
     ):
-        corrected = _explicit_numeric_trim_galore_stem(
+        corrected = _numeric_trim_galore_stem(
             Path(r1).name[: -len(extension1)], Path(r2).name[: -len(extension2)]
         )
         if corrected is not None:
@@ -938,8 +943,8 @@ _NUMERIC_TRIM_GALORE_OUTPUT = re.compile(
 )
 
 
-def _explicit_numeric_trim_galore_stem(first: str, second: str) -> str | None:
-    """Ambiguous numeric repeats are naming hints only for two explicitly supplied CLI mates."""
+def _numeric_trim_galore_stem(first: str, second: str) -> str | None:
+    """Numeric repeats are naming hints only for the approved CLI pair contexts."""
     matches = [_NUMERIC_TRIM_GALORE_OUTPUT.fullmatch(stem) for stem in (first, second)]
     if any(match is None for match in matches):
         return None

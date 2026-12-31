@@ -144,7 +144,7 @@ func TestVCFReadinessQuickCompressQuickSortAndConflicts(t *testing.T) {
 		len(unsCopy.Readiness.Repairs) != 1 {
 		t.Fatalf("expected unsortedcopy.vcf vcf/sort repair without compressed_copy_id, got id=%q %+v", unsCopy.CompressedCopyID, unsCopy.Readiness)
 	}
-	if repair, _ := unsCopy.Readiness.Repairs[0].(map[string]any); repair["op"] != "vcf/sort" {
+	if repair, ok := unsCopy.Readiness.Repairs[0].(RepairTarget); !ok || repair.Op != "vcf/sort" {
 		t.Fatalf("expected unsortedcopy.vcf vcf/sort repair without compressed_copy_id, got id=%q %+v", unsCopy.CompressedCopyID, unsCopy.Readiness)
 	}
 

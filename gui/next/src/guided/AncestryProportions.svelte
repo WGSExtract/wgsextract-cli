@@ -11,21 +11,33 @@
 
   let {
     kit,
+    alignment = false,
     lookup,
     saved,
     metrics,
     details,
     params,
     runs,
+    paint = $bindable<"" | "continental" | "subcontinental">(""),
   }: {
     kit: boolean;
+    alignment?: boolean;
     lookup: ResultLookup;
     saved?: SavedResult;
     metrics?: Record<string, unknown>;
     details?: Record<string, unknown>;
     params?: Parameters;
     runs: Map<string, AncestryRun>;
+    paint?: "" | "continental" | "subcontinental";
   } = $props();
+  const paintOptions = $derived([
+    { value: "" as const, label: message("next.guided.ancestry.paintOff") },
+    { value: "continental" as const, label: message("next.guided.ancestry.paintContinental") },
+    {
+      value: "subcontinental" as const,
+      label: message("next.guided.ancestry.paintSubcontinental"),
+    },
+  ]);
   let level = $state<"7" | "12" | "regions">("7");
   const views = $derived(
     (
@@ -55,6 +67,12 @@
       typeof metrics?.ancestry_confidence === "string" && metrics.ancestry_confidence
         ? message("next.guided.ancestry.confidence", { confidence: metrics.ancestry_confidence })
         : "",
+      typeof metrics?.ancestry_painting_segments === "number" && typeof metrics?.ancestry_painting_sites === "number"
+        ? message("next.guided.ancestry.paintSummary", {
+            segments: metrics.ancestry_painting_segments,
+            sites: metrics.ancestry_painting_sites,
+          })
+        : "",
     ].filter(Boolean)
   );
 </script>
@@ -79,6 +97,7 @@
       <p>
         <strong>{message("next.ui.guided.ancestryProportions.not-an-ethnicity")}</strong>
         {message("next.ui.guided.ancestryProportions.these-are-shares-of-reference-populations")}
+        {message("next.guided.ancestry.bamNote")}
         {#if kit}<strong>{message("next.ui.guided.ancestryProportions.from-a-kit")}</strong>
           {message("next.ui.guided.ancestryProportions.it-reads-fewer-sites-than-a")}{/if}
       </p>
@@ -169,6 +188,21 @@
         </p>
         <details class="lineage-run">
           <summary>{message("next.ui.guided.ancestryProportions.run-again")}</summary>
+          <div class="paint-control">
+            <div class="paint-control-row">
+              <strong>{message("next.guided.ancestry.paint")}</strong>
+              <Segmented
+                label={message("next.guided.ancestry.paint")}
+                options={paintOptions}
+                value={paint}
+                change={(value: typeof paint) => {
+                  paint = value;
+                }}
+              />
+            </div>
+            <small>{message("next.guided.ancestry.paintHelp")}</small>
+          </div>
+          {#if alignment}<p class="guided-note">{message("next.guided.ancestry.bamTimeWarning")}</p>{/if}
           <GuidedRun
             op="ancestry/admixture"
             {params}
@@ -177,6 +211,21 @@
           />
         </details>
       {:else}
+        <div class="paint-control">
+          <div class="paint-control-row">
+            <strong>{message("next.guided.ancestry.paint")}</strong>
+            <Segmented
+              label={message("next.guided.ancestry.paint")}
+              options={paintOptions}
+              value={paint}
+              change={(value: typeof paint) => {
+                paint = value;
+              }}
+            />
+          </div>
+          <small>{message("next.guided.ancestry.paintHelp")}</small>
+        </div>
+        {#if alignment}<p class="guided-note">{message("next.guided.ancestry.bamTimeWarning")}</p>{/if}
         <GuidedRun
           op="ancestry/admixture"
           {params}
@@ -203,5 +252,20 @@
   }
   .guided-proportions {
     min-inline-size: 30rem;
+  }
+  .paint-control {
+    display: grid;
+    gap: 4px;
+    font-size: var(--fs-sm);
+  }
+  .paint-control-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .paint-control small {
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
   }
 </style>

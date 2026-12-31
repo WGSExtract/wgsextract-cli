@@ -1055,11 +1055,11 @@ func indexAccessProblem(filePath string, kind FileKind, normAllowedRoots []strin
 	return ""
 }
 
-func makeRepairHint(op, filePath string, params map[string]any) map[string]any {
-	return map[string]any{
-		"op":     op,
-		"path":   filePath,
-		"params": params,
+func makeRepairHint(op, filePath string, params map[string]any) RepairTarget {
+	return RepairTarget{
+		Op:     op,
+		Path:   filePath,
+		Params: params,
 	}
 }
 
