@@ -71,7 +71,7 @@ def workspace_for(file: PathInput | None) -> SampleWorkspace | None:
     ):
         return active[0]
     from wgsextract_cli.core import read_scope
-    from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+    from wgsextract_cli.core.genome_config import GENOME_CONFIG_NAME
     from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
     folder = path.parent

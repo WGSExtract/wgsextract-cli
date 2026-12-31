@@ -377,6 +377,28 @@ func TestP3S2RootRevocationSerializedWithDestructiveMutation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for DeleteOutputs to reach the scan hook")
 	}
+	if svc.policyMu.TryLock() {
+		svc.policyMu.Unlock()
+		t.Fatal("DeleteOutputs did not hold policyMu.RLock during its scan")
+	}
+	beforeLock := make(chan string, 1)
+	acquiredLock := make(chan string, 1)
+	released := make(chan struct{})
+	prematureLock := make(chan struct{}, 1)
+	writeLockNotHeld := make(chan struct{}, 1)
+	svc.onBeforePolicyLock = func(op string) { beforeLock <- op }
+	svc.onPolicyLockAcquired = func(op string) {
+		if svc.policyMu.TryRLock() {
+			svc.policyMu.RUnlock()
+			writeLockNotHeld <- struct{}{}
+		}
+		select {
+		case <-released:
+		default:
+			prematureLock <- struct{}{}
+		}
+		acquiredLock <- op
+	}
 	// Start root revocation while DeleteOutputs is mid-scan; it MUST block until DeleteOutputs finishes!
 	revokeDone := make(chan struct{})
 	go func() {
@@ -385,11 +407,19 @@ func TestP3S2RootRevocationSerializedWithDestructiveMutation(t *testing.T) {
 	}()
 
 	select {
-	case <-revokeDone:
-		t.Fatal("SetAllowedRoots returned while in-flight DeleteOutputs was still scanning/deleting!")
-	case <-time.After(80 * time.Millisecond):
-		// Expected: blocked on policyMu.Lock()!
+	case op := <-beforeLock:
+		if op != "roots" {
+			t.Fatalf("unexpected policy setter: %q", op)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("root revocation did not reach the policy lock")
 	}
+	select {
+	case <-acquiredLock:
+		t.Fatal("root revocation acquired policy lock during DeleteOutputs")
+	default:
+	}
+	close(released)
 
 	release()
 	if derr := <-delDone; derr != nil {
@@ -399,6 +429,27 @@ func TestP3S2RootRevocationSerializedWithDestructiveMutation(t *testing.T) {
 	case <-revokeDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("SetAllowedRoots did not unblock after DeleteOutputs completed")
+	}
+
+	svc.onBeforePolicyLock = nil
+	svc.onPolicyLockAcquired = nil
+	select {
+	case op := <-acquiredLock:
+		if op != "roots" {
+			t.Fatalf("unexpected acquired policy lock: %q", op)
+		}
+	default:
+		t.Fatal("root revocation returned without the acquired-lock hook")
+	}
+	select {
+	case <-prematureLock:
+		t.Fatal("root revocation acquired the lock before releasing the mutation")
+	default:
+	}
+	select {
+	case <-writeLockNotHeld:
+		t.Fatal("root revocation did not hold the policy write lock")
+	default:
 	}
 
 	// Subsequent mutation after root revocation sees empty roots and refuses.

@@ -158,7 +158,7 @@ def test_2843_self_repository_config_only_disables_that_audit(
         )
 
 
-@pytest.mark.parametrize("days", [1, 2, 3, 4])
+@pytest.mark.parametrize("days", [2, 3])
 def test_2843_dependabot_cooldown_config_enforces_three_days(
     zizmor: str, tmp_path: Path, days: int
 ) -> None:

@@ -569,9 +569,10 @@ def test_1287_1617_null_applies_the_same_filters_to_callable_panel_and_controls(
         }
 
     calibrated, warnings = audit("first", gvcf)
-    repeated, _ = audit("repeat", gvcf)
     null = calibrated["groups"][0]["calibration"]
-    assert repeated["groups"][0]["calibration"] == null
+    if weighted:
+        repeated, _ = audit("repeat", gvcf)
+        assert repeated["groups"][0]["calibration"] == null
     assert null["basis"] == "callable_cds_bp"
     assert null["observed_allele_copies"] == 2
     assert null["observed_matched_bp"] == null["null_mean_matched_bp"] == 10
@@ -595,26 +596,27 @@ def test_1287_1617_null_applies_the_same_filters_to_callable_panel_and_controls(
     assert calibrated["calibration_universe"]["segmental_duplication_exclusions"] == [
         "SAMD11"
     ]
-    fallback, _ = audit("fallback", None)
-    assert fallback["groups"][0]["calibration"]["basis"] == "cds_bp"
-    assert fallback["groups"][0]["calibration"]["control_genes"] == 3
-    original = model.read_text(encoding="utf-8")
-    model.write_text(
-        original.replace("1013509", "1013511").replace("11796330", "11796331"),
-        encoding="utf-8",
-    )
-    in_support, _ = audit("between-control-lengths", None)
-    assert in_support["groups"][0]["calibration"]["state"] == "calibrated"
-    model.write_text(
-        original.replace("11796330", "11796420"),
-        encoding="utf-8",
-    )
-    unmatched, warnings = audit("outside-support", None)
-    null = unmatched["groups"][0]["calibration"]
-    assert null["reason"] == "outside_control_cds_range"
-    assert null["unmatched_targets"] == ["MTHFR"]
-    assert "upper_tail_p" not in null
-    assert "panel_calibration_underpowered" in warnings
+    if not weighted:
+        fallback, _ = audit("fallback", None)
+        assert fallback["groups"][0]["calibration"]["basis"] == "cds_bp"
+        assert fallback["groups"][0]["calibration"]["control_genes"] == 3
+        original = model.read_text(encoding="utf-8")
+        model.write_text(
+            original.replace("1013509", "1013511").replace("11796330", "11796331"),
+            encoding="utf-8",
+        )
+        in_support, _ = audit("between-control-lengths", None)
+        assert in_support["groups"][0]["calibration"]["state"] == "calibrated"
+        model.write_text(
+            original.replace("11796330", "11796420"),
+            encoding="utf-8",
+        )
+        unmatched, warnings = audit("outside-support", None)
+        null = unmatched["groups"][0]["calibration"]
+        assert null["reason"] == "outside_control_cds_range"
+        assert null["unmatched_targets"] == ["MTHFR"]
+        assert "upper_tail_p" not in null
+        assert "panel_calibration_underpowered" in warnings
 
 
 @needs_htslib

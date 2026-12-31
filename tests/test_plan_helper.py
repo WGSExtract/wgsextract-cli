@@ -1655,9 +1655,11 @@ def test_deep_scan_stream_emits_chunked_plan_and_large_import_mode(
     assert "plan" not in events[-1]
 
     # --library-import mode accepts >4 MiB library_import payloads while refusing other actions.
-    padding_entry = {"path": str(vcf), "include": False}
-    entry_bytes = len(json.dumps(padding_entry).encode("utf-8"))
-    big_padding = [padding_entry] * (plan_helper.MAX_REQUEST_BYTES // entry_bytes + 1)
+    padding_entry = {
+        "path": str(vcf),
+        "include": False,
+        "padding": "x" * plan_helper.MAX_REQUEST_BYTES,
+    }
     big_import_payload = json.dumps(
         {
             "action": "library_import",
@@ -1670,7 +1672,7 @@ def test_deep_scan_stream_emits_chunked_plan_and_large_import_mode(
                     {
                         "name": "Carol",
                         "sample_id": "CAROL",
-                        "files": [{"path": str(vcf), "origin": "lab"}, *big_padding],
+                        "files": [{"path": str(vcf), "origin": "lab"}, padding_entry],
                     }
                 ],
                 "singlets": [],

@@ -125,7 +125,6 @@ def _build_runs(root: Path) -> dict[str, Path]:
     return {
         "october": _run(root, "october", october),
         "november": _run(root, "november", november),
-        "november_again": _run(root, "november_again", november),
         "december": _run(root, "december", december),
         "shallow": _run(root, "shallow", november, shallow),
         "undated": _run(root, "undated", undated),
@@ -364,9 +363,6 @@ def test_1179_annotator_runs_with_changed_results_are_not_resource_only(runs):
 
 
 def test_1179_timestamps_and_ordering_are_ignored(runs, tmp_path):
-    again = _delta(runs["november"], runs["november_again"])
-    assert not any(s["findings"] for s in again["sections"]) and not again["changes"]
-    assert again["summary"]["findings_unchanged"] == 3
     shuffled = json.loads(runs["november"].read_text(encoding="utf-8"))
     for section in shuffled["details"]["sections"].values():
         section["findings"].reverse()
@@ -375,6 +371,7 @@ def test_1179_timestamps_and_ordering_are_ignored(runs, tmp_path):
     copy = tmp_path / "S1_personal_report.manifest.json"
     copy.write_text(json.dumps(shuffled, indent=4), encoding="utf-8")
     delta = _delta(runs["november"], copy)
+    assert delta["summary"]["findings_unchanged"] == 3
     assert not any(s["findings"] for s in delta["sections"]) and not delta["changes"]
     assert all(r["change"] == "same" for r in delta["releases"])
 

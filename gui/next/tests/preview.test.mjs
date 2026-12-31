@@ -908,6 +908,17 @@ test(
 
     // Retry coalescing after a failed initial build: two waiters share one replacement build.
     writeFileSync(path.join(fakeNext, "src", "main.ts"), "export const x = 2;\n", "utf8");
+    const retryGate = Promise.withResolvers();
+    const retryWaiting = Promise.withResolvers();
+    t.after(() => retryGate.resolve());
+    const retrySignal = globalThis.AbortSignal.any([t.signal]);
+    const addAbortListener = retrySignal.addEventListener.bind(retrySignal);
+    let registeredWaits = 0;
+    t.mock.method(retrySignal, "addEventListener", (event, ...args) => {
+      const result = addAbortListener(event, ...args);
+      if (event === "abort" && ++registeredWaits === 3) retryWaiting.resolve();
+      return result;
+    });
     let attempts = 0;
     let failFirst;
     let firstStarted;
@@ -922,17 +933,20 @@ test(
           failFirst = () => reject(new Error("transient build failure"));
         });
       }
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await retryGate.promise;
       mkdirSync(path.join(outDir, "assets"), { recursive: true });
       writeFileSync(path.join(outDir, "index.html"), "<head></head><body>recovered</body>", "utf8");
     };
 
-    const firstCaller = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
+    const firstCaller = preparePreviewBundle(fakeNext, retrySignal, { buildBundle: flakyBuild });
     await firstStartedPromise;
-    const waiterA = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
-    const waiterB = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
+    const waiterA = preparePreviewBundle(fakeNext, retrySignal, { buildBundle: flakyBuild });
+    const waiterB = preparePreviewBundle(fakeNext, retrySignal, { buildBundle: flakyBuild });
+    assert.equal(registeredWaits, 2, "Both initial waiters registered before the failure");
     failFirst();
     await assert.rejects(() => firstCaller, /transient build failure/);
+    await retryWaiting.promise;
+    retryGate.resolve();
     const [dirA, dirB] = await Promise.all([waiterA, waiterB]);
     assert.equal(dirA, dirB);
     assert.equal(attempts, 2, "Concurrent waiters after a failed build must coalesce onto one replacement build");

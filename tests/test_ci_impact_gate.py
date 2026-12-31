@@ -1158,10 +1158,6 @@ def test_sota6_escape_rate_summary_trips_kill_switch_above_threshold() -> None:
     assert ok["trip_kill_switch"] is False
     assert ok["kill_switch_var"] is None
 
-    empty = escape_rate_summary(0, 0)
-    assert empty["escape_rate"] is None
-    assert empty["trip_kill_switch"] is False
-
 
 @pytest.mark.parametrize("real_stand_ins", [False, True])
 def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(

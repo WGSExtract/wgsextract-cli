@@ -125,25 +125,25 @@
   const matrixEntry = $derived(entrySlugs.has(tool.slug));
   const matrixMode = $derived(matrixEntry && query.get("callers") === "several");
   const infer = $derived(preferred === null && offered.length > 1 ? fileObj : undefined);
-  const inferKey = $derived(infer && fileInferenceKey(infer));
-  let inferred = $state.raw<{ key: string; ops: readonly string[]; op?: string }>();
+  // A refresh can rebuild the same ordered list. Repeating inference would unmount the form and lose edits.
+  const inferKey = $derived(infer && JSON.stringify([fileInferenceKey(infer), tool.slug, offered]));
+  let inferred = $state.raw<{ key: string; op?: string }>();
   // The linked file picks the operation, so a form shown before the Library loads would be replaced and lose edits.
   const awaitingFile = $derived(
     Boolean(fileSlug) && preferred === null && offered.length > 1 && !library && !inferred && catalog.loading()
   );
-  const inferring = $derived(inferKey !== undefined && (inferred?.key !== inferKey || inferred.ops !== offered));
+  const inferring = $derived(inferKey !== undefined && inferred?.key !== inferKey);
   const selected = $derived(
     preferred === null ? ((inferKey && inferred?.op) ?? offered[0]) : offered.find((name) => name === preferred)
   );
 
   $effect(() => {
     const key = inferKey;
-    const file = untrack(() => infer);
+    const { file, ops, slug } = untrack(() => ({ file: infer, ops: offered, slug: tool.slug }));
     if (key === undefined || !file) return;
-    const ops = offered;
     const inference = new AbortController();
-    void opForFiles(ops, [file], inference.signal, tool.slug).then((op) => {
-      if (!inference.signal.aborted) inferred = { key, ops, op };
+    void opForFiles(ops, [file], inference.signal, slug).then((op) => {
+      if (!inference.signal.aborted) inferred = { key, op };
     });
     return () => inference.abort();
   });

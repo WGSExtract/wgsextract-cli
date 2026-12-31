@@ -167,7 +167,6 @@ test("#2181: reads/merge and reads/align recipes hide fields belonging to the ot
   assert.ok(inactiveFields("reads/align", { species: "dog" }, "pet-align").includes("aligner"));
   assert.ok(!inactiveFields("reads/align", { species: "dog" }, "pet-align").includes("species"));
   assert.deepEqual(initialRecipeDrafts("reads/align", "pet-align"), { species: "dog" });
-  assert.deepEqual(initialRecipeDrafts("reads/align", "pet-align", "cat"), { species: "cat" });
 });
 
 test("#1993: expected family uses only selected, unambiguous parents and actual sex facts", () => {

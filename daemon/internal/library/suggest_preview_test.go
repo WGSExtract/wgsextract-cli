@@ -23,7 +23,7 @@ func TestSuggestPreviewSnapshotEnforces1000EntryBound(t *testing.T) {
 	}
 
 	vcfHeader := []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
-	for i := 0; i < 1050; i++ {
+	for i := 0; i < SuggestPreviewMaxEntries+1; i++ {
 		name := fmt.Sprintf("sample_%04d.vcf", i)
 		if err := os.WriteFile(filepath.Join(aliceDir, name), vcfHeader, 0o600); err != nil {
 			t.Fatal(err)
@@ -41,9 +41,6 @@ func TestSuggestPreviewSnapshotEnforces1000EntryBound(t *testing.T) {
 	}
 	if !preview.Truncated {
 		t.Fatal("expected preview.Truncated=true when directory exceeds 1,000 entries")
-	}
-	if preview.EntriesExamined > SuggestPreviewMaxEntries {
-		t.Fatalf("expected EntriesExamined <= %d, got %d", SuggestPreviewMaxEntries, preview.EntriesExamined)
 	}
 	if preview.EntriesExamined != SuggestPreviewMaxEntries {
 		t.Fatalf("expected EntriesExamined == %d, got %d", SuggestPreviewMaxEntries, preview.EntriesExamined)
@@ -289,6 +286,7 @@ func TestSuggestPreviewSnapshotIncludesSeparateMyGenomesRootCatalog(t *testing.T
 // traversal before a sibling catalog (e.g. Bob/genome-config.toml) can be read,
 // SuggestPreviewSnapshot MUST fail closed by withholding unverified candidates and setting Truncated=true.
 func TestSuggestPreviewSnapshotWithholdsCandidatesWhenTruncatedBeforeSiblingCatalog(t *testing.T) {
+	const maxEntries = 8
 	tmp := realTempDir(t)
 	libRoot := filepath.Join(tmp, "library")
 	aliceDir := filepath.Join(libRoot, "Alice")
@@ -304,8 +302,8 @@ func TestSuggestPreviewSnapshotWithholdsCandidatesWhenTruncatedBeforeSiblingCata
 	if err := os.WriteFile(aliceVCF, vcfHeader, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Add > 1,000 entries inside Alice/ so BFS hits the 1,000-entry budget before visiting Bob/.
-	for i := 0; i < 1010; i++ {
+	// Exhaust the configured entry budget inside Alice/ before visiting Bob/.
+	for i := 0; i < maxEntries; i++ {
 		p := filepath.Join(aliceDir, fmt.Sprintf("filler_%04d.txt", i))
 		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
@@ -319,6 +317,7 @@ func TestSuggestPreviewSnapshotWithholdsCandidatesWhenTruncatedBeforeSiblingCata
 
 	svc := NewService(Options{
 		AllowedRoots: []string{libRoot},
+		MaxEntries:   maxEntries,
 		RegistryPath: filepath.Join(tmp, "state", "library.json"),
 	})
 
@@ -329,8 +328,8 @@ func TestSuggestPreviewSnapshotWithholdsCandidatesWhenTruncatedBeforeSiblingCata
 	if !preview.Truncated {
 		t.Fatal("expected preview.Truncated=true when traversal stops before sibling catalog")
 	}
-	if preview.EntriesExamined > SuggestPreviewMaxEntries {
-		t.Fatalf("expected EntriesExamined <= %d, got %d", SuggestPreviewMaxEntries, preview.EntriesExamined)
+	if preview.EntriesExamined > maxEntries {
+		t.Fatalf("expected EntriesExamined <= %d, got %d", maxEntries, preview.EntriesExamined)
 	}
 	if len(preview.People) != 0 || len(preview.Unassigned) != 0 {
 		t.Fatalf("truncated preview must withhold unverified candidates so hidden files cannot leak: people=%+v unassigned=%+v", preview.People, preview.Unassigned)

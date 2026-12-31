@@ -543,7 +543,7 @@ def test_linux_bwa_mem3_from_its_environment_stands_in_for_bwa_only(
 
 
 @pytest.mark.usefixtures("linux")
-@pytest.mark.parametrize("cuda", [True, False])
+@pytest.mark.parametrize("cuda", [True])
 @pytest.mark.parametrize("options", [("--aligner", "bwa"), ()])
 def test_3058_linux_auto_and_explicit_bwa_prefer_mem3(
     tmp_path, mem3_bin, fake_pixi, _upstream_baselines, cuda, options

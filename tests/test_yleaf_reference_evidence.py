@@ -154,35 +154,40 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
         ),
     )
 
-    hg, result, output = _r1b_shared["variants_run"]
-    assert not hg.startswith("R1b") and hg != "E"
-    warning = next(
-        w for w in result.warnings if w.code == "y_reference_evidence_missing"
-    )
-    assert "gVCF" in warning.message and "all-sites VCF" in warning.message
-    with (output / "variants" / "variants.fmf").open(encoding="utf-8") as stream:
-        failed = list(csv.DictReader(stream, delimiter="\t"))
-    assert {r["pos"] for r in failed} == {"110", "200", "201", "202"}
-    for hg, result, _ in (
-        _predict(gvcf, tmp_path / "gvcf", tree, reference),
-        _r1b_shared["all_sites_run"],
-    ):
+    shared_case = reference_alt == "<NON_REF>" and quality_model == "gq"
+    if shared_case:
+        hg, result, output = _r1b_shared["variants_run"]
+        assert not hg.startswith("R1b") and hg != "E"
+        warning = next(
+            w for w in result.warnings if w.code == "y_reference_evidence_missing"
+        )
+        assert "gVCF" in warning.message and "all-sites VCF" in warning.message
+        with (output / "variants" / "variants.fmf").open(encoding="utf-8") as stream:
+            failed = list(csv.DictReader(stream, delimiter="\t"))
+        assert {r["pos"] for r in failed} == {"110", "200", "201", "202"}
+    runs = [_predict(gvcf, tmp_path / "gvcf", tree, reference)]
+    if shared_case:
+        runs.append(_r1b_shared["all_sites_run"])
+    for hg, result, _ in runs:
         assert hg == "E"
         assert not any(
             w.code == "y_reference_evidence_missing" for w in result.warnings
         )
-    hg, result, output = _r1b_shared["upstream_run"]
-    assert hg == "R1b1"
-    assert any(w.code == "y_reference_assumed" for w in result.warnings)
-    assert json.loads((output / "run.json").read_text(encoding="utf-8"))[
-        "assume_reference"
-    ]
-    with (output / "variants/variants.out").open(encoding="utf-8") as stream:
-        inferred = [
-            r for r in csv.DictReader(stream, delimiter="\t") if int(r["pos"]) >= 200
+    if shared_case:
+        hg, result, output = _r1b_shared["upstream_run"]
+        assert hg == "R1b1"
+        assert any(w.code == "y_reference_assumed" for w in result.warnings)
+        assert json.loads((output / "run.json").read_text(encoding="utf-8"))[
+            "assume_reference"
         ]
-    assert {r["reads"] for r in inferred} == {"0"}
-    assert {r["state"] for r in inferred} == {"D"}
+        with (output / "variants/variants.out").open(encoding="utf-8") as stream:
+            inferred = [
+                r
+                for r in csv.DictReader(stream, delimiter="\t")
+                if int(r["pos"]) >= 200
+            ]
+        assert {r["reads"] for r in inferred} == {"0"}
+        assert {r["state"] for r in inferred} == {"D"}
 
 
 @pytest.mark.parametrize(

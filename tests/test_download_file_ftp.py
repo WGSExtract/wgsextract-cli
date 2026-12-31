@@ -22,11 +22,7 @@ from wgsextract_cli.core.download_progress import (
 )
 from wgsextract_cli.core.errors import NetworkRestricted
 from wgsextract_cli.core.ref_library import downloads
-from wgsextract_cli.core.ref_library.catalog import PINNED_GENOME_SIZES
 from wgsextract_cli.core.ref_library.download_resume import read_source
-
-PR1_URL = "ftp://ftp.ccb.jhu.edu/pub/data/Homo_sapiens/PR1/v3.0/Assembly/PR1.fa.gz"
-PR1_SIZE = 894_597_914
 
 
 class LoopbackFtpServer:
@@ -910,10 +906,6 @@ def test_ftp_enforces_public_download_origins_without_touching_existing_partial(
     with execution_context.bound(public_http_origins=frozenset({approved})):
         assert downloads.download_file(url, str(dest), use_cache=False)
     assert dest.read_bytes() == ftp_server.files["/pub/PR1.fa.gz"]
-
-
-def test_pinned_genome_sizes_includes_thg1243v3() -> None:
-    assert PINNED_GENOME_SIZES[PR1_URL] == PR1_SIZE
 
 
 def test_connect_deadline_bounds_dns_resolution(monkeypatch):

@@ -1583,13 +1583,9 @@ def test_dev_annotate_ui_replaces_setup_button_in_same_slot() -> None:
     ui_script_path = (
         Path(__file__).resolve().parents[1] / "scripts" / "dev_annotate_ui.js"
     )
-    source = ui_script_path.read_text(encoding="utf-8")
-    assert "window.__wgseAnnotateInstalled = true" in source
-    assert '[data-wgse-annotate-setup="1"]' in source
-
     node_bin = shutil.which("node")
     if not node_bin:
-        return
+        pytest.skip("Node is required for the annotation UI behavior check")
 
     harness = """
 const fs = require("node:fs");
@@ -1935,7 +1931,7 @@ def test_bodyless_annotation_404_preserves_keep_alive(tmp_path: Path) -> None:
 
 
 def test_command_sink_rejects_malformed_quotes_at_construction(tmp_path):
-    with pytest.raises(ValueError, match="quotation"):
+    with pytest.raises(ValueError):
         proxy.CommandSink(
             tmp_path, tmp_path / "queue.json", sink_command='echo "unterminated'
         )

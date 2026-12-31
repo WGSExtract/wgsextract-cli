@@ -230,25 +230,13 @@ def test_bench_pair_keyboard_interrupt_kills_grandchild_tree(
     cmd = _spawn_stubborn_grandchild_cmd(pid_file, ignore_sigterm=False)
     captured: list[psutil.Process] = []
 
-    real_communicate = subprocess.Popen.communicate
-
     def interrupting_communicate(
         self: subprocess.Popen[str],
         input: str | None = None,
         timeout: float | None = None,
     ) -> tuple[str, str]:
-        for _ in range(500):
-            try:
-                real_communicate(self, input=input, timeout=0.01)
-            except subprocess.TimeoutExpired:
-                if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip():
-                    captured.append(_wait_for_group_member(pid_file, self.pid))
-                    raise KeyboardInterrupt from None
-                continue
-            raise AssertionError(
-                "expected process to still be running before interrupt"
-            )
-        raise AssertionError("grandchild did not write PID file within 5s")
+        captured.append(_wait_for_group_member(pid_file, self.pid))
+        raise KeyboardInterrupt
 
     monkeypatch.setattr(subprocess.Popen, "communicate", interrupting_communicate)
 

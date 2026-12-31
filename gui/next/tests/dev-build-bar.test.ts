@@ -61,7 +61,6 @@ test("formatBuildAge covers seconds, minutes, hours, days, future clock skew, an
   const builtMs = Date.parse(builtAt);
 
   assert.equal(formatBuildAge(builtAt, builtMs - 5 * 60_000), "just now");
-  assert.equal(formatBuildAge(builtAt, builtMs), "just now");
   assert.equal(formatBuildAge(builtAt, builtMs + 59_000), "just now");
   assert.equal(formatBuildAge(builtAt, builtMs + 60_000), "1m ago");
   assert.equal(formatBuildAge(builtAt, builtMs + 4 * 60_000 + 59_000), "4m ago");

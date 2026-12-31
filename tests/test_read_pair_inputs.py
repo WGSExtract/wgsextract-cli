@@ -114,8 +114,54 @@ def operation(kind, r1, r2, tmp_path):
     )
 
 
-@pytest.mark.parametrize("kind", ["align", "align-input", "pet", "fastp", "realign"])
-@pytest.mark.parametrize("route", ["direct", "api", "cli", "cli-genome"])
+@pytest.mark.parametrize(
+    ("kind", "route", "aliased_reads"),
+    [
+        ("align", "direct", "same"),
+        ("align", "api", "same"),
+        ("align", "cli", "same"),
+        ("align", "cli-genome", "same"),
+        ("align-input", "direct", "same"),
+        ("align-input", "api", "same"),
+        ("align-input", "cli", "same"),
+        ("align-input", "cli-genome", "same"),
+        ("pet", "direct", "same"),
+        ("pet", "api", "same"),
+        ("pet", "cli", "same"),
+        ("pet", "cli-genome", "same"),
+        ("fastp", "direct", "same"),
+        ("fastp", "api", "same"),
+        ("fastp", "cli", "same"),
+        ("fastp", "cli-genome", "same"),
+        ("realign", "direct", "same"),
+        ("realign", "api", "same"),
+        ("realign", "cli", "same"),
+        ("realign", "cli-genome", "same"),
+        ("align", "direct", "relative"),
+        ("align", "direct", "symlink"),
+        ("align", "direct", "hardlink"),
+        ("align", "direct", "linked_directory"),
+        ("align", "cli", "relative"),
+        ("align-input", "cli", "relative"),
+        ("pet", "cli", "relative"),
+        ("fastp", "cli", "relative"),
+        ("realign", "cli", "relative"),
+        ("align", "cli-genome", "symlink"),
+        ("align-input", "cli-genome", "symlink"),
+        ("pet", "cli-genome", "symlink"),
+        ("fastp", "cli-genome", "symlink"),
+        ("realign", "cli-genome", "symlink"),
+    ]
+    + [
+        pytest.param(
+            "align",
+            "direct",
+            "junction",
+            marks=pytest.mark.skipif(os.name != "nt", reason="Windows junction"),
+        )
+    ],
+    indirect=["aliased_reads"],
+)
 def test_same_file_rejected_before_tools(
     aliased_reads, tmp_path, monkeypatch, capsys, kind, route
 ):
@@ -193,7 +239,12 @@ def test_distinct_files_and_single_inputs_keep_original_paths(tmp_path, monkeypa
     params = api.ReadsAlignParams(
         r1=alias, r2=second, species="dog", ref=tmp_path / "ref.fa"
     )
-    monkeypatch.setattr(pet, "run_pet", calls.append)
+
+    def record_pet(params, *, explicit_read_pair=False):
+        assert explicit_read_pair is False
+        calls.append(params)
+
+    monkeypatch.setattr(pet, "run_pet", record_pet)
     align.run_align(params)
     assert calls == [params]
     assert calls[0].r1 == alias

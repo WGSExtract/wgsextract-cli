@@ -1007,7 +1007,7 @@ def test_2787_junction_depth_summary_detects_circular_origin_dropoff():
         half = depth // 2
         return mt.Reads("A", half, depth - half, {"A": 1.0}, {"A": 1.0})
 
-    length = 16569
+    length = 1204
     uniform = {p: _site(400) for p in range(1, length + 1)}
     uniform_summary = mt.junction_depth_summary(uniform, length)
     assert uniform_summary["junction_median_depth"] == 400.0

@@ -111,15 +111,14 @@
       <text x="18" y="268" class="dg-heading">{message("next.ui.routes.health.confirm-clinically-before-acting")}</text>
     </svg>
     <figcaption>
-      <strong>{message("next.ui.routes.health.illustration")}</strong>
       {message("next.ui.routes.health.classification-describes-a-variant-in-a")}
     </figcaption>
   </figure>
   <ExamplePanel
     id="review-stars-example"
     title={message("next.ui.routes.health.example-review-stars-and-read-support")}
-    note="These records are fictional. Review stars describe how a classification was reviewed, not whether a variant is present in your reads."
-    disclosure="Compare review stars and evidence"
+    note={message("next.ui.routes.health.example-note")}
+    disclosure={message("next.ui.routes.health.example-disclosure")}
   >
     <dl>
       <dt>{message("next.ui.routes.health.pathogenic-three-stars-condition-a")}</dt>

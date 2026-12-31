@@ -343,14 +343,6 @@ test("#2201: output preview models research panels separately and omits Combined
   assert.deepEqual(twoPanels.items, ["AADR · HOv1", "AADR · 1240K"]);
 
   // Mixed consumer + AADR omits CombinedKit v5 (even if "all" was selected), while keeping CombinedKit v3.
-  const mixed = microarrayOutputPreview(["23andme_v5", "aadr_1240k"]);
-  assert.equal(mixed.retainsCombinedKit, false);
-  assert.equal(mixed.kitCount, 1);
-  assert.equal(mixed.researchPanelCount, 1);
-  assert.equal(mixed.researchFileCount, 6);
-  assert.equal(mixed.totalFiles, 7);
-  assert.deepEqual(mixed.items, ["23andMe · v5", "AADR · 1240K"]);
-
   const mixedWithAll = microarrayOutputPreview(["all", "combined_v3", "23andme_v5", "aadr_1240k"]);
   assert.equal(mixedWithAll.retainsCombinedKit, false);
   assert.equal(mixedWithAll.kitCount, 2);

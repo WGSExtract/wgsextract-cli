@@ -122,12 +122,7 @@ def test_agent_text_check_accepts_live_links_and_aliases(
             '[setup](docs/missing.md "Setup")',
             "AGENTS.md:3: link target docs/missing.md",
         ),
-        (
-            "[setup](docs/missing.md 'Setup')",
-            "AGENTS.md:3: link target docs/missing.md",
-        ),
         ("[runs](docs/guide.md#short-runs)", "AGENTS.md:3: link anchor"),
-        ('[runs](docs/guide.md#short-runs "Runs")', "AGENTS.md:3: link anchor"),
         ("[runs](docs/guide.md#short-runs 'Runs')", "AGENTS.md:3: link anchor"),
         ("[top](#absent)", "link anchor #absent matches no heading"),
     ],

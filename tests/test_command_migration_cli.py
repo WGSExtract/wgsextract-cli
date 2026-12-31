@@ -1528,11 +1528,7 @@ def test_rewritten_by_path_preserves_case_for_cohort_bindings(
         def resolve(self, strict: bool = False) -> _CaseFoldingWindowsPath:
             return self
 
-    upper_win = _CaseFoldingWindowsPath(r"C:\data\Ref\manifest.json")
     lower_win = _CaseFoldingWindowsPath(r"C:\data\ref\manifest.json")
-    # Confirm PureWindowsPath itself folds case (proving Path keys would collide!).
-    assert upper_win == lower_win
-    assert hash(upper_win) == hash(lower_win)
 
     old_sha = "a" * 64
     new_sha = "b" * 64

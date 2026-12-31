@@ -48,7 +48,7 @@ def _mypy(root: Path, *options: str) -> tuple[int, str]:
 
 
 @pytest.fixture
-def worktrees(tmp_path: Path) -> tuple[Path, Path]:
+def worktrees(tmp_path: Path, request: pytest.FixtureRequest) -> tuple[Path, Path]:
     """A checked main checkout and a linked worktree without a cache."""
     main = tmp_path / "main"
     main.mkdir()
@@ -63,7 +63,10 @@ def worktrees(tmp_path: Path) -> tuple[Path, Path]:
     _git(main, "commit", "-qm", "base")
     linked = tmp_path / "linked"
     _git(main, "worktree", "add", "-q", str(linked))
-    code, output = _mypy(main)
+    options = (
+        request.getfixturevalue("options") if "options" in request.fixturenames else ()
+    )
+    code, output = _mypy(main, *options)
     assert code == 0, output
     return main, linked
 
@@ -73,9 +76,6 @@ def test_3112_seeded_cache_is_reused_but_never_hides_an_edit(
     worktrees: tuple[Path, Path], options: tuple[str, ...]
 ) -> None:
     main, linked = worktrees
-    if options:
-        shutil.rmtree(main / ".mypy_cache")
-        assert _mypy(main, *options)[0] == 0
     # An edit that mypy's size and modification-time shortcut can't see.
     (linked / "value.py").write_text("VALUE: str = ''\n", encoding="utf-8")
     before = (main / "value.py").stat()

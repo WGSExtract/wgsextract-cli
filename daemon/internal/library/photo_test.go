@@ -651,8 +651,8 @@ func makeTestAlphaPNG(t *testing.T, w, h int) []byte {
 
 func TestGenerateAndCachePhotoThumbnails(t *testing.T) {
 	t.Parallel()
-	// 1. Opaque 600x400 JPEG -> 64x43 JPEG thumbnail.
-	bigJPEG := makeTestJPEG(t, 600, 400, 1)
+	// 1. Opaque 96x64 JPEG -> 64x43 JPEG thumbnail.
+	bigJPEG := makeTestJPEG(t, 96, 64, 1)
 	thumb64 := GeneratePhotoThumbnail(bigJPEG, 64)
 	if thumb64 == nil || thumb64.MediaType != "image/jpeg" {
 		t.Fatalf("expected JPEG thumbnail, got %+v", thumb64)
@@ -665,8 +665,8 @@ func TestGenerateAndCachePhotoThumbnails(t *testing.T) {
 		t.Fatalf("expected 64x43 JPEG thumbnail, got %dx%d", cfg.Width, cfg.Height)
 	}
 
-	// 2. EXIF Orientation 6 (90° CW) on 400x200 landscape JPEG -> 32x64 portrait thumbnail.
-	rotJPEG := makeTestJPEG(t, 400, 200, 6)
+	// 2. EXIF Orientation 6 (90° CW) on 128x64 landscape JPEG -> 32x64 portrait thumbnail.
+	rotJPEG := makeTestJPEG(t, 128, 64, 6)
 	rotThumb := GeneratePhotoThumbnail(rotJPEG, 64)
 	if rotThumb == nil || rotThumb.MediaType != "image/jpeg" {
 		t.Fatalf("expected rotated JPEG thumbnail, got %+v", rotThumb)
@@ -679,8 +679,8 @@ func TestGenerateAndCachePhotoThumbnails(t *testing.T) {
 		t.Fatalf("expected 32x64 EXIF-transposed thumbnail, got %dx%d", rcfg.Width, rcfg.Height)
 	}
 
-	// 3. Transparent 400x200 PNG -> 64x32 PNG thumbnail preserving alpha.
-	alphaPNG := makeTestAlphaPNG(t, 400, 200)
+	// 3. Transparent 128x64 PNG -> 64x32 PNG thumbnail preserving alpha.
+	alphaPNG := makeTestAlphaPNG(t, 128, 64)
 	pngThumb := GeneratePhotoThumbnail(alphaPNG, 64)
 	if pngThumb == nil || pngThumb.MediaType != "image/png" {
 		t.Fatalf("expected PNG thumbnail for alpha source, got %+v", pngThumb)

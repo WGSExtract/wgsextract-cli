@@ -176,6 +176,46 @@ function Get-AppPixiProjects {
     }
 }
 
+function Sync-OwnedPixiManifestHash {
+    param(
+        [string]$InstallDir,
+        [string]$PixiHome,
+        [string]$PixiPath,
+        [string]$PreviousHash
+    )
+    if (-not $InstallDir -or -not $PixiHome -or -not $PixiPath -or -not $PreviousHash) { return }
+    if (-not (Get-Command Test-SetupDirectoryOwner -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot "install-ownership.ps1")
+    }
+    $manifestPath = Join-Path $InstallDir "install-manifest.json"
+    if (-not [IO.File]::Exists($manifestPath) -or -not [IO.File]::Exists($PixiPath)) { return }
+    try {
+        Assert-UnlinkedSetupPath ([IO.Path]::GetFullPath($manifestPath))
+        Assert-UnlinkedSetupPath ([IO.Path]::GetFullPath($PixiPath))
+    } catch { return }
+    $installId = Read-SetupInstallId $InstallDir
+    if (-not $installId -or -not (Test-SetupDirectoryOwner $PixiHome $installId)) { return }
+    $currentHash = Get-SetupFileHash $PixiPath
+    if (-not $currentHash -or $currentHash -ceq $PreviousHash) { return }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $manifest -or -not $manifest.items) { return }
+    $changed = $false
+    $pixiBin = Join-Path $PixiHome "bin"
+    foreach ($item in $manifest.items) {
+        if ($item.type -in "directory", "userPathEntry" -and
+            $item.binaryHash -ceq $PreviousHash -and
+            $item.path -in $PixiHome, $pixiBin) {
+            $item.binaryHash = $currentHash
+            $changed = $true
+        }
+    }
+    if ($changed) {
+        $staged = "$manifestPath.pixi-hash.next"
+        Set-Content -LiteralPath $staged -Encoding UTF8 -Value ($manifest | ConvertTo-Json -Depth 5)
+        [IO.File]::Replace($staged, $manifestPath, [NullString]::Value)
+    }
+}
+
 function Complete-AppSetupTransaction {
     param([string]$Journal, [string]$AppDir)
 
@@ -215,6 +255,13 @@ function Complete-AppSetupTransaction {
             } elseif (-not $transaction.HadManifest) {
                 [IO.File]::Delete($manifest)
             }
+        }
+        if ($transaction.OwnedPixiHashBefore) {
+            Sync-OwnedPixiManifestHash `
+                -InstallDir (Split-Path -Parent $AppDir) `
+                -PixiHome $transaction.OwnedPixiHome `
+                -PixiPath $transaction.OwnedPixiPath `
+                -PreviousHash $transaction.OwnedPixiHashBefore
         }
     }
     # Keep the journal and backups if recovery fails so the next run can retry.

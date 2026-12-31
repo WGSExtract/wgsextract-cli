@@ -168,133 +168,135 @@ def test_qc_vcf_ignores_online_only_configured_fasta_for_reference_free_engines(
     ref.touch()
     _offline(monkeypatch, ref)
     config = tmp_path / "config.toml"
-    granite = _write_native_fake(
-        tmp_path,
-        "granite",
-        b"#!/bin/sh\n"
-        b'if [ "$1" != "qcVCF" ]; then exit 2; fi\n'
-        b"shift\n"
-        b'in=""\n'
-        b'out=""\n'
-        b'ped=""\n'
-        b'has_sample=""\n'
-        b'while [ "$#" -gt 0 ]; do\n'
-        b'  case "$1" in\n'
-        b"    -i)\n"
-        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
-        b'      case "$2" in -*) exit 2 ;; esac\n'
-        b'      in="$2"\n'
-        b"      shift 2\n"
-        b"      ;;\n"
-        b"    -o)\n"
-        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
-        b'      case "$2" in -*) exit 2 ;; esac\n'
-        b'      out="$2"\n'
-        b"      shift 2\n"
-        b"      ;;\n"
-        b"    -p)\n"
-        b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
-        b'      case "$2" in -*) exit 2 ;; esac\n'
-        b'      ped="$2"\n'
-        b"      shift 2\n"
-        b"      ;;\n"
-        b"    --samples)\n"
-        b"      shift\n"
-        b'      if [ "$#" -eq 0 ] || [ -z "$1" ]; then exit 2; fi\n'
-        b'      case "$1" in -*) exit 2 ;; esac\n'
-        b'      while [ "$#" -gt 0 ]; do\n'
-        b'        case "$1" in\n'
-        b"          -i|-o|-p|--ti_tv|--het_hom|--trio_errors) break ;;\n"
-        b"          -*) exit 2 ;;\n"
-        b"          *)\n"
-        b"            has_sample=1\n"
-        b"            shift\n"
-        b"            ;;\n"
-        b"        esac\n"
-        b"      done\n"
-        b"      ;;\n"
-        b"    --ti_tv|--het_hom|--trio_errors)\n"
-        b"      shift\n"
-        b"      ;;\n"
-        b"    *)\n"
-        b"      exit 2\n"
-        b"      ;;\n"
-        b"  esac\n"
-        b"done\n"
-        b'if [ -z "$in" ] || [ -z "$out" ] || [ -z "$ped" ] || [ -z "$has_sample" ]; then exit 2; fi\n'
-        b"printf '{}' > \"$out\"\n",
-        b"@echo off\n"
-        b'if not "%~1"=="qcVCF" exit /b 2\n'
-        b"shift\n"
-        b'set "IN="\n'
-        b'set "OUT="\n'
-        b'set "PED="\n'
-        b'set "HAS_SAMPLE="\n'
-        b":loop\n"
-        b'if "%~1"=="" goto done\n'
-        b'if "%~1"=="-i" goto opt_i\n'
-        b'if "%~1"=="-o" goto opt_o\n'
-        b'if "%~1"=="-p" goto opt_p\n'
-        b'if "%~1"=="--samples" goto opt_samples\n'
-        b'if "%~1"=="--ti_tv" goto opt_flag\n'
-        b'if "%~1"=="--het_hom" goto opt_flag\n'
-        b'if "%~1"=="--trio_errors" goto opt_flag\n'
-        b"exit /b 2\n"
-        b":opt_i\n"
-        b'if "%~2"=="" exit /b 2\n'
-        b'set "VAL=%~2"\n'
-        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
-        b'set "IN=%~2"\n'
-        b"shift\n"
-        b"shift\n"
-        b"goto loop\n"
-        b":opt_o\n"
-        b'if "%~2"=="" exit /b 2\n'
-        b'set "VAL=%~2"\n'
-        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
-        b'set "OUT=%~2"\n'
-        b"shift\n"
-        b"shift\n"
-        b"goto loop\n"
-        b":opt_p\n"
-        b'if "%~2"=="" exit /b 2\n'
-        b'set "VAL=%~2"\n'
-        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
-        b'set "PED=%~2"\n'
-        b"shift\n"
-        b"shift\n"
-        b"goto loop\n"
-        b":opt_samples\n"
-        b"shift\n"
-        b'if "%~1"=="" exit /b 2\n'
-        b'set "VAL=%~1"\n'
-        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
-        b":sample_loop\n"
-        b'if "%~1"=="" goto done\n'
-        b'if "%~1"=="-i" goto loop\n'
-        b'if "%~1"=="-o" goto loop\n'
-        b'if "%~1"=="-p" goto loop\n'
-        b'if "%~1"=="--ti_tv" goto loop\n'
-        b'if "%~1"=="--het_hom" goto loop\n'
-        b'if "%~1"=="--trio_errors" goto loop\n'
-        b'set "VAL=%~1"\n'
-        b'if "%VAL:~0,1%"=="-" exit /b 2\n'
-        b'set "HAS_SAMPLE=1"\n'
-        b"shift\n"
-        b"goto sample_loop\n"
-        b":opt_flag\n"
-        b"shift\n"
-        b"goto loop\n"
-        b":done\n"
-        b'if "%IN%"=="" exit /b 2\n'
-        b'if "%OUT%"=="" exit /b 2\n'
-        b'if "%PED%"=="" exit /b 2\n'
-        b'if "%HAS_SAMPLE%"=="" exit /b 2\n'
-        b'echo {}> "%OUT%"\n',
-    )
+    granite_config = ""
+    if engine == "granite":
+        granite = _write_native_fake(
+            tmp_path,
+            "granite",
+            b"#!/bin/sh\n"
+            b'if [ "$1" != "qcVCF" ]; then exit 2; fi\n'
+            b"shift\n"
+            b'in=""\n'
+            b'out=""\n'
+            b'ped=""\n'
+            b'has_sample=""\n'
+            b'while [ "$#" -gt 0 ]; do\n'
+            b'  case "$1" in\n'
+            b"    -i)\n"
+            b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+            b'      case "$2" in -*) exit 2 ;; esac\n'
+            b'      in="$2"\n'
+            b"      shift 2\n"
+            b"      ;;\n"
+            b"    -o)\n"
+            b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+            b'      case "$2" in -*) exit 2 ;; esac\n'
+            b'      out="$2"\n'
+            b"      shift 2\n"
+            b"      ;;\n"
+            b"    -p)\n"
+            b'      if [ "$#" -lt 2 ] || [ -z "$2" ]; then exit 2; fi\n'
+            b'      case "$2" in -*) exit 2 ;; esac\n'
+            b'      ped="$2"\n'
+            b"      shift 2\n"
+            b"      ;;\n"
+            b"    --samples)\n"
+            b"      shift\n"
+            b'      if [ "$#" -eq 0 ] || [ -z "$1" ]; then exit 2; fi\n'
+            b'      case "$1" in -*) exit 2 ;; esac\n'
+            b'      while [ "$#" -gt 0 ]; do\n'
+            b'        case "$1" in\n'
+            b"          -i|-o|-p|--ti_tv|--het_hom|--trio_errors) break ;;\n"
+            b"          -*) exit 2 ;;\n"
+            b"          *)\n"
+            b"            has_sample=1\n"
+            b"            shift\n"
+            b"            ;;\n"
+            b"        esac\n"
+            b"      done\n"
+            b"      ;;\n"
+            b"    --ti_tv|--het_hom|--trio_errors)\n"
+            b"      shift\n"
+            b"      ;;\n"
+            b"    *)\n"
+            b"      exit 2\n"
+            b"      ;;\n"
+            b"  esac\n"
+            b"done\n"
+            b'if [ -z "$in" ] || [ -z "$out" ] || [ -z "$ped" ] || [ -z "$has_sample" ]; then exit 2; fi\n'
+            b"printf '{}' > \"$out\"\n",
+            b"@echo off\n"
+            b'if not "%~1"=="qcVCF" exit /b 2\n'
+            b"shift\n"
+            b'set "IN="\n'
+            b'set "OUT="\n'
+            b'set "PED="\n'
+            b'set "HAS_SAMPLE="\n'
+            b":loop\n"
+            b'if "%~1"=="" goto done\n'
+            b'if "%~1"=="-i" goto opt_i\n'
+            b'if "%~1"=="-o" goto opt_o\n'
+            b'if "%~1"=="-p" goto opt_p\n'
+            b'if "%~1"=="--samples" goto opt_samples\n'
+            b'if "%~1"=="--ti_tv" goto opt_flag\n'
+            b'if "%~1"=="--het_hom" goto opt_flag\n'
+            b'if "%~1"=="--trio_errors" goto opt_flag\n'
+            b"exit /b 2\n"
+            b":opt_i\n"
+            b'if "%~2"=="" exit /b 2\n'
+            b'set "VAL=%~2"\n'
+            b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+            b'set "IN=%~2"\n'
+            b"shift\n"
+            b"shift\n"
+            b"goto loop\n"
+            b":opt_o\n"
+            b'if "%~2"=="" exit /b 2\n'
+            b'set "VAL=%~2"\n'
+            b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+            b'set "OUT=%~2"\n'
+            b"shift\n"
+            b"shift\n"
+            b"goto loop\n"
+            b":opt_p\n"
+            b'if "%~2"=="" exit /b 2\n'
+            b'set "VAL=%~2"\n'
+            b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+            b'set "PED=%~2"\n'
+            b"shift\n"
+            b"shift\n"
+            b"goto loop\n"
+            b":opt_samples\n"
+            b"shift\n"
+            b'if "%~1"=="" exit /b 2\n'
+            b'set "VAL=%~1"\n'
+            b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+            b":sample_loop\n"
+            b'if "%~1"=="" goto done\n'
+            b'if "%~1"=="-i" goto loop\n'
+            b'if "%~1"=="-o" goto loop\n'
+            b'if "%~1"=="-p" goto loop\n'
+            b'if "%~1"=="--ti_tv" goto loop\n'
+            b'if "%~1"=="--het_hom" goto loop\n'
+            b'if "%~1"=="--trio_errors" goto loop\n'
+            b'set "VAL=%~1"\n'
+            b'if "%VAL:~0,1%"=="-" exit /b 2\n'
+            b'set "HAS_SAMPLE=1"\n'
+            b"shift\n"
+            b"goto sample_loop\n"
+            b":opt_flag\n"
+            b"shift\n"
+            b"goto loop\n"
+            b":done\n"
+            b'if "%IN%"=="" exit /b 2\n'
+            b'if "%OUT%"=="" exit /b 2\n'
+            b'if "%PED%"=="" exit /b 2\n'
+            b'if "%HAS_SAMPLE%"=="" exit /b 2\n'
+            b'echo {}> "%OUT%"\n',
+        )
+        granite_config = f"granite_executable = {json.dumps(str(granite))}\n"
     config.write_text(
-        f"reference_fasta = {json.dumps(str(ref))}\n"
-        f"granite_executable = {json.dumps(str(granite))}\n",
+        f"reference_fasta = {json.dumps(str(ref))}\n" + granite_config,
         encoding="utf-8",
     )
     vcf = write_build_vcf(tmp_path / "sample.vcf")

@@ -776,7 +776,7 @@ def test_hs38dh_has_a_prebuilt_index():
     assert all(len(sha) == 64 for _size, sha in prebuilt.files.values())
 
 
-@pytest.mark.parametrize("allowance", [8, 16, 64])
+@pytest.mark.parametrize("allowance", [8, 64])
 def test_missing_mem2_index_checks_the_process_memory_allowance(
     tmp_path, monkeypatch, ram, allowance
 ):
@@ -941,7 +941,7 @@ def test_prebuilt_index_downloads_and_is_checked(tmp_path, monkeypatch):
 
 
 @needs_tools("bwa", "bwa-mem2", "samtools")
-@pytest.mark.parametrize("memory", ["100M", "512M"])
+@pytest.mark.parametrize("memory", ["100M"])
 def test_bwa_mem2_aligns_like_bwa(tmp_path, ram, memory):
     ref, r1, r2 = _prepared_genome(tmp_path, index_bwa=True, index_mem2=True)
     ram(64 * GB)

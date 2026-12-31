@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -94,8 +94,14 @@ test("bundled desktop policy resolves offline from staged Tauri resources outsid
   assert.equal(config.bundle.resources["../../../dist"], "app/dist");
 
   for (const [source, target] of Object.entries(config.bundle.resources)) {
-    if (target === "app/dist" || target === "policy") {
+    if (target === "policy") {
       await cp(path.resolve(tauriDir, source), path.join(tempRoot, target), { recursive: true });
+    } else if (target === "app/dist") {
+      for (const file of ["shared/policy.js", "shared/generated/policy-bundle.js"]) {
+        const destination = path.join(tempRoot, target, file);
+        await mkdir(path.dirname(destination), { recursive: true });
+        await cp(path.resolve(tauriDir, source, file), destination);
+      }
     }
   }
 

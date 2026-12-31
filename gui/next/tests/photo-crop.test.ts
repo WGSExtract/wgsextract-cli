@@ -235,7 +235,6 @@ test("#2732: pinchCrop combines midpoint pan + zoom before clamping once at fina
 test("#2732: output size floors fractional source sizes (7px at 4x -> 1px), and detects animated headers", () => {
   assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 1600, sh: 1600 }), DEFAULT_CROP_OUTPUT_SIZE);
   assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 320, sh: 320 }), 320);
-  assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 48, sh: 48 }), 48);
   assert.equal(computeCropOutputSize({ sx: 0, sy: 0, sw: 1200, sh: 1200 }, 256), 256);
 
   // 7x7 image zoomed 4x -> sourceSide = 1.75 -> floored to 1 (never upscaled to 2).

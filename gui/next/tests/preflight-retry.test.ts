@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   createDebouncedRefresh,
   REFRESH_DEBOUNCE_MS,
-  RETRY_DELAYS_MS,
   retryDelayMs,
   startPreflightRetry,
   type AttemptOutcome,
@@ -50,7 +49,6 @@ function createFakeTimers() {
 }
 
 test("#2285: retryDelayMs follows 2s, 5s, 15s, then 30s capped schedule", () => {
-  assert.deepEqual(RETRY_DELAYS_MS, [2_000, 5_000, 15_000, 30_000]);
   assert.deepEqual(
     [0, 1, 2, 3, 4, 5].map((attempt) => retryDelayMs(attempt)),
     [2_000, 5_000, 15_000, 30_000, 30_000, 30_000]

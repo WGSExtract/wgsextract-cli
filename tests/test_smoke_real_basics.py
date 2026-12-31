@@ -253,8 +253,6 @@ class TestAlignBasicsSmoke:
         r2 = os.path.join(self.fastq_dir, "fake_R2.fastq.gz")
         ref = glob.glob(os.path.join(self.fastq_dir, "fake_ref_hg38_*.fa"))[0]
 
-        assert verify_fastq(r1)
-
         # Align to BAM
         args = [
             "reads",

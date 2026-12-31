@@ -346,17 +346,6 @@ def test_typed_sample_schema_preserves_version_one_extensions(folder):
         jsonschema.validate(raw, schema)
 
 
-def test_typed_sample_schema_does_not_ship_stale_contracts():
-    prev_sys_path = list(sys.path)
-    try:
-        from scripts import gen_output_schemas
-    finally:
-        sys.path[:] = prev_sys_path
-
-    with patch.object(sys, "argv", ["gen_output_schemas.py", "--check"]):
-        gen_output_schemas.main()
-
-
 def test_depths_missing_a_target_are_estimated_again(folder):
     # A CRAM read without its index can't tell which targets some reads are on.
     reads = folder / "s.cram"

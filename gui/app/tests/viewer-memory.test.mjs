@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test, { describe } from "node:test";
 import { chromium } from "playwright";
@@ -25,6 +25,11 @@ describe("#1158 viewer memory and process-group shutdown", () => {
         path.join(root, "gui/app/scripts/verify-viewer-offline.mjs"),
         "--memory", "--out", output, "--chromium", systemChromium,
       ], { cwd: root, signal: t.signal });
+      const files = readdirSync(path.join(output, "mygenomes"));
+      for (const name of ["reads.bam", "reads.bam.bai", "reads.cram", "reads.cram.crai"]) {
+        assert.ok(files.includes(name), `Memory fixture retains ${name}`);
+      }
+      assert.deepEqual(files.filter(name => /^(large\.|variants\.|panels\.|coverage\.|csi-|malformed\.)/.test(name)), []);
       passed = true;
     } finally {
       if (passed) rmSync(output, { recursive: true, force: true });

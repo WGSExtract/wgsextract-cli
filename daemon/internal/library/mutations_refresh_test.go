@@ -361,7 +361,10 @@ func TestSavedReceiptRejectsFollowingDelete(t *testing.T) {
 		t.Fatalf("stale delete affected output: %v", err)
 	}
 	opts, _ := svc.snapshotConfigWithGen()
-	fresh, err := NewService(opts).Snapshot(ctx, SnapshotOptions{})
+	// The restarted service inherits CacheDir. Stop its flush timer before later policy-hook tests.
+	restarted := NewService(opts)
+	defer restarted.Close()
+	fresh, err := restarted.Snapshot(ctx, SnapshotOptions{})
 	if err != nil || len(fresh.People) != 1 || fresh.People[0].Name != "Saved Bob" {
 		t.Fatalf("lost committed edit: %+v, %v", fresh, err)
 	}
@@ -425,7 +428,9 @@ func TestRegistrationSavedWhenReplayReceiptFails(t *testing.T) {
 			}
 			svc.opts.IsOnlineOnlyPath = nil
 			opts, _ := svc.snapshotConfigWithGen()
-			fresh, err := NewService(opts).Snapshot(context.Background(), SnapshotOptions{})
+			restarted := NewService(opts)
+			defer restarted.Close()
+			fresh, err := restarted.Snapshot(context.Background(), SnapshotOptions{})
 			if err != nil || len(fresh.People) != 1 || len(fresh.People[0].Files) != 1 {
 				t.Fatalf("lost saved registration: %+v, %v", fresh, err)
 			}
@@ -560,8 +565,8 @@ func TestDeleteOutputsSavedWhenRegistryCleanupCancelled(t *testing.T) {
 		t.Fatalf("removed person reappeared: %+v", fresh.People)
 	}
 	savedRegistry, err := os.ReadFile(registry)
-	if err != nil || string(savedRegistry) != string(before) {
-		t.Fatalf("registry cleanup did not fail before its write: %v", err)
+	if err != nil || string(savedRegistry) == string(before) {
+		t.Fatalf("cancellation interrupted registry cleanup after deletion: %v", err)
 	}
 
 }
@@ -636,7 +641,9 @@ func TestExternalMutationSavedWhenPostCommitCacheInvalidationFails(t *testing.T)
 		t.Fatal(err)
 	}
 	opts, _ := svc.snapshotConfigWithGen()
-	after, err := NewService(opts).Snapshot(context.Background(), SnapshotOptions{})
+	restarted := NewService(opts)
+	defer restarted.Close()
+	after, err := restarted.Snapshot(context.Background(), SnapshotOptions{})
 	if err != nil || after.Version == receipt.Version || len(after.People) != 1 {
 		t.Fatalf("lost committed import: %+v, %v", after, err)
 	}

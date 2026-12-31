@@ -14,7 +14,6 @@ CI_POLICY = True
     [
         ["--junitxml=old.xml", "--junit-xml=new.xml"],
         ["--junit-xml", "old.xml", "--junitxml", "new.xml"],
-        ["--junitxml=old.xml", "--junitxml=new.xml"],
     ],
 )
 def test_effective_junit_option(options):

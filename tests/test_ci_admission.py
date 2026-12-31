@@ -124,6 +124,7 @@ def test_2848_bad_log_does_not_silently_drop_requests(tmp_path: Path) -> None:
 def test_link_request_serializes_with_other_publishers(tmp_path):
     import subprocess
     import sys
+    import time
 
     from scripts import ci_admission
     from wgsextract_cli.core.file_lock import exclusive_lock
@@ -142,16 +143,48 @@ def test_link_request_serializes_with_other_publishers(tmp_path):
         "--run-id",
         "2",
     ]
+    blocked = tmp_path / "link-lock-blocked"
+    observer = (
+        "from contextlib import contextmanager\n"
+        "from pathlib import Path\n"
+        "import sys\n"
+        "from wgsextract_cli.core import file_lock\n"
+        "from scripts import ci_admission\n"
+        "real_lock = file_lock.exclusive_lock\n"
+        "@contextmanager\n"
+        "def observed_lock(*args, **kwargs):\n"
+        "    try:\n"
+        "        with real_lock(*args, **{**kwargs, 'timeout': 0}):\n"
+        "            raise AssertionError('linker lock was not blocked')\n"
+        "    except file_lock.LockTimeoutError:\n"
+        f"        Path({str(blocked)!r}).write_text('blocked', encoding='utf-8')\n"
+        "    with real_lock(*args, **kwargs):\n"
+        "        yield\n"
+        "file_lock.exclusive_lock = observed_lock\n"
+        "raise SystemExit(ci_admission.main(sys.argv[1:]))\n"
+    )
+    command = [sys.executable, "-c", observer, *command[3:]]
     with exclusive_lock(path):
         child = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         try:
-            child.wait(timeout=1)
-        except subprocess.TimeoutExpired:
+            deadline = time.monotonic() + 5
+            while not blocked.exists():
+                if child.poll() is not None:
+                    raise AssertionError(
+                        "Linker exited before its lock probe was blocked"
+                    )
+                if time.monotonic() >= deadline:
+                    raise AssertionError("Linker did not reach its publication lock")
+                time.sleep(0.005)
+            assert child.poll() is None, "Linker bypassed the held publication lock"
             ci_admission.append(path, {"request_id": request.request_id, "run_id": 1})
-        else:
-            raise AssertionError("Concurrent linker bypassed the publication lock")
+        except BaseException:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=10)
+            raise
     stdout, stderr = child.communicate(timeout=10)
     assert child.returncode == 1, (stdout, stderr)
     assert ci_admission.records(path)[request.request_id]["run_id"] == 1

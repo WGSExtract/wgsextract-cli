@@ -15,8 +15,7 @@ from wgsextract_cli.core.utils import run_command
 pytestmark = needs_htslib
 
 
-@pytest.fixture
-def regional_cram(tmp_path):
+def _build_regional_cram(tmp_path):
     complete = write_fasta(
         tmp_path / "complete.fa", {"chr1": "C" * 1000, "chrY": "A" * 1000}
     )
@@ -47,14 +46,30 @@ def regional_cram(tmp_path):
     return cram, reference
 
 
+@pytest.fixture
+def regional_cram(tmp_path):
+    return _build_regional_cram(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def coverage_cram(tmp_path_factory):
+    root = tmp_path_factory.mktemp("regional-coverage-cram")
+    prepared = _build_regional_cram(root)
+    before = {path.name: path.read_bytes() for path in root.iterdir() if path.is_file()}
+    yield prepared
+    assert {
+        path.name: path.read_bytes() for path in root.iterdir() if path.is_file()
+    } == before
+
+
 @pytest.mark.parametrize("mode", ["exact", "quick"])
 @pytest.mark.parametrize("table_format", ["tsv", "parquet"])
 def test_854_regional_cram_coverage_never_scans_other_contigs(
-    regional_cram, tmp_path, caplog, mode, table_format
+    coverage_cram, tmp_path, caplog, mode, table_format
 ):
     if table_format == "parquet":
         parquet = pytest.importorskip("pyarrow.parquet")
-    cram, reference = regional_cram
+    cram, reference = coverage_cram
     caplog.set_level(logging.DEBUG)
     result = CommandResult(command="qc coverage")
     args = []

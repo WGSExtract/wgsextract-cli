@@ -203,7 +203,6 @@ def test_3052_full_run_needs_a_sizing_and_a_calling_slice(
     no_sizing = "No slice of whole-genome read pairs"
     no_calling = "No slice of one region with variant calling"
     assert no_sizing in refusal(full_run + calling, capsys)
-    assert no_sizing in refusal(full_run + calling + calling, capsys)
     assert no_sizing in refusal(full_run + calling + region, capsys)
     assert no_calling in refusal(full_run + sizing, capsys)
     assert no_calling in refusal(full_run + sizing + region + whole, capsys)

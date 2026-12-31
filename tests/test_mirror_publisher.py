@@ -317,14 +317,9 @@ def test_1046_whole_file_retries_require_a_new_high_water_mark(source, tmp_path)
 def test_3155_release_calls_have_deadlines(monkeypatch):
     from scripts import mirror_download_resources as publisher
 
-    original = subprocess.check_output
-
     def bounded_child(command, **kwargs):
-        import sys
-
         assert 0 < kwargs.get("timeout", 0) <= 3600
-        kwargs["timeout"] = 0.05
-        return original([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
     monkeypatch.setattr(publisher.subprocess, "check_output", bounded_child)
     with pytest.raises(subprocess.TimeoutExpired):

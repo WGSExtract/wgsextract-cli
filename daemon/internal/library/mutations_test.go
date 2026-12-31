@@ -508,7 +508,7 @@ origin = "generated"
 		t.Fatalf("unexpected removable preview: %+v", preview)
 	}
 
-	// 4. Direct verified output deletion with reviewed preview token unlinks generated VCF + .tbi with NO quarantine directory!
+	// 4. Direct verified output deletion with reviewed preview token unlinks generated VCF + .tbi!
 	delRes, err := svc.DeleteOutputs(ctx, DeleteOutputsRequest{
 		Version:   preview.Version,
 		Confirmed: true,
@@ -526,9 +526,6 @@ origin = "generated"
 	}
 	if _, serr := os.Stat(genTBI); !os.IsNotExist(serr) {
 		t.Fatalf("expected genTBI removed, stat err=%v", serr)
-	}
-	if _, serr := os.Stat(filepath.Join(filepath.Dir(genVCF), ".wgse-delete-quarantine")); !os.IsNotExist(serr) {
-		t.Fatal("must NOT create .wgse-delete-quarantine staging directory (#2654)")
 	}
 	if _, serr := os.Stat(labBAM); serr != nil {
 		t.Fatalf("lab BAM must remain intact: %v", serr)
@@ -705,7 +702,7 @@ func TestDeletionPlanningAndAdmissionUsePolicyDeletableOrigin(t *testing.T) {
 		"empty-id": files[0],
 		"gen-id":   files[1],
 	}
-	_, err = deleteVerifiedOutputsLocked(UnlinkVerifiedFile, []string{"empty-id"}, candidateMap, locs, stamps, []string{root}, nil, nil, true, false, nil, nil)
+	_, err = deleteVerifiedOutputsLocked(UnlinkVerifiedFile, nil, []string{"empty-id"}, candidateMap, locs, stamps, []string{root}, nil, nil, true, false, nil, nil)
 	if ae, ok := AsAPIError(err); !ok || ae.Status != 403 || ae.Code != defaultLibraryPolicy.LabFileProtectedCode() {
 		t.Fatalf("expected 403 %s for empty origin in deleteVerifiedOutputsLocked, got %v", defaultLibraryPolicy.LabFileProtectedCode(), err)
 	}

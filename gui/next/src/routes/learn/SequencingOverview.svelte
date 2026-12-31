@@ -199,7 +199,7 @@
     {/each}
   </svg>
   <figcaption>
-    <strong>{message("next.ui.routes.sequencing.illustration")}</strong>
+    <strong>{message("next.ui.routes.sequencing.overview-illustration")}</strong>
     {message("next.ui.routes.sequencing.overview-caption")}
   </figcaption>
 </figure>

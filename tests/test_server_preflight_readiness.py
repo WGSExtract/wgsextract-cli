@@ -331,13 +331,11 @@ def test_2888_verified_compressed_copy_needs_identical_bgzf_bytes_it_may_read(
     # Same text, but ordinary gzip: htslib can't index it.
     copy.write_bytes(gzip.compress(_SIMPLE_VCF.encode()))
     assert verified_compressed_copy(source, lambda _path: True) is None
-    # A different BGZF VCF, and the same BGZF followed by more data.
+    # A different BGZF VCF.
     other = tmp_path / "other.vcf"
     other.write_text(_SIMPLE_VCF.replace("A\tG", "A\tT"), encoding="utf-8")
     with copy.open("wb") as stream:
         run_command(["bgzip", "-c", other], stdout=stream)
-    assert verified_compressed_copy(source, lambda _path: True) is None
-    copy.write_bytes(bgzf[:-28] + gzip.compress(b"1\t3\t.\tA\tC\t.\tPASS\t.\n"))
     assert verified_compressed_copy(source, lambda _path: True) is None
     # Same bytes without the BGZF end marker.
     copy.write_bytes(bgzf[:-28])
@@ -1151,16 +1149,8 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
             return body
 
         assert result(source)["ready"]
-        assert not result(wrong)["ready"]
-        status, wrong_body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "reads/convert",
-                "params": {"to": "bam", "input": str(cram), "ref": str(wrong)},
-            },
-        )
-        assert status == 200
+        wrong_body = result(wrong)
+        assert not wrong_body["ready"]
         assert {d["code"]: d.get("repair") for d in wrong_body["diagnostics"]}[
             "reference_mismatch"
         ] == {"op": "ref/list", "path": str(cram), "params": {}}

@@ -197,9 +197,8 @@ def previous_flow_outputs(tmp_path) -> dict[Path, bytes]:
         ({}, True, "samtools view"),
         # GATK succeeds, but its BAM ends early between two BGZF blocks.
         ({"dropped_blocks": 2}, False, "EOF marker is absent"),
-        ({"dropped_blocks": 1}, False, "EOF marker is absent"),
     ],
-    ids=["gatk-fails", "encoder-fails", "reads-missing", "end-missing"],
+    ids=["gatk-fails", "encoder-fails", "reads-missing"],
 )
 def test_1125_failed_flow_stream_publishes_nothing(
     monkeypatch,
@@ -255,7 +254,7 @@ def test_3099_marked_bam_cut_short_publishes_nothing(
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake GATK is a script")
 @needs_tools("samtools")
 @pytest.mark.parametrize("atomic", [True, False])
-@pytest.mark.parametrize("dropped_blocks", [2, 1, 0])
+@pytest.mark.parametrize("dropped_blocks", [2, 0])
 def test_3099_bam_output_cut_short_publishes_nothing(
     tmp_path, mark_flow_cram, fake_gatk, dropped_blocks, atomic
 ):

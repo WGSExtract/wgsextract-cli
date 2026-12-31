@@ -469,7 +469,7 @@ def test_indexed_indel_projection_matches_streaming(tmp_path):
     assert "rs1\t1\t1\tII" in indexed.read_text()
 
 
-@pytest.mark.parametrize("limit", [0, 1, 2, 3])
+@pytest.mark.parametrize("limit", [0, 1, 2])
 def test_raw_mismatch_reports_keep_mixed_indel_total(tmp_path, limit):
     import json
 

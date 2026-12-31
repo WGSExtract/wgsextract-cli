@@ -467,6 +467,19 @@ func (s *Server) handleNativeLibraryEditPerson(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, res)
 }
 
+// Folder-permission changes hold jobRestartMu across both the settings
+// write and publication to the service. Take locks in the same order, before
+// the service's policy lock, so a removal cannot slip between those steps.
+func (s *Server) withRemovalSettings(deleteOutputs bool, action func() error) error {
+	if !deleteOutputs {
+		return action()
+	}
+	s.jobRestartMu.Lock()
+	defer s.jobRestartMu.Unlock()
+	// Removal uses the published policy and never writes config.toml.
+	return action()
+}
+
 func (s *Server) handleNativeLibraryRemovePerson(w http.ResponseWriter, r *http.Request, lib *library.Service, personID string) {
 	body, herr := s.readLibraryMutationJSON(r, []string{"version", "confirmed"}, []string{"delete_outputs", "delete_file_ids"})
 	if herr != nil {
@@ -510,11 +523,16 @@ func (s *Server) handleNativeLibraryRemovePerson(w http.ResponseWriter, r *http.
 		return
 	}
 
-	res, err := lib.RemovePerson(r.Context(), personID, library.RemovePersonRequest{
-		Version:       version,
-		Confirmed:     confirmed,
-		DeleteOutputs: deleteOutputs,
-		DeleteFileIDs: deleteFileIDs,
+	var res *library.LibraryPersonRemoved
+	err := s.withRemovalSettings(deleteOutputs, func() error {
+		var err error
+		res, err = lib.RemovePerson(r.Context(), personID, library.RemovePersonRequest{
+			Version:       version,
+			Confirmed:     confirmed,
+			DeleteOutputs: deleteOutputs,
+			DeleteFileIDs: deleteFileIDs,
+		})
+		return err
 	})
 	if err != nil {
 		var deleted []string
@@ -793,12 +811,17 @@ func (s *Server) handleNativeLibraryDeleteOutputs(w http.ResponseWriter, r *http
 		}
 		fileStamps = parsed
 	}
-	res, err := lib.DeleteOutputs(r.Context(), library.DeleteOutputsRequest{
-		Version:    version,
-		Confirmed:  confirmed,
-		FileIDs:    fileIDs,
-		PersonID:   personID,
-		FileStamps: fileStamps,
+	var res *library.DeleteOutputsResult
+	err := s.withRemovalSettings(true, func() error {
+		var err error
+		res, err = lib.DeleteOutputs(r.Context(), library.DeleteOutputsRequest{
+			Version:    version,
+			Confirmed:  confirmed,
+			FileIDs:    fileIDs,
+			PersonID:   personID,
+			FileStamps: fileStamps,
+		})
+		return err
 	})
 	if err != nil {
 		var deleted []string

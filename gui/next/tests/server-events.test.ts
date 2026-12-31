@@ -465,7 +465,6 @@ test("#2648: being-made watcher manager cools down persistent stale 404 rows ins
 });
 
 test("#2648: toolCheckKey keeps identical params/problems stable across fresh validation object references", () => {
-  assert.equal(typeof formValidation.toolCheckKey, "function");
   const first = {
     params: { input: "/data/sample.bam", threads: 4, formats: ["23andme_v5", "ancestry_v2"] },
     problems: {},
@@ -992,27 +991,31 @@ test("#2785: watchServerEvents preserves last accepted Last-Event-ID across read
   });
 
   let stopReason: string | undefined;
-  const stop = watchServerEvents(
-    "/v1/jobs/j-resume/events",
-    (_event, data, id) => {
-      received.push({ id, data });
-    },
-    () => undefined,
-    {
-      baseDelayMs: 5,
-      maxDelayMs: 10,
-      heartbeatTimeoutMs: 25,
-      onStop: (reason) => {
-        stopReason = reason;
+  const stopped = new Promise<void>((resolveStopped) => {
+    const stop = watchServerEvents(
+      "/v1/jobs/j-resume/events",
+      (_event, data, id) => {
+        received.push({ id, data });
       },
-    }
-  );
-  t.after(stop);
+      () => undefined,
+      {
+        baseDelayMs: 5,
+        maxDelayMs: 10,
+        heartbeatTimeoutMs: 25,
+        onStop: (reason) => {
+          stopReason = reason;
+          resolveStopped();
+        },
+      }
+    );
+    t.after(stop);
+  });
 
-  const deadline = Date.now() + 2_000;
-  while (stopReason === undefined && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+  const deadline = new Promise<never>((_resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Server events did not stop within two seconds")), 2_000);
+    t.after(() => clearTimeout(timer));
+  });
+  await Promise.race([stopped, deadline]);
 
   assert.equal(stopReason, "client_error");
   assert.deepEqual(received, [

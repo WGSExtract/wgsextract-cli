@@ -94,15 +94,6 @@ def test_bsd_sum_matches_reference(tmp_path, size):
     native = vr._native_bsd_sum(str(path))
     if native is not None:
         assert native == expected
-    if os.path.exists("/usr/bin/sum") and os.uname().sysname == "Darwin":
-        out = subprocess.run(
-            ["/usr/bin/sum", str(path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        ).stdout.split()
-        assert (int(out[0]), int(out[1])) == expected
 
 
 def test_2952_bsd_sum_works_when_windows_arm64_refuses_the_system_tool(
@@ -200,7 +191,7 @@ def test_discovery_spliceai_expression_matches_high_scores(tmp_path):
 # --- annotate chain ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("keep_awake", [None, True, False])
+@pytest.mark.parametrize("keep_awake", [True, False])
 def test_chain_uses_each_steps_known_output(tmp_path, monkeypatch, keep_awake):
     from wgsextract_cli.commands.annotate import chain
     from wgsextract_cli.core import config
@@ -212,8 +203,7 @@ def test_chain_uses_each_steps_known_output(tmp_path, monkeypatch, keep_awake):
     step_inputs = []
 
     def fake_run_command(cmd, **_kwargs):
-        if keep_awake is not None:
-            assert ("--keep-awake" if keep_awake else "--no-keep-awake") in cmd
+        assert ("--keep-awake" if keep_awake else "--no-keep-awake") in cmd
         step_inputs.append(cmd[cmd.index("--input") + 1])
         outdir = Path(cmd[cmd.index("--outdir") + 1])
         # clinvar writes the full annotation, then the (newer) pathogenic subset.

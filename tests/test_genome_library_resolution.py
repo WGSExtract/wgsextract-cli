@@ -5,6 +5,7 @@ import functools
 import gzip
 import json
 import os
+import pickle
 import shutil
 from argparse import Namespace
 from importlib import resources
@@ -56,6 +57,17 @@ def _select(genome: str, explicit: set[str] | None = None, **fields) -> Namespac
     args = Namespace(genome=genome, outdir=None, input=None, **fields)
     apply_genome_selection(args, explicit or set())
     return args
+
+
+def test_genome_config_reader_keeps_genome_library_exports() -> None:
+    from wgsextract_cli.core import genome_config
+
+    assert GENOME_CONFIG_NAME == genome_config.GENOME_CONFIG_NAME
+    assert read_genome_config is genome_config.read_genome_config
+    assert (
+        pickle.loads(b"cwgsextract_cli.core.genome_library\nread_genome_config\n.")
+        is genome_config.read_genome_config
+    )
 
 
 def test_without_a_genome_nothing_changes(library):
@@ -905,11 +917,15 @@ def test_tools_needs_parse_does_not_persist_discovered_genome(library):
 
 @pytest.mark.parametrize(
     "case",
-    json.loads((Path(__file__).parent / "fixtures/read_set/names.json").read_text()),
+    [
+        case
+        for case in json.loads(
+            (Path(__file__).parent / "fixtures/read_set/names.json").read_text()
+        )
+        if case["path"] not in {"reads.ccs.bam", "reads.cram"}
+    ],
 )
 def test_pair_stem_shared_names(case):
-    if "pair_stem" not in case:
-        return
     stem = case["path"][: -len(case["extension"])]
     assert pair_stem(stem, case["path"], case.get("mate")) == case["pair_stem"]
 

@@ -431,8 +431,7 @@ test("setup steps name their kind in words, never the manifest id", async () => 
       id: "demo", pages: [],
       setup: { steps: [...setupStepKinds, "futureKind"].map((kind) => ({ id: kind, kind, label: kind, value: "x" })) },
     };
-    const [appUpdater, ...kinds] = [...renderSetupStatusSection().matchAll(/class="setup-step-kind">([^<]*)</g)].map((match) => match[1]);
-    assert.equal(appUpdater, state.labels.setupStepKindAppUpdateLabel, "the app's own update check comes first");
+    const [, ...kinds] = [...renderSetupStatusSection().matchAll(/class="setup-step-kind">([^<]*)</g)].map((match) => match[1]);
     assert.equal(kinds.length, setupStepKinds.length + 1);
     assert.equal(kinds.at(-1), "", "an unknown kind shows nothing");
     for (const [index, kind] of setupStepKinds.entries()) {

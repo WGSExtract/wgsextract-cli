@@ -35,7 +35,7 @@ func (inv *mutationInventory) createCatalog(ctx context.Context, name, kind, not
 
 func (inv *mutationInventory) saveCatalog(ctx context.Context, entry *MyGenomesEntry) error {
 	undo := catalogWrite{folder: entry.Folder}
-	if err := writeGenomeConfigConfined(ctx, entry, inv.isOnlineOnly, &undo); err != nil {
+	if err := inv.removalLocks.writeGenomeConfigConfined(ctx, entry, inv.isOnlineOnly, &undo); err != nil {
 		return inv.rollbackCatalogs(ctx, err)
 	}
 	// Moving or registering into a new person also saves the file record.
@@ -55,7 +55,7 @@ func (inv *mutationInventory) restoreCatalog(ctx context.Context, write catalogW
 		return path, errLibraryChanged("")
 	}
 	entry := &MyGenomesEntry{Folder: write.folder, ConfigStamp: write.saved}
-	if err := replaceGenomeConfigConfined(ctx, entry, inv.isOnlineOnly, write.previous, nil); err != nil {
+	if err := inv.removalLocks.replaceGenomeConfigConfined(ctx, entry, inv.isOnlineOnly, write.previous, nil); err != nil {
 		return path, err
 	}
 	if write.createdFolder == nil {
@@ -76,11 +76,15 @@ func (inv *mutationInventory) restoreCatalog(ctx context.Context, write catalogW
 	if !write.createdFolder.Valid() || meta.ObjectID() != *write.createdFolder {
 		return path, errLibraryChanged("")
 	}
-	return path, confined.RemoveDirChildNoFollow(parent, name)
+	return path, confined.RemoveSameDirChildNoFollow(parent, name, meta)
 }
 
 func (inv *mutationInventory) rollbackCatalogs(ctx context.Context, cause error) error {
-	if ctx != nil {
+	if inv.removalLocks != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = removalCleanupContext(ctx)
+		defer cancel()
+	} else if ctx != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
 	var failed []string

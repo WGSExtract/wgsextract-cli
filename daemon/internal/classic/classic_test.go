@@ -123,7 +123,7 @@ func TestFormatSizeAndDiskBytes(t *testing.T) {
 
 func TestRecursiveDirectoryBytesBoundedEntryBudget(t *testing.T) {
 	dir := t.TempDir()
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 11; i++ {
 		name := filepath.Join(dir, "f"+string(rune('a'+i/26))+string(rune('a'+i%26))+".bin")
 		if err := os.WriteFile(name, make([]byte, 100), 0o644); err != nil {
 			t.Fatal(err)

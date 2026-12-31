@@ -438,22 +438,22 @@ It preserves the CPU streaming pipeline and high-depth scaling, including
 gVCF; it does not select upstream's CUDA disk-tensor pipeline. Preflight
 refuses missing/unpatched packages or unavailable PyTorch MPS, even with
 `--no-preflight`, rather than falling back or installing anything. On Apple
-Silicon, run `pixi install -e clair3-mps` to install the pinned 2.0.5 MPS package
-([release and pin](../native/clair3/README.md#packaging-and-release)).
-The released MPS package does not include Clair3 2.0.6's fixes. The
-[qualified 0.2.0 candidate](../native/clair3/README.md#gvcf-likelihood-cache)
-uses 2.0.6, including its bounded gVCF likelihood cache. It is not installed
-by the current pin; publication and a pin/lockfile update are still required.
-The cache comparison preserved every VCF and gVCF record. Compared with the
-published 2.0.5 build, the candidate also includes upstream's allele-count
-fix, so some DP, AD and AF values differ; it is not a cache-only backport.
+Silicon, run `pixi install --locked -e clair3-mps` to install the pinned
+Clair3 2.0.6 MPS package (`wgse-clair3` 0.2.0 build 1;
+[release and pin](../native/clair3/README.md#packaging-and-release)).
+It includes upstream's bounded gVCF likelihood cache. The
+[cache qualification](../native/clair3/README.md#gvcf-likelihood-cache)
+preserved every VCF and gVCF record with the cache enabled versus disabled.
+Compared with the previous 2.0.5 build, it also includes upstream's
+allele-count fix, so some DP, AD and AF values differ; it is not a cache-only
+backport.
 Models are resolved and checked the same way as on the CPU; the MPS package
 redistributes **no weights** (ONT Rerio's licence is research-only).
 This is the WGSE-patched build; [upstream MPS support](https://github.com/WGSExtract/wgsextract-cli/issues/985)
 is tracked separately.
 
-On an M1 Pro (10 cores, 32 GiB; four calling threads), the original-alignment
-public HG002 chr20:10-11 Mb slice produced identical **1,830 sites, alleles,
+With Clair3 2.0.5 on an M1 Pro (10 cores, 32 GiB; four calling threads), the
+original-alignment public HG002 chr20:10-11 Mb slice produced identical **1,830 sites, alleles,
 GT and FILTER** on CPU/MPS, including gVCF calling. QUAL differed by at most
 0.01; sample fields matched exactly. All **32,362 gVCF reference records**
 matched in every column. Through the real CLI, CPU/MPS took **27.43/22.26 s**
@@ -488,7 +488,7 @@ Some records with matching keys had different QUAL or annotations.
 MPS emitted one extra gVCF reference record; the other reference records
 matched in every column.
 
-#### Clair3 2.0.6 MPS candidate
+#### Clair3 2.0.6 MPS qualification
 
 On Apple Silicon, paired CPU and MPS runs on public HG002 chr20:10–11 Mb
 used the same Clair3 2.0.6 native library and `r1041_e82_400bps_sup_v410`

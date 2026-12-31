@@ -40,10 +40,20 @@ def test_conflicting_lock_hash_fails_closed(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "locked_path",
-    [r"C:\candidate\package.conda", "C:/candidate/package.conda"],
+    ("locked_path", "existing_digest"),
+    [
+        ("C:\\candidate\\package.conda", None),
+        ("C:/candidate/package.conda", None),
+        (
+            "C:\\candidate\\package.conda",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ),
+        (
+            "C:\\candidate\\package.conda",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ),
+    ],
 )
-@pytest.mark.parametrize("existing_digest", [None, "a" * 64, "b" * 64])
 def test_native_windows_conda_path_matches_file_uri_pin(
     tmp_path: Path, locked_path: str, existing_digest: str | None
 ) -> None:

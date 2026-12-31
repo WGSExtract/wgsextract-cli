@@ -862,7 +862,7 @@ standalone `wgse-deepvariant` on `PATH` too, since it takes precedence.
 
 - **When it runs:** with `deepvariant_native = "auto"` (the default),
   `wgse-deepvariant` installed (on `PATH`, or `pixi install -e deepvariant`,
-  which installs 0.4.0 from `linux-deepvariant-4`) and `deepvariant_weights`
+  which installs 0.4.3 from `linux-deepvariant-6`) and `deepvariant_weights`
   set to its weights folder (`wgse-deepvariant-weights-1.10.0`, with both
   models), `call small --caller deepvariant`
   calls the WGS model with it instead of Google's image: on the CPU, or with
@@ -1109,7 +1109,7 @@ comparison or Linux packaging/default change followed this gate; these
 measurements do not qualify Linux ARM64 or every glibc version.
 
 `call small --caller clair3` defaults to Clair3 2.0.6 on the CPU. On Apple Silicon, opt-in
-`--gpu` uses PyTorch MPS with the WGSE-built Clair3 2.0.5 caller, preserving CPU
+`--gpu` uses PyTorch MPS with the WGSE-built Clair3 2.0.6 caller, preserving CPU
 streaming and high-depth scaling (gVCF included). Install it separately with
 `pixi install -e clair3-mps`. The CLI refuses unavailable MPS or a missing
 patched package without installing it or falling back. See

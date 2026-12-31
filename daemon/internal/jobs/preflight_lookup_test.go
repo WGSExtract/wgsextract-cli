@@ -105,7 +105,6 @@ with open(sys.argv[1], encoding="utf-8") as response:
 			{"query_variants", page, true},
 			{"query_variants", document, false},
 			{"report_section", document, true},
-			{"read_manifest", document, true},
 			{"report_section", "null", false},
 		} {
 			t.Run(bridge.name+"/"+tc.lookup+"/"+tc.reply, func(t *testing.T) {

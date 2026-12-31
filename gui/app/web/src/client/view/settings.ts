@@ -195,12 +195,14 @@ export function renderSetupStatusSection() {
   const toggle = hasSteps && !isRunning
     ? `<button type="button" class="section-toggle" data-setup-toggle aria-expanded="${expanded}" title="${toggleTitle}" aria-label="${toggleName}">${expanded ? renderIcon("chevron.up", undefined, "⌃") : renderIcon("chevron.down", undefined, "⌄")}</button>`
     : "";
+  const failureDetail = setupFailureDetail(setupRun);
   return `
     <section class="card setup-status-card${expanded ? "" : " collapsed"}">
       <div class="setup-status-header">
         <div>
           <h3>${escapeHTML(state.labels.setupTitle ?? "Setup")}</h3>
           <p class="muted">${escapeHTML(hasSteps ? (setupRepairMessage() || setupStatusSummary(setupRun)) : state.labels.setupNoStepsTitle ?? "No setup steps are needed.")}</p>
+          ${failureDetail ? `<p class="setup-status-error" role="alert">${escapeHTML(failureDetail)}</p>` : ""}
           ${toolSummary ? `<p class="setup-header-tool">${escapeHTML(toolSummary)}</p>` : ""}
         </div>
         <div class="setup-actions">
@@ -277,6 +279,13 @@ function setupStepKindLabel(kind: string) {
 function setupHeaderToolSummary(steps: SetupStep[]) {
   const summaries = steps.map((step) => setupToolSummary(step, state.labels)).filter(Boolean);
   return [...new Set(summaries)].join("; ");
+}
+
+function setupFailureDetail(setupRun: SetupRun) {
+  if (setupRun.status !== "failed") {
+    return "";
+  }
+  return typeof setupRun.error === "string" ? setupRun.error.trim() : "";
 }
 
 function setupStatusSummary(setupRun: SetupRun) {

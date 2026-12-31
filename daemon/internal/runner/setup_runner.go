@@ -465,9 +465,11 @@ func runStepSet(
 	}
 
 	overall := "ok"
+	var firstErr string
 	for _, r := range results {
 		if r.Status == "failed" {
 			overall = "failed"
+			firstErr = setupFailureSummary(r)
 			break
 		}
 		if r.Status == "partial" {
@@ -476,9 +478,74 @@ func runStepSet(
 			overall = "warning"
 		}
 	}
-	summary := SetupSummary{Status: overall, Results: results}
+	summary := SetupSummary{Status: overall, Results: results, Error: firstErr}
 	safeEmit(SetupEvent{Type: "complete", Summary: &summary})
 	return summary, nil
+}
+
+const maxSetupFailureSummaryRunes = 500
+
+func setupFailureSummary(res SetupCommandResult) string {
+	if msg := extractSetupErrorMessage(res.Stderr, false); msg != "" {
+		return msg
+	}
+	return extractSetupErrorMessage(res.Stdout, true)
+}
+
+func extractSetupErrorMessage(raw string, requireErrorPrefix bool) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	var lines []string
+	for _, line := range strings.Split(normalized, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if body, ok := stripErrorPrefix(lines[i]); ok {
+			parts := []string{body}
+			for j := i + 1; j < len(lines) && j <= i+2; j++ {
+				if _, isErr := stripErrorPrefix(lines[j]); isErr {
+					break
+				}
+				parts = append(parts, lines[j])
+			}
+			return truncateRunes(strings.Join(parts, " "), maxSetupFailureSummaryRunes)
+		}
+	}
+	if requireErrorPrefix {
+		return ""
+	}
+	return truncateRunes(lines[len(lines)-1], maxSetupFailureSummaryRunes)
+}
+
+func stripErrorPrefix(line string) (string, bool) {
+	if !strings.HasPrefix(strings.ToLower(line), "error:") {
+		return "", false
+	}
+	body := strings.TrimSpace(line[len("error:"):])
+	if body == "" {
+		return "", false
+	}
+	return body, true
+}
+
+func truncateRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	if limit <= 1 {
+		return string(runes[:limit])
+	}
+	return strings.TrimSpace(string(runes[:limit-1])) + "…"
 }
 
 func envSliceToMap(env []string) map[string]string {

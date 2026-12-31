@@ -22,8 +22,10 @@ func TestMayBeSameObjectRefusesOnUnknownIDs(t *testing.T) {
 		if got := tc.a.MayBeSameObject(tc.b); got != tc.maybe {
 			t.Errorf("%s: MayBeSameObject = %v, want %v", name, got, tc.maybe)
 		}
-		if got := tc.b.MayBeSameObject(tc.a); got != tc.maybe {
-			t.Errorf("%s, reversed: MayBeSameObject = %v, want %v", name, got, tc.maybe)
+		if tc.a != tc.b {
+			if got := tc.b.MayBeSameObject(tc.a); got != tc.maybe {
+				t.Errorf("%s, reversed: MayBeSameObject = %v, want %v", name, got, tc.maybe)
+			}
 		}
 		if got := tc.a.SameObject(tc.b); got != tc.same {
 			t.Errorf("%s: SameObject = %v, want %v", name, got, tc.same)

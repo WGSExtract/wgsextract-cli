@@ -197,15 +197,12 @@ def test_ftdna_rejects_malformed_column_header():
 
 
 def test_ftdna_reads_bgz_input(tmp_path):
-    import gzip
-
     from tests.test_fastq_sets import _bgzf_block
     from wgsextract_cli.commands.vcf.repair_ftdna import _open_text_variant_input
 
     path = tmp_path / "sample.vcf.bgz"
     content = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     path.write_bytes(_bgzf_block(content) + _bgzf_block(b""))
-    assert gzip.decompress(path.read_bytes()) == content
     with _open_text_variant_input(str(path)) as stream:
         assert stream.read() == content.decode()
 

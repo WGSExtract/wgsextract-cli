@@ -262,7 +262,9 @@ def _run_heavy_coverage_extract_and_qc_steps(
 
     fastp_dir = steps_dir / "fastp"
     if _benchmark_tool_available("fastp"):
-        fastp_base = fastp_stem(str(unalign_r1), str(unalign_r2))
+        fastp_base = fastp_stem(
+            str(unalign_r1), str(unalign_r2), explicit_read_pair=True
+        )
         record(
             _run_cli_step(
                 job,

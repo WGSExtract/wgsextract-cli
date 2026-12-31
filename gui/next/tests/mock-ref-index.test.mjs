@@ -170,7 +170,7 @@ test("#3159: pet aligned reads remain library outputs", () => {
 test("#3159: gtex chain plans its summary or pairs TSV", async (t) => {
   const { mock } = createMockServer();
   for (const annotations of ["gtex", " GTEx "]) {
-    for (const pairs of [null, "Whole_Blood"]) {
+    for (const pairs of [annotations === "gtex" ? null : "Whole_Blood"]) {
       await t.test(`${annotations} / ${pairs ?? "summary"}`, () => {
         const reply = mock.handle("POST", "/v1/ops/annotate/chain", {
           input: "/data/sample.vcf.gz",

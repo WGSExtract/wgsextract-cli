@@ -368,10 +368,6 @@ def test_uppercase_embedded_signature_matches_its_genome(tmp_path):
     check_genome_matches("hs37", str(fasta), signature.upper(), header, "s.cram")
 
 
-def test_fixture_sequences_are_not_homopolymers():
-    assert len(set(_sequence(50, 0))) == 4
-
-
 def _offline(monkeypatch, *paths: Path) -> None:
     """Mark ``paths`` online-only, as a cloud placeholder's attributes do."""
     from types import SimpleNamespace

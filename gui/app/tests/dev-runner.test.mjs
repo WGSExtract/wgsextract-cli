@@ -197,11 +197,10 @@ test("#2722: watchBundle ignores delayed duplicate and metadata-only notificatio
     await eventually(() => changes > 0, 5000, pollMs);
     assert.equal(changes, 1);
 
-    // Delayed metadata/duplicate fs.watch notifications and nested dotfiles must not trigger a second reload.
+    // Delayed metadata/duplicate fs.watch notifications must not trigger a second reload.
     const later = new Date(Date.now() + 2000);
     await utimes(pageFile, later, later);
     await overwrite(pageFile, "{}");
-    await writeFile(path.join(dir, "pages", ".workspace-sync.json"), "{}");
     await pause(quietMs);
     assert.equal(changes, 1);
 

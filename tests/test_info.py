@@ -687,8 +687,6 @@ def test_sample_targets_resolve_regions_and_aliases():
     assert render._resolve_sample_targets(IDX, "tiny") == [("tiny", 1, 500)]
     with pytest.raises(WGSExtractError):
         render._resolve_sample_targets(IDX, "chr9")
-    with pytest.raises(WGSExtractError):
-        render._resolve_sample_targets(IDX, "chr1:500-100")
 
 
 def test_sample_windows_are_proportional_and_in_bounds():

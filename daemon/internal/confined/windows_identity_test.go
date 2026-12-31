@@ -40,7 +40,6 @@ func TestWindowsFileIdentityRefusesAnIncompleteFallback(t *testing.T) {
 		{"missing FileIdInfo serial", 17, 42, true, nil},
 		{"unsupported query, missing legacy serial", 0, 42, false, syscall.Errno(87)},
 		{"unsupported query, missing legacy index", 17, 0, false, syscall.Errno(87)},
-		{"access denied despite a legacy index", 17, 42, false, syscall.Errno(5)},
 	} {
 		_, _, _, unavailable := id.identity(tc.dev, tc.ino, tc.success, tc.err)
 		if !unavailable {

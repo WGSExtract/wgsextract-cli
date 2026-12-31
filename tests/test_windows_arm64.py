@@ -45,7 +45,7 @@ posix_only = pytest.mark.skipif(
 def test_native_process_audit_drains_both_full_output_pipes(tmp_path: Path) -> None:
     script = Path(__file__).resolve().parents[1] / "scripts"
     script /= "qualify_windows_arm64_process.ps1"
-    shutil.copyfile(sys.executable, tmp_path / "native-python.exe")
+    _write_pe(tmp_path / "native-python.exe", 0xAA64)
     report = tmp_path / "audit.json"
     code = (
         "import sys; sys.stdin.read(); "

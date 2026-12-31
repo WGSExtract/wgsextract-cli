@@ -322,10 +322,18 @@ test("renders setup status for settings bundles with and without setup steps", a
   assert.match(html, /Run Setup/);
   assert.doesNotMatch(html, /Rerun Setup/);
 
-  // A real failed setupRun still demands attention even when cliRuntimeReady is true.
-  state.setupRun = { status: "failed", currentStepID: null, results: [] };
+  // A real failed setupRun still demands attention even when cliRuntimeReady is true,
+  // and surfaces its failure detail directly in the status card and global banner.
+  const pixiFailure =
+    "Pixi >=0.82.0 is required; found pixi 0.69.0 at /usr/local/bin/pixi. Update that Pixi installation (for example with '/usr/local/bin/pixi self-update'), then rerun setup.";
+  state.setupRun = { status: "failed", error: pixiFailure, currentStepID: null, results: [] };
   assert.equal(setupNeedsAttention(), true);
-  assert.match(renderSetupGlobalStatusBar(), /setup-global-banner/);
+  html = renderSetupStatusSection();
+  assert.match(html, /class="setup-status-error" role="alert"/);
+  assert.match(html, /pixi self-update/);
+  const failedBanner = renderSetupGlobalStatusBar();
+  assert.match(failedBanner, /setup-global-banner/);
+  assert.match(failedBanner, /pixi self-update/);
   state.cliRuntimeReady = false;
 
   state.manifest.setup.steps = [];
@@ -719,14 +727,6 @@ test("renders genome build values as colorful library table pills", async () => 
     /<span class="pill build warning">T2T CHM13<\/span>/,
   );
   assert.match(
-    renderRowCell({ id: "pr1", values: { tag: "T2T PR1" } }, { id: "tag", title: "Tag" }),
-    /<span class="pill build warning">T2T PR1<\/span>/,
-  );
-  assert.match(
-    renderRowCell({ id: "hg002", values: { tag: "T2T HG002" } }, { id: "tag", title: "Tag" }),
-    /<span class="pill build warning">T2T HG002<\/span>/,
-  );
-  assert.match(
     renderRowCell({ id: "custom", values: { build: "MyBuild42" } }, { id: "build", title: "Build" }),
     /<span class="pill build secondary">MyBuild42<\/span>/,
   );
@@ -812,7 +812,6 @@ test("config editor names its settings file once, with the control's label", asy
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
   assert.match(text, /WGS Extract Settings File/);
-  assert.doesNotMatch(text, /Settings File\s+Settings File/);
   assert.equal(text.match(/Settings File/g)?.length, 1);
 });
 

@@ -65,9 +65,16 @@ def test_fastp_filters_a_pair_and_reports(tmp_path):
     assert (outdir / "sample_fastp.html").stat().st_size > 0
 
 
-@pytest.mark.parametrize("paired", [False, True], ids=["single", "paired"])
 @pytest.mark.parametrize(
-    "missing", ["all", "reads", "html", "json", "count", "truncated"]
+    ("paired", "missing"),
+    [
+        (False, "reads"),
+        (True, "reads"),
+        (False, "html"),
+        (False, "json"),
+        (False, "count"),
+        (False, "truncated"),
+    ],
 )
 def test_fastp_requires_fresh_outputs(tmp_path, monkeypatch, missing, paired):
     r1 = _fastq(tmp_path / "sample_R1.fq", NAMES, 1)
@@ -77,8 +84,6 @@ def test_fastp_requires_fresh_outputs(tmp_path, monkeypatch, missing, paired):
     stale.write_bytes(b"prior run")
 
     def incomplete(cmd):
-        if missing == "all":
-            return
         absent = {"reads": "-O" if paired else "-o", "html": "-h"}.get(missing)
         for flag in ("-o", "-O", "-h"):
             if flag in cmd and flag != absent:
@@ -755,8 +760,16 @@ def test_vcf_convert_params_defaults_and_rejects_unknown_format(tmp_path):
 
 
 @needs_tools("fastp")
-@pytest.mark.parametrize("paired", [False, True], ids=["single", "paired"])
-@pytest.mark.parametrize("contents", ["passing", "filtered", "empty"])
+@pytest.mark.parametrize(
+    ("paired", "contents"),
+    [
+        (False, "passing"),
+        (False, "filtered"),
+        (False, "empty"),
+        (True, "filtered"),
+        (True, "empty"),
+    ],
+)
 def test_fastp_read_count_edges(tmp_path, paired, contents):
     paths = [tmp_path / "sample_R1.fq"]
     if paired:
@@ -800,12 +813,14 @@ def test_fastp_read_count_edges(tmp_path, paired, contents):
 
 @needs_tools("fastp")
 @pytest.mark.parametrize(
-    "character",
+    ("paired", "character"),
     [
-        pytest.param('"', id="quote"),
-        pytest.param("\\", id="backslash"),
-        pytest.param("\n", id="newline"),
+        pytest.param(False, '"', id="quote-single"),
+        pytest.param(True, '"', id="quote-paired"),
+        pytest.param(False, "\\", id="backslash"),
+        pytest.param(False, "\n", id="newline"),
         pytest.param(
+            False,
             b"\xff",
             id="non-utf8",
             marks=pytest.mark.skipif(
@@ -814,7 +829,6 @@ def test_fastp_read_count_edges(tmp_path, paired, contents):
         ),
     ],
 )
-@pytest.mark.parametrize("paired", [False, True], ids=["single", "paired"])
 def test_fastp_paths_with_json_metacharacters(tmp_path, paired, character):
     if os.name == "nt":
         pytest.skip("quotes and backslashes are not Windows filename characters")
@@ -917,6 +931,8 @@ def test_fastp_keeps_explicit_replicate_and_pretrimmed_names(tmp_path, extension
         ("s_R1_rep_2", "s_R2_rep_2"),
         ("s_R1.trimmed_val_1", "s_R2.trimmed_val_2"),
     ]:
+        if extension != ".fastq" and not r1_name.endswith("trimmed_val_1"):
+            continue
         r1 = _fastq(tmp_path / f"{r1_name}{extension}", NAMES, 1)
         r2 = _fastq(tmp_path / f"{r2_name}{extension}", NAMES, 2)
         run_wgsextract(
@@ -931,7 +947,12 @@ def test_fastp_keeps_explicit_replicate_and_pretrimmed_names(tmp_path, extension
             "--outdir",
             str(outdir),
         )
-    for expected in ("s_rep_1", "s_rep_2", "s.trimmed_val_1"):
+    expected_stems = (
+        ("s_rep_1", "s_rep_2", "s.trimmed_val_1")
+        if extension == ".fastq"
+        else ("s.trimmed_val_1",)
+    )
+    for expected in expected_stems:
         assert _names(outdir / f"{expected}_fp_1.fastq.gz") == NAMES
         assert _names(outdir / f"{expected}_fp_2.fastq.gz") == NAMES
         report = json.loads((outdir / f"{expected}_fastp.json").read_text())
