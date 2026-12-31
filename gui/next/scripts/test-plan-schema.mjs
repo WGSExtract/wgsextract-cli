@@ -92,7 +92,7 @@ const ACTION_KEYS = new Set([
   "request",
 ]);
 const ACTION_REQUEST_KEYS = new Set(["path", "body"]);
-const ASSERTION_KEYS = new Set(["type", "pattern", "name", "text", "role", "exact", "op", "status"]);
+const ASSERTION_KEYS = new Set(["type", "pattern", "name", "text", "role", "exact", "op", "status", "region"]);
 
 export class PlanValidationError extends Error {
   constructor(message, { code = "ERR_INVALID_PLAN", details = [] } = {}) {
@@ -398,6 +398,14 @@ function validateAssertion(assertion, context) {
   }
   if (assertion.exact !== undefined && typeof assertion.exact !== "boolean") {
     throw new PlanValidationError(`${context}.exact must be a boolean`);
+  }
+  if (assertion.region !== undefined) {
+    if (typeof assertion.region !== "string" || assertion.region.trim().length === 0) {
+      throw new PlanValidationError(`${context}.region must be a non-empty string`);
+    }
+    if (assertion.type !== "text") {
+      throw new PlanValidationError(`${context}.region is supported only for text assertions`);
+    }
   }
   switch (assertion.type) {
     case "url":

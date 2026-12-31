@@ -248,3 +248,56 @@ test(
     assert.ok(log.includes("Verified submitted payload for qc/coverage matches all 3 declared params"));
   }
 );
+
+test(
+  "hg19 download step rejects stale Small test genome inventory after job success",
+  { timeout: 60_000 },
+  async (t) => {
+    const outDir = await createTempOutDir(t, "browser-stale-test-genome-");
+    const plan = JSON.parse(
+      await readFile(path.join(SHIPPED_PLANS_DIR, "fresh-install-default-hg19-test-genome.json"), "utf8")
+    );
+    plan.steps = plan.steps.slice(0, 2);
+    plan.steps[1].timeoutMs = 10_000;
+    const planPath = path.join(outDir, "stale-test-genome.json");
+    await writeFile(planPath, JSON.stringify(plan));
+    let inventoryReads = 0;
+    const { report } = await runTestPlan({
+      planPath,
+      allowedRoot: outDir,
+      outDir,
+      mode: "mock",
+      allowNetwork: true,
+      signal: t.signal,
+      _deps: {
+        async attachObserver(page, { baseUrl, log }) {
+          const observer = await attachMockDesktopBridge(page, {
+            baseUrl,
+            allowNetwork: true,
+            workspace: "/fixture",
+            log,
+          });
+          await page.route(`${baseUrl}/api/next/references/examples`, (route) => {
+            inventoryReads += 1;
+            return route.fulfill({
+              json: {
+                testGenome: { status: "missing", path: "/fixture/mygenomes/wgsextract-benchmark-hg19-mini" },
+                downloadsAvailable: true,
+                examples: [],
+              },
+            });
+          });
+          return observer;
+        },
+      },
+    });
+    const download = report.steps[1];
+    assert.ok(download.observedOps.some(({ op, status }) => op === "library/examples/get" && status === "succeeded"));
+    assert.equal(report.status, "failed");
+    assert.equal(report.steps[0].status, "passed");
+    assert.equal(download.status, "failed");
+    assert.match(download.error.message, /Installed/);
+    assert.ok(inventoryReads >= 2, `Expected completion-triggered inventory refresh, got ${inventoryReads} reads`);
+    assert.equal(report.network.externalRequestsBlocked, 0);
+  }
+);
