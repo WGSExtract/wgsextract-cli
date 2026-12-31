@@ -17,8 +17,10 @@ def saved_reads(root, delivery, name, first, second, *, seed, pairs, reverse=Fal
     r1, r2 = delivery / first, delivery / second
     write_read_pairs(sequence, r1, r2, range(0, pairs * 100, 100))
     for path in (r1, r2):
-        if path.suffix == ".gz":
-            path.write_bytes(gzip.compress(path.read_bytes()))
+        # The shared text writer uses CRLF on Windows; fastp emits LF. Keep
+        # synthetic input bytes deterministic without relaxing output checks.
+        payload = path.read_bytes().replace(b"\r\n", b"\n")
+        path.write_bytes(gzip.compress(payload) if path.suffix == ".gz" else payload)
     selected = (r2, r1) if reverse else (r1, r2)
     folder = root / name
     folder.mkdir(parents=True)
@@ -33,6 +35,34 @@ def saved_reads(root, delivery, name, first, second, *, seed, pairs, reverse=Fal
         encoding="utf-8",
     )
     return selected
+
+
+@pytest.mark.parametrize("extension", [".fq", ".fq.gz"])
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_saved_reads_writes_lf_fixture_bytes(tmp_path, monkeypatch, extension, newline):
+    payloads = (b"@p0\nACGT\n+\nIIII\n", b"@p0\nTGCA\n+\nIIII\n")
+
+    def write_platform_read_pairs(genome, r1, r2, starts):
+        for path, payload in zip((r1, r2), payloads, strict=True):
+            path.write_bytes(payload.replace(b"\n", newline))
+
+    # Exercise both text-writer outputs on every host, without changing the
+    # shared writer or normalizing any fastp output/assertion.
+    monkeypatch.setattr(f"{__name__}.write_read_pairs", write_platform_read_pairs)
+    selected = saved_reads(
+        tmp_path / "library",
+        tmp_path,
+        "Sample",
+        "sample_1_val_1" + extension,
+        "sample_2_val_2" + extension,
+        seed=3233,
+        pairs=1,
+    )
+    for path, expected in zip(selected, payloads, strict=True):
+        actual = path.read_bytes()
+        if extension.endswith(".gz"):
+            actual = gzip.decompress(actual)
+        assert actual == expected
 
 
 def run_saved_fastp(settings, name, flags, selected, pairs):
