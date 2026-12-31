@@ -1,6 +1,6 @@
 import type { ActiveAppScreen } from "../app-routing.ts";
 import type { GenomeFile, Person } from "../library.ts";
-import { active, groupJobs, userJobs, type Job, type Progress } from "./api.ts";
+import { active, jobsNeedingAttention, userJobs, type Job, type Progress } from "./api.ts";
 import { jobSubjects, pathKey, type JobSubject } from "./subjects.ts";
 
 export type RailJob = { job: Job; subject: JobSubject };
@@ -26,7 +26,7 @@ export function activeWork(
   const visible = userJobs(jobs);
   const subjectFor = jobSubjects(people, inventory);
   const activeJobs = visible.filter(active);
-  const { attention } = groupJobs(visible, dismissed);
+  const attention = jobsNeedingAttention(visible, dismissed);
   const live = activeJobs.filter(({ status }) => status === "running");
   const queued = activeJobs.filter(({ status }) => status === "queued");
   const withPeople = live.filter((job) => subjectFor(job).people.length > 0);
