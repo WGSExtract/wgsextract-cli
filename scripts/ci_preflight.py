@@ -20,7 +20,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 if __package__ in {None, ""}:
@@ -40,9 +40,19 @@ from scripts.ci_certify import (  # noqa: E402
     pytest_basetemp,
     pytest_worker_options,
 )
-from scripts.ci_certify_inputs import validate_npm_dependencies  # noqa: E402
+from scripts.ci_certify_inputs import (  # noqa: E402
+    digest,
+    validate_environments,
+    validate_npm_dependencies,
+)
 from scripts.ci_changes import gui_ci_routes  # noqa: E402
 from scripts.ci_github import read_many  # noqa: E402
+from scripts.ci_preflight_attempt import (  # noqa: E402
+    attempt_directory,
+    recover,
+    report_receipt,
+    run_attempt,
+)
 from scripts.ci_select_tests import ready_test_selection  # noqa: E402
 from scripts.ci_test_dependencies import repository_guard_targets  # noqa: E402
 from scripts.ci_workflow_paths import pull_request_triggers  # noqa: E402
@@ -413,6 +423,118 @@ def closed_bugs(body: Path | None, issues: list[int]) -> tuple[int, ...]:
     return tuple(sorted(found))
 
 
+def prepared_steps(steps: list[Step]) -> list[Step]:
+    """Keep the usual plan, but do not install into a warm runner."""
+    prepared = []
+    for step in steps:
+        command = list(step.command)
+        if command[:2] == ["pixi", "run"] and "--no-install" not in command:
+            command.insert(2, "--no-install")
+        if command[:2] == ["uv", "run"]:
+            command.insert(2, "--no-sync")
+        prepared.append(replace(step, command=command))
+    return prepared
+
+
+def check_ready(steps: list[Step]) -> list[str]:
+    """Probe prepared inputs without running checks or installing dependencies."""
+    gaps = []
+    environments = sorted(
+        {
+            step.command[step.command.index("-e") + 1]
+            for step in steps
+            if step.command[:2] == ["pixi", "run"] and "-e" in step.command
+        }
+    )
+    for environment in environments:
+        try:
+            validate_environments([environment])
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            gaps.append(str(error))
+    checked = set()
+    for step in steps:
+        path = host_path() if step.host_node else None
+        if shutil.which(step.command[0], path=path) is None:
+            gaps.append(f"{step.stage}/{step.name}: missing {step.command[0]}")
+        if step.ready is not None and step.ready not in checked:
+            checked.add(step.ready)
+            try:
+                step.ready()
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                gaps.append(f"{step.stage}/{step.name}: {error}")
+    return gaps
+
+
+def attempt_identity(
+    base_ref: str,
+    stages: list[str],
+    bugs: tuple[int, ...],
+    steps: list[Step],
+    workers: int | None,
+) -> dict[str, object]:
+    """Bind commits, selection and tracked dependency pins, not mutable ref names."""
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("commit or remove local changes first; CI tests commits")
+    sha = git("rev-parse", "HEAD")
+    base_tip = git("rev-parse", f"{base_ref}^{{commit}}")
+    locks = {
+        path: digest(Path(path))
+        for path in git("ls-files").splitlines()
+        if Path(path).name.endswith((".lock", "-lock.json"))
+        or Path(path).name in {"go.sum", "go.mod", "pixi.toml", "pyproject.toml"}
+    }
+    return {
+        "version": 1,
+        "sha": sha,
+        "base_tip": base_tip,
+        "base": git("merge-base", base_tip, sha),
+        "stages": stages,
+        "bugs": list(bugs),
+        "workers": workers,
+        "locks": locks,
+        "steps": [
+            {
+                "stage": step.stage,
+                "name": step.name,
+                "command": step.command,
+                "cwd": step.cwd,
+                "host_node": step.host_node,
+                "env": step.env,
+            }
+            for step in steps
+        ],
+    }
+
+
+def execute_plan(
+    steps: list[Step],
+    directory: Path,
+    workers: int | None,
+    sha: str,
+    stages: list[str],
+    started: float,
+) -> int:
+    directory.mkdir(parents=True, exist_ok=True)
+    outcomes = run_plan(steps, directory, workers)
+    failed = [outcome for outcome in outcomes if outcome.status == "failed"]
+    not_run = [outcome for outcome in outcomes if outcome.status == "not run"]
+    passed = len(outcomes) - len(failed) - len(not_run)
+    summary = (
+        f"Preflight {sha[:12]}: {passed} passed, {len(failed)} failed, "
+        f"{len(not_run)} not run in {time.monotonic() - started:.0f}s"
+    )
+    if skipped := [stage for stage in STAGES if stage not in stages]:
+        summary += f" (stages left out: {', '.join(skipped)})"
+    (directory / "summary.txt").write_text(
+        "\n".join([*map(report, outcomes), summary]) + "\n", encoding="utf-8"
+    )
+    if failed or not_run:
+        print("\nTo fix:")
+        print("\n".join(map(report, [*failed, *not_run])))
+    print(summary)
+    return 1 if failed else 2 if not_run else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -457,7 +579,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--list", action="store_true", help="Print the plan without running it."
     )
+    parser.add_argument(
+        "--check-ready",
+        action="store_true",
+        help="Check prepared tools and dependency locks without executing the plan.",
+    )
+    parser.add_argument(
+        "--attempt",
+        help="Claim a named, prepared-only one-shot run with a durable receipt.",
+    )
+    parser.add_argument(
+        "--recover",
+        action="store_true",
+        help="Read --attempt's receipt with matching inputs; never start checks.",
+    )
     args = parser.parse_args(argv)
+    if args.recover and not args.attempt:
+        parser.error("--recover requires --attempt")
+    if (args.check_ready and (args.attempt or args.list)) or (
+        args.attempt and args.list
+    ):
+        parser.error("--check-ready, --attempt and --list are separate modes")
+    attempt = attempt_directory(args.attempt) if args.attempt else None
     started = time.monotonic()
     if git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("commit or remove local changes first; CI tests commits")
@@ -467,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     bugs = closed_bugs(args.pr_body, args.bug) if "bugfix" in stages else ()
     # CI's Ubuntu lane has the widest Python selection, whatever this host is.
     head = head_selection(base, sha, "linux-x64")
-    if not head.paths:
+    if not head.paths and not (args.check_ready or args.attempt):
         print(f"Nothing changed since {args.base}.")
         return 0
     steps = [step for step in plan(head, base, sha, bugs) if step.stage in stages]
@@ -483,26 +626,37 @@ def main(argv: list[str] | None = None) -> int:
         for step in steps:
             print(f"{step.stage}/{step.name}: {' '.join(step.command)[:200]}")
         return 0
+    if args.check_ready or attempt is not None:
+        steps = prepared_steps(steps)
+    if args.check_ready:
+        gaps = check_ready(steps)
+        print("\n".join(gaps) if gaps else "Preflight inputs ready; no checks executed")
+        return 2 if gaps else 0
+    if attempt is not None:
+
+        def identity() -> dict[str, object]:
+            return attempt_identity(args.base, stages, bugs, steps, args.workers)
+
+        expected = identity()
+        if expected["sha"] != sha or expected["base"] != base:
+            raise ValueError("Preflight inputs changed while planning")
+        if args.recover:
+            return report_receipt(attempt, recover(attempt, expected))
+
+        def execute() -> int:
+            if gaps := check_ready(steps):
+                (attempt / "readiness.txt").write_text(
+                    "\n".join(gaps) + "\n", encoding="utf-8"
+                )
+                print("\n".join(gaps))
+                return 2
+            return execute_plan(steps, attempt, args.workers, sha, stages, started)
+
+        return report_receipt(
+            attempt, run_attempt(attempt, expected, execute, identity)
+        )
     directory = Path("out/preflight", sha[:12]).resolve()
-    directory.mkdir(parents=True, exist_ok=True)
-    outcomes = run_plan(steps, directory, args.workers)
-    failed = [outcome for outcome in outcomes if outcome.status == "failed"]
-    not_run = [outcome for outcome in outcomes if outcome.status == "not run"]
-    passed = len(outcomes) - len(failed) - len(not_run)
-    summary = (
-        f"Preflight {sha[:12]}: {passed} passed, {len(failed)} failed, "
-        f"{len(not_run)} not run in {time.monotonic() - started:.0f}s"
-    )
-    if skipped := [stage for stage in STAGES if stage not in stages]:
-        summary += f" (stages left out: {', '.join(skipped)})"
-    (directory / "summary.txt").write_text(
-        "\n".join([*map(report, outcomes), summary]) + "\n", encoding="utf-8"
-    )
-    if failed or not_run:
-        print("\nTo fix:")
-        print("\n".join(map(report, [*failed, *not_run])))
-    print(summary)
-    return 1 if failed else 2 if not_run else 0
+    return execute_plan(steps, directory, args.workers, sha, stages, started)
 
 
 if __name__ == "__main__":
