@@ -1,0 +1,327 @@
+{
+  "id": "impute",
+  "title": "pages.impute.title",
+  "summary": "pages.impute.summary",
+  "sidebarGroup": "sidebar.groups.tasks",
+  "iconName": "convert",
+  "textIcon": "🧬",
+  "sections": [
+    {
+      "id": "inputs",
+      "collapsible": false,
+      "title": "sections.info-bam.inputs.title",
+      "iconName": "alignment-import",
+      "textIcon": "📥",
+      "controls": [
+        {
+          "id": "impute_input_source",
+          "label": "controls.impute.source.label",
+          "kind": "dropdown",
+          "value": "chip_file",
+          "options": [
+            {
+              "id": "bam_path",
+              "title": "sidebar.groups.bam"
+            },
+            {
+              "id": "vcf_path",
+              "title": "sidebar.groups.vcf"
+            },
+            {
+              "id": "chip_file",
+              "title": "options.admixture.source.chip.title"
+            }
+          ]
+        },
+        {
+          "id": "bam_path",
+          "label": "controls.info-bam.inputs.bam_path.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.info-bam.inputs.bam_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "equals": "bam_path"
+            }
+          ]
+        },
+        {
+          "id": "vcf_path",
+          "label": "controls.vcf.vcf-inputs.vcf_path.label",
+          "kind": "path",
+          "multiple": true,
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.admixture.vcf_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "chip_file",
+          "label": "controls.cli.chip_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.chip_file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "equals": "chip_file"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "impute-file",
+      "title": "sections.impute.file.title",
+      "subtitle": "sections.impute.file.subtitle",
+      "iconName": "convert",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "impute_merge_original",
+          "label": "controls.impute.merge_original_any.label",
+          "kind": "checkboxGroup",
+          "options": [
+            {
+              "id": "--merge-original",
+              "title": "controls.impute.merge_original_any.label",
+              "selected": true
+            }
+          ],
+          "tooltip": "controls.impute.merge_original_any.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "notEquals": "bam_path"
+            }
+          ]
+        },
+        {
+          "id": "impute_chromosomes",
+          "label": "controls.impute.chromosomes.label",
+          "kind": "text",
+          "tooltip": "controls.impute.chromosomes.tooltip"
+        },
+        {
+          "id": "impute_sample",
+          "label": "controls.impute.sample.label",
+          "kind": "text",
+          "tooltip": "controls.impute.sample.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "impute_build",
+          "label": "controls.impute.build.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "hg19",
+              "title": "options.cli.value.hg19.title"
+            },
+            {
+              "id": "hg38",
+              "title": "options.cli.value.hg38.title"
+            },
+            {
+              "id": "t2t",
+              "title": "options.cli.value.t2t.title"
+            },
+            {
+              "id": "hg18",
+              "title": "options.cli.value.hg18.title"
+            }
+          ],
+          "tooltip": "controls.impute.build.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "equals": "chip_file"
+            }
+          ]
+        },
+        {
+          "id": "impute_min_gp",
+          "label": "controls.impute.min_gp.label",
+          "kind": "text",
+          "tooltip": "controls.impute.min_gp.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "impute_min_info",
+          "label": "controls.impute.min_info.label",
+          "kind": "text",
+          "tooltip": "controls.impute.min_info.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "run-impute-bam",
+          "role": "primary",
+          "resultCard": true,
+          "estimatedDurationMinutes": 45,
+          "title": "actions.impute.file.title",
+          "tooltip": "actions.impute.file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "equals": "bam_path"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "call",
+              "impute",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--chromosomes",
+                "{{impute_chromosomes}}"
+              ],
+              [
+                "--min-gp",
+                "{{impute_min_gp}}"
+              ],
+              [
+                "--min-info",
+                "{{impute_min_info}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "run-impute-vcf",
+          "role": "primary",
+          "resultCard": true,
+          "estimatedDurationMinutes": 30,
+          "title": "actions.impute.file.title",
+          "tooltip": "actions.impute.file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "equals": "vcf_path"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "call",
+              "impute",
+              "--vcf-input",
+              "{{vcf_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{impute_merge_original}}"
+              ],
+              [
+                "--chromosomes",
+                "{{impute_chromosomes}}"
+              ],
+              [
+                "--sample",
+                "{{impute_sample}}"
+              ],
+              [
+                "--min-gp",
+                "{{impute_min_gp}}"
+              ],
+              [
+                "--min-info",
+                "{{impute_min_info}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "run-impute-raw",
+          "role": "primary",
+          "resultCard": true,
+          "estimatedDurationMinutes": 30,
+          "title": "actions.impute.file.title",
+          "tooltip": "actions.impute.file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "impute_input_source",
+              "equals": "chip_file"
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "call",
+              "impute",
+              "--raw-input",
+              "{{chip_file}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{impute_merge_original}}"
+              ],
+              [
+                "--chromosomes",
+                "{{impute_chromosomes}}"
+              ],
+              [
+                "--build",
+                "{{impute_build}}"
+              ],
+              [
+                "--min-gp",
+                "{{impute_min_gp}}"
+              ],
+              [
+                "--min-info",
+                "{{impute_min_info}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

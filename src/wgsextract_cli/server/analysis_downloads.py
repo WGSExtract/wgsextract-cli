@@ -203,23 +203,12 @@ def _ancestry_reference_files(
         (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
     ]
     if params.paint:
-        from wgsextract_cli.core.raw.reader import is_cfasta_path
-        from wgsextract_cli.core.variant_files import is_vcf_path
-
-        input_str = str(params.input) if params.input else ""
-        lower = input_str.lower()
-        is_chip_input = not input_str or (
-            not lower.endswith((".bam", ".cram", ".sam"))
-            and not is_cfasta_path(input_str)
-            and not is_vcf_path(input_str)
-        )
-        if is_chip_input:
-            files += [
-                (
-                    ancestry_reference.PAINTING_URL,
-                    ancestry_reference.painting_path(library),
-                ),
-            ]
+        files += [
+            (
+                ancestry_reference.PAINTING_URL,
+                ancestry_reference.painting_path(library),
+            ),
+        ]
     return files
 
 
@@ -236,13 +225,32 @@ def _pgs_reference_files(params: HealthPgsParams) -> list[tuple[str, Path]]:
     ]
 
 
+def _effective_pgs_build(params: HealthPgsParams) -> str:
+    if params.build is not None:
+        return params.build
+    from wgsextract_cli.core.pgs_inputs import resolve_pgs_input_build
+    from wgsextract_cli.core.raw.reader import is_cfasta_path
+    from wgsextract_cli.core.variant_files import is_vcf_path
+
+    try:
+        is_cfasta = is_cfasta_path(params.input)
+        return resolve_pgs_input_build(
+            params.input,
+            params.build,
+            is_cfasta=is_cfasta,
+            is_microarray=not is_cfasta and not is_vcf_path(params.input),
+        )
+    except Exception:
+        return "GRCh38"
+
+
 def _pgs_needs_calibration(
     params: HealthPgsParams, *, will_refresh: bool = False
 ) -> bool | None:
     from wgsextract_cli.core.pgs_reference import needs_calibration_reference_for
 
     return needs_calibration_reference_for(
-        build=params.build or "GRCh38",
+        build=_effective_pgs_build(params),
         scoring_file=params.scoring_file,
         pgs_id=params.pgs_id,
         pgs_ids=params.pgs_ids,
@@ -330,22 +338,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         if not ids:
             return []
         folder = (pgs_params.outdir or pgs_params.input.parent) / "pgs_catalog"
-        effective_build = pgs_params.build
-        if effective_build is None:
-            from wgsextract_cli.core.pgs_inputs import resolve_pgs_input_build
-            from wgsextract_cli.core.raw.reader import is_cfasta_path
-            from wgsextract_cli.core.variant_files import is_vcf_path
-
-            try:
-                is_cfasta = is_cfasta_path(pgs_params.input)
-                effective_build = resolve_pgs_input_build(
-                    pgs_params.input,
-                    pgs_params.build,
-                    is_cfasta=is_cfasta,
-                    is_microarray=not is_cfasta and not is_vcf_path(pgs_params.input),
-                )
-            except Exception:
-                effective_build = "GRCh38"
+        effective_build = _effective_pgs_build(pgs_params)
         for id in ids:
             files.extend(
                 [

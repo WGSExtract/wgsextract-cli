@@ -218,6 +218,9 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
             )
         except Exception:
             effective_build = "GRCh38"
+    from dataclasses import replace as _replace
+
+    params = _replace(params, build=effective_build)
     missing: list[Asset] = []
     if not params.scoring_file:
         ids = selected_pgs_ids(params, strict=False)

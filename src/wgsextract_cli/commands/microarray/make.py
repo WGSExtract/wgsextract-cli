@@ -284,7 +284,7 @@ def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
                     m_params = (meta.get("provenance") or {}).get("params") or {}
                     c_dp = int(m_params.get("min_dp") or 0)
                     c_gq = int(m_params.get("min_gq") or 0)
-                    thresholds_ok = c_dp >= req_dp and c_gq >= req_gq
+                    thresholds_ok = c_dp == req_dp and c_gq == req_gq
                 except (OSError, ValueError, TypeError):
                     thresholds_ok = False
             if not thresholds_ok:
@@ -840,25 +840,32 @@ def _output_units(
     keeps something of its own: the combined kit (not kept beside AADR files,
     which are called in a scratch directory) or the genotype table."""
 
+    from wgsextract_cli.core.result_files import manifest_dir_for
+
+    sidecar_dir = (
+        manifest_dir_for(outdir)
+        if Path(outdir).name.lower() in {"wgsev6", "wgse"}
+        else Path(outdir)
+    )
     units: dict[str, reuse.Unit] = {}
     formats: dict[str, str] = {}
     if not aadr or table_format:
         units[reuse.COMBINED] = reuse.Unit(
             reuse.COMBINED,
-            Path(outdir, f"{base_name}_CombinedKit.txt{reuse.SIDECAR_SUFFIX}"),
+            sidecar_dir / f"{base_name}_CombinedKit.txt{reuse.SIDECAR_SUFFIX}",
             {"table_format": table_format},
         )
     for item in params.formats.split(","):
         if panel := aadr_panel(item):
             key = f"aadr_{panel}"
-            sidecar = Path(outdir, f"{base_name}_AADR_{panel}{reuse.SIDECAR_SUFFIX}")
+            sidecar = sidecar_dir / f"{base_name}_AADR_{panel}{reuse.SIDECAR_SUFFIX}"
             extra: dict[str, object] = {
                 "aadr_sample_id": params.aadr_sample_id,
                 "aadr_sex": params.aadr_sex,
             }
         elif real := resolve_format_key(item):
             key = real
-            sidecar = Path(outdir, f"{base_name}_{real}.zip{reuse.SIDECAR_SUFFIX}")
+            sidecar = sidecar_dir / f"{base_name}_{real}.zip{reuse.SIDECAR_SUFFIX}"
             extra = {"indel_manifest": reuse.file_identity(indel_bindings.get(real))}
         else:
             continue

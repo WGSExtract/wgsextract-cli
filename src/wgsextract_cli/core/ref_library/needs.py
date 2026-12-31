@@ -747,21 +747,7 @@ def ancestry_reference_need(
 
     ref = _given_path(args, "ref")
     reflib = ancestry_reference.library_for(ref)
-    paint = getattr(args, "paint", None)
-    input_path = _given_path(args, "input")
-    is_chip_input = False
-    if input_path:
-        from wgsextract_cli.core.raw.reader import is_cfasta_path
-        from wgsextract_cli.core.variant_files import is_vcf_path
-
-        lower = input_path.lower()
-        is_alignment = lower.endswith((".bam", ".cram", ".sam"))
-        is_chip_input = (
-            not is_alignment
-            and not is_cfasta_path(input_path)
-            and not is_vcf_path(input_path)
-        )
-    needs_painting = bool(paint) and (is_chip_input or not input_path)
+    needs_painting = bool(getattr(args, "paint", None))
     if ancestry_reference.installed(reflib) and (
         not needs_painting or ancestry_reference.painting_installed(reflib)
     ):

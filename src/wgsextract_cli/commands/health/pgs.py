@@ -64,15 +64,19 @@ def _vcf_header_matches_imputed_sample(vcf_path: Path, expected_sample: str) -> 
     return False
 
 
-def _manifest_matches_raw_imputation(vcf_path: Path, raw_input: Path) -> bool | None:
-    """Verify a sibling result manifest when present: returns ``True`` if it
-    confirms *vcf_path* was imputed from *raw_input*, ``False`` if it conflicts
-    or failed, or ``None`` if no manifest exists."""
+def _manifest_matches_raw_imputation(vcf_path: Path, raw_input: Path) -> bool:
+    """Require a successful sibling result manifest confirming *vcf_path* was
+    imputed from the current *raw_input* (matching path, size, and mtime)."""
+    from wgsextract_cli.core import online_only, read_scope
     from wgsextract_cli.core.results import manifest_path_for
 
     manifest = manifest_path_for(vcf_path)
-    if not manifest.is_file():
-        return None
+    if (
+        not read_scope.may_follow(manifest)
+        or not online_only.may_read(manifest)
+        or not manifest.is_file()
+    ):
+        return False
     try:
         payload = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -80,17 +84,37 @@ def _manifest_matches_raw_imputation(vcf_path: Path, raw_input: Path) -> bool | 
     if payload.get("status") != "ok":
         return False
     raw_resolved = str(raw_input.expanduser().resolve())
+    raw_stat = raw_input.stat() if raw_input.is_file() else None
     inputs = payload.get("inputs") or []
+    matched_input = False
+    for item in inputs:
+        if not isinstance(item, dict) or item.get("role") != "raw_input":
+            continue
+        if str(Path(str(item.get("path", ""))).expanduser().resolve()) != raw_resolved:
+            continue
+        if raw_stat is not None:
+            recorded_size = item.get("size_bytes")
+            if recorded_size is not None and int(recorded_size) != raw_stat.st_size:
+                return False
+        matched_input = True
+        break
+    if not matched_input:
+        return False
+    vcf_resolved = str(vcf_path.expanduser().resolve())
+    vcf_size = vcf_path.stat().st_size
+    outputs = payload.get("outputs") or []
     return any(
         isinstance(item, dict)
-        and item.get("role") == "raw_input"
-        and str(Path(str(item.get("path", ""))).expanduser().resolve()) == raw_resolved
-        for item in inputs
+        and item.get("role") == "imputed_variants"
+        and str(Path(str(item.get("path", ""))).expanduser().resolve()) == vcf_resolved
+        and (item.get("size_bytes") is None or int(item["size_bytes"]) == vcf_size)
+        for item in outputs
     )
 
 
 def _find_existing_imputed_vcf(raw_input: Path, outdir: Path) -> Path | None:
     """Locate an existing imputed VCF previously created from *raw_input*."""
+    from wgsextract_cli.core import online_only, read_scope
     from wgsextract_cli.core.microarray.raw_to_vcf import _sanitize_sample_name
 
     stem = input_stem(raw_input)
@@ -105,12 +129,13 @@ def _find_existing_imputed_vcf(raw_input: Path, outdir: Path) -> Path | None:
         raw_input.parent / "imputed.vcf.gz",
     )
     for candidate in candidates:
+        if not read_scope.may_follow(candidate) or not online_only.may_read(candidate):
+            continue
         if not _vcf_header_matches_imputed_sample(candidate, expected_sample):
             continue
         if candidate.stat().st_mtime < raw_mtime:
             continue
-        manifest_ok = _manifest_matches_raw_imputation(candidate, raw_input)
-        if manifest_ok is False:
+        if not _manifest_matches_raw_imputation(candidate, raw_input):
             continue
         return candidate
     return None
@@ -342,8 +367,19 @@ def needs_calibration_reference(
     without treating them as required in estimates. A cached online-only
     Catalog file falls back to its ID.
     """
+    effective_build = params.build
+    if effective_build is None:
+        try:
+            is_cfasta = is_cfasta_path(params.input)
+            effective_build = _resolve_pgs_build(
+                params,
+                is_cfasta=is_cfasta,
+                is_microarray=_is_microarray_raw(params.input),
+            )
+        except Exception:
+            effective_build = "GRCh38"
     return pgs_reference.needs_calibration_reference_for(
-        build=params.build or "GRCh38",
+        build=effective_build,
         scoring_file=params.scoring_file,
         pgs_id=params.pgs_id,
         pgs_ids=params.pgs_ids,

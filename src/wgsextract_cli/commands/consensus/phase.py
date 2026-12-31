@@ -17,6 +17,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.microarray.raw_parse import raw_stem
+from wgsextract_cli.core.output_location import reports_dir_for
 from wgsextract_cli.core.raw.cfasta_phase import phase_cfasta_trio
 from wgsextract_cli.core.raw.cfasta_phase_render import (
     render_phase_html,
@@ -79,10 +80,12 @@ def run_raw_phase(params: ConsensusPhaseParams) -> None:
         stem = raw_stem(proband_path)
         ext = microarray_output_suffix(proband_path)
 
+    report_dir = reports_dir_for(folder)
+    report_dir.mkdir(parents=True, exist_ok=True)
     mat_out = folder / f"{stem}_maternal{ext}"
     pat_out = folder / f"{stem}_paternal{ext}"
-    tsv_out = folder / f"{stem}_phase.tsv"
-    html_out = folder / f"{stem}_phase.html"
+    tsv_out = report_dir / f"{stem}_phase.tsv"
+    html_out = report_dir / f"{stem}_phase.html"
     protected = _protected_phase_inputs(proband_path, mother_path, father_path)
     for out_file in (mat_out, pat_out):
         _reject_output_input_collisions(

@@ -353,7 +353,9 @@ def curated_catalog_installed(reflib: str | None = None) -> bool:
 
     root = catalog_folder(reflib)
     return all(
-        (root / f"{pgs_id}_{BUILD}.txt.gz").is_file() for pgs_id in pgs.CURATED.values()
+        (root / f"{pgs_id}_{BUILD}.txt.gz").is_file()
+        and (root / f"{pgs_id}.json").is_file()
+        for pgs_id in pgs.CURATED.values()
     )
 
 

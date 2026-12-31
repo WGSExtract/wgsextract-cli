@@ -37,6 +37,7 @@ from wgsextract_cli.core.microarray.templates import (
     convert_to_vendor_format,
     format_provenance_line,
 )
+from wgsextract_cli.core.output_location import reports_dir_for
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.result_card import set_card_html
 from wgsextract_cli.core.results import current_result, human_output
@@ -200,8 +201,10 @@ def run_microarray_merge(params: MicroarrayMergeParams) -> None:
     roots = _template_roots(str(params.ref) if params.ref else None)
 
     folder, stem, superkit_path = _resolve_output_targets(params, input_paths[0])
-    conflicts_path = folder / f"{stem}_conflicts.tsv"
-    html_path = folder / f"{stem}_merge.html"
+    report_dir = reports_dir_for(folder)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    conflicts_path = report_dir / f"{stem}_conflicts.tsv"
+    html_path = report_dir / f"{stem}_merge.html"
 
     # When only vendor styles are requested (and not the bare default or sole
     # 23andMe), write one union file per selected vendor style; otherwise write

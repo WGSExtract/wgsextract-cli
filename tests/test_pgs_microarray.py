@@ -69,6 +69,34 @@ def test_pgs_microarray_reuses_existing_imputed_vcf(
     outdir = tmp_path / "out"
     outdir.mkdir()
     existing = _make_imputed_vcf(outdir / "chip_sample_imputed.vcf.gz")
+    import json
+
+    from wgsextract_cli.core.results import manifest_path_for
+
+    manifest_file = manifest_path_for(existing)
+    manifest_file.parent.mkdir(parents=True, exist_ok=True)
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "inputs": [
+                    {
+                        "role": "raw_input",
+                        "path": str(raw),
+                        "size_bytes": raw.stat().st_size,
+                    }
+                ],
+                "outputs": [
+                    {
+                        "role": "imputed_variants",
+                        "path": str(existing),
+                        "size_bytes": existing.stat().st_size,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
 
     def fail_if_called(*_args: object, **_kwargs: object) -> CommandResult:
         raise AssertionError(

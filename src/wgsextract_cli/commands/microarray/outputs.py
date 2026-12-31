@@ -15,6 +15,7 @@ from wgsextract_cli.commands.microarray.combined import (
     record_kept,
     record_kit,
     record_liftover,
+    zip_aadr,
     zip_kit,
 )
 from wgsextract_cli.core import read_scope
@@ -228,6 +229,10 @@ def _convert_microarray_outputs(
                 WGSExtractError,
             ) as e:
                 raise WGSExtractError(f"Failed to generate AADR {panel}: {e}") from e
+            try:
+                zip_aadr(output_prefix)
+            except OSError as e:
+                raise WGSExtractError(f"Failed to zip AADR {panel}: {e}") from e
             record_aadr(outdir, base_name, panel)
             written_panels.add(panel)
             continue

@@ -22,6 +22,7 @@ from wgsextract_cli.commands.microarray.combined import (
     record_aadr,
     record_kit,
     record_microarray_run,
+    zip_aadr,
     zip_kit,
 )
 from wgsextract_cli.commands.microarray.vcf import (
@@ -526,9 +527,14 @@ def run_chm13(
         if provenance_line:
             destination.write(provenance_line.rstrip("\r\n") + "\n")
         destination.write("# RSID\tCHROM\tPOS\tRESULT\n")
+        from wgsextract_cli.core.output_location import reports_dir_for
+
+        reasons_dir = reports_dir_for(combined.parent)
+        if quality.call_reasons:
+            reasons_dir.mkdir(parents=True, exist_ok=True)
         reasons = (
             stack.enter_context(
-                combined.with_name(combined.stem + "_reasons.tsv").open(
+                (reasons_dir / (combined.stem + "_reasons.tsv")).open(
                     "w", encoding="utf-8", newline="\n"
                 )
             )
@@ -567,15 +573,17 @@ def run_chm13(
     for fmt_key in dict.fromkeys(params.formats.split(",")):
         panel = aadr_panel(fmt_key)
         if panel:
+            aadr_prefix = str(Path(outdir, f"{base}_AADR_{panel}"))
             write_aadr_outputs(
                 panel,
                 str(combined),
-                str(Path(outdir, f"{base}_AADR_{panel}")),
+                aadr_prefix,
                 sample_id=params.aadr_sample_id,
                 sex=params.aadr_sex,
                 reflib_dir=aadr_root,
                 provenance_line=provenance_line,
             )
+            zip_aadr(aadr_prefix)
             record_aadr(outdir, base, panel)
             continue
         real_format = resolve_format_key(fmt_key)
@@ -618,7 +626,15 @@ def run_chm13(
             },
         )
         record_kit(zip_kit(kit), real_format, tallies[real_format])
-    report = Path(outdir, f"{base}_CHM13_report.json")
+    from wgsextract_cli.core.result_files import manifest_dir_for
+
+    report_parent = (
+        manifest_dir_for(outdir)
+        if Path(outdir).name.lower() in {"wgsev6", "wgse"}
+        else Path(outdir)
+    )
+    report_parent.mkdir(parents=True, exist_ok=True)
+    report = report_parent / f"{base}_CHM13_report.json"
     report.write_text(
         json.dumps(
             {

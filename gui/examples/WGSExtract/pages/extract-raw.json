@@ -328,14 +328,6 @@
       "advancedOnly": true,
       "controls": [
         {
-          "id": "cfa_phase_child",
-          "label": "controls.cli.cfa_phase_child.label",
-          "kind": "path",
-          "pathType": "file",
-          "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.cfa_phase_child.tooltip"
-        },
-        {
           "id": "cfa_phase_mother",
           "label": "controls.cli.cfa_phase_mother.label",
           "kind": "path",
@@ -390,7 +382,45 @@
               "consensus",
               "phase",
               "--input",
-              "{{cfa_phase_child}}"
+              "{{cfasta_info_file}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mother",
+                "{{cfa_phase_mother}}"
+              ],
+              [
+                "--father",
+                "{{cfa_phase_father}}"
+              ],
+              [
+                "--unphased",
+                "{{cfa_phase_unphased}}"
+              ],
+              [
+                "--region",
+                "{{cfa_phase_region}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "raw-phase-chip",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.raw-phase-chip.title",
+          "tooltip": "actions.cli.raw-phase-chip.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "consensus",
+              "phase",
+              "--input",
+              "{{chip_file}}"
             ],
             "optionalArguments": [
               [

@@ -595,12 +595,18 @@ def _run_vep_on_input(
                         move_file(
                             vep_output + suffix, str(Path(work, "report" + suffix))
                         )
+            from wgsextract_cli.core.output_location import reports_dir_for
+
+            out_path = Path(output_file)
+            report_dir = reports_dir_for(out_path.parent)
+            report_dir.mkdir(parents=True, exist_ok=True)
             for suffix in ("_summary.html", "_warnings.txt"):
                 report = Path(work, "report" + suffix)
+                dest = report_dir / (out_path.name + suffix)
                 if report.exists():
-                    move_file(str(report), output_file + suffix)
+                    move_file(str(report), str(dest))
                 else:
-                    Path(output_file + suffix).unlink(missing_ok=True)
+                    dest.unlink(missing_ok=True)
     except _VepCacheMissingError:
         raise
     except (OSError, subprocess.SubprocessError, WGSExtractError, ValueError) as e:
@@ -617,15 +623,20 @@ def _run_vep_on_input(
 
 
 def _record_vep_outputs(output_file: str, final_output: str, fmt: str) -> None:
+    from wgsextract_cli.core.output_location import reports_dir_for
+
     result = current_result()
     metrics = {"variants": vcf_record_count(final_output)} if fmt == "vcf" else None
     result.add_output(final_output, "vep_annotated", metrics=metrics)
+    out_path = Path(output_file)
+    report_dir = reports_dir_for(out_path.parent)
     for suffix, role in (
         ("_summary.html", "vep_summary"),
         ("_warnings.txt", "vep_warnings"),
     ):
-        if Path(output_file + suffix).is_file():
-            result.add_output(output_file + suffix, role)
+        report_path = report_dir / (out_path.name + suffix)
+        if report_path.is_file():
+            result.add_output(str(report_path), role)
 
 
 def _expanded(params: AnnotateVepParams) -> AnnotateVepParams:
