@@ -19,6 +19,7 @@ import random
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import zlib
 from collections.abc import Callable
@@ -337,11 +338,11 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
         index = root / "reference.mmi"
         command("-d", index, reference)
         return record_lines(command("-a", "-t", "1", index, fastq))
-    if name in {"bwa", "wgse-bwa"} or name.startswith("bwa-mem2"):
+    if name in {"bwa", "wgse-bwa", "wgse-bwa-mem2"} or name.startswith("bwa-mem2"):
         command("index", reference)
         suffixes = (
             (".0123", ".ann", ".amb", ".bwt.2bit.64", ".pac")
-            if name.startswith("bwa-mem2")
+            if name == "wgse-bwa-mem2" or name.startswith("bwa-mem2")
             else (".bwt", ".sa", ".ann", ".amb", ".pac")
         )
         if not all(Path(str(reference) + suffix).is_file() for suffix in suffixes):
@@ -349,7 +350,7 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
                 f"{name} did not publish its reference indexes beside the input"
             )
         records = record_lines(command("mem", "-t", "1", reference, fastq))
-        if not name.startswith("bwa-mem2"):
+        if name != "wgse-bwa-mem2" and not name.startswith("bwa-mem2"):
             mate = root / "mates.fq"
             mate_read = sequence[350:500].translate(str.maketrans("ACGT", "TGCA"))[::-1]
             mate.write_bytes(
@@ -490,6 +491,11 @@ def refuses(executable: Path, *args: object, cwd: Path, reason: bytes) -> None:
 
 
 def qualify_posix(executable: Path, root: Path) -> dict[str, object]:
+    if executable.stem == "wgse-bwa-mem2":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "native/tests"))
+        from test_mem2_index_paths import qualify
+
+        return qualify(executable, root)
     if executable.stem not in {"bwa", "wgse-bwa"}:
         raise ValueError(f"No path qualification for {executable.stem} on this system")
     cwd = root / "cwd"
