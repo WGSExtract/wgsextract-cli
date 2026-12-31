@@ -168,7 +168,6 @@
       <text x="18" y="558" class="dg-muted">{message("next.ui.routes.dna.most-cells-carry-two-sets")}</text>
     </svg>
     <figcaption>
-      <strong>{message("next.ui.routes.dna.illustration")}</strong>
       {message("next.ui.routes.dna.the-billion-figure-describes-roughly-one")}
     </figcaption>
   </figure>

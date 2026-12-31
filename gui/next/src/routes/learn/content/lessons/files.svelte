@@ -120,7 +120,6 @@
     </text>
   </svg>
   <figcaption>
-    <strong>{message("next.ui.routes.files.illustration")}</strong>
     {message("next.ui.routes.files.original-reads-hold-the-full-evidence")}
   </figcaption>
 </figure>

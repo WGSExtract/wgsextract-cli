@@ -266,6 +266,6 @@ test("#2301: YFull resolves <name> placeholder to the chosen source stem across 
   setLocale("pt-BR");
   assert.equal(
     message("next.ui.tools.trioSources.role-file-path", { role: message("next.data.recipe.child") }),
-    "Caminho do arquivo para Criança"
+    "Caminho do arquivo para Filho(a)"
   );
 });

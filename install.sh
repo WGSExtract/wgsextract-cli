@@ -195,6 +195,10 @@ install_embedded_pixi() {
             rm -rf "$pixi_work_dir"
             fail "Downloaded Pixi archive did not contain a pixi binary."
         fi
+        if ! chmod +x "$pixi_binary"; then
+            rm -rf "$pixi_work_dir"
+            fail "Could not make Pixi executable."
+        fi
         if ! mv "$pixi_binary" "$pixi_bin_dir/pixi"; then
             rm -rf "$pixi_work_dir"
             fail "Could not install Pixi into $pixi_bin_dir."
@@ -210,6 +214,10 @@ install_embedded_pixi() {
         if ! verify_pixi_download "$pixi_binary" "${pixi_asset%.tar.gz}"; then
             rm -rf "$pixi_work_dir"
             fail "Pixi binary SHA-256 verification failed."
+        fi
+        if ! chmod +x "$pixi_binary"; then
+            rm -rf "$pixi_work_dir"
+            fail "Could not make Pixi executable."
         fi
         mv "$pixi_binary" "$pixi_bin_dir/pixi" || fail "Could not install verified Pixi."
     fi
@@ -727,6 +735,10 @@ esac
 log ""
 
 PIXI="${PIXI:-}"
+PIXI_EXPLICIT=0
+if [ -n "$PIXI" ]; then
+    PIXI_EXPLICIT=1
+fi
 PIXI_INSTALLED_BY_SETUP=0
 PIXI_INSTALL_ROOT=""
 PIXI_BIN_DIR=""
@@ -946,12 +958,53 @@ if [ -z "$PIXI" ]; then
     fi
 fi
 
-if grep -Eq '^[[:space:]]*requires-pixi([[:space:]]|=)' "$SOURCE_DIR/pixi.toml"; then
-    # Pixi enforces the full version range when it loads the manifest.
-    minimum_pixi="$(sed -n 's/^[[:space:]]*requires-pixi[[:space:]]*=[[:space:]]*"[[:space:]]*>=[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*[,"][^#]*\(#.*\)\{0,1\}$/\1/p' "$SOURCE_DIR/pixi.toml")"
-    [ -n "$minimum_pixi" ] || fail "Cannot read the minimum Pixi version from pixi.toml."
-    installed_pixi="$("$PIXI" --version)" || fail "Could not run Pixi at $PIXI. Repair this installation and rerun setup."
-    if ! printf '%s\n' "$installed_pixi" | awk -v minimum="$minimum_pixi" '
+canonical_dir_path() {
+    dir_path="$(absolute_path "$1")"
+    if [ -d "$dir_path" ]; then
+        dir_path="$(CDPATH= cd "$dir_path" 2>/dev/null && pwd -P)" || dir_path="$(absolute_path "$1")"
+    fi
+    trim_trailing_slashes "$dir_path"
+}
+
+canonical_file_path() {
+    file_path="$(absolute_path "$1")"
+    parent_dir="$(dirname "$file_path")"
+    if [ -d "$parent_dir" ]; then
+        parent_dir="$(CDPATH= cd "$parent_dir" 2>/dev/null && pwd -P)" || parent_dir="$(dirname "$file_path")"
+    fi
+    printf '%s/%s\n' "$(trim_trailing_slashes "$parent_dir")" "$(basename "$file_path")"
+}
+
+is_owned_pixi() {
+    [ "$PIXI_EXPLICIT" = "0" ] || return 1
+    [ ! -L "$1" ] || return 1
+    candidate_pixi="$(canonical_file_path "$1")"
+
+    # Embedded Pixi inside this installation: reject symlinks along the
+    # embedded path so a symlinked $INSTALL_DIR/.pixi cannot redirect into
+    # an external user Pixi home.
+    if [ ! -L "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR/.pixi" ] &&
+        [ ! -L "$INSTALL_DIR/.pixi/bin" ] && [ ! -L "$INSTALL_DIR/.pixi/bin/pixi" ]; then
+        embedded_root="$(canonical_dir_path "$INSTALL_DIR")"
+        if [ "$candidate_pixi" = "$embedded_root/.pixi/bin/pixi" ]; then
+            return 0
+        fi
+    fi
+
+    # External Pixi destinations (such as ~/.pixi or overridden WGSEXTRACT_PIXI_HOME)
+    # require an explicit ownership record from an earlier install.
+    if [ -n "$CREATED_USER_PIXI_HOME" ] &&
+        [ ! -L "$CREATED_USER_PIXI_HOME" ] &&
+        [ ! -L "$CREATED_USER_PIXI_HOME/bin" ] &&
+        [ ! -L "$CREATED_USER_PIXI_HOME/bin/pixi" ] &&
+        [ "$candidate_pixi" = "$(canonical_file_path "$CREATED_USER_PIXI_HOME/bin/pixi")" ]; then
+        return 0
+    fi
+    return 1
+}
+
+pixi_meets_minimum() {
+    printf '%s\n' "$1" | awk -v minimum="$2" '
         /^pixi [0-9]+\.[0-9]+\.[0-9]+([-+][[:alnum:].+-]+)?$/ {
             release = $2
             sub(/[-+].*$/, "", release)
@@ -964,8 +1017,38 @@ if grep -Eq '^[[:space:]]*requires-pixi([[:space:]]|=)' "$SOURCE_DIR/pixi.toml";
             exit ($2 ~ /^[^-+]+-/)
         }
         { exit 1 }
-    '; then
-        fail "Pixi >=$minimum_pixi is required; found $installed_pixi at $PIXI. Update that Pixi installation (for example with '$PIXI self-update'), then rerun setup. Your Pixi installation was not changed."
+    '
+}
+
+if grep -Eq '^[[:space:]]*requires-pixi([[:space:]]|=)' "$SOURCE_DIR/pixi.toml"; then
+    # Pixi enforces the full version range when it loads the manifest.
+    minimum_pixi="$(sed -n 's/^[[:space:]]*requires-pixi[[:space:]]*=[[:space:]]*"[[:space:]]*>=[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*[,"][^#]*\(#.*\)\{0,1\}$/\1/p' "$SOURCE_DIR/pixi.toml")"
+    [ -n "$minimum_pixi" ] || fail "Cannot read the minimum Pixi version from pixi.toml."
+    if installed_pixi="$("$PIXI" --version)"; then
+        version_ok=0
+        if pixi_meets_minimum "$installed_pixi" "$minimum_pixi"; then
+            version_ok=1
+        fi
+    else
+        installed_pixi=""
+        version_ok=0
+        if ! is_owned_pixi "$PIXI"; then
+            fail "Could not run Pixi at $PIXI. Repair this installation and rerun setup."
+        fi
+    fi
+    if [ "$version_ok" -eq 0 ]; then
+        if is_owned_pixi "$PIXI"; then
+            log "Pixi at $PIXI is older than >=$minimum_pixi (${installed_pixi:-unknown version}); updating WGS Extract's Pixi..."
+            WGSEXTRACT_PIXI_BIN_DIR="$(dirname "$PIXI")"
+            install_embedded_pixi
+            PIXI_INSTALLED_BY_SETUP=1
+            installed_pixi="$("$PIXI" --version)" || fail "Could not run updated Pixi at $PIXI. Repair this installation and rerun setup."
+            if ! pixi_meets_minimum "$installed_pixi" "$minimum_pixi"; then
+                fail "Pixi >=$minimum_pixi is required; updated Pixi at $PIXI reported $installed_pixi."
+            fi
+        else
+            fail "Pixi >=$minimum_pixi is required; found $installed_pixi at $PIXI. Update that Pixi installation (for example with '$PIXI self-update'), then rerun setup. Your Pixi installation was not changed."
+        fi
     fi
 fi
 

@@ -170,8 +170,8 @@
   <ExamplePanel
     id="reference-panel-example"
     title={message("next.ui.routes.ancestry.example-reading-an-ancestry-interval")}
-    note="In this fictional example, a model estimates 52% for its European component (47–57% resampling interval). That describes a match to this reference panel, not an ethnicity."
-    disclosure="Compare two reference panels"
+    note={message("next.ui.routes.ancestry.example-note")}
+    disclosure={message("next.ui.routes.ancestry.example-disclosure")}
   >
     <dl>
       <dt>{message("next.ui.routes.ancestry.within-this-panel")}</dt>

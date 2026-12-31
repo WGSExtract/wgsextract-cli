@@ -171,8 +171,10 @@ function setupGlobalStatusMessage() {
     switch (state.setupRun?.status) {
         case "running":
             return state.labels.setupRunningTitle ?? "Running setup...";
-        case "failed":
-            return state.labels.setupStatusFailedTitle ?? "Setup failed. Review command output for details.";
+        case "failed": {
+            const detail = typeof state.setupRun.error === "string" ? state.setupRun.error.trim() : "";
+            return detail || (state.labels.setupStatusFailedTitle ?? "Setup failed. Review command output for details.");
+        }
         default:
             return state.labels.setupStatusReadyTitle ?? "Review and run the setup steps.";
     }
