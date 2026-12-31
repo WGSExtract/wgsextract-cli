@@ -117,8 +117,8 @@
   <ExamplePanel
     id="review-stars-example"
     title={message("next.ui.routes.health.example-review-stars-and-read-support")}
-    note="These records are fictional. Review stars describe how a classification was reviewed, not whether a variant is present in your reads."
-    disclosure="Compare review stars and evidence"
+    note={message("next.ui.routes.health.example-note")}
+    disclosure={message("next.ui.routes.health.example-disclosure")}
   >
     <dl>
       <dt>{message("next.ui.routes.health.pathogenic-three-stars-condition-a")}</dt>

@@ -170,8 +170,8 @@
   <ExamplePanel
     id="read-support-example"
     title={message("next.ui.routes.variants.example-three-patterns-in-aligned-reads")}
-    note="These invented read patterns illustrate what to inspect. They are not thresholds or results from the viewer."
-    disclosure="Compare read patterns"
+    note={message("next.ui.routes.variants.example-note")}
+    disclosure={message("next.ui.routes.variants.example-disclosure")}
   >
     <dl>
       <dt>{message("next.ui.routes.variants.only-one-strand")}</dt>

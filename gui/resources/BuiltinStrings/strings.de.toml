@@ -6241,6 +6241,8 @@
 "next.ui.routes.ancestry.donors" = "(2.504–3.202 Spender)."  # i18n-source-hash:69097bbe
 "next.ui.routes.ancestry.each-copy-mixes-earlier-ancestors" = "Jede Kopie vereint DNA früherer Vorfahren."  # i18n-source-hash:86c9d017
 "next.ui.routes.ancestry.each-transmitted-copy-mixes-earlier-ancestors" = "Jede weitergegebene Kopie vereint DNA früherer Vorfahren; die farbigen Blöcke sind nur Beispiele."  # i18n-source-hash:27cccf13
+"next.ui.routes.ancestry.example-disclosure" = "Zwei Referenzpanels vergleichen"  # i18n-source-hash:a65357cd
+"next.ui.routes.ancestry.example-note" = "In diesem erfundenen Beispiel schätzt ein Modell seine europäische Komponente auf 52 % (Resampling-Intervall 47–57 %). Das beschreibt eine Übereinstimmung mit diesem Referenzpanel, keine ethnische Zugehörigkeit."  # i18n-source-hash:fa5909ef
 "next.ui.routes.ancestry.example-reading-an-ancestry-interval" = "Beispiel: ein Abstammungsintervall lesen"  # i18n-source-hash:423cf902
 "next.ui.routes.ancestry.father" = "Vater"  # i18n-source-hash:922561ee
 "next.ui.routes.ancestry.fictional-family" = "Fiktive Familie."  # i18n-source-hash:1b2d5a31
@@ -6513,6 +6515,8 @@
 "next.ui.routes.health.cytochrome-p450-d6-and-human-leukocyte" = "(Cytochrom P450 2D6) und die Loci des humanen Leukozytenantigens ("  # i18n-source-hash:2ff396f2
 "next.ui.routes.health.evidence-categories-not-a-risk-score" = "Evidenzkategorien, kein Risiko-Score"  # i18n-source-hash:855da6d9
 "next.ui.routes.health.evidence-rules-labs-use-to-classify" = "), nach denen Labore Varianten anhand der Evidenz klassifizieren."  # i18n-source-hash:88d7d19c
+"next.ui.routes.health.example-disclosure" = "Sterne und Evidenz vergleichen"  # i18n-source-hash:0b289e99
+"next.ui.routes.health.example-note" = "Diese Einträge sind erfunden. Die Sterne beschreiben, wie eine Einstufung geprüft wurde, nicht, ob eine Variante in Ihren Reads vorkommt."  # i18n-source-hash:5e4245fd
 "next.ui.routes.health.example-review-stars-and-read-support" = "Beispiel: Bewertungssterne und Read-Unterstützung"  # i18n-source-hash:d3669478
 "next.ui.routes.health.examples-before-interpreting-a-call" = "und interpretieren Sie erst danach einen Aufruf."  # i18n-source-hash:ceaad0e1
 "next.ui.routes.health.five-clinical-variant-classifications" = "Fünf klinische Variantenklassifikationen"  # i18n-source-hash:2ccc2c81
@@ -6723,7 +6727,7 @@
 "next.ui.routes.reference.further-reading" = "Weiterführende Informationen"  # i18n-source-hash:0e44c8b6
 "next.ui.routes.reference.gap" = "Lücke"  # i18n-source-hash:81bf0145
 "next.ui.routes.reference.gene" = "Gen"  # i18n-source-hash:dc916791
-"next.ui.routes.reference.genome-build" = "Genome Build"  # i18n-ignore
+"next.ui.routes.reference.genome-build" = "Genom-Build"  # i18n-source-hash:fa5a9f32
 "next.ui.routes.reference.genome-reference-consortium-human-build-is" = "(Genome Reference Consortium human build 37, 2009) wird von Verbraucher-Microarrays wie dem von 23andMe und von vielen älteren Alignments in BAM-Dateien (Binary Alignment Map) verwendet. Der Build der University of California, Santa Cruz (UCSC),"  # i18n-source-hash:c97db671
 "next.ui.routes.reference.gordon-s-bam-each-bundle-adds" = "(in älteren Dateien üblich). Jedes Modell ergänzt eigene"  # i18n-source-hash:534ba6fb
 "next.ui.routes.reference.grch37" = "GRCh37"  # i18n-ignore
@@ -6919,6 +6923,8 @@
 "next.ui.routes.variants.delete-or-duplicate-whole-segments-altering" = ") löschen oder verdoppeln ganze Abschnitte und verändern so die Kopienzahl."  # i18n-source-hash:b4df93f5
 "next.ui.routes.variants.do-not-fill-the-gap-with" = "Füllen Sie die Lücke nicht mit 0/0."  # i18n-source-hash:89b15827
 "next.ui.routes.variants.estimates-untyped-common-markers-on-microarrays" = "schätzt nicht gemessene häufige Marker bei Microarrays oder Läufen mit geringer Tiefe anhand von Referenzpanels aus der Bevölkerung. Weil diese Genotypen statistisch aus gemeinsamen Haplotypen abgeleitet werden, entgehen der Imputation seltene persönliche Varianten, und an einzelnen Stellen kann sie falsch liegen."  # i18n-source-hash:3dedc171
+"next.ui.routes.variants.example-disclosure" = "Read-Muster vergleichen"  # i18n-source-hash:57674c4e
+"next.ui.routes.variants.example-note" = "Diese erfundenen Read-Muster zeigen, worauf Sie achten sollten. Sie sind weder Schwellenwerte noch Ergebnisse aus dem Betrachter."  # i18n-source-hash:c2fbd32e
 "next.ui.routes.variants.example-three-patterns-in-aligned-reads" = "Beispiel: drei Muster in alignierten Reads"  # i18n-source-hash:c296b580
 "next.ui.routes.variants.explains-these-checks-in-more-detail" = "erläutert diese Prüfungen ausführlicher."  # i18n-source-hash:70f74c4c
 "next.ui.routes.variants.flag-only-means-routine-caller-thresholds" = "im Filterfeld bedeutet nur, dass die üblichen Schwellenwerte des Callers erreicht wurden. Prüfen Sie bei einem überraschenden Aufruf zuerst Tiefe, Mapping-Qualität, Genotypqualität (GQ) und Allelverhältnis: Bei echten autosomalen Aufrufen mit"  # i18n-source-hash:68c19753
