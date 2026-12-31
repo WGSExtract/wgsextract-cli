@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      # Proposed read-only permission delta; requires owner approval before landing.
+      # Inspect the approved prior run and download its artifact; validation only.
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

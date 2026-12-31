@@ -6,14 +6,14 @@ only builds and tests; release preflight still uses that workflow. The manual
 never invokes a compiler, package builder, package installer or native executable.
 It does not change pins, CLI defaults or qualification requirements.
 
-## Approval before landing this workflow
+## Permissions and separate release approval
 
-The validation job proposes **`actions: read`**, in addition to `contents: read`,
-to download a prior run's artifact. This is a new job-scoped permission and needs
-explicit owner approval before landing. The publication job retains only
-`contents: write`, as the former macOS aligner publisher did. There are no
-repository settings changes or new secrets. Preparing this workflow is not
-permission to dispatch it or publish any release.
+The validation job uses **`actions: read`**, in addition to `contents: read`,
+to inspect a prior run and download its artifact. This permission is confined to
+validation. The publication job retains only `contents: write`, as the former
+macOS aligner publisher did. There are no repository settings changes or new
+secrets. Workflow permissions do not authorize a dispatch or release; candidate
+qualification and explicit release approval remain separate.
 
 ## Candidate and reviewed receipt
 
@@ -148,6 +148,6 @@ pixi run --locked -e dev python scripts/validate_github_actions.py
 pixi run --locked -e dev python scripts/run_actionlint.py
 ```
 
-Independent review, permission approval and hosted workflow qualification are
+Independent review, release approval and hosted workflow qualification are
 still required. Do not dispatch merely to test this diff. No release, tag, pin,
 package version or native-code change is part of this implementation.
