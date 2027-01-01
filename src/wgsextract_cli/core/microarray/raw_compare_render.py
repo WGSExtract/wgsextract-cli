@@ -131,7 +131,7 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
             "SHARED DNA SEGMENTS",
             "-------------------",
             (
-                f"Segments:    {sm.segment_count:,} shared segment(s) >= {sm.min_cm:g} cM "
+                f"Segments:    {sm.segment_count:,} shared segment(s) (>= {sm.min_cm:g} cM, >= {sm.min_snps:,} SNPs) "
                 f"| Total: {sm.total_shared_cm:.2f} cM "
                 f"(Full/IBD2: {sm.full_match_cm:.2f} cM, Half/IBD1: {sm.half_match_cm:.2f} cM) "
                 f"| Largest: {sm.largest_segment_cm:.2f} cM"

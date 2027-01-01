@@ -561,6 +561,7 @@ def compare_cfasta_pair(
         genetic_map_source=converter.source_label,
         segments=tuple(all_segments),
         contig_lengths=contig_lengths,
+        min_snps=min_snps,
     )
     return CfastaCompareSummary(
         mode="cfasta_vs_cfasta",

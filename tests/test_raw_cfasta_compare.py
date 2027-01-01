@@ -784,3 +784,4 @@ def test_segment_painter_omits_inline_table_when_over_20_segments() -> None:
     assert '<table class="cfa-table">' not in html
     assert "segment table is too large to display here" in html
     assert "sib1_vs_sib2_segments.csv" in html
+    assert "21 (&ge; 7 cM, &ge; 300 SNPs)" in html

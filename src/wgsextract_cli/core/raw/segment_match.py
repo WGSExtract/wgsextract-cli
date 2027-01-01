@@ -126,13 +126,14 @@ class SharedSegment:
 
 @dataclass(frozen=True)
 class SegmentMatchSummary:
-    """Whole-genome GEDMatch-style shared segment summary for cFASTA vs cFASTA."""
+    """Whole-genome GEDMatch-style shared segment summary."""
 
     min_cm: float
     genetic_map_source: str  # "genetic_map" or "chromosome_rate_estimate"
     segments: tuple[SharedSegment, ...]
     contig_lengths: dict[str, int]
     segments_file: str | None = None
+    min_snps: int = DEFAULT_MIN_SNPS
 
     @property
     def segment_count(self) -> int:
@@ -161,11 +162,13 @@ class SegmentMatchSummary:
             segments=self.segments,
             contig_lengths=self.contig_lengths,
             segments_file=filename,
+            min_snps=self.min_snps,
         )
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "min_cm": self.min_cm,
+            "min_snps": self.min_snps,
             "genetic_map_source": self.genetic_map_source,
             "segment_count": self.segment_count,
             "total_shared_cm": round(self.total_shared_cm, 2),
@@ -747,6 +750,7 @@ def detect_marker_segments(
         genetic_map_source=converter.source_label,
         segments=tuple(all_segments),
         contig_lengths=contig_lengths,
+        min_snps=min_snps,
     )
 
 
@@ -848,7 +852,7 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         '<span><span style="display:inline-block;width:12px;height:12px;background:#16a34a;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Full Match (IBD2 / FIR)</span>'
         '<span><span style="display:inline-block;width:12px;height:12px;background:#2563eb;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Half Match (IBD1 / HIR)</span>'
         '<span><span style="display:inline-block;width:12px;height:12px;background:#e5e7eb;border:1px solid #cbd5e1;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>No Match</span>'
-        f'<span style="margin-left:auto;font-weight:600;">Total: {summary.total_shared_cm:.2f} cM across {summary.segment_count:,} segment(s) (&ge; {summary.min_cm:g} cM)</span>'
+        f'<span style="margin-left:auto;font-weight:600;">Total: {summary.total_shared_cm:.2f} cM across {summary.segment_count:,} segment(s) (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs)</span>'
         "</div>"
         f"{''.join(rows_html)}"
         "</div>"
@@ -867,7 +871,7 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
     if summary.segment_count == 0:
         table_html = (
             f"<p class='muted-note' style='font-size:13px;color:var(--muted,#64748b);'>"
-            f"No shared segments &ge; {summary.min_cm:g} cM detected.</p>"
+            f"No shared segments &ge; {summary.min_cm:g} cM (&ge; {summary.min_snps:,} SNPs) detected.</p>"
         )
     elif summary.segment_count > _INLINE_SEGMENT_TABLE_LIMIT:
         table_html = (
@@ -906,7 +910,7 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
     )
     summary_stats = (
         '<table class="cfa-meta"><tbody>'
-        f"<tr><th>Shared Segments (&ge; {summary.min_cm:g} cM)</th><td>{summary.segment_count:,}</td></tr>"
+        f'<tr><th style="white-space:nowrap;">Shared Segments</th><td>{summary.segment_count:,} (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs)</td></tr>'
         f"<tr><th>Total Shared DNA</th><td>{summary.total_shared_cm:.2f} cM "
         f"(Full / IBD2: {summary.full_match_cm:.2f} cM | Half / IBD1: {summary.half_match_cm:.2f} cM)</td></tr>"
         f"<tr><th>Largest Segment</th><td>{summary.largest_segment_cm:.2f} cM</td></tr>"
