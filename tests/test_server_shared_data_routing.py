@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -12,10 +13,9 @@ from scripts.ci_select_tests import select_tests
 
 _GUARD_PATH = "tests/test_server_shared_data.py"
 _CONSUMER_PATHS = (
-    "tests/test_server_jobs.py",
-    "tests/test_server_jobs_output_locks.py",
-    "tests/test_server_lifecycle.py",
-    "tests/test_server_mcp.py",
+    "tests/test_server_fastq.py",
+    "tests/test_e2e_fast_chrM.py",
+    "tests/test_e2e_full_genome.py",
 )
 _ALL_PATHS = (_GUARD_PATH, *_CONSUMER_PATHS)
 
@@ -55,4 +55,6 @@ def test_826_server_fixture_consumers_select_the_shared_data_scheduler_guard(
     path: str,
 ) -> None:
     selected = _routing_selections[path]
-    assert selected == "all" or "tests/test_server_shared_data.py" in selected
+    assert isinstance(selected, list)
+    assert (Path(__file__).resolve().parents[1] / path).is_file()
+    assert _GUARD_PATH in selected
