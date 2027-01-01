@@ -7,9 +7,10 @@ import stat
 import sys
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
-from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.paths import PathInput, is_reparse_link
 
 
 class _Unset:
@@ -17,6 +18,51 @@ class _Unset:
 
 
 _UNSET = _Unset()
+
+
+def _discard_staged(staged: Path, created: os.stat_result | None) -> None:
+    """Remove only our failed write, not a replacement at the same name."""
+    if created is None or not created.st_ino:
+        raise OSError("file identity unavailable")
+    if sys.platform != "win32":
+        if not os.path.samestat(created, staged.lstat()):
+            raise OSError("file identity changed")
+        staged.unlink()
+        return
+
+    import _winapi
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    access = 0x10080  # DELETE | FILE_READ_ATTRIBUTES
+    if not created.st_mode & stat.S_IWRITE:
+        access |= 0x100  # FILE_WRITE_ATTRIBUTES for the read-only staged copy
+    # Share read/write/delete, OPEN_EXISTING, OPEN_REPARSE_POINT. Check and
+    # remove through one handle without following a substituted link.
+    handle = _winapi.CreateFile(str(staged), access, 7, 0, 3, 0x00200000, 0)
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
+    try:
+        current = os.fstat(fd)
+        if not os.path.samestat(created, current) or is_reparse_link(current):
+            raise OSError("file identity changed")
+        if not current.st_mode & stat.S_IWRITE:
+            if current.st_nlink != 1:
+                raise OSError("clearing read-only would affect another name")
+            os.chmod(fd, stat.S_IWRITE)
+        # FileDispositionInfo also works without FileDispositionInfoEx support.
+        delete = wintypes.BOOL(True)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        if not kernel.SetFileInformationByHandle(
+            wintypes.HANDLE(handle), 4, ctypes.byref(delete), ctypes.sizeof(delete)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        os.close(fd)
 
 
 def _atomic_write_impl(
@@ -39,22 +85,35 @@ def _atomic_write_impl(
     suffix = "".join(final.suffixes)
     base = final.name[: -len(suffix)] if suffix else final.name
     staged = final.with_name(f".{base}.{uuid.uuid4().hex}.partial{suffix}")
+    fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+    created = None
     try:
-        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
         with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            if existing_mode is not None:
-                if hasattr(os, "fchmod"):
-                    os.fchmod(stream.fileno(), existing_mode)
-                else:
-                    os.chmod(staged, existing_mode)
-            os.fsync(stream.fileno())
+            try:
+                stream.write(data)
+                stream.flush()
+                if existing_mode is not None:
+                    if hasattr(os, "fchmod"):
+                        os.fchmod(stream.fileno(), existing_mode)
+                    else:
+                        os.chmod(staged, existing_mode)
+                os.fsync(stream.fileno())
+            finally:
+                # Allocation can change the file ID. A failed lookup must not
+                # replace the write error; identity is needed only for cleanup.
+                with suppress(OSError):
+                    created = os.fstat(fd)
         if before_replace is not None:
             before_replace()
         os.replace(staged, final)
-    finally:
-        staged.unlink(missing_ok=True)
+    except BaseException as error:
+        try:
+            _discard_staged(staged, created)
+        except FileNotFoundError:
+            pass
+        except OSError as cleanup_error:
+            error.add_note(f"Could not remove staged file: {cleanup_error}")
+        raise
 
 
 def atomic_write(
