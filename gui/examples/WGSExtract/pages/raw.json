@@ -238,13 +238,11 @@
               "--input",
               "{{compare_file1}}",
               "--input2",
-              "{{compare_file2}}"
+              "{{compare_file2}}",
+              "--sections",
+              "{{compare_sections}}"
             ],
             "optionalArguments": [
-              [
-                "--sections",
-                "{{compare_sections}}"
-              ],
               [
                 "--min-cm",
                 "{{compare_min_cm}}"

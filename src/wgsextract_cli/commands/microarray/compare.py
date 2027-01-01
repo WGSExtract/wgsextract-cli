@@ -100,7 +100,10 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
         staged_map[staged_tsv] = mismatches_path
         publish_output_set(
             staged_map,
-            retire=() if params.html else (html_path,),
+            retire=(
+                *([] if params.html else [html_path]),
+                *([] if summary.segment_match is not None else [segments_path]),
+            ),
         )
 
     result.set_manifest_stem(folder / f"{stem}_compare")

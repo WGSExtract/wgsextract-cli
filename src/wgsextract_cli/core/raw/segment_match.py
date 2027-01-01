@@ -79,9 +79,34 @@ _MARKER_FULL_MATCH_MAX_PARTIAL_RATE = 0.05
 _MARKER_ERROR_BRIDGE_CLEAN_SNPS = 50
 _MARKER_STATE_WINDOW_SNPS = 50
 _WGS_STATE_WINDOW_BP = 500_000
-_MIN_SPLIT_SUBSEGMENT_CM = 2.0
 _LARGE_UNCALLED_GAP_BP = 2_000_000
 _HUMAN_SCALE_MIN_POS = 10_000_000
+
+# NCBI36 (Build 36) primary autosome lengths (bp) for sparse-panel cM estimates.
+_BUILD36_AUTOSOME_LENGTHS: dict[str, int] = {
+    "1": 247_249_719,
+    "2": 242_951_149,
+    "3": 199_501_827,
+    "4": 191_273_063,
+    "5": 180_857_866,
+    "6": 170_899_992,
+    "7": 158_821_424,
+    "8": 146_274_826,
+    "9": 140_273_252,
+    "10": 135_374_737,
+    "11": 134_452_384,
+    "12": 132_349_534,
+    "13": 114_142_980,
+    "14": 106_368_585,
+    "15": 100_338_915,
+    "16": 88_827_254,
+    "17": 78_774_742,
+    "18": 76_117_153,
+    "19": 63_811_651,
+    "20": 62_435_964,
+    "21": 46_944_323,
+    "22": 49_691_432,
+}
 
 
 @dataclass(frozen=True)
@@ -372,7 +397,7 @@ class ContigSegmentTracker:
         # Allow a single isolated sequencing-error IBS0 if surrounded by >= 500 kb of clean bins
         min_clean_run_for_error_bridge = max(1, 500_000 // win)
         state_win_bins = max(1, _WGS_STATE_WINDOW_BP // win)
-        min_sub_cm = min(min_cm, _MIN_SPLIT_SUBSEGMENT_CM)
+        min_sites = max(2, min_snps)
 
         segments: list[SharedSegment] = []
         n = self._n_bins
@@ -430,7 +455,7 @@ class ContigSegmentTracker:
             length_cm = max(0.0, end_cm - start_cm)
             s_called_total = int(called[seg_start : seg_end + 1].sum())
 
-            if length_cm >= min_cm and s_called_total >= max(2, min_snps):
+            if length_cm >= min_cm and s_called_total >= min_sites:
                 # Partition into windows to separate IBD2 (full) vs IBD1 (half)
                 win_spans: list[tuple[int, int, str]] = []
                 b = seg_start
@@ -453,10 +478,14 @@ class ContigSegmentTracker:
                         max(self._compared_start, s_idx * win + 1),
                         min(self._compared_end, self.contig_len, (e_idx + 1) * win),
                     ),
+                    site_count=lambda s_idx, e_idx: int(
+                        called[s_idx : e_idx + 1].sum()
+                    ),
                     converter=converter,
                     chrom=self.chrom,
                     contig_len=self.contig_len,
-                    min_sub_cm=min_sub_cm,
+                    min_sub_cm=min_cm,
+                    min_sub_sites=min_sites,
                 )
 
                 for r_start, r_end, r_state in merged_runs:
@@ -498,23 +527,30 @@ class ContigSegmentTracker:
     def uncalled_intervals(
         self, *, min_gap_bp: int = _LARGE_UNCALLED_GAP_BP
     ) -> tuple[tuple[int, int], ...]:
-        """Return 1-based inclusive intervals of large uncalled / N stretches (>= ``min_gap_bp``)."""
-        if not self.eligible_for_segments or self._n_bins == 0:
+        """Return 1-based inclusive intervals of large uncalled / N stretches (>= ``min_gap_bp``)
+        within the actually compared region."""
+        if (
+            not self.eligible_for_segments
+            or self._n_bins == 0
+            or self._compared_end < self._compared_start
+        ):
             return ()
         called = self._exact + self._partial + self._mismatch
         win = self.window_bp
         n = self._n_bins
+        first_bin = max(0, (self._compared_start - 1) // win)
+        last_bin = min(n - 1, (self._compared_end - 1) // win)
         intervals: list[tuple[int, int]] = []
-        i = 0
-        while i < n:
+        i = first_bin
+        while i <= last_bin:
             if called[i] != 0:
                 i += 1
                 continue
             start_bin = i
-            while i < n and called[i] == 0:
+            while i <= last_bin and called[i] == 0:
                 i += 1
-            start_bp = start_bin * win + 1
-            end_bp = min(self.contig_len, i * win)
+            start_bp = max(self._compared_start, start_bin * win + 1)
+            end_bp = min(self._compared_end, self.contig_len, i * win)
             if end_bp - start_bp + 1 >= min_gap_bp:
                 intervals.append((start_bp, end_bp))
         return tuple(intervals)
@@ -524,12 +560,14 @@ def _smooth_and_merge_runs(
     win_spans: list[tuple[int, int, str]],
     *,
     bp_bounds: Any,
+    site_count: Any,
     converter: GeneticMapConverter,
     chrom: str,
     contig_len: int,
     min_sub_cm: float,
+    min_sub_sites: int = 2,
 ) -> list[tuple[int, int, str]]:
-    """Smooth single-window state flips, merge adjacent runs, and absorb tiny slivers."""
+    """Smooth single-window state flips, merge adjacent runs, and absorb sub-threshold slivers."""
     if not win_spans:
         return []
     # 1. Smooth lone single-window flips sandwiched between matching neighbors.
@@ -546,10 +584,11 @@ def _smooth_and_merge_runs(
         else:
             runs.append([w_start, w_end, st])
 
-    if len(runs) <= 1 or min_sub_cm <= 0:
+    if len(runs) <= 1 or (min_sub_cm <= 0 and min_sub_sites <= 1):
         return [(int(r[0]), int(r[1]), str(r[2])) for r in runs]
 
-    # 3. Absorb any sub-run shorter than min_sub_cm into its neighboring run.
+    # 3. Absorb any sub-run below min_sub_cm or min_sub_sites into its neighboring run
+    #    so every emitted segment strictly meets both reporting thresholds.
     changed = True
     while changed and len(runs) > 1:
         changed = False
@@ -560,7 +599,8 @@ def _smooth_and_merge_runs(
                 converter.bp_to_cm(chrom, e_bp, contig_len)
                 - converter.bp_to_cm(chrom, s_bp, contig_len),
             )
-            if cm < min_sub_cm:
+            sites = int(site_count(run[0], run[1]))
+            if cm < min_sub_cm or sites < min_sub_sites:
                 if idx > 0:
                     runs[idx - 1][1] = run[1]
                     del runs[idx]
@@ -584,7 +624,10 @@ def _smooth_and_merge_runs(
 def _karyogram_contig_lengths(build: str | None) -> dict[str, int]:
     """Return canonical chromosome lengths (1-22, X) for ``build``, if known."""
     canon = canonical_build(build) if build else None
-    lengths = dict(autosome_lengths(canon) or {}) if canon else {}
+    if canon == "hg18":
+        lengths = dict(_BUILD36_AUTOSOME_LENGTHS)
+    else:
+        lengths = dict(autosome_lengths(canon) or {}) if canon else {}
     par = get_par_regions(build) if build else None
     if par is not None and par.x_length > 0:
         lengths["X"] = par.x_length
@@ -642,7 +685,6 @@ def detect_marker_segments(
     contig_lengths: dict[str, int] = {}
     uncalled_by_chrom: dict[str, tuple[tuple[int, int], ...]] = {}
     all_segments: list[SharedSegment] = []
-    min_sub_cm = min(min_cm, _MIN_SPLIT_SUBSEGMENT_CM)
     min_markers = max(2, min_snps)
 
     for canon in _KARYOGRAM_ORDER:
@@ -761,10 +803,12 @@ def detect_marker_segments(
                             m[s_idx][0],
                             m[e_idx][0],
                         ),
+                        site_count=lambda s_idx, e_idx: e_idx - s_idx + 1,
                         converter=converter,
                         chrom=canon,
                         contig_len=contig_len,
-                        min_sub_cm=min_sub_cm,
+                        min_sub_cm=min_cm,
+                        min_sub_sites=min_markers,
                     )
 
                     for r_start, r_end, r_state in merged_runs:
@@ -891,21 +935,6 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         bar_width_pct = max(2.0, (100.0 * c_len) / max_len)
         segs = by_canon.get(canon, [])
         seg_divs: list[str] = []
-        for u_start, u_end in uncalled_by_canon.get(canon, ()):
-            u_left = max(0.0, min(100.0, (100.0 * (u_start - 1)) / c_len))
-            u_width = max(
-                0.35, min(100.0 - u_left, (100.0 * (u_end - u_start + 1)) / c_len)
-            )
-            u_mb = (u_end - u_start + 1) / 1_000_000.0
-            u_title = (
-                f"chr{canon}: {u_start:,}-{u_end:,} bp "
-                f"(Uncalled / N region, {u_mb:.1f} Mb)"
-            )
-            seg_divs.append(
-                f'<div title="{esc(u_title)}" style="position:absolute;top:0;bottom:0;'
-                f"left:{u_left:.3f}%;width:{u_width:.3f}%;background:{hatch_bg};"
-                '"></div>'
-            )
         for seg in segs:
             left_pct = max(0.0, min(100.0, (100.0 * (seg.start_bp - 1)) / c_len))
             width_pct = max(
@@ -920,6 +949,23 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
             seg_divs.append(
                 f'<div title="{esc(title)}" style="position:absolute;top:0;bottom:0;'
                 f"left:{left_pct:.3f}%;width:{width_pct:.3f}%;background:{color};"
+                '"></div>'
+            )
+        # Render hatched uncalled / N gaps above segment bars so bridged N regions
+        # remain visibly marked with accessible tooltips when Prevent Hard Breaks is on.
+        for u_start, u_end in uncalled_by_canon.get(canon, ()):
+            u_left = max(0.0, min(100.0, (100.0 * (u_start - 1)) / c_len))
+            u_width = max(
+                0.35, min(100.0 - u_left, (100.0 * (u_end - u_start + 1)) / c_len)
+            )
+            u_mb = (u_end - u_start + 1) / 1_000_000.0
+            u_title = (
+                f"chr{canon}: {u_start:,}-{u_end:,} bp "
+                f"(Uncalled / N region, {u_mb:.1f} Mb)"
+            )
+            seg_divs.append(
+                f'<div title="{esc(u_title)}" style="position:absolute;top:0;bottom:0;'
+                f"left:{u_left:.3f}%;width:{u_width:.3f}%;background:{hatch_bg};z-index:1;"
                 '"></div>'
             )
         chr_cm = sum(s.length_cm for s in segs)

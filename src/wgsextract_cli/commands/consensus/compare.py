@@ -92,7 +92,13 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
             staged_tsv = work_dir / mismatches_path.name
             write_mismatches_tsv(staged_tsv, summary)
             staged[staged_tsv] = mismatches_path
-            publish_output_set(staged, retire=() if params.html else (html_path,))
+            publish_output_set(
+                staged,
+                retire=(
+                    *([] if params.html else [html_path]),
+                    *([] if summary.segment_match is not None else [segments_path]),
+                ),
+            )
 
         result.set_manifest_stem(folder / f"{stem}_compare")
         result.add_output(mismatches_path, "raw_compare_mismatches", kind="tsv")
@@ -179,7 +185,13 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
         staged_tsv = work_dir / mismatches_path.name
         write_cfasta_mismatches_tsv(staged_tsv, summary)
         staged[staged_tsv] = mismatches_path
-        publish_output_set(staged, retire=() if params.html else (html_path,))
+        publish_output_set(
+            staged,
+            retire=(
+                *([] if params.html else [html_path]),
+                *([] if summary.segment_match is not None else [segments_path]),
+            ),
+        )
 
     result.set_manifest_stem(folder / f"{stem}_compare")
     result.add_output(mismatches_path, "cfasta_compare_mismatches", kind="tsv")

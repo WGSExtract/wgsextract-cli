@@ -896,4 +896,57 @@ def test_prevent_hard_breaks_spans_large_physical_gap() -> None:
     assert merged.prevent_hard_breaks is True
     assert merged.segments[0].start_bp == left[0][0]
     assert merged.segments[0].end_bp == right[-1][0]
-    assert "prevent hard breaks" in render_segment_painter_html(merged)
+    merged_html = render_segment_painter_html(merged)
+    assert "prevent hard breaks" in merged_html
+    # Hatched N-gap overlay must be drawn after (above) the bridged segment bar.
+    assert merged_html.find("Uncalled / N region") > merged_html.find("Full (IBD2)")
+    assert "z-index:1;" in merged_html
+
+
+def test_copilot_review_regressions_build36_region_clip_and_retire_csv(
+    tmp_path: Path, compare
+) -> None:
+    import numpy as np
+
+    from wgsextract_cli.core.raw.bfa import IBS_EXACT
+    from wgsextract_cli.core.raw.segment_match import (
+        ContigSegmentTracker,
+        detect_marker_segments,
+    )
+
+    # 1. Build 36 sparse chr1 markers spanning 10..20 Mb (~11.6 cM, not ~143 cM).
+    markers = {"1": [(10_000_000 + i * 250_000, IBS_EXACT) for i in range(41)]}
+    b36 = detect_marker_segments(markers, build="build 36", min_cm=7.0, min_snps=20)
+    assert b36.build == "Build 36"
+    assert b36.segment_count == 1
+    assert 8.0 < b36.segments[0].length_cm < 18.0
+
+    # 2. ContigSegmentTracker.uncalled_intervals clips to compared region only.
+    tracker = ContigSegmentTracker("chr1", 100_000_000)
+    tracker.add_chunk(20_000_001, np.full(5_000_000, IBS_EXACT, dtype=np.uint8))
+    assert tracker.uncalled_intervals() == ()
+
+    # 3. Rerunning with --sections snps in the same outdir retires stale *_segments.csv.
+    header = "# build 37\n# rsid\tchromosome\tposition\tgenotype\n"
+    rows = "".join(f"rs{i}\t1\t{1_000_000 + i * 400_000}\tAA\n" for i in range(40))
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_text(header + rows, encoding="utf-8")
+    b.write_text(header + rows, encoding="utf-8")
+    outdir = tmp_path / "shared_out"
+    compare(
+        ConsensusCompareParams(
+            input=a,
+            input2=b,
+            outdir=outdir,
+            min_cm=5.0,
+            min_snps=10,
+            sections="segments",
+        )
+    )
+    assert len(list(outdir.rglob("*_segments.csv"))) == 1
+    compare(
+        ConsensusCompareParams(
+            input=a, input2=b, outdir=outdir, min_cm=5.0, min_snps=10, sections="snps"
+        )
+    )
+    assert len(list(outdir.rglob("*_segments.csv"))) == 0
