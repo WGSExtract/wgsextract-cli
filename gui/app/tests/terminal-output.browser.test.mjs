@@ -12,7 +12,12 @@ test("#3159 item 74: live terminal DOM bounds output without newlines", {
   timeout: 30000, skip: !existsSync(executablePath) ? "Requires installed Chromium." : false,
 }, async (t) => {
   const server = http.createServer(async (req, res) => {
-    if (req.url === "/") { res.end('<div class="terminal-log" data-terminal-log-id="run"><pre><span class="terminal-tail"></span></pre></div>'); return; }
+    if (req.url === "/") {
+      // Match jobs-and-terminal.css so Chromium doesn't paint a single million-character-wide line.
+      res.end('<div class="terminal-log" data-terminal-log-id="run">' +
+        '<pre style="white-space: pre-wrap; overflow-wrap: anywhere"><span class="terminal-tail"></span></pre></div>');
+      return;
+    }
     try {
       const body = await readFile(new URL(`../dist${req.url}`, import.meta.url));
       res.setHeader("Content-Type", "text/javascript");

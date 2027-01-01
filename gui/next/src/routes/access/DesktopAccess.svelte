@@ -196,4 +196,9 @@
     height: 22px;
     font-weight: 650;
   }
+  @media (max-width: 800px), (pointer: coarse) {
+    .track-choice {
+      min-block-size: var(--touch-target);
+    }
+  }
 </style>

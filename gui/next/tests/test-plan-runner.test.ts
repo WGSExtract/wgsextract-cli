@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import {
   parseRunnerArgs,
   runAllTestPlans,
   runTestPlan,
   startRealServer,
   waitForChildStartup,
+  type PlanReport,
 } from "../scripts/run-test-plan.mjs";
 import {
   assertApiOpStatus,
@@ -438,6 +440,69 @@ test("CLI argument parsing and invalid JSON file handling produce clear structur
     (error: unknown) => error instanceof PlanValidationError && error.code === "ERR_PLAN_READ"
   );
 });
+
+test(
+  "#2205: Windows drive paths preserve spaced overrides and the chosen dry-run report destination",
+  {
+    skip:
+      process.platform !== "win32" || !/^[A-Za-z]:\\/.test(REPO_ROOT)
+        ? "requires a Windows drive-letter checkout (UNC paths are not covered)"
+        : false,
+  },
+  async (t) => {
+    const outRoot = path.join(REPO_ROOT, "out", "next-test-plans");
+    await mkdir(outRoot, { recursive: true });
+    const fixture = await mkdtemp(path.join(outRoot, "Windows drive paths "));
+    t.after(() => rm(fixture, { recursive: true, force: true }));
+    const originals = path.join(fixture, "lab originals");
+    await mkdir(originals);
+    const input = path.join(originals, "synthetic reads.bam");
+    const contents = "synthetic input, not a BAM\n";
+    await writeFile(input, contents);
+    const planPath = path.join(fixture, "offline scenario.json");
+    await writeFile(
+      planPath,
+      JSON.stringify(
+        minimalValidPlan({
+          inputs: { values: { bam_path: "{{workspace}}/fallback.bam", out_dir: "{{workspace}}/output" } },
+          overrides: { allowed: ["bam_path", "out_dir"] },
+        })
+      )
+    );
+    const reports = path.join(fixture, "chosen reports");
+    const taskOutput = path.join(fixture, "chosen task results");
+    assert.match(input, /^[A-Za-z]:\\/);
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        path.join(REPO_ROOT, "gui", "next", "scripts", "run-test-plan.mjs"),
+        "--dry-run",
+        "--plan",
+        planPath,
+        "--out",
+        reports,
+        "--override",
+        `bam_path=${input}`,
+        "--override",
+        `minimal-offline:out_dir=${taskOutput}`,
+      ],
+      { timeout: 30_000 }
+    );
+    const report = JSON.parse(stdout) as PlanReport;
+    assert.equal(report.status, "passed");
+    assert.equal(report.dryRun, true);
+    assert.equal(report.network.effective, "offline");
+    assert.equal(report.network.allowed, false);
+    assert.equal(report.plan.path, path.relative(REPO_ROOT, planPath));
+    assert.equal(report.outDir, reports);
+    assert.deepEqual(report.resolvedInputs.values, { bam_path: input, out_dir: taskOutput });
+    assert.deepEqual(JSON.parse(await readFile(path.join(reports, "report.json"), "utf8")), report);
+    assert.equal(await readFile(input, "utf8"), contents);
+    assert.equal(existsSync(path.join(originals, "report.json")), false);
+    assert.equal(existsSync(path.join(reports, "workspace")), false);
+    assert.equal(existsSync(taskOutput), false);
+  }
+);
 
 test("real-server startup timeout and spawn errors terminate spawned child via stopChildProcess", async (t) => {
   const outRoot = path.join(REPO_ROOT, "out", "next-test-plans");

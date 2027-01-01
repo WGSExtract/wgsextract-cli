@@ -241,3 +241,98 @@ test("findLibrarySourceByPath resolves both assigned and unassigned files via pa
 
   assert.equal(findLibrarySourceByPath(people, [orphanCfasta], "/data/other.vcf"), undefined);
 });
+
+const windowsFile = makeFile({
+  id: "windows-cram",
+  name: "Genome One.CRAM",
+  tag: "CRAM",
+  path: "D:\\Run A\\Genome One.CRAM",
+});
+const windowsPerson: Person = { id: "windows-person", name: "Synthetic person", files: [windowsFile] };
+
+function selectedFileIds(input: Parameters<typeof buildLibrarySourceGroups>[0]): string[] {
+  return buildLibrarySourceGroups(input).groups.flatMap((group) =>
+    group.files.filter((entry) => entry.selected).map((entry) => entry.file.id)
+  );
+}
+
+test("#3277: picker marks a unique Windows slash alias without rewriting paths", () => {
+  for (const selectedPath of ["D:/Run A/Genome One.CRAM", "D:/Run A\\Genome One.CRAM"]) {
+    for (const assigned of [true, false]) {
+      const input = {
+        people: assigned ? [windowsPerson] : [],
+        unassigned: assigned ? [] : [windowsFile],
+        accepts: acceptsMicroarray,
+        selectedPath,
+      };
+      assert.deepEqual(selectedFileIds(input), [windowsFile.id]);
+      assert.equal(input.selectedPath, selectedPath);
+      assert.equal(buildLibrarySourceGroups(input).groups[0]?.files[0]?.path, windowsFile.path);
+    }
+  }
+});
+
+test("#3277: picker uses exact matches before aliases and requires a unique alias", () => {
+  const exact = { ...windowsFile, id: "exact", path: "D:/Run A/Genome One.CRAM" };
+  const input = { people: [windowsPerson], unassigned: [exact], accepts: acceptsMicroarray };
+  assert.deepEqual(selectedFileIds({ ...input, selectedPath: exact.path }), [exact.id]);
+  assert.deepEqual(selectedFileIds({ ...input, selectedPath: "D:/Run A\\Genome One.CRAM" }), []);
+  assert.deepEqual(selectedFileIds({ ...input, selectedPath: exact.path, selectedPersonId: windowsPerson.id }), [
+    windowsFile.id,
+  ]);
+  assert.deepEqual(selectedFileIds({ ...input, selectedPath: exact.path, selectedPersonId: "missing" }), []);
+  assert.deepEqual(selectedFileIds({ ...input, selectedPath: "D:/Run A\\Genome One.CRAM", query: "synthetic" }), []);
+});
+
+test("#3277: duplicate exact paths keep all ticks and the first summary match", () => {
+  for (const path of ["/data/Genome One.CRAM", windowsFile.path ?? ""]) {
+    const first = { ...windowsFile, id: "first", path };
+    const second = { ...windowsFile, id: "second", path };
+    const orphan = { ...windowsFile, id: "orphan", path };
+    const person = { ...windowsPerson, files: [first, second] };
+    const input = { people: [person], unassigned: [orphan], accepts: acceptsMicroarray, selectedPath: `  ${path}  ` };
+    assert.deepEqual(selectedFileIds(input), [first.id, second.id, orphan.id]);
+    assert.deepEqual(selectedFileIds({ ...input, selectedPersonId: person.id }), [first.id, second.id]);
+    assert.equal(findLibrarySourceByPath(input.people, input.unassigned, input.selectedPath)?.file, first);
+    assert.equal(findLibrarySourceByPath([], [first, second], path)?.file, first);
+  }
+});
+
+test("#3277: slash-only picker ticks leave summary lookup exact for path and location", () => {
+  for (const inputPath of ["D:/Run A/Genome One.CRAM", "D:/Run A\\Genome One.CRAM"]) {
+    for (const assigned of [true, false]) {
+      const file = { ...windowsFile, path: undefined, location: windowsFile.path };
+      const person = { ...windowsPerson, files: [file] };
+      const people = assigned ? [person] : [];
+      const unassigned = assigned ? [] : [file];
+      const selectedPath = `  ${inputPath}  `;
+      assert.deepEqual(selectedFileIds({ people, unassigned, accepts: () => true, selectedPath }), [file.id]);
+      assert.equal(findLibrarySourceByPath(people, unassigned, selectedPath), undefined);
+      assert.equal(findLibrarySourceByPath(people, unassigned, file.location ?? "")?.file, file);
+      assert.equal(file.location, windowsFile.path);
+    }
+  }
+});
+
+test("#3277: picker display matching never folds case or normalizes path components", () => {
+  for (const selectedPath of [
+    "d:/Run A/Genome One.CRAM",
+    "D:/run a/Genome One.CRAM",
+    "D:/Run A/./Genome One.CRAM",
+    "D:/Run A/child/../Genome One.CRAM",
+    "D:/Run A//Genome One.CRAM",
+    "//?/D:/Run A/Genome One.CRAM",
+  ]) {
+    assert.deepEqual(selectedFileIds({ people: [windowsPerson], accepts: acceptsMicroarray, selectedPath }), []);
+  }
+  for (const [path, selectedPath] of [
+    ["/data/Run A\\file.cram", "/data/Run A/file.cram"],
+    ["\\\\host\\share\\file.cram", "//host/share/file.cram"],
+    ["D:Run A\\file.cram", "D:Run A/file.cram"],
+  ]) {
+    assert.deepEqual(
+      selectedFileIds({ people: [], unassigned: [{ ...windowsFile, path }], accepts: acceptsMicroarray, selectedPath }),
+      []
+    );
+  }
+});
