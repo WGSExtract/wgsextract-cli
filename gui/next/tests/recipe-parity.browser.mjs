@@ -267,11 +267,13 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       await chooseRadio(page, "Custom file");
       assert.ok(await page.locator("#tool-field-scoring_file").isVisible());
       assert.equal(await page.getByRole("list", { name: "Processing order" }).count(), 0);
+      // The reordered IDs may have triggered an automatic check before switching to Custom file.
+      const checkButton = page.getByRole("button", { name: /^(Check inputs|Recheck)$/ });
       await page.locator("#tool-field-scoring_file").fill("https://example.invalid/score.tsv");
-      await page.getByRole("button", { name: "Check inputs" }).click();
+      await checkButton.click();
       await page.getByText("Enter a full file or folder path, not a URL.", { exact: true }).first().waitFor();
       await page.locator("#tool-field-scoring_file").fill("/allowed/link/../score.tsv");
-      await page.getByRole("button", { name: "Check inputs" }).click();
+      await checkButton.click();
       await page.getByText("Use the file's direct path, without `..`.", { exact: true }).first().waitFor();
     }),
     withPage(async ({ page, go }) => {
