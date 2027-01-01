@@ -86,18 +86,12 @@ export function evaluateLibraryFile(
   options: {
     accepts: (file: GenomeFile) => boolean;
     allowNeedsFix?: boolean;
-    selectedPath?: string;
-    groupSelected?: boolean;
+    selected?: boolean;
   }
 ): EvaluatedLibraryFile {
   const path = sourcePath(file)?.trim() || undefined;
   const issue = fileIssue(file);
-  const selected = Boolean(
-    path &&
-    options.selectedPath &&
-    path === options.selectedPath.trim() &&
-    (options.groupSelected === undefined || options.groupSelected)
-  );
+  const selected = options.selected ?? false;
 
   if (file.status === "being_made") {
     return { file, path, selectable: false, reason: text.beingMade, issue, selected };
@@ -157,6 +151,30 @@ export function findLibrarySourceByPath(
   return undefined;
 }
 
+function sameWindowsPathSeparators(left: string, right: string): boolean {
+  const drivePath = /^[a-z]:[/\\](?![/\\])/i;
+  return drivePath.test(left) && drivePath.test(right) && left.replaceAll("\\", "/") === right.replaceAll("\\", "/");
+}
+
+// Only the picker tick may use an alias; summary and inference lookups stay exact.
+function findPickerSlashAlias(
+  people: readonly Person[],
+  unassigned: readonly GenomeFile[],
+  path: string,
+  selectedPersonId?: string
+): Pick<LibrarySourceChoice, "person" | "file"> | undefined {
+  if (!path) return undefined;
+  const choices = [
+    ...people
+      .filter((person) => !selectedPersonId || person.id === selectedPersonId)
+      .flatMap((person) => person.files.map((file) => ({ person, file }))),
+    ...(!selectedPersonId ? unassigned.map((file) => ({ file })) : []),
+  ];
+  if (choices.some(({ file }) => sourcePath(file)?.trim() === path)) return undefined;
+  const aliases = choices.filter(({ file }) => sameWindowsPathSeparators(sourcePath(file)?.trim() ?? "", path));
+  return aliases.length === 1 ? aliases[0] : undefined;
+}
+
 export function buildLibrarySourceGroups({
   people,
   unassigned = [],
@@ -170,6 +188,14 @@ export function buildLibrarySourceGroups({
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const hasQuery = tokens.length > 0;
   const unassignedLabel = message("next.ui.components.librarySourcePicker.unassigned");
+  const currentPath = selectedPath?.trim() ?? "";
+  const alias = findPickerSlashAlias(people, unassigned, currentPath, selectedPersonId);
+  const isSelected = (file: GenomeFile, person?: Person) =>
+    Boolean(
+      currentPath &&
+      (!selectedPersonId || person?.id === selectedPersonId) &&
+      (sourcePath(file)?.trim() === currentPath || (alias?.file === file && alias.person === person))
+    );
 
   const orderedPeople = selectedPersonId
     ? [
@@ -196,14 +222,7 @@ export function buildLibrarySourceGroups({
     const groupSelected = Boolean(selectedPersonId && person.id === selectedPersonId);
     const groupSearch = [person.name, person.relationship, person.note].filter(Boolean).join(" ").toLowerCase();
     const evaluated = person.files
-      .map((file) =>
-        evaluateLibraryFile(file, {
-          accepts,
-          allowNeedsFix,
-          selectedPath,
-          groupSelected: selectedPersonId ? groupSelected : undefined,
-        })
-      )
+      .map((file) => evaluateLibraryFile(file, { accepts, allowNeedsFix, selected: isSelected(file, person) }))
       .sort(
         (a, b) => Number(b.selectable) - Number(a.selectable) || Number(Boolean(a.issue)) - Number(Boolean(b.issue))
       );
@@ -230,14 +249,7 @@ export function buildLibrarySourceGroups({
 
   if (unassigned.length > 0) {
     const evaluated = unassigned
-      .map((file) =>
-        evaluateLibraryFile(file, {
-          accepts,
-          allowNeedsFix,
-          selectedPath,
-          groupSelected: selectedPersonId ? false : undefined,
-        })
-      )
+      .map((file) => evaluateLibraryFile(file, { accepts, allowNeedsFix, selected: isSelected(file) }))
       .sort(
         (a, b) => Number(b.selectable) - Number(a.selectable) || Number(Boolean(a.issue)) - Number(Boolean(b.issue))
       );
