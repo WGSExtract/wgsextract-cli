@@ -61,10 +61,12 @@ _KARYOGRAM_RANK: dict[str, int] = {c: i for i, c in enumerate(_KARYOGRAM_ORDER)}
 # Fallback uniform recombination rate when chromosome is not in _CHROM_GENETIC_CM.
 _DEFAULT_CM_PER_MB = 1.2
 
-# Default gap and error thresholds for 30x WGS segment detection.
-DEFAULT_MIN_CM = 1.0
-DEFAULT_MAX_GAP_BP = 2_000_000
+# Default gap and error thresholds for GEDMatch-style segment detection.
+DEFAULT_MIN_CM = 7.0
+DEFAULT_MIN_SNPS = 500
+DEFAULT_MAX_GAP_BP = 1_000_000
 DEFAULT_WINDOW_BP = 10_000
+_INLINE_SEGMENT_TABLE_LIMIT = 20
 # In 30x WGS, IBD1 (half-match) has ~1,000 het differences (IBS1) per Mb (~0.1%),
 # whereas IBD2 (full-match) has only rare sequencing errors (<0.01%).
 _FULL_MATCH_MAX_PARTIAL_RATE = 0.00025
@@ -73,7 +75,10 @@ _FULL_MATCH_MAX_PARTIAL_RATE = 0.00025
 _MARKER_FULL_MATCH_MAX_PARTIAL_RATE = 0.05
 # Require at least this many clean matching markers before bridging a single
 # isolated IBS0 genotyping error on sparse microarray marker comparisons.
-_MARKER_ERROR_BRIDGE_CLEAN_SNPS = 30
+_MARKER_ERROR_BRIDGE_CLEAN_SNPS = 50
+_MARKER_STATE_WINDOW_SNPS = 50
+_WGS_STATE_WINDOW_BP = 500_000
+_MIN_SPLIT_SUBSEGMENT_CM = 2.0
 _HUMAN_SCALE_MIN_POS = 10_000_000
 
 
@@ -334,8 +339,14 @@ class ContigSegmentTracker:
         converter: GeneticMapConverter,
         *,
         min_cm: float = DEFAULT_MIN_CM,
+        min_snps: int = DEFAULT_MIN_SNPS,
     ) -> list[SharedSegment]:
-        """Extract contiguous shared segments >= ``min_cm`` from the accumulated bins."""
+        """Extract contiguous shared segments >= ``min_cm`` from the accumulated bins.
+
+        Splits HIR stretches at IBD2 (full-match) / IBD1 (half-match) transitions
+        so adjacent full- and half-identical regions on sibling chromosomes are
+        reported separately instead of collapsing IBD2 into IBD1.
+        """
         if not self.eligible_for_segments or self._n_bins == 0:
             return []
 
@@ -345,19 +356,16 @@ class ContigSegmentTracker:
         called = exact + partial + mismatch
         win = self.window_bp
         max_gap_bins = max(1, self.max_gap_bp // win)
-        # Allow a single isolated sequencing-error IBS0 if surrounded by >= 100 kb of clean bins
-        min_clean_run_for_error_bridge = max(1, 100_000 // win)
+        # Allow a single isolated sequencing-error IBS0 if surrounded by >= 500 kb of clean bins
+        min_clean_run_for_error_bridge = max(1, 500_000 // win)
+        state_win_bins = max(1, _WGS_STATE_WINDOW_BP // win)
+        min_sub_cm = min(min_cm, _MIN_SPLIT_SUBSEGMENT_CM)
 
-        # First pass: classify each bin as 0=gap(uncalled), 1=clean_match, 2=ibs0_break
-        # A bin with exactly 1 IBS0 error is tentatively marked 3 (possible isolated error)
-        # if it has called sites; >=2 IBS0 in one window is always a hard break.
         segments: list[SharedSegment] = []
         n = self._n_bins
 
-        # Identify hard breaks vs clean/gap/single-error bins
         i = 0
         while i < n:
-            # Skip uncalled or breaking bins until we find a clean matching bin
             if called[i] == 0 or mismatch[i] > 0:
                 i += 1
                 continue
@@ -401,46 +409,139 @@ class ContigSegmentTracker:
                 # Hard IBS0 break
                 break
 
-            # Evaluate candidate segment [seg_start, seg_end]
+            # Evaluate candidate HIR stretch [seg_start, seg_end]
             start_bp = max(self._compared_start, seg_start * win + 1)
             end_bp = min(self._compared_end, self.contig_len, (seg_end + 1) * win)
-            length_bp = end_bp - start_bp + 1
             start_cm = converter.bp_to_cm(self.chrom, start_bp, self.contig_len)
             end_cm = converter.bp_to_cm(self.chrom, end_bp, self.contig_len)
             length_cm = max(0.0, end_cm - start_cm)
+            s_called_total = int(called[seg_start : seg_end + 1].sum())
 
-            if length_cm >= min_cm:
-                s_exact = int(exact[seg_start : seg_end + 1].sum())
-                s_partial = int(partial[seg_start : seg_end + 1].sum())
-                s_mismatch = int(mismatch[seg_start : seg_end + 1].sum())
-                s_called = s_exact + s_partial + s_mismatch
-                if s_called > 0:
-                    partial_rate = s_partial / s_called
-                    match_type = (
-                        "full"
-                        if partial_rate <= _FULL_MATCH_MAX_PARTIAL_RATE
-                        else "half"
+            if length_cm >= min_cm and s_called_total >= max(2, min_snps):
+                # Partition into windows to separate IBD2 (full) vs IBD1 (half)
+                win_spans: list[tuple[int, int, str]] = []
+                b = seg_start
+                while b <= seg_end:
+                    b_end = min(seg_end, b + state_win_bins - 1)
+                    w_called = int(called[b : b_end + 1].sum())
+                    if w_called > 0:
+                        w_partial = int(partial[b : b_end + 1].sum())
+                        state = (
+                            "full"
+                            if (w_partial / w_called) <= _FULL_MATCH_MAX_PARTIAL_RATE
+                            else "half"
+                        )
+                        win_spans.append((b, b_end, state))
+                    b = b_end + 1
+
+                merged_runs = _smooth_and_merge_runs(
+                    win_spans,
+                    bp_bounds=lambda s_idx, e_idx: (
+                        max(self._compared_start, s_idx * win + 1),
+                        min(self._compared_end, self.contig_len, (e_idx + 1) * win),
+                    ),
+                    converter=converter,
+                    chrom=self.chrom,
+                    contig_len=self.contig_len,
+                    min_sub_cm=min_sub_cm,
+                )
+
+                for r_start, r_end, r_state in merged_runs:
+                    r_exact = int(exact[r_start : r_end + 1].sum())
+                    r_partial = int(partial[r_start : r_end + 1].sum())
+                    r_mismatch = int(mismatch[r_start : r_end + 1].sum())
+                    r_called = r_exact + r_partial + r_mismatch
+                    if r_called <= 0:
+                        continue
+                    r_start_bp = max(self._compared_start, r_start * win + 1)
+                    r_end_bp = min(
+                        self._compared_end, self.contig_len, (r_end + 1) * win
                     )
+                    r_start_cm = converter.bp_to_cm(
+                        self.chrom, r_start_bp, self.contig_len
+                    )
+                    r_end_cm = converter.bp_to_cm(self.chrom, r_end_bp, self.contig_len)
                     segments.append(
                         SharedSegment(
                             chrom=self.chrom,
-                            start_bp=start_bp,
-                            end_bp=end_bp,
-                            length_bp=length_bp,
-                            start_cm=start_cm,
-                            end_cm=end_cm,
-                            length_cm=length_cm,
-                            match_type=match_type,
-                            called_sites=s_called,
-                            exact_matches=s_exact,
-                            partial_matches=s_partial,
-                            mismatches=s_mismatch,
+                            start_bp=r_start_bp,
+                            end_bp=r_end_bp,
+                            length_bp=r_end_bp - r_start_bp + 1,
+                            start_cm=r_start_cm,
+                            end_cm=r_end_cm,
+                            length_cm=max(0.0, r_end_cm - r_start_cm),
+                            match_type=r_state,
+                            called_sites=r_called,
+                            exact_matches=r_exact,
+                            partial_matches=r_partial,
+                            mismatches=r_mismatch,
                         )
                     )
 
             i = max(j + 1, seg_end + 1)
 
         return segments
+
+
+def _smooth_and_merge_runs(
+    win_spans: list[tuple[int, int, str]],
+    *,
+    bp_bounds: Any,
+    converter: GeneticMapConverter,
+    chrom: str,
+    contig_len: int,
+    min_sub_cm: float,
+) -> list[tuple[int, int, str]]:
+    """Smooth single-window state flips, merge adjacent runs, and absorb tiny slivers."""
+    if not win_spans:
+        return []
+    # 1. Smooth lone single-window flips sandwiched between matching neighbors.
+    states = [s for _, _, s in win_spans]
+    for idx in range(1, len(states) - 1):
+        if states[idx - 1] == states[idx + 1] and states[idx] != states[idx - 1]:
+            states[idx] = states[idx - 1]
+
+    # 2. Merge contiguous windows with the same state.
+    runs: list[list[Any]] = []
+    for (w_start, w_end, _), st in zip(win_spans, states, strict=True):
+        if runs and runs[-1][2] == st:
+            runs[-1][1] = w_end
+        else:
+            runs.append([w_start, w_end, st])
+
+    if len(runs) <= 1 or min_sub_cm <= 0:
+        return [(int(r[0]), int(r[1]), str(r[2])) for r in runs]
+
+    # 3. Absorb any sub-run shorter than min_sub_cm into its neighboring run.
+    changed = True
+    while changed and len(runs) > 1:
+        changed = False
+        for idx, run in enumerate(runs):
+            s_bp, e_bp = bp_bounds(run[0], run[1])
+            cm = max(
+                0.0,
+                converter.bp_to_cm(chrom, e_bp, contig_len)
+                - converter.bp_to_cm(chrom, s_bp, contig_len),
+            )
+            if cm < min_sub_cm:
+                if idx > 0:
+                    runs[idx - 1][1] = run[1]
+                    del runs[idx]
+                else:
+                    runs[1][0] = run[0]
+                    del runs[0]
+                # Re-merge adjacent runs that now share the same state.
+                merged: list[list[Any]] = []
+                for r in runs:
+                    if merged and merged[-1][2] == r[2]:
+                        merged[-1][1] = r[1]
+                    else:
+                        merged.append(r)
+                runs = merged
+                changed = True
+                break
+
+    return [(int(r[0]), int(r[1]), str(r[2])) for r in runs]
 
 
 def _karyogram_contig_lengths(build: str | None) -> dict[str, int]:
@@ -459,6 +560,7 @@ def detect_marker_segments(
     build: str | None = None,
     reflib: Path | None = None,
     min_cm: float = DEFAULT_MIN_CM,
+    min_snps: int = DEFAULT_MIN_SNPS,
     max_gap_bp: int = DEFAULT_MAX_GAP_BP,
     full_match_max_partial_rate: float = _MARKER_FULL_MATCH_MAX_PARTIAL_RATE,
     min_clean_markers_for_error_bridge: int = _MARKER_ERROR_BRIDGE_CLEAN_SNPS,
@@ -492,6 +594,8 @@ def detect_marker_segments(
     converter = GeneticMapConverter(build=build, reflib=reflib)
     contig_lengths: dict[str, int] = {}
     all_segments: list[SharedSegment] = []
+    min_sub_cm = min(min_cm, _MIN_SPLIT_SUBSEGMENT_CM)
+    min_markers = max(2, min_snps)
 
     for canon in _KARYOGRAM_ORDER:
         raw_entries = grouped.get(canon)
@@ -550,46 +654,89 @@ def detect_marker_segments(
                 break
 
             s_called = seg_end - seg_start + 1
-            if s_called >= 2:
+            if s_called >= min_markers:
                 start_bp = markers[seg_start][0]
                 end_bp = markers[seg_end][0]
-                length_bp = end_bp - start_bp + 1
                 start_cm = converter.bp_to_cm(canon, start_bp, contig_len)
                 end_cm = converter.bp_to_cm(canon, end_bp, contig_len)
                 length_cm = max(0.0, end_cm - start_cm)
                 if length_cm >= min_cm:
-                    s_exact = 0
-                    s_partial = 0
-                    s_mismatch = 0
-                    for _, cls_k in markers[seg_start : seg_end + 1]:
-                        if cls_k == IBS_EXACT:
-                            s_exact += 1
-                        elif cls_k == IBS_PARTIAL:
-                            s_partial += 1
-                        elif cls_k == IBS_MISMATCH:
-                            s_mismatch += 1
-                    partial_rate = s_partial / s_called
-                    match_type = (
-                        "full"
-                        if partial_rate <= full_match_max_partial_rate
-                        else "half"
-                    )
-                    all_segments.append(
-                        SharedSegment(
-                            chrom=canon,
-                            start_bp=start_bp,
-                            end_bp=end_bp,
-                            length_bp=length_bp,
-                            start_cm=start_cm,
-                            end_cm=end_cm,
-                            length_cm=length_cm,
-                            match_type=match_type,
-                            called_sites=s_called,
-                            exact_matches=s_exact,
-                            partial_matches=s_partial,
-                            mismatches=s_mismatch,
+                    # Partition into windows to separate IBD2 (full) vs IBD1 (half)
+                    win_spans: list[tuple[int, int, str]] = []
+                    if s_called < 2 * _MARKER_STATE_WINDOW_SNPS:
+                        w_partial = sum(
+                            1
+                            for _, cls_k in markers[seg_start : seg_end + 1]
+                            if cls_k == IBS_PARTIAL
                         )
+                        st = (
+                            "full"
+                            if (w_partial / s_called) <= full_match_max_partial_rate
+                            else "half"
+                        )
+                        win_spans.append((seg_start, seg_end, st))
+                    else:
+                        k = seg_start
+                        while k <= seg_end:
+                            k_end = min(seg_end, k + _MARKER_STATE_WINDOW_SNPS - 1)
+                            w_cnt = k_end - k + 1
+                            w_partial = sum(
+                                1
+                                for _, cls_k in markers[k : k_end + 1]
+                                if cls_k == IBS_PARTIAL
+                            )
+                            st = (
+                                "full"
+                                if (w_partial / w_cnt) <= full_match_max_partial_rate
+                                else "half"
+                            )
+                            win_spans.append((k, k_end, st))
+                            k = k_end + 1
+
+                    merged_runs = _smooth_and_merge_runs(
+                        win_spans,
+                        bp_bounds=lambda s_idx, e_idx, m=markers: (
+                            m[s_idx][0],
+                            m[e_idx][0],
+                        ),
+                        converter=converter,
+                        chrom=canon,
+                        contig_len=contig_len,
+                        min_sub_cm=min_sub_cm,
                     )
+
+                    for r_start, r_end, r_state in merged_runs:
+                        r_exact = 0
+                        r_partial = 0
+                        r_mismatch = 0
+                        for _, cls_k in markers[r_start : r_end + 1]:
+                            if cls_k == IBS_EXACT:
+                                r_exact += 1
+                            elif cls_k == IBS_PARTIAL:
+                                r_partial += 1
+                            elif cls_k == IBS_MISMATCH:
+                                r_mismatch += 1
+                        r_called = r_exact + r_partial + r_mismatch
+                        r_start_bp = markers[r_start][0]
+                        r_end_bp = markers[r_end][0]
+                        r_start_cm = converter.bp_to_cm(canon, r_start_bp, contig_len)
+                        r_end_cm = converter.bp_to_cm(canon, r_end_bp, contig_len)
+                        all_segments.append(
+                            SharedSegment(
+                                chrom=canon,
+                                start_bp=r_start_bp,
+                                end_bp=r_end_bp,
+                                length_bp=r_end_bp - r_start_bp + 1,
+                                start_cm=r_start_cm,
+                                end_cm=r_end_cm,
+                                length_cm=max(0.0, r_end_cm - r_start_cm),
+                                match_type=r_state,
+                                called_sites=r_called,
+                                exact_matches=r_exact,
+                                partial_matches=r_partial,
+                                mismatches=r_mismatch,
+                            )
+                        )
 
             i = max(j, seg_end + 1)
             if i < n and markers[i][1] == IBS_MISMATCH:
@@ -717,39 +864,49 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
             f'Segment data CSV: <a href="{fn}" download="{fn}">{fn}</a></p>'
         )
 
-    seg_table_rows: list[str] = []
-    for seg in summary.segments[:500]:
-        badge = "Full (IBD2)" if seg.match_type == "full" else "Half (IBD1)"
-        seg_table_rows.append(
-            "<tr>"
-            f"<td>{esc(seg.chrom)}</td>"
-            f"<td class='num'>{seg.start_bp:,}</td>"
-            f"<td class='num'>{seg.end_bp:,}</td>"
-            f"<td class='num'>{seg.length_cm:.2f}</td>"
-            f"<td class='num'>{seg.length_bp / 1_000_000.0:.2f}</td>"
-            f"<td>{esc(badge)}</td>"
-            f"<td class='num'>{seg.called_sites:,}</td>"
-            f"<td class='num'>{seg.exact_pct:.2f}%</td>"
-            "</tr>"
+    if summary.segment_count == 0:
+        table_html = (
+            f"<p style='font-size:13px;color:#64748b;'>"
+            f"No shared segments &ge; {summary.min_cm:g} cM detected.</p>"
         )
-    if seg_table_rows:
-        trunc_note = (
-            f"<p style='font-size:12px;color:#64748b;'>Showing first 500 of {summary.segment_count:,} segments; see CSV for the complete table.</p>"
-            if summary.segment_count > 500
-            else ""
-        )
+    elif summary.segment_count > _INLINE_SEGMENT_TABLE_LIMIT:
+        if summary.segments_file:
+            fn = esc(summary.segments_file)
+            table_html = (
+                f"<p style='font-size:13px;color:#475569;'>"
+                f"{summary.segment_count:,} shared segments exceed the "
+                f"{_INLINE_SEGMENT_TABLE_LIMIT}-segment inline limit; see "
+                f'<a href="{fn}" download="{fn}">{fn}</a> for the complete table.</p>'
+            )
+        else:
+            table_html = (
+                f"<p style='font-size:13px;color:#475569;'>"
+                f"{summary.segment_count:,} shared segments exceed the "
+                f"{_INLINE_SEGMENT_TABLE_LIMIT}-segment inline limit; see the "
+                "exported segments CSV for the complete table.</p>"
+            )
+    else:
+        seg_table_rows: list[str] = []
+        for seg in summary.segments:
+            badge = "Full (IBD2)" if seg.match_type == "full" else "Half (IBD1)"
+            seg_table_rows.append(
+                "<tr>"
+                f"<td>{esc(seg.chrom)}</td>"
+                f"<td class='num'>{seg.start_bp:,}</td>"
+                f"<td class='num'>{seg.end_bp:,}</td>"
+                f"<td class='num'>{seg.length_cm:.2f}</td>"
+                f"<td class='num'>{seg.length_bp / 1_000_000.0:.2f}</td>"
+                f"<td>{esc(badge)}</td>"
+                f"<td class='num'>{seg.called_sites:,}</td>"
+                f"<td class='num'>{seg.exact_pct:.2f}%</td>"
+                "</tr>"
+            )
         table_html = (
             '<table class="cfa-table"><thead><tr>'
             "<th>Chrom</th><th>Start (bp)</th><th>End (bp)</th>"
             "<th>Length (cM)</th><th>Length (Mb)</th><th>Type</th>"
             "<th>Called Sites</th><th>Exact %</th>"
             f"</tr></thead><tbody>{''.join(seg_table_rows)}</tbody></table>"
-            f"{trunc_note}"
-        )
-    else:
-        table_html = (
-            f"<p style='font-size:13px;color:#64748b;'>"
-            f"No shared segments &ge; {summary.min_cm:g} cM detected.</p>"
         )
 
     map_note = (

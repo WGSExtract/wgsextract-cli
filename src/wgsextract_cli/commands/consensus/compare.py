@@ -49,6 +49,7 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
         region=params.region,
         max_mismatches=params.max_mismatches,
         min_cm=params.min_cm,
+        min_snps=params.min_snps,
         reflib=reflib_path,
         template_roots=_template_roots(str(params.ref) if params.ref else None),
     )
@@ -96,6 +97,8 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
         if params.html:
             result.add_output(html_path, "raw_compare_html", kind="html")
 
+        if summary.liftover_note:
+            result.warn("raw_compare_liftover", summary.liftover_note)
         if summary.build_mismatch:
             result.warn(
                 "raw_compare_build_mismatch",

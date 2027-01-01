@@ -110,6 +110,8 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
     if params.html:
         result.add_output(html_path, "raw_compare_html", kind="html")
 
+    if summary.liftover_note:
+        result.warn("raw_compare_liftover", summary.liftover_note)
     if summary.build_mismatch:
         result.warn(
             "raw_compare_build_mismatch",

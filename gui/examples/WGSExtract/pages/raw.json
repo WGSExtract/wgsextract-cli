@@ -167,8 +167,15 @@
           "id": "compare_min_cm",
           "label": "controls.cli.compare_min_cm.label",
           "kind": "text",
-          "tooltip": "controls.cli.compare_min_cm.tooltip",
-          "advancedOnly": true
+          "value": "7",
+          "tooltip": "controls.cli.compare_min_cm.tooltip"
+        },
+        {
+          "id": "compare_min_snps",
+          "label": "controls.cli.compare_min_snps.label",
+          "kind": "text",
+          "value": "500",
+          "tooltip": "controls.cli.compare_min_snps.tooltip"
         },
         {
           "id": "compare_region",
@@ -199,6 +206,10 @@
               [
                 "--min-cm",
                 "{{compare_min_cm}}"
+              ],
+              [
+                "--min-snps",
+                "{{compare_min_snps}}"
               ],
               [
                 "--region",

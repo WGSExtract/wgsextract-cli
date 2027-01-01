@@ -10,6 +10,7 @@ allowing haploid-to-doubled equivalence on male non-PAR ``X``, ``Y``, and
 
 from __future__ import annotations
 
+import tempfile
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -17,7 +18,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli import __version__
+from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.microarray.raw_info import _infer_sex, _SeqAccum, _x_is_haploid
+from wgsextract_cli.core.microarray.raw_liftover import (
+    lift_raw_file,
+    provenance_line,
+)
+from wgsextract_cli.core.microarray.raw_liftover_chains import (
+    BUILD_NAMES,
+    chain_directories,
+    target_status,
+)
 from wgsextract_cli.core.microarray.raw_parse import (
     COMPLEMENT,
     INDEL_BASES,
@@ -35,6 +47,7 @@ from wgsextract_cli.core.par_regions import is_par_x
 from wgsextract_cli.core.raw.bfa import IBS_EXACT, IBS_MISMATCH, IBS_PARTIAL
 from wgsextract_cli.core.raw.segment_match import (
     DEFAULT_MIN_CM,
+    DEFAULT_MIN_SNPS,
     SegmentMatchSummary,
     detect_marker_segments,
 )
@@ -180,6 +193,7 @@ class RawCompareSummary:
     mismatches_file: str | None = None
     inline_mismatch_limit: int = INLINE_MISMATCH_LIMIT
     segment_match: SegmentMatchSummary | None = None
+    liftover_note: str | None = None
 
     @property
     def matching_pct(self) -> float | None:
@@ -274,6 +288,11 @@ class RawCompareSummary:
             **(
                 {"segment_match": self.segment_match.to_dict()}
                 if self.segment_match is not None
+                else {}
+            ),
+            **(
+                {"liftover_note": self.liftover_note}
+                if self.liftover_note is not None
                 else {}
             ),
         }
@@ -624,15 +643,42 @@ def compare_raw_files(
     template_roots: Sequence[str] = (),
     compared_on: str | None = None,
     min_cm: float = DEFAULT_MIN_CM,
+    min_snps: int = DEFAULT_MIN_SNPS,
     reflib: Path | None = None,
 ) -> RawCompareSummary:
     """Compare two consumer microarray RAW files and compute concordance statistics."""
+    p2 = Path(path2)
+    liftover_note: str | None = None
     with template_id_cache(template_roots):
         parsed1 = parse_raw_file(path1, template_roots=template_roots)
-        parsed2 = parse_raw_file(path2, template_roots=template_roots)
+        parsed2 = parse_raw_file(p2, template_roots=template_roots)
 
-    b1 = build_key(parsed1.build)
-    b2 = build_key(parsed2.build)
+        b1 = canonical_build(parsed1.build) or build_key(parsed1.build)
+        b2 = canonical_build(parsed2.build) or build_key(parsed2.build)
+        if b1 and b2 and b1 != b2:
+            dirs = chain_directories(str(reflib) if reflib else None)
+            status = target_status(b2, b1, dirs)
+            if status.state == "ready":
+                with tempfile.TemporaryDirectory(prefix="wgse_raw_lift_") as tmpdir:
+                    lifted_p2 = Path(tmpdir) / f"{p2.stem}_lifted_{b1}.txt"
+                    tally = lift_raw_file(
+                        p2,
+                        lifted_p2,
+                        status.steps,
+                        target=b1,
+                        provenance=provenance_line(b1, __version__),
+                        strand_quirks=parsed2.strand_quirks,
+                    )
+                    parsed2 = parse_raw_file(lifted_p2, template_roots=template_roots)
+                    parsed2 = replace(parsed2, filename=p2.name)
+                    orig_b2 = b2
+                    b2 = b1
+                    liftover_note = (
+                        f"Lifted {p2.name} from {BUILD_NAMES.get(orig_b2, orig_b2)} to "
+                        f"{BUILD_NAMES.get(b1, b1)} ({tally.lifted:,} of {tally.total:,} "
+                        "markers kept) for coordinate comparison."
+                    )
+
     build_mismatch = bool(b1 and b2 and b1 != b2)
     match_mode = "rsid" if build_mismatch else "coordinates"
 
@@ -789,6 +835,7 @@ def compare_raw_files(
             build=stats1.build or stats2.build,
             reflib=reflib,
             min_cm=min_cm,
+            min_snps=min_snps,
         )
         if markers_by_chrom
         else None
@@ -823,4 +870,5 @@ def compare_raw_files(
         identical_distribution=identical_dist,
         mismatch_records=tuple(mismatch_records),
         segment_match=seg_summary,
+        liftover_note=liftover_note,
     )

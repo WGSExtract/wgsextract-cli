@@ -353,9 +353,14 @@ class ConsensusCompareParams(Params):
     )
     ref: Path | None = ref_param()
     min_cm: float = param(
-        1.0,
-        help="Minimum shared segment length in centiMorgans for cFASTA vs cFASTA comparisons (default: 1.0).",
+        7.0,
+        help="Minimum shared segment length in centiMorgans (default: 7.0).",
         minimum=0.0,
+    )
+    min_snps: int = param(
+        500,
+        help="Minimum number of matched SNPs/sites to report a shared segment (default: 500).",
+        minimum=1,
     )
     max_mismatches: int = param(
         100_000,
@@ -375,6 +380,8 @@ class ConsensusCompareParams(Params):
             raise UsageError("--max-mismatches must be >= 0.")
         if self.min_cm < 0:
             raise UsageError("--min-cm must be >= 0.")
+        if self.min_snps < 1:
+            raise UsageError("--min-snps must be >= 1.")
 
     def output_folder(self) -> Path:
         """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""

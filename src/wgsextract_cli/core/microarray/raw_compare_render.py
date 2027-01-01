@@ -61,6 +61,8 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
     ]
     if par := _par_note(summary):
         lines.append(f"PAR handling: {par}")
+    if summary.liftover_note:
+        lines.append(f"Liftover: {summary.liftover_note}")
     if summary.build_mismatch:
         lines.append(
             "Match mode: Marker ID (rsID) fallback — files use different reference builds"
@@ -244,6 +246,8 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
     ]
     if par := _par_note(summary):
         meta_rows.append(("XY PAR Handling", par))
+    if summary.liftover_note:
+        meta_rows.append(("Liftover", summary.liftover_note))
     if summary.build_mismatch:
         meta_rows.append(
             ("Match Mode", "Marker ID (rsID) fallback — differing reference builds")

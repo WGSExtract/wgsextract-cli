@@ -43,7 +43,9 @@ def test_shared_segments_are_clipped_before_the_cm_cutoff(tmp_path: Path) -> Non
     filtered = compare_cfasta_pair(a, b, region=region, min_cm=0.02).segment_match
     assert filtered is not None
     assert not filtered.segments
-    unfiltered = compare_cfasta_pair(a, b, region=region, min_cm=0).segment_match
+    unfiltered = compare_cfasta_pair(
+        a, b, region=region, min_cm=0, min_snps=1
+    ).segment_match
     assert unfiltered is not None
     (segment,) = unfiltered.segments
     assert (segment.start_bp, segment.end_bp, segment.length_bp) == (9999, 10002, 4)
@@ -294,11 +296,12 @@ def test_raw_compare_review_regressions(tmp_path: Path, compare) -> None:
 
     chip_out = tmp_path / "chip_out"
     res_chip = compare(
-        ConsensusCompareParams(input=f1, input2=chip, outdir=chip_out, html=False)
+        ConsensusCompareParams(input=f1, input2=chip, outdir=chip_out, html=False),
+        check=False,
     )
-    assert res_chip.exit_code == 0
-    assert res_chip.details["build_mismatch"] is True
-    assert res_chip.details["exact_matches"] == 1  # chr1:1 T vs TT
+    assert res_chip.exit_code != 0
+    assert res_chip.error is not None
+    assert "lifting over" in res_chip.error.message.lower()
 
 
 def test_bfa_binary_encoding_equals_anchor_and_segment_matching(tmp_path: Path) -> None:
@@ -542,10 +545,10 @@ def test_raw_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
     header = "# build 38\n# rsid\tchromosome\tposition\tgenotype\n"
     rows1: list[str] = []
     rows2: list[str] = []
-    for i in range(50):
-        pos = 1_000_000 + i * 500_000
+    for i in range(65):
+        pos = 1_000_000 + i * 400_000
         g1 = "AA" if i % 2 == 0 else "AG"
-        g2 = "GG" if i == 34 else g1
+        g2 = "GG" if i == 52 else g1
         rows1.append(f"rs1_{i}\t1\t{pos}\t{g1}\n")
         rows2.append(f"rs1_{i}\t1\t{pos}\t{g2}\n")
     for i in range(40):
@@ -562,7 +565,7 @@ def test_raw_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
     raw1.write_text(header + "".join(rows1), encoding="utf-8")
     raw2.write_text(header + "".join(rows2), encoding="utf-8")
 
-    summary = compare_cfasta_files(raw1, raw2, min_cm=5.0)
+    summary = compare_cfasta_files(raw1, raw2, min_cm=5.0, min_snps=10)
     assert summary.segment_match is not None
     sm = summary.segment_match
     assert sm.segment_count == 2
@@ -577,9 +580,14 @@ def test_raw_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
     assert sm.half_match_cm == pytest.approx(by_chr["2"].length_cm)
 
     # Higher min_cm threshold filters out the shorter chr2 segment.
-    filtered = compare_cfasta_files(raw1, raw2, min_cm=25.0)
+    filtered = compare_cfasta_files(raw1, raw2, min_cm=25.0, min_snps=10)
     assert filtered.segment_match is not None
     assert [s.chrom for s in filtered.segment_match.segments] == ["1"]
+
+    # Higher min_snps threshold filters out the 40-SNP chr2 segment.
+    snp_filtered = compare_cfasta_files(raw1, raw2, min_cm=5.0, min_snps=45)
+    assert snp_filtered.segment_match is not None
+    assert [s.chrom for s in snp_filtered.segment_match.segments] == ["1"]
 
     # Renderers include the GEDMatch-style karyogram and cM stats.
     text = render_raw_compare_text(summary)
@@ -599,6 +607,7 @@ def test_raw_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
             input2=raw2,
             outdir=outdir,
             min_cm=5.0,
+            min_snps=10,
             html=True,
         )
     )
@@ -634,7 +643,7 @@ def test_cfasta_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
 
     # Both input orders (cFASTA first, RAW first) should produce segments & karyogram.
     for first, second in ((cfa, chip), (chip, cfa)):
-        summary = compare_cfasta_files(first, second, min_cm=1.0)
+        summary = compare_cfasta_files(first, second, min_cm=1.0, min_snps=10)
         assert summary.segment_match is not None
         assert summary.segment_match.segment_count == 1
         seg = summary.segment_match.segments[0]
@@ -651,6 +660,7 @@ def test_cfasta_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
             input2=chip,
             outdir=outdir,
             min_cm=1.0,
+            min_snps=10,
             html=True,
         )
     )
@@ -664,13 +674,113 @@ def test_detect_marker_segments_folds_xy_par_into_x():
     from wgsextract_cli.core.raw.segment_match import detect_marker_segments
 
     markers = {
-        "XY": [(500_000, IBS_EXACT), (1_500_000, IBS_EXACT)],
-        "X": [(3_000_000, IBS_EXACT), (4_500_000, IBS_EXACT)],
+        "XY": [(500_000, IBS_EXACT), (1_400_000, IBS_EXACT)],
+        "X": [(2_300_000, IBS_EXACT), (3_200_000, IBS_EXACT)],
     }
-    summary = detect_marker_segments(markers, build="GRCh38", min_cm=1.0)
+    summary = detect_marker_segments(markers, build="GRCh38", min_cm=1.0, min_snps=2)
     assert summary.segment_count == 1
     seg = summary.segments[0]
     assert seg.chrom == "X"
     assert seg.start_bp == 500_000
-    assert seg.end_bp == 4_500_000
+    assert seg.end_bp == 3_200_000
     assert seg.called_sites == 4
+
+
+def test_cross_build_cfasta_pair_is_rejected(tmp_path: Path) -> None:
+    from wgsextract_cli.core.raw.cfasta_compare import compare_cfasta_files
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    p37 = tmp_path / "s37.cfa"
+    p38 = tmp_path / "s38.cfa"
+    p37.write_text(
+        ">chr1 [LN=10] [reference=hg19] [format=wgse-consensus-fasta/1]\nAAAAAAAAAA\n",
+        encoding="utf-8",
+    )
+    p38.write_text(
+        ">chr1 [LN=10] [reference=hg38] [format=wgse-consensus-fasta/1]\nAAAAAAAAAA\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(WGSExtractError, match="different major reference builds"):
+        compare_cfasta_files(p37, p38)
+
+
+def test_sibling_adjacent_ibd2_and_ibd1_split_for_markers_and_wgs() -> None:
+    import numpy as np
+
+    from wgsextract_cli.core.raw.bfa import IBS_EXACT, IBS_PARTIAL
+    from wgsextract_cli.core.raw.segment_match import (
+        ContigSegmentTracker,
+        GeneticMapConverter,
+        detect_marker_segments,
+    )
+
+    # 1. Sparse microarray markers: 20 Mb IBD2 (Full) directly adjacent to 20 Mb IBD1 (Half)
+    #    with zero IBS0 breaks between them — must split into separate full and half segments.
+    markers: list[tuple[int, int]] = []
+    for i in range(200):
+        pos = 1_000_000 + i * 100_000  # 1..21 Mb (IBD2: all exact)
+        markers.append((pos, IBS_EXACT))
+    for i in range(200):
+        pos = 21_100_000 + i * 100_000  # 21.1..41 Mb (IBD1: 40% partial)
+        cls = IBS_PARTIAL if (i % 5) < 2 else IBS_EXACT
+        markers.append((pos, cls))
+
+    summary = detect_marker_segments(
+        {"1": markers}, build="GRCh38", min_cm=7.0, min_snps=100
+    )
+    types = [s.match_type for s in summary.segments]
+    assert types == ["full", "half"]
+    assert summary.full_match_cm > 18.0
+    assert summary.half_match_cm > 18.0
+
+    # 2. Dense WGS ContigSegmentTracker: 8 Mb IBD2 directly adjacent to 8 Mb IBD1.
+    tracker = ContigSegmentTracker("chr1", 248_956_422)
+    full_chunk = np.full(8_000_000, IBS_EXACT, dtype=np.uint8)
+    half_chunk = np.full(8_000_000, IBS_EXACT, dtype=np.uint8)
+    # 0.1% partial (IBS1) rate in IBD1 (1 every 1,000 bp)
+    half_chunk[::1000] = IBS_PARTIAL
+    tracker.add_chunk(1_000_001, full_chunk)
+    tracker.add_chunk(9_000_001, half_chunk)
+    wgs_segs = tracker.finalize_segments(
+        GeneticMapConverter(build="GRCh38"), min_cm=7.0, min_snps=500
+    )
+    assert [s.match_type for s in wgs_segs] == ["full", "half"]
+    assert wgs_segs[0].length_cm > 7.0
+    assert wgs_segs[1].length_cm > 7.0
+
+
+def test_segment_painter_omits_inline_table_when_over_20_segments() -> None:
+    from wgsextract_cli.core.raw.segment_match import (
+        SegmentMatchSummary,
+        SharedSegment,
+        render_segment_painter_html,
+    )
+
+    segs = tuple(
+        SharedSegment(
+            chrom=str((i % 22) + 1),
+            start_bp=1_000_000,
+            end_bp=10_000_000,
+            length_bp=9_000_001,
+            start_cm=1.0,
+            end_cm=10.0,
+            length_cm=9.0,
+            match_type="half",
+            called_sites=600,
+            exact_matches=400,
+            partial_matches=200,
+            mismatches=0,
+        )
+        for i in range(21)
+    )
+    summary = SegmentMatchSummary(
+        min_cm=7.0,
+        genetic_map_source="chromosome_rate_estimate",
+        segments=segs,
+        contig_lengths={str(c): 100_000_000 for c in range(1, 23)},
+        segments_file="sib1_vs_sib2_segments.csv",
+    )
+    html = render_segment_painter_html(summary)
+    assert '<table class="cfa-table">' not in html
+    assert "exceed the 20-segment inline limit" in html
+    assert "sib1_vs_sib2_segments.csv" in html
