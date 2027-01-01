@@ -327,7 +327,8 @@ supported test (pytest under `tests/`, a New UI unit/browser test directly
 under `gui/next/tests/`, a desktop app `*.test.mjs` test directly under
 `gui/app/tests/`, or a Go daemon `Test…` function in `daemon/**/*_test.go`) that
 **fails** on the parent and **passes** on the PR
-head, or have an owner-approved exemption. This hosted check contributes to both
+head, or have a documented exemption applied by the owner or an owner-account
+agent under the procedure below. This hosted check contributes to both
 `ready-gate` and `required`. A head-only writer certificate cannot substitute for
 it.
 
@@ -449,17 +450,41 @@ it.
   When a fix only edits an unresolved test shape or an unsupported test suite
   (for example Rust/Tauri, native C, shell scripts or Windows installer
   tests), add a qualifying Python, New UI, `gui/app/tests/*.test.mjs`, Go
-  daemon or tool regression test or request an exemption. Test-only, docs-only and native-only fixes with no
-  qualifying regression test, as well as timeouts and infrastructure errors
-  without qualifying evidence, also block readiness.
-- **Exemption:** for an unsupported test harness (such as Rust/Tauri
-  or native-only fixes), unresolved dynamic tests that cannot be written as a
-  supported regression case, unsupported-runner or otherwise untestable fixes,
-  put `No-regression-test: <reason>` in the PR body and have the
-  repository owner (`theontho`) review the rationale and apply the
-  `no-regression-test` PR label. The check verifies the most recent application
-  of that label in the PR's issue event history. A reason alone does not
-  exempt a PR. A label without a valid reason or owner application fails.
+  daemon or tool regression test or follow the exemption procedure below.
+  Test-only, docs-only and native-only fixes with no qualifying regression test,
+  as well as timeouts and infrastructure errors without qualifying evidence,
+  also block readiness.
+- **Exemption:** the repository owner (`theontho`) or an agent acting through
+  that owner account may apply or remove the `no-regression-test` PR label
+  using good-faith best effort, without individual owner sign-off. This
+  delegates judgement, not a waiver of failures or the remaining gates.
+  Before applying the label, record in the PR body:
+  - Concrete attempts to obtain a supported regression case: commands, targets,
+    base/head SHAs and results, with links to the evidence.
+  - Why those attempts cannot provide meaningful parent-red/head-green proof;
+    include `No-regression-test: <specific reason>` as a non-empty line.
+  - Alternate validation performed, its results and the limitations that remain.
+
+  Unsupported harnesses (such as Rust/Tauri or native-only fixes), dynamic tests
+  that cannot be expressed as supported cases, unsupported runners or otherwise
+  untestable fixes can justify an exemption after that effort. They are not
+  automatic exemptions: first try a meaningful supported regression case.
+  For a coverage-only change, tests may pass on both parent and head because
+  the behaviour is already correct. Record that green/green result and why
+  there is no remaining product defect to reproduce; do not manufacture a red
+  by breaking correct behaviour or asserting implementation details. Added
+  coverage is alternate validation, not red/green proof.
+  Cost or inconvenience alone is not a reason. Do not use an exemption to
+  dismiss a failing head test, crash, timeout, infrastructure error or other
+  unresolved failure; fix or investigate the failure rather than labelling it
+  away. Keep an exempt change in a separate PR from testable bug fixes because
+  the label is PR-wide. All remaining checks, reviews, exact-head certification
+  and merged-tree guards still apply.
+  Hosted enforcement is unchanged: the check verifies that the most recent
+  application of the label in the PR's issue event history was by `theontho`.
+  GitHub cannot distinguish the human owner from an agent using that account.
+  A reason alone does not exempt a PR. A label without a valid reason or
+  owner-account application fails; another account does not gain this authority.
 - **Metadata edits:** `required` re-reads the live policy before passing and
   rejects changes to the bug issue set, exemption state or reason since
   routing. Body and label edits do not automatically start a new matrix. After
@@ -2145,8 +2170,10 @@ for timing, slots and exceptions.
    and resolve conflicts at that point. Before merging a bug topic, record the
    regression selector, the base and topic SHAs and the matching red and green
    logs. The hosted gate accepts matching assertion failures, not collection
-   errors or timeouts. It supports Python, GUI Node or browser tests; Go alone
-   cannot qualify. Accept a topic only when its handoff's
+   errors or timeouts. It supports Python, GUI Node or browser tests, Go daemon
+   tests and supported tool tests under the [replay rules](#bugfix-redgreen-check-2290-2607).
+   Go daemon tests can qualify without a Python or GUI red, but cannot excuse
+   failures on head, crashed parent runs or timeouts. Accept a topic only when its handoff's
    `Wait handed to supervisor:` line is `none`; launch any other wait and
    resume the topic when it ends ([agent handoffs](developer_setup.md#agent-handoffs)).
 2. Before opening the draft, run the [batch preflight](#batch-preflight),
@@ -2154,14 +2181,17 @@ for timing, slots and exceptions.
    and before readiness. Start the PR body with one line,
    `(AI): Closes #123, Closes #456`, repeating `Closes` for each issue whose
    acceptance criteria the batch meets. Use `Part of #N` for partial work.
-   Include one row per bug with links to its evidence or an owner-approved
-   reason: the hosted gate proves only one matching failure per PR. Open one
-   draft PR and start a fresh accumulator from `main`. Post an `(AI):` comment
+   Include one row per bug with links to its red/green evidence: the hosted
+   gate proves only one matching failure per PR. Put a fix that needs an
+   exemption in a separate PR from testable fixes and follow the
+   [exemption procedure](#bugfix-redgreen-check-2290-2607); the label is PR-wide.
+   Open one draft PR and start a fresh accumulator from `main`. Post an `(AI):` comment
    on each included issue with the draft link and validation evidence.
 3. Before readiness, copy each retained topic's commit subject and issue
    number into the PR body's `Topics` section. The squash commit uses the PR
    title and description. Keep closing keywords on the first line, not in
-   `Topics`. Do not split routine batches into per-issue PRs.
+   `Topics`. Do not split routine batches into per-issue PRs, except to keep
+   fixes needing an exemption separate from testable fixes.
 4. Fix failures on the batch branch. If a topic breaks the batch and has no
    quick fix, revert its merge with `git revert -m 1` and defer dependent
    topics. Remove the affected closing references, red/green rows and `Topics`
