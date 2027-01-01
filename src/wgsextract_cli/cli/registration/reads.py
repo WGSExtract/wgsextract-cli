@@ -80,8 +80,8 @@ def _post_parse_align(
 ) -> None:
     explicit: set[str] = getattr(args, "_explicit_dests", set())
     args._explicit_read_pair = {"r1", "r2"}.issubset(explicit)
-    # As with fastp, numeric-repeat families are never paired by inference.
-    # Only an unoverridden --genome selection can supply this saved pair.
+    # The run-name correction applies to an unoverridden --genome pair,
+    # whether the library saved it earlier or discovered it on this run.
     args._saved_read_pair = bool(getattr(args, "genome", None)) and not (
         {"r1", "r2", "input"} & explicit
     )

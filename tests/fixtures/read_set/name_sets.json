@@ -5,7 +5,9 @@
       "s_S1_L001_R1_001_val_1.fq.gz",
       "s_S1_L001_R2_001_val_2.fq.gz"
     ],
-    "status": "complete_pair"
+    "status": "complete_pair",
+    "pairs": [[0, 1]],
+    "anchor": 1
   },
   {
     "name": "one-chunk-pair",
@@ -13,7 +15,9 @@
       "s_R1_1.fq.gz",
       "s_R2_1.fq.gz"
     ],
-    "status": "complete_pair"
+    "status": "complete_pair",
+    "pairs": [[0, 1]],
+    "anchor": 1
   },
   {
     "name": "two-read-one-chunks",
@@ -21,7 +25,8 @@
       "s_R1_1.fq.gz",
       "s_R1_2.fq.gz"
     ],
-    "status": "ambiguous"
+    "status": "ambiguous",
+    "pairs": []
   },
   {
     "name": "four-chunk-set",
@@ -31,7 +36,9 @@
       "s_R2_1.fq.gz",
       "s_R2_2.fq.gz"
     ],
-    "status": "ambiguous"
+    "status": "ambiguous",
+    "pairs": [[0, 2], [1, 3]],
+    "anchor": 2
   },
   {
     "name": "run-token-direct-numbers",
@@ -39,7 +46,8 @@
       "run_R1_1.fq.gz",
       "run_R1_2.fq.gz"
     ],
-    "status": "ambiguous"
+    "status": "ambiguous",
+    "pairs": []
   },
   {
     "name": "numeric-trim-galore-literal-pair",
@@ -47,7 +55,9 @@
       "patient_1_val_1.fq.gz",
       "patient_1_val_2.fq.gz"
     ],
-    "status": "complete_pair"
+    "status": "complete_pair",
+    "pairs": [[0, 1]],
+    "anchor": 1
   },
   {
     "name": "run-token-trim-galore-literal-pair",
@@ -55,7 +65,9 @@
       "run.R1.rep_1_val_1.fq.gz",
       "run.R1.rep_1_val_2.fq.gz"
     ],
-    "status": "complete_pair"
+    "status": "complete_pair",
+    "pairs": [[0, 1]],
+    "anchor": 1
   },
   {
     "name": "numeric-trim-galore-two-read-ones",
@@ -63,6 +75,152 @@
       "patient_1_val_1.fq.gz",
       "patient_2_val_1.fq.gz"
     ],
-    "status": "ambiguous"
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat",
+    "files": [
+      "sample_1_val_1.fq.gz",
+      "sample_2_val_2.fq.gz"
+    ],
+    "status": "complete_pair",
+    "pairs": [[0, 1]]
+  },
+  {
+    "name": "numeric-repeat-runs",
+    "files": [
+      "run.R1.sample_1_val_1.fq.gz",
+      "run.R2.sample_2_val_2.fq.gz",
+      "run.R2.sample_1_val_1.fq.gz",
+      "run.R1.sample_2_val_2.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": [[0, 3], [2, 1]]
+  },
+  {
+    "name": "numeric-repeat-chunk",
+    "files": [
+      "run.R2.sample_1_001_val_1.fq.gz",
+      "run.R2.sample_2_001_val_2.fq.gz"
+    ],
+    "status": "complete_pair",
+    "pairs": [[0, 1]]
+  },
+  {
+    "name": "numeric-repeat-other-chunk",
+    "files": [
+      "sample_1_001_val_1.fq.gz",
+      "sample_2_002_val_2.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat-other-run",
+    "files": [
+      "run.R1.sample_1_val_1.fq.gz",
+      "run.R2.sample_2_val_2.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat-mismatch",
+    "files": [
+      "sample_2_val_1.fq.gz",
+      "sample_1_val_2.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat-adjacent-chunks",
+    "files": [
+      "sample_R1_1_val_1.fq.gz",
+      "sample_R1_2_val_2.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat-literal-first",
+    "files": [
+      "patient_1_val_1.fq.gz",
+      "patient_2_val_2.fq.gz",
+      "patient_1_val_2.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": [[0, 2]],
+    "anchor": 2
+  },
+  {
+    "name": "numeric-repeat-literal-second",
+    "files": [
+      "patient_1_val_1.fq.gz",
+      "patient_2_val_2.fq.gz",
+      "patient_2_val_1.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": [[2, 1]]
+  },
+  {
+    "name": "numeric-repeat-two-literals",
+    "files": [
+      "patient_1_val_1.fq.gz",
+      "patient_2_val_2.fq.gz",
+      "patient_1_val_2.fq.gz",
+      "patient_2_val_1.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": [[0, 2], [3, 1]],
+    "anchor": 2
+  },
+  {
+    "name": "numeric-repeat-duplicate-first",
+    "files": [
+      "sample_1_val_1.fq.gz",
+      "sample_2_val_2.fq.gz",
+      "sample_1_val_1.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat-duplicate-second",
+    "files": [
+      "sample_1_val_1.fq.gz",
+      "sample_2_val_2.fq.gz",
+      "sample_2_val_2.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat-folders",
+    "files": [
+      "a/s_1_val_1.fq",
+      "b/s_2_val_2.fq"
+    ],
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat-suffix",
+    "files": [
+      "s_1_val_1.fq",
+      "s_2_val_2.fq.gz"
+    ],
+    "status": "ambiguous",
+    "pairs": []
+  },
+  {
+    "name": "numeric-repeat-compressed",
+    "files": [
+      "s-1.003_val_1.fastq.bgz",
+      "s-2.003_val_2.fastq.bgz"
+    ],
+    "status": "complete_pair",
+    "pairs": [[0, 1]]
   }
 ]

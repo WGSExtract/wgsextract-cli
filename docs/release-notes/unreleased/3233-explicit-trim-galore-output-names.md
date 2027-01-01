@@ -4,7 +4,7 @@
   and `--r2` are supplied on the command line**, for `qc fastp` and
   `reads align` (including pet alignment). This is **part of
   [#3233, numeric Trim Galore names](https://github.com/WGSExtract/wgsextract-cli/issues/3233)**,
-  not an automatic-pairing change.
+  which also covers automatic pairing in the library.
 
   For `.fastq`, `.fq` and their `.gz` forms, both mate orders use the R1-derived
   stem below. The first filename stands for its matching `_2_val_2` mate too.
@@ -20,14 +20,13 @@
   output name changes creates a new output and step journal rather than resuming
   the journal stored under the old name.
 
-  Saved defaults retain their previous names except for the saved-pair
-  `qc fastp --genome` and `reads align --genome` run-name fixes (including pet
-  alignment) described in the companion #3233 notes.
-  Inferred reads, one-mate overrides and direct API calls retain their previous
-  output names. Scripted CLI invocations that pass both
-  flags, including benchmark steps, use the new names too. Automatic
-  selection, app grouping, filename warnings and alignment read-group fields
-  are unchanged. Literal pairs such as `patient_1_val_1` / `patient_1_val_2`
+  Without mate overrides, `qc fastp --genome` and `reads align --genome`
+  (including pet alignment) keep earlier R1/R2 run names for both saved and
+  newly discovered pairs. One-mate overrides and direct API calls retain their
+  previous output names. Scripted CLI invocations that pass both flags,
+  including benchmark steps, use the new names too. Filename warnings and
+  alignment read-group fields are unchanged.
+  Literal pairs such as `patient_1_val_1` / `patient_1_val_2`
   retain their existing names, as do explicit-mate Trim Galore names.
 
   Other compressed suffixes (`.bgz`, `.bgzf`, `.bz2`, `.ora`) retain their

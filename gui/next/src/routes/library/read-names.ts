@@ -38,3 +38,17 @@ export function fastqReadName(
   }
   return { side, family, extension: extension.toLowerCase(), label: label + extension };
 }
+
+// Keep mismatches in the bucket: they can be literal mates of either member.
+export function numericRepeat(read: NonNullable<ReturnType<typeof fastqReadName>>) {
+  if (!read.extension) return;
+  const match = /^(.+)[._-]([12])(?:[._-]\d{3})?_val_#$/i.exec(read.family);
+  const prefix = match?.[1];
+  if (!prefix || /(?:^|[._-])(?:r|read)[12]$/i.test(prefix)) return;
+  const digit = prefix.length + 1;
+  return {
+    family: read.family.slice(0, digit) + "#" + read.family.slice(digit + 1),
+    matches: read.family[digit] === String(read.side),
+    label: read.label.slice(0, digit) + "1/2" + read.label.slice(digit + 1),
+  };
+}

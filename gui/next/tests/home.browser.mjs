@@ -2344,6 +2344,7 @@ function createRealFixtureState({
   overlapping = false,
   assignable = false,
   paired = false,
+  mateNames = ["reads_R1_001.fastq.gz", "reads_R2_001.fastq.gz"],
 } = {}) {
   const people = [
     {
@@ -2407,10 +2408,13 @@ function createRealFixtureState({
     file_version: "9".repeat(64),
   };
   const mates = paired
-    ? ["1", "2"].map((side) => {
-        const name = `reads_R${side}_001.fastq.gz`;
-        return { ...directory, name, path: name, kind: "FASTQ", file_version: side.repeat(64) };
-      })
+    ? mateNames.map((name, index) => ({
+        ...directory,
+        name,
+        path: name,
+        kind: "FASTQ",
+        file_version: String(index + 1).repeat(64),
+      }))
     : [];
   const files = batch
     ? [
@@ -3113,6 +3117,117 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
   await page.getByRole("heading", { name: "Bob" }).waitFor(); // locator-guard: dynamic — fixture person name
   await page.getByRole("link", { name: "Align to a reference" }).waitFor();
 });
+
+const numericMates = ["patient_1_val_1.fq", "patient_2_val_2.fq"];
+
+async function numericIntake(t, { owner = false, literal = false } = {}) {
+  const mateNames = literal ? [...numericMates, "patient_1_val_2.fq"] : numericMates;
+  const { url } = await sharedRealEditsPreview(t, { paired: true, mateNames });
+  const page = await (await openBrowser(t)).newPage();
+  const requests = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/v1/library/register")) requests.push(request.postDataJSON());
+  });
+  await page.goto(`${url}/next/add${owner ? `/${slugFor(personId)}` : ""}`);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Choose files").click();
+  await button("Fixture folder").click();
+  const choose = (name) => page.getByRole("button", { name: new RegExp(name) }).click();
+  const review = page.getByRole("region", { name: "Review files" });
+  const row = (name) => review.getByRole("listitem").filter({ hasText: name });
+  return { page, requests, button, choose, review, row };
+}
+
+for (const order of [numericMates, [...numericMates].reverse()]) {
+  test(`#3233: Add registers R2 first when selecting ${order[0]} first`, { timeout: 45_000 }, async (t) => {
+    const { page, requests, button, choose, review } = await numericIntake(t, { owner: true });
+    await choose(order[0]);
+    await choose("new.vcf");
+    await choose(order[1]);
+    await button("Review files").click();
+    assert.equal(await review.getByLabel("Whose is it?").count(), 2);
+    await button("Add 2 items").click();
+    await page.getByRole("link", { name: "Open Example Sample", exact: true }).waitFor();
+    assert.deepEqual(
+      requests.map(({ path }) => path),
+      [numericMates[1], "new.vcf", numericMates[0]]
+    );
+    assert.ok(requests.every(({ person_id }) => person_id === personId));
+  });
+}
+
+test(
+  "#3233: numeric mates do not inherit an owner before a literal competitor arrives",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, requests, button, choose, row } = await numericIntake(t, { literal: true });
+    await choose(numericMates[0]);
+    await button("Review files").click();
+    await row(numericMates[0]).getByLabel("Whose is it?").selectOption(personId);
+    await button("Change selection").click();
+    await choose(numericMates[1]);
+    await choose("patient_1_val_2.fq");
+    await button("Review files").click();
+    assert.equal(await row(numericMates[1]).getByLabel("Whose is it?").inputValue(), "");
+    assert.equal(await row("patient_1_val_1/2.fq").getByLabel("Whose is it?").inputValue(), personId);
+    await row(numericMates[1]).getByLabel("Whose is it?").selectOption({ label: "Bob" });
+    await button("Add 2 items").click();
+    await page.getByRole("link", { name: "Done", exact: true }).waitFor();
+    assert.deepEqual(
+      requests.map(({ path }) => path),
+      [...numericMates, "patient_1_val_2.fq"]
+    );
+    assert.deepEqual(
+      requests.map(({ person_id }) => person_id),
+      [personId, "c".repeat(32), personId]
+    );
+  }
+);
+
+test(
+  "#3233: numeric mates join only for the same destination and retry only the missing R1",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, requests, button, choose, review, row } = await numericIntake(t);
+    for (const name of numericMates) await choose(name);
+    await button("Review files").click();
+    const owners = review.getByLabel("Whose is it?");
+    assert.equal(await owners.count(), 2);
+    await row(numericMates[0]).getByLabel("Whose is it?").selectOption(personId);
+    await row(numericMates[1]).getByLabel("Whose is it?").selectOption({ label: "Bob" });
+    assert.equal(await owners.count(), 2);
+    await row(numericMates[0]).getByLabel("Whose is it?").selectOption("");
+    const firstName = row(numericMates[0]).getByLabel("Name of the new person");
+    await firstName.fill("Bob");
+    assert.equal(await owners.count(), 2, "An existing person and a new person with the same name are distinct");
+    await firstName.fill(" Dana ");
+    await row(numericMates[1]).getByLabel("Whose is it?").selectOption("");
+    const secondName = row(numericMates[1]).getByLabel("Name of the new person");
+    await secondName.pressSequentially("Dana B");
+    assert.equal(await owners.count(), 2, "Do not merge on a matching prefix while typing");
+    await secondName.fill("Dana");
+    await secondName.blur();
+    assert.equal(await owners.count(), 1);
+    await page.route("**/v1/library/register", (route) =>
+      route.request().postDataJSON().path === numericMates[0]
+        ? route.fulfill({ status: 409, json: { error: { code: "library_changed" } } })
+        : route.continue()
+    );
+    await button("Add 1 item").click();
+    await page.getByRole("alert").filter({ hasText: "The library changed" }).waitFor();
+    await page.unroute("**/v1/library/register");
+    await button("Refresh library").click();
+    await button("Add file").click();
+    await page.getByRole("link", { name: "Open Dana", exact: true }).waitFor();
+    assert.deepEqual(
+      requests.map(({ path }) => path),
+      [numericMates[1], numericMates[0], numericMates[0]]
+    );
+    assert.equal(requests[0].name, "Dana");
+    assert.ok(requests[1].person_id);
+    assert.equal(requests[2].person_id, requests[1].person_id);
+  }
+);
 
 test("#2091: Add gives a later FASTQ mate the person from the first mate’s receipt", { timeout: 45_000 }, async (t) => {
   const { url } = await sharedRealEditsPreview(t, { paired: true });

@@ -13,22 +13,28 @@ import (
 )
 
 func TestReadFollowupRegisterPairBeyondLimit(t *testing.T) {
-	for _, r2First := range []bool{false, true} {
-		name := "r1-first"
-		if r2First {
-			name = "r2-first"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		r2First, wantPair   bool
+	}{
+		{"r1-first", "z_R1.fq", "z_R2.fq", false, true},
+		{"r2-first", "z_R1.fq", "z_R2.fq", true, true},
+		// Add Genome must send R2 first. Sending R1 alone creates a saved
+		// single-end choice that a later numeric repeat must not override.
+		{"numeric-r1-saved", "z_1_val_1.fq", "z_2_val_2.fq", false, false},
+		{"numeric-r2-first", "z_1_val_1.fq", "z_2_val_2.fq", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := filepath.Join(realTempDir(t), "people")
 			writeFile(t, filepath.Join(root, "a.fq"), []byte("@r\nA\n+\nI\n"))
-			r1, r2 := filepath.Join(root, "z_R1.fq"), filepath.Join(root, "z_R2.fq")
+			r1, r2 := filepath.Join(root, tc.first), filepath.Join(root, tc.second)
 			for _, p := range []string{r1, r2} {
 				writeFile(t, p, []byte("@r\nA\n+\nI\n"))
 			}
 			svc := NewService(Options{AllowedRoots: []string{root}, MyGenomesRoot: root, RegistryPath: filepath.Join(filepath.Dir(root), "state", "library.json"), MaxFiles: 1})
 			defer svc.Close()
 			order := []string{r1, r2}
-			if r2First {
+			if tc.r2First {
 				order = []string{r2, r1}
 			}
 			person := ""
@@ -63,7 +69,14 @@ func TestReadFollowupRegisterPairBeyondLimit(t *testing.T) {
 			if err := toml.Unmarshal(data, &doc); err != nil {
 				t.Fatal(err)
 			}
-			for slot, want := range map[string]string{"fastq_r1": r1, "fastq_r2": r2} {
+			t.Logf("registered %s then %s: fastq_r1=%v fastq_r2=%v", filepath.Base(order[0]), filepath.Base(order[1]), doc["fastq_r1"], doc["fastq_r2"])
+			slots := map[string]string{"fastq_r1": r1}
+			if tc.wantPair {
+				slots["fastq_r2"] = r2
+			} else if _, ok := doc["fastq_r2"]; ok {
+				t.Fatalf("overrode saved R1: %s", data)
+			}
+			for slot, want := range slots {
 				value, _ := doc[slot].(string)
 				if value == "" || PathKey(resolveCatalogPath(folder, value)) != PathKey(want) {
 					t.Fatalf("%s: stored %s", slot, data)

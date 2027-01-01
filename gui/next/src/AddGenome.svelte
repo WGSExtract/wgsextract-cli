@@ -23,7 +23,7 @@
     referenceIssue,
     relativeFolder,
   } from "./routes/library/model.ts";
-  import { parentPath, readGroups } from "./routes/library/read-pairs.ts";
+  import { parentPath, readGroups, type ReadGroup } from "./routes/library/read-pairs.ts";
   import { text } from "./strings.ts";
 
   let {
@@ -64,6 +64,7 @@
   const key = ({ root, path }: BrowseEntry) => `${root}/${path}`;
   let trail: BrowseEntry[] = $state([]);
   let choices: Choice[] = $state([]);
+  let editingName = $state<Choice>();
   let picking = $state(false);
   let scanningFolder = $state(false);
   let creatingPerson = $state(false);
@@ -98,12 +99,26 @@
   const known = $derived(
     new Map(inventory.flatMap((file) => (file.selection?.file_version ? [[file.selection.file_version, file]] : [])))
   );
+
+  function sameDestination(a: Choice, b: Choice) {
+    if (a.personId || b.personId) return a.personId !== skip && a.personId === b.personId;
+    // A matching prefix must not remove the input while someone is typing.
+    if (editingName === a || editingName === b) return false;
+    return Boolean(a.name.trim()) && a.name.trim() === b.name.trim();
+  }
+
   const groups = $derived(
     readGroups(
       choices.map((choice) => ({ choice, name: choice.file.name })),
       ({ choice }) =>
         choice.file.kind === "FASTQ" ? JSON.stringify([choice.file.root, parentPath(choice.file.path)]) : undefined
-    ).sort((a, b) => Number(a.files[0].choice.file.kind === "FASTQ") - Number(b.files[0].choice.file.kind === "FASTQ"))
+    )
+      .flatMap<ReadGroup<{ choice: Choice; name: string }>>((group) => {
+        const [first, second] = group.files;
+        if (!group.numericRepeat || !second || sameDestination(first.choice, second.choice)) return [group];
+        return group.files.map((file) => ({ name: file.name, files: [file] }));
+      })
+      .sort((a, b) => Number(a.files[0].choice.file.kind === "FASTQ") - Number(b.files[0].choice.file.kind === "FASTQ"))
   );
   const pendingItems = $derived(
     groups.filter(({ files }) => files.some(({ choice }) => wanted.includes(choice))).length
@@ -195,7 +210,10 @@
             ? JSON.stringify([candidate.file.root, parentPath(candidate.file.path)])
             : undefined
       )
-        .find(({ files }) => files.length === 2 && files.some(({ candidate }) => candidate.file === file))
+        .find(
+          ({ files, numericRepeat }) =>
+            !numericRepeat && files.length === 2 && files.some(({ candidate }) => candidate.file === file)
+        )
         ?.files.find(({ candidate }) => candidate.file !== file)?.candidate;
       const selectedPeer = peer && "personId" in peer ? peer : undefined;
       const path = relativeFolder(parentPath(file.path));
@@ -286,7 +304,20 @@
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (!canSave) return;
+    editingName = undefined;
     const batch = [...wanted];
+    // Registering R1 alone saves a single-end default that numeric inference
+    // must respect. Swap only these two pending requests, not unrelated files.
+    for (const { files, numericRepeat } of groups) {
+      if (!numericRepeat || files.length !== 2) continue;
+      const [first, second] = files;
+      const one = batch.indexOf(first.choice);
+      const two = batch.indexOf(second.choice);
+      if (one >= 0 && one < two) {
+        batch[one] = second.choice;
+        batch[two] = first.choice;
+      }
+    }
     saving = true;
     try {
       for (const [index, choice] of batch.entries()) {
@@ -576,7 +607,11 @@
                         required
                         disabled={intakeBusy}
                         oninput={(event) => {
+                          if (members.length === 1) editingName = choice;
                           for (const member of editable) member.name = event.currentTarget.value;
+                        }}
+                        onblur={() => {
+                          editingName = undefined;
                         }}
                       />
                     </label>

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -60,39 +61,29 @@ func TestFastqCompanionSharedNames(t *testing.T) {
 			}
 		}
 	}
-	var sets []struct {
-		Name  string
-		Files []string
-	}
-	data, err = os.ReadFile("../../../tests/fixtures/read_set/name_sets.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(data, &sets); err != nil {
-		t.Fatal(err)
-	}
-	for _, set := range sets {
+	for _, set := range readFilenameSets(t) {
 		t.Run(set.Name, func(t *testing.T) {
 			var files []LibraryFile
 			locations := map[string]string{}
 			for i, name := range set.Files {
 				id := strconv.Itoa(i)
-				files = append(files, LibraryFile{ID: id, Name: name, Kind: KindFASTQ})
+				files = append(files, LibraryFile{ID: id, Name: filepath.Base(name), Kind: KindFASTQ})
 				locations[id] = filepath.Join("input", name)
 			}
-			relateFASTQCompanions(files, locations)
-			for i, f := range files {
-				var want []string
-				role, family, ext := readNameParts(f.Name)
-				for j, other := range files {
-					r, fam, e := readNameParts(other.Name)
-					if i != j && r != role && family == fam && ext == e {
-						want = append(want, other.ID)
+			want := map[string][]string{}
+			for _, pair := range set.Pairs {
+				first, second := files[pair[0]].ID, files[pair[1]].ID
+				want[first], want[second] = []string{second}, []string{first}
+			}
+			for range 2 {
+				observed := slices.Clone(files)
+				relateFASTQCompanions(observed, locations)
+				for _, f := range observed {
+					if !reflect.DeepEqual(f.CompanionIDs, want[f.ID]) {
+						t.Errorf("%s companions %v; want %v", f.Name, f.CompanionIDs, want[f.ID])
 					}
 				}
-				if !reflect.DeepEqual(f.CompanionIDs, want) {
-					t.Errorf("%s companions %v; want %v", f.Name, f.CompanionIDs, want)
-				}
+				slices.Reverse(files)
 			}
 		})
 	}

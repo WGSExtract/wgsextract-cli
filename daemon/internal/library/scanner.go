@@ -6153,6 +6153,7 @@ func relateFASTQCompanions(files []LibraryFile, locations map[string]string) {
 	}
 	type familyKey struct{ dir, family, extension string }
 	groups := make(map[familyKey][]int)
+	repeats := numericRepeatGroups{}
 	for i, f := range files {
 		loc := locations[f.ID]
 		if f.Kind != KindFASTQ || loc == "" {
@@ -6163,7 +6164,12 @@ func relateFASTQCompanions(files []LibraryFile, locations map[string]string) {
 			continue
 		}
 		key := familyKey{filepath.Dir(loc), family, ext}
+		repeats.add(i, key.dir, family, role, ext)
 		groups[key] = append(groups[key], i)
+	}
+	for i, j := range repeats.mates() {
+		files[i].CompanionIDs = append(files[i].CompanionIDs, files[j].ID)
+		files[j].CompanionIDs = append(files[j].CompanionIDs, files[i].ID)
 	}
 	for _, indices := range groups {
 		if len(indices) != 2 {
