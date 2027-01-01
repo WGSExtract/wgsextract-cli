@@ -423,6 +423,214 @@ def test_failed_index_publication_restores_the_previous_pair(
     assert set(tmp_path.iterdir()) == {output, index}
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows read-only replacement refusal")
+def test_3281_atomic_write_cleans_up_after_read_only_refusal(tmp_path: Path) -> None:
+    from wgsextract_cli.core._atomic_write import atomic_write
+
+    target = tmp_path / "config.toml"
+    target.write_bytes(b"original")
+    target.chmod(stat.S_IREAD)
+    attributes = target.stat().st_file_attributes
+    try:
+        with pytest.raises(PermissionError) as refused:
+            atomic_write(target, b"updated")
+        assert target.read_bytes() == b"original"
+        assert target.stat().st_file_attributes == attributes
+        assert list(tmp_path.iterdir()) == [target]
+        assert refused.value.filename2 == str(target)
+    finally:
+        target.chmod(stat.S_IWRITE)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing rules")
+def test_3281_atomic_write_keeps_replace_error_if_cleanup_fails(tmp_path: Path) -> None:
+    from wgsextract_cli.core._atomic_write import atomic_write
+
+    target = tmp_path / "config.toml"
+    target.write_bytes(b"original")
+    with contextlib.ExitStack() as readers:
+
+        def hold_partial() -> None:
+            (partial,) = tmp_path.glob(".config.*.partial.toml")
+            readers.enter_context(partial.open("rb"))
+
+        with pytest.raises(PermissionError) as refused:
+            atomic_write(target, b"updated", before_replace=hold_partial)
+        assert refused.value.filename2 == str(target)
+        assert target.read_bytes() == b"original"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing rules")
+def test_3281_atomic_write_cleans_up_with_delete_sharing_reader(tmp_path: Path) -> None:
+    import _winapi
+
+    from wgsextract_cli.core._atomic_write import atomic_write
+
+    with contextlib.ExitStack() as readers:
+
+        def abort() -> None:
+            (partial,) = tmp_path.glob(".config.*.partial.toml")
+            # GENERIC_READ, share read/write/delete, OPEN_EXISTING.
+            handle = _winapi.CreateFile(str(partial), 0x80000000, 7, 0, 3, 0, 0)
+            readers.callback(_winapi.CloseHandle, handle)
+            raise RuntimeError("lock lost")
+
+        with pytest.raises(RuntimeError, match="lock lost"):
+            atomic_write(tmp_path / "config.toml", b"updated", before_replace=abort)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file disposition classes")
+@pytest.mark.parametrize("mode", [0o600, 0o400])
+def test_3281_atomic_write_without_extended_disposition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int
+) -> None:
+    import ctypes
+
+    from wgsextract_cli.core._atomic_write import atomic_write
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    set_info = kernel.SetFileInformationByHandle
+
+    def ordinary_only(handle, info_class, data, size):
+        if info_class == 21:  # FileDispositionInfoEx unsupported by this provider.
+            ctypes.set_last_error(87)
+            return 0
+        return set_info(handle, info_class, data, size)
+
+    def abort() -> None:
+        raise RuntimeError("lock lost")
+
+    target = tmp_path / "config.toml"
+    with monkeypatch.context() as patch:
+        patch.setattr(kernel, "SetFileInformationByHandle", ordinary_only)
+        patch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: kernel)
+        with pytest.raises(RuntimeError, match="lock lost"):
+            atomic_write(target, b"stale", new_mode=mode, before_replace=abort)
+    assert not list(tmp_path.iterdir())
+    atomic_write(target, b"updated", new_mode=mode)
+    try:
+        assert target.read_bytes() == b"updated"
+        assert target.stat().st_mode & stat.S_IWRITE == mode & stat.S_IWRITE
+    finally:
+        target.chmod(stat.S_IWRITE)
+
+
+@pytest.mark.parametrize("failure", ["fsync", "before_replace"])
+def test_3281_atomic_write_uses_allocated_file_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from wgsextract_cli.core._atomic_write import atomic_write
+
+    real_fstat = os.fstat
+
+    def delayed_file_id(fileno: int) -> os.stat_result:
+        # Simulate a filesystem that changes the file ID on first allocation.
+        info = real_fstat(fileno)
+        if info.st_size:
+            return info
+        fields = list(info)
+        fields[stat.ST_INO] = info.st_ino ^ 1
+        return os.stat_result(fields)
+
+    def abort(*args: object) -> None:
+        raise OSError("save interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fstat", delayed_file_id)
+        if failure == "fsync":
+            patch.setattr(os, "fsync", abort)
+        with pytest.raises(OSError, match="save interrupted"):
+            atomic_write(
+                tmp_path / "config.toml",
+                b"updated",
+                before_replace=abort if failure == "before_replace" else None,
+            )
+    assert not list(tmp_path.iterdir())
+
+
+def test_3281_atomic_write_keeps_flush_error_if_identity_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from wgsextract_cli.core._atomic_write import atomic_write
+
+    real_fdopen = os.fdopen
+
+    @contextlib.contextmanager
+    def fail_flush(*args, **kwargs):
+        with real_fdopen(*args, **kwargs) as stream, monkeypatch.context() as patch:
+            writer = Mock(wraps=stream)
+            writer.flush.side_effect = OSError("flush failed")
+            patch.setattr(os, "fstat", Mock(side_effect=OSError("stat failed")))
+            yield writer
+
+    monkeypatch.setattr(os, "fdopen", fail_flush)
+    with pytest.raises(OSError, match="flush failed") as failure:
+        atomic_write(tmp_path / "config.toml", b"updated")
+    assert any("identity" in note for note in failure.value.__notes__)
+    (partial,) = tmp_path.glob(".config.*.partial.toml")
+    assert partial.read_bytes() == b"updated"
+
+
+def test_3281_atomic_write_leaves_colliding_partial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uuid
+
+    from wgsextract_cli.core._atomic_write import atomic_write
+
+    token = uuid.uuid4()
+    partial = tmp_path / f".config.{token.hex}.partial.toml"
+    partial.write_bytes(b"unrelated")
+    monkeypatch.setattr(uuid, "uuid4", lambda: token)
+    with pytest.raises(FileExistsError):
+        atomic_write(tmp_path / "config.toml", b"updated")
+    assert partial.read_bytes() == b"unrelated"
+
+
+@pytest.mark.parametrize("substitute", ["file", "symlink", "hardlink"])
+def test_3281_atomic_write_leaves_substituted_partial(
+    tmp_path: Path, substitute: str
+) -> None:
+    from wgsextract_cli.core._atomic_write import atomic_write
+
+    target = tmp_path / "config.toml"
+    target.write_bytes(b"original")
+    neighbor = tmp_path / "neighbor"
+    neighbor.write_bytes(b"unrelated")
+    neighbor.chmod(stat.S_IREAD)
+    original_mode = neighbor.stat().st_mode
+
+    def abort() -> None:
+        (partial,) = tmp_path.glob(".config.*.partial.toml")
+        partial.rename(tmp_path / "moved")
+        if substitute == "symlink":
+            try:
+                partial.symlink_to(neighbor)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314:
+                    pytest.skip("Windows symlink privilege unavailable")
+                raise
+        elif substitute == "hardlink":
+            partial.hardlink_to(neighbor)
+        else:
+            partial.write_bytes(b"unrelated")
+        raise RuntimeError("lock lost")
+
+    try:
+        with pytest.raises(RuntimeError, match="lock lost") as failure:
+            atomic_write(target, b"updated", before_replace=abort)
+        assert any("identity" in note for note in failure.value.__notes__)
+        (remaining,) = tmp_path.glob(".config.*.partial.toml")
+        assert remaining.read_bytes() == b"unrelated"
+        assert neighbor.stat().st_mode == original_mode
+        assert target.read_bytes() == b"original"
+    finally:
+        neighbor.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
 def test_atomic_alignment_retires_basename_index_and_config_leaves_neighbors(tmp_path):
     from wgsextract_cli.core.atomic_output import atomic_write
 
@@ -475,7 +683,8 @@ def test_atomic_special_alignment_failure_preserves_the_existing_bam(
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     from wgsextract_cli.commands.alignment import backends, gpu
     from wgsextract_cli.commands.reads import align
-    from wgsextract_cli.core import parabricks
+    from wgsextract_cli.core import gatk_engines, parabricks
+    from wgsextract_cli.core.alignment import samtools_commands
     from wgsextract_cli.core.atomic_output import atomic_output_mode
 
     output = tmp_path / "sample_aligned.bam"
@@ -484,26 +693,37 @@ def test_atomic_special_alignment_failure_preserves_the_existing_bam(
         "1", "256M", str(tmp_path), "reference", "sample", "reads"
     )
     monkeypatch.setattr(backends, "get_tool_path", lambda tool: tool)
+    monkeypatch.setattr(gatk_engines, "resolve_gatk_tool", lambda: ("gatk", False))
+    monkeypatch.setattr(samtools_commands, "samtools_sort_consolidates", lambda: True)
     monkeypatch.setattr(backends, "run_pipeline", lambda *args, **kwargs: None)
     monkeypatch.setattr(parabricks, "host_path", str)
+    written: list[Path] = []
 
     def interrupted(command, *args, **kwargs):
         option = "--out-bam" if backend == "parabricks" else "-O"
         argv = args[0] if backend == "parabricks" else command
-        Path(argv[argv.index(option) + 1]).write_bytes(b"truncated BAM")
-        raise RuntimeError("interrupted")
+        staged = Path(argv[argv.index(option) + 1])
+        assert staged != output
+        staged.write_bytes(b"truncated BAM")
+        written.append(staged)
+        raise RuntimeError("interrupted special alignment")
 
     monkeypatch.setattr(parabricks, "run_pbrun", interrupted)
     monkeypatch.setattr(
         gpu if backend == "parabricks" else backends, "run_command", interrupted
     )
-    with atomic_output_mode(True), pytest.raises(RuntimeError):
+    with (
+        atomic_output_mode(True),
+        pytest.raises(RuntimeError, match="^interrupted special alignment$"),
+    ):
         if backend == "parabricks":
             align._gpu_align(
                 align.AlignJob(format="BAM", r1="reads"), setup, "fq2bam", [], []
             )
         else:
             align._sort_and_mark_ultima([], str(output), setup, "BAM", str(tmp_path))
+    assert len(written) == 1
+    assert not written[0].exists()
     assert output.read_bytes() == b"previous BAM"
     assert set(tmp_path.iterdir()) == {output}
 
