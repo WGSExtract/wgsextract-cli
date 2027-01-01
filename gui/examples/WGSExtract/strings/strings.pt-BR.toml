@@ -1652,9 +1652,9 @@
 "actions.cli.raw-info-detailed.title" = "Info detalhada (cFASTA)"  # i18n-source-hash:ba486045
 "actions.cli.raw-info-detailed.tooltip" = "Analisar todos os contigs quanto à chamabilidade, heterozigosidade, indels, inferência de sexo, verificações de integridade e gerar um relatório HTML."  # i18n-source-hash:f061b8df
 "sections.cli.compare-files.title" = "Comparar dois arquivos"  # i18n-source-hash:4f14e19b
-"controls.cli.compare_file1.label" = "Primeiro arquivo (RAW ou cFASTA)"  # i18n-source-hash:79af696c
+"controls.cli.compare_file1.label" = "Primeiro RAW ou cFASTA"  # i18n-source-hash:4911918d
 "controls.cli.compare_file1.tooltip" = "Primeiro arquivo RAW de microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) para comparar."  # i18n-source-hash:5d019f2a
-"controls.cli.compare_file2.label" = "Segundo arquivo (RAW ou cFASTA)"  # i18n-source-hash:facb6610
+"controls.cli.compare_file2.label" = "Segundo RAW ou cFASTA"  # i18n-source-hash:79c55bc8
 "controls.cli.compare_file2.tooltip" = "Segundo arquivo RAW de microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) para comparar."  # i18n-source-hash:1978829a
 "controls.cli.compare_sections.label" = "Incluir no relatorio"  # i18n-source-hash:279f6081
 "controls.cli.compare_sections.tooltip" = "Escolha incluir segmentos de DNA compartilhados, correspondencia de SNPs por cromossomo ou ambos."  # i18n-source-hash:a02760e2

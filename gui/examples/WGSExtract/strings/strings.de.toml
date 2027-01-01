@@ -1652,9 +1652,9 @@
 "actions.cli.raw-info-detailed.title" = "Detaillierte Infos (cFASTA)"  # i18n-source-hash:ba486045
 "actions.cli.raw-info-detailed.tooltip" = "Alle Contigs auf Abrufbarkeit, Heterozygotie, Indels, Geschlechtsbestimmung und Integrität prüfen und einen HTML-Bericht erzeugen."  # i18n-source-hash:f061b8df
 "sections.cli.compare-files.title" = "Zwei Dateien vergleichen"  # i18n-source-hash:4f14e19b
-"controls.cli.compare_file1.label" = "Erste Datei (RAW oder cFASTA)"  # i18n-source-hash:79af696c
+"controls.cli.compare_file1.label" = "Erste RAW oder cFASTA"  # i18n-source-hash:4911918d
 "controls.cli.compare_file1.tooltip" = "Erste Mikroarray-RAW-Datei oder Consensus-FASTA-Datei (.cfa, .cfa.gz, .bfa) zum Vergleichen."  # i18n-source-hash:5d019f2a
-"controls.cli.compare_file2.label" = "Zweite Datei (RAW oder cFASTA)"  # i18n-source-hash:facb6610
+"controls.cli.compare_file2.label" = "Zweite RAW oder cFASTA"  # i18n-source-hash:79c55bc8
 "controls.cli.compare_file2.tooltip" = "Zweite Mikroarray-RAW-Datei oder Consensus-FASTA-Datei (.cfa, .cfa.gz, .bfa) zum Vergleichen."  # i18n-source-hash:1978829a
 "controls.cli.compare_sections.label" = "Im Bericht anzeigen"  # i18n-source-hash:279f6081
 "controls.cli.compare_sections.tooltip" = "Waehlen Sie, ob gemeinsame DNA-Segmente, Chromosomen-SNP-Treffer oder beides angezeigt werden."  # i18n-source-hash:a02760e2
