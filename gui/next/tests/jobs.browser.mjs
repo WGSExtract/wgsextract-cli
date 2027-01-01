@@ -2628,6 +2628,21 @@ test(
     assert.equal(await h0.getByRole("checkbox").isChecked(), false, "new history was never selected");
     assert.equal(await h5.count(), 0);
     assert.deepEqual(jobs.map((job) => job.id).sort(), ["h0", "h1", "h2", "h3", "h4", "h6", "h7"]);
+
+    await more.click();
+    await h7.waitFor({ state: "detached" });
+    assert.equal(await history.locator("[data-job-id]").count(), 5);
+    await history.getByRole("button", { name: "Clear finished history", exact: true }).click();
+    const cleared = page.waitForResponse("**/v1/job-history/remove");
+    await dialog.getByRole("button", { name: "Clear finished history", exact: true }).click();
+    await cleared;
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(
+      requests.at(-1),
+      { method: "POST", ids: ["h0", "h1", "h2", "h3", "h4", "h6", "h7"] },
+      "collapsed Clear must remove every remaining history ID, not just the preview"
+    );
+    assert.deepEqual(jobs, []);
   }
 );
 
