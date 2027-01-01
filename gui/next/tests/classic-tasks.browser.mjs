@@ -434,6 +434,7 @@ test(
       result: { outputs: [{ path: "/fixture/gordon_hg38_Y_MT_T2T.bam" }] },
     };
 
+    const submissionRecorded = Promise.withResolvers();
     const attachYfullRoutes = async (page, { getT2tState, openedUrls, estimateBodies, startedJobs }) => {
       page.setDefaultTimeout(12_000);
       await page.addInitScript(() => {
@@ -474,6 +475,7 @@ test(
         const op = new URL(route.request().url()).pathname.slice(8);
         if (route.request().method() === "POST") {
           startedJobs.push({ op, params: route.request().postDataJSON() });
+          submissionRecorded.resolve();
           return route.fulfill({ status: 202, json: { id: "yfull-job-1" } });
         }
         return route.fulfill({ json: catalogOps.find((item) => item.op === op) ?? catalogOps[0] });
@@ -746,6 +748,7 @@ test(
         void submission.catch(() => undefined);
         await startButton.click();
         await submission;
+        await submissionRecorded.promise;
         assert.equal(startedJobs.length, 1);
         assert.equal(startedJobs[0].op, "reads/extract");
         assert.equal(startedJobs[0].params.region, "ymt");
