@@ -643,6 +643,7 @@ def compare_raw_files(
     compared_on: str | None = None,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
+    include_segments: bool = True,
     reflib: Path | None = None,
 ) -> RawCompareSummary:
     """Compare two consumer microarray RAW files and compute concordance statistics."""
@@ -836,7 +837,7 @@ def compare_raw_files(
             min_cm=min_cm,
             min_snps=min_snps,
         )
-        if markers_by_chrom
+        if include_segments and markers_by_chrom
         else None
     )
 

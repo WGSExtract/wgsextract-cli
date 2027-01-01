@@ -49,7 +49,9 @@ def _par_note(summary: RawCompareSummary) -> str | None:
     )
 
 
-def render_raw_compare_text(summary: RawCompareSummary) -> str:
+def render_raw_compare_text(
+    summary: RawCompareSummary, *, show_snps: bool = True
+) -> str:
     """Render a monospaced comparison report modeled on the RAW DNA comparison layout."""
     lines = [
         "RAW DNA FILE COMPARISON REPORT",
@@ -141,6 +143,9 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
         if sm.segments_file:
             lines.append(f"Segments CSV: {sm.segments_file}")
 
+    if not show_snps:
+        return "\n".join(lines)
+
     show_mixed = summary.mixed_indels > 0
     lines += [
         "",
@@ -225,7 +230,9 @@ def write_mismatches_tsv(path: Path, summary: RawCompareSummary) -> None:
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
 
 
-def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
+def render_raw_compare_body_html(
+    summary: RawCompareSummary, *, show_snps: bool = True
+) -> str:
     """Render styled HTML sections shared by the GUI Result Card and standalone report."""
     esc = html.escape
     meta_rows = [
@@ -382,22 +389,13 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
     )
 
     dist_tbody = "".join(dist_rows) or '<tr><td colspan="4">None</td></tr>'
-    return (
-        '<section class="raw-info-section">'
-        "<h2>RAW DNA File Comparison Summary</h2>"
-        f'<table class="facts raw-summary-facts">{meta_html}</table>'
-        "</section>"
-        '<section class="raw-info-section">'
-        "<h2>File Statistics &amp; Overlap</h2>"
-        f'<div class="table-wrap">{stats_html}</div>'
-        "</section>"
+    snp_sections = (
         '<section class="raw-info-section">'
         "<h2>Genotype Matching</h2>"
         '<div class="table-wrap"><table class="data-table">'
         '<thead><tr><th>Category</th><th class="num">Count</th><th class="num">Comparable</th><th class="num">Percent</th></tr></thead>'
         f"<tbody>{match_html}</tbody></table></div>"
         "</section>"
-        f"{segments_section}"
         '<section class="raw-info-section">'
         f"<h2>Chromosome Summary ({len(summary.chromosomes)})</h2>"
         '<div class="table-wrap"><table class="data-table">'
@@ -418,13 +416,30 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
         f"<h2>Mismatched SNPs ({total_records:,})</h2>"
         f"{mismatch_body}"
         "</section>"
+        if show_snps
+        else ""
+    )
+
+    return (
+        '<section class="raw-info-section">'
+        "<h2>RAW DNA File Comparison Summary</h2>"
+        f'<table class="facts raw-summary-facts">{meta_html}</table>'
+        "</section>"
+        '<section class="raw-info-section">'
+        "<h2>File Statistics &amp; Overlap</h2>"
+        f'<div class="table-wrap">{stats_html}</div>'
+        "</section>"
+        f"{segments_section}"
+        f"{snp_sections}"
     )
 
 
-def render_raw_compare_html(summary: RawCompareSummary, *, version: str) -> str:
+def render_raw_compare_html(
+    summary: RawCompareSummary, *, version: str, show_snps: bool = True
+) -> str:
     """Render a standalone self-contained HTML comparison report."""
     esc = html.escape
-    body = render_raw_compare_body_html(summary)
+    body = render_raw_compare_body_html(summary, show_snps=show_snps)
     title = f"{summary.file1.filename} vs {summary.file2.filename}"
     return f"""<!doctype html>
 <html lang="en">

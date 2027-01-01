@@ -26,7 +26,9 @@ def write_cfasta_mismatches_tsv(dest: Path, summary: CfastaCompareSummary) -> No
             )
 
 
-def render_cfasta_compare_text(summary: CfastaCompareSummary) -> str:
+def render_cfasta_compare_text(
+    summary: CfastaCompareSummary, *, show_snps: bool = True
+) -> str:
     """Format the comparison summary as monospaced plain text."""
     mode_label = (
         "cFASTA vs cFASTA"
@@ -75,6 +77,9 @@ def render_cfasta_compare_text(summary: CfastaCompareSummary) -> str:
     for w in summary.warnings:
         lines.append(f"Warning:     {w}")
 
+    if not show_snps:
+        return "\n".join(lines)
+
     lines += [
         "",
         f"Contigs ({len(summary.contigs)}):",
@@ -96,7 +101,9 @@ def render_cfasta_compare_text(summary: CfastaCompareSummary) -> str:
     return "\n".join(lines)
 
 
-def render_cfasta_compare_body_html(summary: CfastaCompareSummary) -> str:
+def render_cfasta_compare_body_html(
+    summary: CfastaCompareSummary, *, show_snps: bool = True
+) -> str:
     """Render styled HTML sections for Result Card and standalone HTML report."""
     esc = html.escape
     mode_label = (
@@ -160,25 +167,33 @@ def render_cfasta_compare_body_html(summary: CfastaCompareSummary) -> str:
         else ""
     )
 
+    contig_table_html = (
+        "<h3>Per-Contig Concordance</h3>"
+        '<table class="cfa-table"><thead><tr>'
+        "<th>Contig</th><th>Evaluated</th><th>Both Called</th><th>Exact</th>"
+        "<th>Match %</th><th>Partial</th><th>Mismatch</th>"
+        f"</tr></thead><tbody>{''.join(rows_html)}</tbody></table>"
+        if show_snps
+        else ""
+    )
+
     return (
         '<section class="cfa-card">'
         f"<h2>Consensus FASTA Comparison — {esc(mode_label)}</h2>"
         f'<table class="cfa-meta"><tbody>{meta_html}</tbody></table>'
         f"{warn_html}"
         f"{segments_html}"
-        "<h3>Per-Contig Concordance</h3>"
-        '<table class="cfa-table"><thead><tr>'
-        "<th>Contig</th><th>Evaluated</th><th>Both Called</th><th>Exact</th>"
-        "<th>Match %</th><th>Partial</th><th>Mismatch</th>"
-        f"</tr></thead><tbody>{''.join(rows_html)}</tbody></table>"
+        f"{contig_table_html}"
         "</section>"
     )
 
 
-def render_cfasta_compare_html(summary: CfastaCompareSummary, *, version: str) -> str:
+def render_cfasta_compare_html(
+    summary: CfastaCompareSummary, *, version: str, show_snps: bool = True
+) -> str:
     """Wrap the body fragment in a self-contained offline HTML report."""
     esc = html.escape
-    body = render_cfasta_compare_body_html(summary)
+    body = render_cfasta_compare_body_html(summary, show_snps=show_snps)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>

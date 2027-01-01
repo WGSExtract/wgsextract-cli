@@ -164,6 +164,25 @@
           "tooltip": "controls.cli.compare_file2.tooltip"
         },
         {
+          "id": "compare_sections",
+          "label": "controls.cli.compare_sections.label",
+          "kind": "checkboxGroup",
+          "layout": "grid2",
+          "tooltip": "controls.cli.compare_sections.tooltip",
+          "options": [
+            {
+              "id": "segments",
+              "title": "options.cli.compare_sections.segments.title",
+              "selected": true
+            },
+            {
+              "id": "snps",
+              "title": "options.cli.compare_sections.snps.title",
+              "selected": true
+            }
+          ]
+        },
+        {
           "id": "compare_min_cm",
           "label": "controls.cli.compare_min_cm.label",
           "kind": "text",
@@ -205,6 +224,10 @@
               "{{compare_file2}}"
             ],
             "optionalArguments": [
+              [
+                "--sections",
+                "{{compare_sections}}"
+              ],
               [
                 "--min-cm",
                 "{{compare_min_cm}}"

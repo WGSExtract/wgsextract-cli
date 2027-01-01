@@ -1656,6 +1656,10 @@
 "controls.cli.compare_file1.tooltip" = "Premier fichier RAW microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) a comparer."  # i18n-source-hash:5d019f2a
 "controls.cli.compare_file2.label" = "Second fichier (RAW ou cFASTA)"  # i18n-source-hash:facb6610
 "controls.cli.compare_file2.tooltip" = "Second fichier RAW microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) a comparer."  # i18n-source-hash:1978829a
+"controls.cli.compare_sections.label" = "Inclure dans le rapport"  # i18n-source-hash:279f6081
+"controls.cli.compare_sections.tooltip" = "Choisissez d'inclure les segments ADN partages, la correspondance SNP par chromosome, ou les deux."  # i18n-source-hash:a02760e2
+"options.cli.compare_sections.segments.title" = "Afficher les segments correspondants"  # i18n-source-hash:ae426cc4
+"options.cli.compare_sections.snps.title" = "Afficher les SNPs correspondants"  # i18n-source-hash:787aa329
 "controls.cli.compare_min_cm.label" = "Segment minimal (cM)"  # i18n-source-hash:c9dfd443
 "controls.cli.compare_min_cm.tooltip" = "Longueur minimale des segments partages en centimorgans (defaut : 7)."  # i18n-source-hash:a01f8216
 "controls.cli.compare_min_snps.label" = "Seuil de fenetre SNP"  # i18n-source-hash:024488f5

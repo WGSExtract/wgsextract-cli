@@ -362,6 +362,10 @@ class ConsensusCompareParams(Params):
         help="SNP window size threshold: minimum number of consecutive matching SNPs/sites required to call a shared segment (default: 300).",
         minimum=1,
     )
+    sections: str = param(
+        "segments,snps",
+        help="Comma-separated comparison sections to show: segments, snps (default: segments,snps).",
+    )
     max_mismatches: int = param(
         100_000,
         help="Maximum discordant rows in the mismatches TSV (default: 100000).",
@@ -382,6 +386,28 @@ class ConsensusCompareParams(Params):
             raise UsageError("--min-cm must be >= 0.")
         if self.min_snps < 1:
             raise UsageError("--min-snps must be >= 1.")
+        tokens = self._section_tokens()
+        if not tokens:
+            raise UsageError("--sections must include at least one of: segments, snps.")
+        unknown = tokens - {"segments", "snps"}
+        if unknown:
+            bad = ", ".join(sorted(unknown))
+            raise UsageError(
+                f"Unknown --sections value(s): {bad}. Choose from: segments, snps."
+            )
+
+    def _section_tokens(self) -> frozenset[str]:
+        return frozenset(
+            tok.strip().lower() for tok in self.sections.split(",") if tok.strip()
+        )
+
+    @property
+    def show_segments(self) -> bool:
+        return "segments" in self._section_tokens()
+
+    @property
+    def show_snps(self) -> bool:
+        return "snps" in self._section_tokens()
 
     def output_folder(self) -> Path:
         """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""

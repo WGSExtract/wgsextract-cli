@@ -50,6 +50,7 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
         max_mismatches=params.max_mismatches,
         min_cm=params.min_cm,
         min_snps=params.min_snps,
+        include_segments=params.show_segments,
         reflib=reflib_path,
         template_roots=_template_roots(str(params.ref) if params.ref else None),
     )
@@ -76,7 +77,9 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
             if params.html:
                 staged_html = work_dir / html_path.name
                 staged_html.write_text(
-                    render_raw_compare_html(summary, version=__version__),
+                    render_raw_compare_html(
+                        summary, version=__version__, show_snps=params.show_snps
+                    ),
                     encoding="utf-8",
                     newline="\n",
                 )
@@ -141,8 +144,11 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
                 }
             )
         result.add_metrics(**raw_metrics)
-        set_card_html(result, render_raw_compare_body_html(summary))
-        human_output(render_raw_compare_text(summary))
+        set_card_html(
+            result,
+            render_raw_compare_body_html(summary, show_snps=params.show_snps),
+        )
+        human_output(render_raw_compare_text(summary, show_snps=params.show_snps))
         return
 
     segments_path = report_dir / f"{stem}_segments.csv"
@@ -158,7 +164,9 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
         if params.html:
             staged_html = work_dir / html_path.name
             staged_html.write_text(
-                render_cfasta_compare_html(summary, version=__version__),
+                render_cfasta_compare_html(
+                    summary, version=__version__, show_snps=params.show_snps
+                ),
                 encoding="utf-8",
                 newline="\n",
             )
@@ -209,8 +217,11 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
             }
         )
     result.add_metrics(**metrics_kw)
-    set_card_html(result, render_cfasta_compare_body_html(summary))
-    human_output(render_cfasta_compare_text(summary))
+    set_card_html(
+        result,
+        render_cfasta_compare_body_html(summary, show_snps=params.show_snps),
+    )
+    human_output(render_cfasta_compare_text(summary, show_snps=params.show_snps))
 
 
 cmd_compare = cli_handler(ConsensusCompareParams, run_raw_compare)

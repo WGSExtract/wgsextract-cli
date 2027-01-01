@@ -430,6 +430,7 @@ class BundleSandbox:
             "vcf_cfasta_uncalled": "n",
             "cfasta_compare_region": "chr21:1-1000",
             "compare_region": "chr21:1-1000",
+            "compare_sections": "segments,snps",
             "compare_min_cm": "7",
             "compare_min_snps": "300",
             "cfa_phase_region": "chr21:1-1000",

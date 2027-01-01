@@ -820,3 +820,50 @@ def test_large_uncalled_n_regions_render_hatched_in_karyogram() -> None:
     tracker.add_chunk(18_000_001, np.full(2_000_000, IBS_EXACT, dtype=np.uint8))
     gaps = tracker.uncalled_intervals()
     assert gaps[0] == (1, 18_000_000)
+
+
+def test_compare_sections_toggle_segments_and_snps(tmp_path: Path, compare) -> None:
+    from wgsextract_cli.core.errors import UsageError
+
+    with pytest.raises(UsageError, match="--sections"):
+        ConsensusCompareParams(
+            input=tmp_path / "a.txt", input2=tmp_path / "b.txt", sections=""
+        )
+
+    header = "# build 37\n# rsid\tchromosome\tposition\tgenotype\n"
+    rows = "".join(f"rs{i}\t1\t{1_000_000 + i * 500_000}\tAA\n" for i in range(40))
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_text(header + rows, encoding="utf-8")
+    b.write_text(header + rows, encoding="utf-8")
+
+    # Segments only: HTML report has Shared DNA Segments, omits Chromosome Summary / Mismatched SNPs.
+    out_seg = tmp_path / "seg_only"
+    res_seg = compare(
+        ConsensusCompareParams(
+            input=a,
+            input2=b,
+            outdir=out_seg,
+            min_cm=5.0,
+            min_snps=10,
+            sections="segments",
+        )
+    )
+    assert res_seg.exit_code == 0
+    seg_html = next(out_seg.rglob("*_compare.html")).read_text(encoding="utf-8")
+    assert "Shared DNA Segments" in seg_html
+    assert "Chromosome Summary" not in seg_html
+    assert "Mismatched SNPs" not in seg_html
+    assert len(list(out_seg.rglob("*_segments.csv"))) == 1
+
+    # SNPs only: HTML report has Chromosome Summary, omits Shared DNA Segments & CSV.
+    out_snp = tmp_path / "snp_only"
+    res_snp = compare(
+        ConsensusCompareParams(
+            input=a, input2=b, outdir=out_snp, min_cm=5.0, min_snps=10, sections="snps"
+        )
+    )
+    assert res_snp.exit_code == 0
+    snp_html = next(out_snp.rglob("*_compare.html")).read_text(encoding="utf-8")
+    assert "Chromosome Summary" in snp_html
+    assert "Shared DNA Segments" not in snp_html
+    assert len(list(out_snp.rglob("*_segments.csv"))) == 0

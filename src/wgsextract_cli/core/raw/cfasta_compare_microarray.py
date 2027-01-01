@@ -198,6 +198,7 @@ def compare_cfasta_as_microarray(
     template_roots: list[str] | None = None,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
+    include_segments: bool = True,
     reflib: Path | None = None,
 ) -> RawCompareSummary:
     """Convert ``cfasta_path`` to the same microarray form as ``chip_path`` and run
@@ -257,6 +258,7 @@ def compare_cfasta_as_microarray(
                 template_roots=roots,
                 min_cm=min_cm,
                 min_snps=min_snps,
+                include_segments=include_segments,
                 reflib=reflib,
             )
             f1 = replace(
@@ -273,6 +275,7 @@ def compare_cfasta_as_microarray(
             template_roots=roots,
             min_cm=min_cm,
             min_snps=min_snps,
+            include_segments=include_segments,
             reflib=reflib,
         )
         f1 = replace(summary.file1, filename=chip_path.name)

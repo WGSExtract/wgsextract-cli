@@ -333,6 +333,7 @@ def compare_cfasta_pair(
     max_mismatches: int = _DEFAULT_MAX_MISMATCHES,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
+    include_segments: bool = True,
     reflib: Path | None = None,
 ) -> CfastaCompareSummary:
     """Compare two cFASTA (``.cfa`` / ``.bfa``) files with vectorized IBS and segment matching."""
@@ -560,14 +561,18 @@ def compare_cfasta_pair(
 
     frozen = tuple(acc.freeze() for acc in contig_accs)
     totals = _sum_contigs(frozen)
-    seg_summary = SegmentMatchSummary(
-        min_cm=min_cm,
-        genetic_map_source=converter.source_label,
-        segments=tuple(all_segments),
-        contig_lengths=contig_lengths,
-        min_snps=min_snps,
-        uncalled_regions=uncalled_regions or None,
-        build=major_build_name(r1.build or r2.build),
+    seg_summary = (
+        SegmentMatchSummary(
+            min_cm=min_cm,
+            genetic_map_source=converter.source_label,
+            segments=tuple(all_segments),
+            contig_lengths=contig_lengths,
+            min_snps=min_snps,
+            uncalled_regions=uncalled_regions or None,
+            build=major_build_name(r1.build or r2.build),
+        )
+        if include_segments
+        else None
     )
     return CfastaCompareSummary(
         mode="cfasta_vs_cfasta",
@@ -592,6 +597,7 @@ def compare_cfasta_files(
     max_mismatches: int = _DEFAULT_MAX_MISMATCHES,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
+    include_segments: bool = True,
     reflib: Path | None = None,
     template_roots: list[str] | None = None,
 ) -> CfastaCompareSummary | RawCompareSummary:
@@ -608,6 +614,7 @@ def compare_cfasta_files(
             max_mismatches=max_mismatches,
             min_cm=min_cm,
             min_snps=min_snps,
+            include_segments=include_segments,
             reflib=reflib,
         )
     if not c1 and not c2:
@@ -617,6 +624,7 @@ def compare_cfasta_files(
             template_roots=template_roots or [],
             min_cm=min_cm,
             min_snps=min_snps,
+            include_segments=include_segments,
             reflib=reflib,
         )
     elif c1:
@@ -628,6 +636,7 @@ def compare_cfasta_files(
             template_roots=template_roots,
             min_cm=min_cm,
             min_snps=min_snps,
+            include_segments=include_segments,
             reflib=reflib,
         )
     else:
@@ -639,6 +648,7 @@ def compare_cfasta_files(
             template_roots=template_roots,
             min_cm=min_cm,
             min_snps=min_snps,
+            include_segments=include_segments,
             reflib=reflib,
         )
     return replace(summary, mismatch_records=summary.mismatch_records[:max_mismatches])
