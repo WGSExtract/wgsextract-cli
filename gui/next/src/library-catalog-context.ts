@@ -9,6 +9,8 @@ const taskSourceNavigationKey = Symbol("task source navigation");
 export interface LibraryCatalogContext {
   people: () => readonly Person[];
   unassigned: () => readonly GenomeFile[];
+  pickerScope: () => string | undefined;
+  workspaceRevision: () => string | undefined;
   loading: () => boolean;
   truncated: () => boolean;
   accessOnly: () => boolean | undefined;
@@ -34,6 +36,8 @@ export interface TaskSourceNavigationContext {
 const emptyCatalog: LibraryCatalogContext = {
   people: () => [],
   unassigned: () => [],
+  pickerScope: () => undefined,
+  workspaceRevision: () => undefined,
   loading: () => false,
   truncated: () => false,
   accessOnly: () => undefined,

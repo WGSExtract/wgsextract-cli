@@ -1,3 +1,3 @@
 ## Fixed
 
-- The source picker now marks a unique Library file as selected when its Windows path uses different slash separators. Paths that differ in letter case remain separate; source summaries, entered paths and automatic task settings are unchanged.
+- The source picker now marks a unique Library file when a Windows path uses different slashes or when Windows confirms that a different capitalization names the same file. Entered paths, source summaries and automatic task settings stay unchanged.

@@ -1,3 +1,4 @@
+import { desktopJson, desktopRequest } from "../desktop-api.ts";
 import { bytes } from "../jobs/format.ts";
 import type { GenomeFile, Person } from "../library.ts";
 import { message } from "../locale.ts";
@@ -11,6 +12,8 @@ export interface LibrarySourceChoice {
   file: GenomeFile;
   path: string;
 }
+
+type PickerRow = Pick<LibrarySourceChoice, "person" | "file">;
 
 export interface EvaluatedLibraryFile {
   file: GenomeFile;
@@ -46,6 +49,7 @@ export interface BuildLibrarySourceGroupsInput {
   allowNeedsFix?: boolean;
   selectedPersonId?: string;
   selectedPath?: string;
+  caseMatch?: PickerRow;
   query?: string;
   showUnavailable?: boolean;
 }
@@ -151,28 +155,69 @@ export function findLibrarySourceByPath(
   return undefined;
 }
 
+const drivePath = /^[a-z]:[/\\](?![/\\])/i;
+
 function sameWindowsPathSeparators(left: string, right: string): boolean {
-  const drivePath = /^[a-z]:[/\\](?![/\\])/i;
   return drivePath.test(left) && drivePath.test(right) && left.replaceAll("\\", "/") === right.replaceAll("\\", "/");
 }
 
 // Only the picker tick may use an alias; summary and inference lookups stay exact.
-function findPickerSlashAlias(
+function pickerRows(
   people: readonly Person[],
   unassigned: readonly GenomeFile[],
-  path: string,
   selectedPersonId?: string
-): Pick<LibrarySourceChoice, "person" | "file"> | undefined {
-  if (!path) return undefined;
-  const choices = [
+): PickerRow[] {
+  return [
     ...people
       .filter((person) => !selectedPersonId || person.id === selectedPersonId)
       .flatMap((person) => person.files.map((file) => ({ person, file }))),
     ...(!selectedPersonId ? unassigned.map((file) => ({ file })) : []),
   ];
+}
+
+function pickerAlias(choices: PickerRow[], path: string, caseMatch?: PickerRow): PickerRow | undefined {
   if (choices.some(({ file }) => sourcePath(file)?.trim() === path)) return undefined;
   const aliases = choices.filter(({ file }) => sameWindowsPathSeparators(sourcePath(file)?.trim() ?? "", path));
-  return aliases.length === 1 ? aliases[0] : undefined;
+  if (aliases.length) return aliases.length === 1 ? aliases[0] : undefined;
+  return caseMatch;
+}
+
+export function pickerCaseRequest(
+  people: readonly Person[],
+  unassigned: readonly GenomeFile[],
+  selectedPath: string | undefined,
+  selectedPersonId: string | undefined,
+  scope: string | undefined,
+  revision: string | undefined
+) {
+  const path = selectedPath?.trim();
+  if (!scope || !path || !drivePath.test(path)) return;
+  const rows = pickerRows(people, unassigned, selectedPersonId);
+  if (!rows.length || rows.some(({ file }) => sameWindowsPathSeparators(sourcePath(file)?.trim() ?? "", path))) return;
+  return { rows, revision, body: { scope, path, person_id: selectedPersonId ?? "" } };
+}
+
+export async function resolvePickerCaseMatch(
+  request: NonNullable<ReturnType<typeof pickerCaseRequest>>,
+  signal: AbortSignal
+): Promise<PickerRow | undefined> {
+  try {
+    const response = await desktopRequest("/api/next/library/picker-match", {
+      method: "POST",
+      json: request.body,
+      signal,
+      headers: request.revision ? { "X-WGSE-Workspace-Revision": request.revision } : {},
+    });
+    const match = await desktopJson<{ file_id?: string; person_id?: string }>(response);
+    if (signal.aborted || !match.file_id) return;
+    const rows = request.rows.filter(
+      ({ person, file }) => file.id === match.file_id && (person?.id ?? "") === match.person_id
+    );
+    return rows.length === 1 ? rows[0] : undefined;
+  } catch {
+    // An unavailable or outdated display match never changes manual input.
+    return undefined;
+  }
 }
 
 export function buildLibrarySourceGroups({
@@ -182,6 +227,7 @@ export function buildLibrarySourceGroups({
   allowNeedsFix = false,
   selectedPersonId,
   selectedPath,
+  caseMatch,
   query = "",
   showUnavailable = false,
 }: BuildLibrarySourceGroupsInput): LibrarySourceCatalogView {
@@ -189,7 +235,9 @@ export function buildLibrarySourceGroups({
   const hasQuery = tokens.length > 0;
   const unassignedLabel = message("next.ui.components.librarySourcePicker.unassigned");
   const currentPath = selectedPath?.trim() ?? "";
-  const alias = findPickerSlashAlias(people, unassigned, currentPath, selectedPersonId);
+  const alias = drivePath.test(currentPath)
+    ? pickerAlias(pickerRows(people, unassigned, selectedPersonId), currentPath, caseMatch)
+    : undefined;
   const isSelected = (file: GenomeFile, person?: Person) =>
     Boolean(
       currentPath &&

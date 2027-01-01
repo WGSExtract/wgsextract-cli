@@ -11,6 +11,8 @@
   import {
     buildLibrarySourceGroups,
     fileDisplayFacts,
+    pickerCaseRequest,
+    resolvePickerCaseMatch,
     type EvaluatedLibraryFile,
     type LibrarySourceChoice,
   } from "./library-source-picker.ts";
@@ -58,6 +60,32 @@
   const activeUnassigned = $derived(unassigned ?? catalog.unassigned());
   const loading = $derived(people === undefined && unassigned === undefined && catalog.loading());
 
+  const caseRequest = $derived(
+    open && !remote()
+      ? pickerCaseRequest(
+          activePeople,
+          activeUnassigned,
+          selectedPath,
+          selectedPersonId,
+          catalog.pickerScope(),
+          catalog.workspaceRevision()
+        )
+      : undefined
+  );
+  let caseResult = $state.raw<{
+    request: typeof caseRequest;
+    match: Awaited<ReturnType<typeof resolvePickerCaseMatch>>;
+  }>();
+  $effect(() => {
+    const request = caseRequest;
+    if (!request) return;
+    const controller = new AbortController();
+    void resolvePickerCaseMatch(request, controller.signal).then((match) => {
+      if (!controller.signal.aborted) caseResult = { request, match };
+    });
+    return () => controller.abort();
+  });
+
   const view = $derived(
     buildLibrarySourceGroups({
       people: activePeople,
@@ -66,6 +94,7 @@
       allowNeedsFix,
       selectedPersonId,
       selectedPath,
+      caseMatch: caseResult && caseResult.request === caseRequest ? caseResult.match : undefined,
       query,
       showUnavailable,
     })
