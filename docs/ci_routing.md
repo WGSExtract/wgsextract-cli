@@ -811,6 +811,65 @@ cover other operating systems, tools outside those environments, native
 builds, optional-tool suites, CodeQL, the secret scan or the merged tree. It says
 when the branch lacks commits from `origin/main`.
 
+##### Prepared runners and reconnectable attempts
+
+For an already prepared checkout, `--check-ready` checks the selected Pixi
+packages against their locks and runs the existing tool-readiness probes without
+executing the plan. It does not provision a runner. Missing inputs return 2.
+Prepare each selected Pixi environment with `just certify-setup -e ENV` (for
+example, `-e dev` and `-e lint`); `pixi install` alone does not retain the pinned
+PyPI wheels required under `out/certify/inputs/wheels`. The `lint` setup also
+checks host prerequisites: the offline daemon Go module cache, plus Git Bash
+and PowerShell 7 on Windows. Prepare those before `just certify-setup -e lint`.
+For app lint, prepare
+`gui/.venv` with `uv sync --locked` in `gui/`; readiness checks it with
+`uv sync --locked --check --offline` without installing or syncing anything.
+These probes are not a guarantee
+that every tool will work: the checks still report compilation and runtime errors.
+
+`--attempt NAME` opts into prepared-only execution with a one-shot claim. It does
+not install Pixi environments or sync the app's uv environment. Its logs, summary
+and atomic `receipt.json` are under `out/preflight/attempts/NAME/`. Names contain
+only letters, digits, underscores or hyphens and start with a letter or digit.
+The receipt binds the exact head, base tip and merge base, tracked dependency
+pins, selected stages, resolved bug numbers, commands and worker option. Both
+before and after execution, the checkout must be clean and those inputs unchanged.
+Use fixed commit IDs for `--base` and explicit `--bug` flags when recovering
+without reading GitHub issue labels.
+
+On Linux hosts with the coordinator's durable launcher, run from the prepared
+checkout, under a lease sized for the selected checks. For example (replace
+`BASE_SHA` with the full base commit ID):
+
+```sh
+agent-coord run --cores 2 --mem 5G --label "preflight readiness" -- \
+  pixi run --locked --no-install -e dev python scripts/ci_preflight.py \
+  --base BASE_SHA --check-ready
+agent-coord run --detach --unit preflight-example --cores 2 --mem 5G \
+  --label "preflight attempt" -- \
+  pixi run --locked --no-install -e dev python scripts/ci_preflight.py \
+  --base BASE_SHA --workers 2 --attempt example
+```
+
+Reconnect to that same checkout and use the same base, bug, stage and worker
+arguments with `--attempt example --recover`. Recovery only reads the receipt;
+it never starts checks, installs tools, retries failures or takes over a claim.
+Submitting the same attempt again also only reads its receipt. A completed
+receipt returns the original exit code (including failed checks or missing
+inputs); it does not mean every stage was selected. Inspect its selection and
+`summary.txt`. Missing, partial, running or interrupted receipts return 2.
+Attempt and readiness modes also return 2 for dirty or changed inputs and other
+errors that prevent a complete result, including mismatched recovery inputs.
+Exit 1 is reserved for checks that executed and failed in those modes.
+
+An observer's SSH disconnect does not stop a worker launched by the coordinator's
+`--detach` service. Worker loss is different: a killed worker may leave a
+`running` receipt permanently. Inspect the coordinator job and its logs before
+choosing a new attempt name; do not delete the old claim or automatically retry
+it. No PID-based takeover or automatic retry is provided. Do not use ad hoc
+background shells for durable execution. Receipts are local diagnostics, never
+certification evidence; all existing hosted and exact-head checks still apply.
+
 Replayed on the pre-fix heads of four batches that each needed another ready
 round (18-core Linux ARM64, 8-core and 5 GB lease):
 
