@@ -133,6 +133,20 @@ def test_2290_evaluate_policy(
     assert bool(decision.error) is status.startswith("error-")
 
 
+def test_3265_unapproved_exemption_explains_owner_account_delegation() -> None:
+    decision = evaluate_policy(
+        is_draft=False,
+        pr_body="Fixes #10\nNo-regression-test: unsupported test harness",
+        pr_labels=["no-regression-test"],
+        bug_issues=[10],
+        exemption_approved=lambda: False,
+    )
+    assert decision.status == "error-unapproved-exemption"
+    assert "Only the 'theontho' account may apply" in decision.error
+    assert "After documenting the evidence" in decision.error
+    assert "owner or an owner-account agent" in decision.error
+
+
 @pytest.mark.parametrize(
     ("events", "expected"),
     [
