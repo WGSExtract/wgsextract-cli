@@ -2,16 +2,19 @@
 
 import ast
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from scripts import ci_capacity_macos
+from scripts import ci_capacity_macos, ci_preflight
 from scripts.ci_changes import (
     SITE_PREFIXES,
     changed_entries,
@@ -21,6 +24,7 @@ from scripts.ci_changes import (
 )
 from scripts.ci_test_dependencies import docs_test_targets, repository_guard_targets
 from scripts.pr_checks_ready import checks_ready
+from tests.test_ci_preflight import selection
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
 )
@@ -601,6 +605,25 @@ def test_3271_read_set_only_route_preserves_mixed_diffs(
             assert selected[route] == gui_ci_routes(without_fixtures)[route]
 
 
+@pytest.mark.parametrize(
+    "companions",
+    [
+        ["src/wgsextract_cli/core/read_set.py", "tests/test_read_set.py"],
+        ["docs/release-notes/unreleased/3271-read-set.md"],
+    ],
+)
+def test_3271_mixed_read_set_contract_changes_add_platforms_not_next_browsers(
+    companions: list[str],
+) -> None:
+    assert "gui-ci.yml" not in triggered_workflows(companions, "pull_request")
+    paths = [FIXTURE, *companions]
+    assert "gui-ci.yml" in triggered_workflows(paths, "pull_request")
+    selected = gui_ci_routes(paths)
+    assert not selected["read_set_only"]
+    assert not selected["next_browser"]
+    assert not selected["next_browser_daemon_only"]
+
+
 def test_3271_unrelated_fixture_does_not_trigger_gui() -> None:
     assert "gui-ci.yml" not in triggered_workflows(
         ["tests/fixtures/unrelated.json"], "pull_request"
@@ -722,3 +745,141 @@ def test_3271_read_set_unknown_or_truncated_forecast_keeps_mac_demand(
         check_certificate=False,
     )
     assert result["gui-ci.yml"] == 1
+
+
+@pytest.mark.parametrize("fixture_only", [True, False])
+def test_3271_read_set_preflight_adds_go_execution_without_dropping_checks(
+    fixture_only: bool,
+) -> None:
+    paths = ["/".join(("tests", "fixtures", "read_set", "names.json"))]
+    if not fixture_only:
+        paths.append("/".join(("gui", "next", "src", "App.svelte")))
+    steps = ci_preflight.gui_steps(selection(*paths, targets=[]))
+    names = [step.name for step in steps]
+    assert {"tool-schema", "daemon-compile", "app-lint", "app-test"} <= set(names)
+    assert ("read-set-go" in names) is fixture_only
+    if fixture_only:
+        workflow = yaml.safe_load(
+            (ROOT / ".github/workflows/gui-ci.yml").read_text(encoding="utf-8")
+        )
+        hosted = next(
+            step
+            for step in workflow["jobs"]["read-set"]["steps"]
+            if step.get("working-directory") == "daemon"
+        )
+        planned = next(step for step in steps if step.name == "read-set-go")
+        # contract: preflight must execute, not merely compile, the hosted Go consumer.
+        assert planned.command == shlex.split(hosted["run"])
+        assert planned.cwd == "daemon"
+        assert planned.env == hosted["env"]
+        hosted_node = next(
+            shlex.split(step["run"])
+            for step in workflow["jobs"]["read-set"]["steps"]
+            if step.get("run", "").startswith("node ")
+        )
+        runtime = json.loads(
+            (ROOT / "gui" / "app" / "scripts" / "node-test-runtime.json").read_text(
+                encoding="utf-8"
+            )
+        )["nextUnitArgs"]
+        # Both runners must load TypeScript and catalogues with the same options.
+        assert hosted_node[1 : 1 + len(runtime)] == runtime
+
+
+@pytest.mark.skipif(not shutil.which("go"), reason="requires Go")
+def test_3271_read_set_go_failure_propagates_from_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "daemon" / "internal" / "library"
+    package.mkdir(parents=True)
+    (tmp_path / "daemon" / "go.mod").write_text(
+        "module example.com/daemon\n\ngo 1.22\n", encoding="utf-8"
+    )
+    (package / "read_set_test.go").write_text(
+        'package library\nimport "testing"\n'
+        'func TestReadSet(t *testing.T) { t.Fatal("read-set consumer failed") }\n',
+        encoding="utf-8",
+    )
+    fixture = "/".join(("tests", "fixtures", "read_set", "names.json"))
+    steps = ci_preflight.gui_steps(selection(fixture, targets=[]))
+    monkeypatch.chdir(tmp_path)
+    outcomes = ci_preflight.run_plan(
+        [step for step in steps if step.cwd == "daemon"], tmp_path, None
+    )
+    assert [(outcome.step.name, outcome.status) for outcome in outcomes] == [
+        ("daemon-compile", "passed"),
+        ("read-set-go", "failed"),
+    ]
+
+
+@pytest.mark.skipif(
+    not shutil.which("node", path=ci_preflight.host_path())
+    or not shutil.which("npm", path=ci_preflight.host_path()),
+    reason="requires host Node and npm",
+)
+@pytest.mark.parametrize(
+    "failing_suite", ["read-pairs.test.ts", "library-metadata.test.ts"]
+)
+def test_3271_app_test_includes_read_set_suites_and_propagates_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing_suite: str
+) -> None:
+    # Exercise the real app -> npm -> Node runner chain without app dependencies.
+    # Sentinels have the consumer filenames and fail in turn, so neither may be skipped.
+    # Resolve version-manager shims before moving outside the prepared checkout.
+    node = shutil.which("node", path=ci_preflight.host_path())
+    assert node is not None
+    node_bin = Path(
+        subprocess.check_output([node, "-p", "process.execPath"], text=True).strip()
+    ).parent
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join((str(node_bin), ci_preflight.host_path()))
+    )
+    gui = tmp_path / "gui"
+    sources = (
+        ("tools", "tasks.py"),
+        ("tools", "precheck.py"),
+        ("next", "scripts", "run-unit-tests.mjs"),
+        ("app", "scripts", "node-test-runtime.json"),
+        ("app", "scripts", "test-workers.mjs"),
+    )
+    for parts in sources:
+        destination = gui.joinpath(*parts)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT.joinpath("gui", *parts), destination)
+    manifest = json.loads(
+        (ROOT / "gui" / "next" / "package.json").read_text(encoding="utf-8")
+    )
+    (gui / "next" / "package.json").write_text(
+        json.dumps(
+            {"type": "module", "scripts": {"test": manifest["scripts"]["test"]}}
+        ),
+        encoding="utf-8",
+    )
+    (gui / "next" / "package-lock.json").write_text(
+        '{"packages": {"": {}}}', encoding="utf-8"
+    )
+    tests = gui / "next" / "tests"
+    tests.mkdir()
+    (tests / "use-catalogues.mjs").write_text("", encoding="utf-8")
+    for name in ("read-pairs.test.ts", "library-metadata.test.ts"):
+        body = 'throw new Error("consumer failed");' if name == failing_suite else ""
+        (tests / name).write_text(
+            f'import test from "node:test";\ntest("{name}", () => {{ {body} }});\n',
+            encoding="utf-8",
+        )
+    fixture = "/".join(("tests", "fixtures", "read_set", "names.json"))
+    app = next(
+        step
+        for step in ci_preflight.gui_steps(selection(fixture, targets=[]))
+        if step.name == "app-test"
+    )
+    # Readiness is tested separately; this dependency-free checkout tests execution.
+    app = replace(app, ready=None)
+    monkeypatch.chdir(tmp_path)
+    outcome = ci_preflight.run_step(app, tmp_path, None)
+    assert outcome.status == "failed"
+    assert outcome.log is not None
+    output = outcome.log.read_text(encoding="utf-8")
+    for name in ("read-pairs.test.ts", "library-metadata.test.ts"):
+        assert name in output
+    assert "consumer failed" in output
