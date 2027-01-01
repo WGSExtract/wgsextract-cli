@@ -14,7 +14,7 @@ import { renderDataSourceError, type ReportSetupRequired } from "./data-source-e
 import { renderLibraryList } from "./library-list.js";
 import { pathInputAttributes } from "./path-input.js";
 
-/** Consecutive `"layout": "inline"` checkbox groups share one row, each with its options side by side. */
+/** Consecutive `"layout": "inline"` controls share one row, side by side. */
 export function renderControls(
     controls: ControlSpec[],
     context: CommandContext,
@@ -25,7 +25,8 @@ export function renderControls(
     afterControlHtml: ReadonlyMap<string, string> = new Map(),
     headerActionsHtml: ReadonlyMap<string, string> = new Map(),
 ): string {
-    const isInline = (control: ControlSpec) => control.kind === "checkboxGroup" && control.layout === "inline";
+    const isInline = (control: ControlSpec) =>
+        control.layout === "inline" && (control.kind === "checkboxGroup" || control.kind === "text");
     // A checkbox matrix shows its row groups itself.
     const claimed = matrixClaims(controls).rows;
     let html = "";
@@ -146,8 +147,9 @@ export function renderTextControl(control: ControlSpec) {
             return `<li class="multi-path-item" title="${escapeAttribute(entry)}"><span class="multi-path-index">${index + 1}.</span><span class="multi-path-name">${escapeHTML(name)}</span>${index === 0 ? `<span class="multi-path-badge">${escapeHTML(desktopText("desktop.primaryPath"))}</span>` : ""}<button type="button" class="multi-path-remove" data-path-remove="${escapeAttribute(control.id)}:${index}" aria-label="${removeLabel}" title="${removeLabel}">×</button></li>`;
         }).join("")}</ol>`
         : "";
+    const isInlineText = control.kind === "text" && control.layout === "inline";
     return `
-    <div class="form-row${multiList ? " form-row-stacked" : ""}">
+    <div class="form-row${multiList ? " form-row-stacked" : ""}${isInlineText ? " form-row-inline" : ""}">
       <label class="row-label" for="${escapeAttribute(inputID)}">${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</label>
       ${control.kind === "path"
         ? `<div class="path-control-stack"><span class="input-button-row${isMultiPath ? " input-button-row-multi" : ""}">${input}<button type="button" class="secondary-button" data-path-prompt="${escapeAttribute(control.id)}">${escapeHTML(state.labels.chooseButtonTitle)}</button>${isMultiPath ? `<button type="button" class="secondary-button" data-path-add="${escapeAttribute(control.id)}" title="Add additional files">+</button>` : ""}${showInlineViewer ? `<button type="button" class="secondary-button" data-view-reads="${escapeAttribute(control.id)}">${escapeHTML(state.labels.viewerStrings?.viewReads ?? "")}</button>` : ""}</span>${multiList}</div>`

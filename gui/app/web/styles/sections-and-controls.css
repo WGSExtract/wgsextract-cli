@@ -321,6 +321,23 @@ input[type="checkbox"] {
   flex: 0 1 auto;
 }
 
+.form-row-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.form-row-inline .row-label {
+  width: auto;
+  min-width: 0;
+}
+
+.form-row-inline input[type="text"] {
+  width: 5.5rem;
+  min-width: 4.5rem;
+  flex: 0 0 auto;
+}
+
 .control-row-actions {
   display: inline-flex;
   flex-wrap: wrap;

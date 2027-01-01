@@ -167,6 +167,7 @@
           "id": "compare_min_cm",
           "label": "controls.cli.compare_min_cm.label",
           "kind": "text",
+          "layout": "inline",
           "value": "7",
           "tooltip": "controls.cli.compare_min_cm.tooltip"
         },
@@ -174,6 +175,7 @@
           "id": "compare_min_snps",
           "label": "controls.cli.compare_min_snps.label",
           "kind": "text",
+          "layout": "inline",
           "value": "300",
           "tooltip": "controls.cli.compare_min_snps.tooltip"
         },
