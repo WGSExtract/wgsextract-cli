@@ -313,8 +313,8 @@ input[type="checkbox"] {
 .control-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--space-3) 32px;
+  align-items: center;
+  gap: var(--space-3) 20px;
 }
 
 .control-row > .control {

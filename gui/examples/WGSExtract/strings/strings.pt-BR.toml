@@ -1662,7 +1662,7 @@
 "options.cli.compare_sections.snps.title" = "Mostrar SNPs correspondentes"  # i18n-source-hash:787aa329
 "controls.cli.compare_min_cm.label" = "Segmento minimo (cM)"  # i18n-source-hash:c9dfd443
 "controls.cli.compare_min_cm.tooltip" = "Comprimento minimo de segmento compartilhado em centimorgans (padrao: 7)."  # i18n-source-hash:a01f8216
-"controls.cli.compare_min_snps.label" = "Limite de janela de SNPs"  # i18n-source-hash:024488f5
+"controls.cli.compare_min_snps.label" = "Limite de SNPs"  # i18n-source-hash:7846c0a6
 "controls.cli.compare_min_snps.tooltip" = "Numero minimo de SNPs correspondentes consecutivos necessarios para chamar um segmento compartilhado (padrao: 300)."  # i18n-source-hash:d1e4a15b
 "controls.cli.compare_prevent_hard_breaks.label" = "Evitar quebras rigidas"  # i18n-source-hash:895b0f35
 "controls.cli.compare_prevent_hard_breaks.tooltip" = "Evita dividir um segmento compartilhado em grandes lacunas fisicas (> 500 kb, ate 25 Mb), como centromeros ou regioes N."  # i18n-source-hash:24048be6

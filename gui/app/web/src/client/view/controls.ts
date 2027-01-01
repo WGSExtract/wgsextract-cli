@@ -31,23 +31,17 @@ export function renderControls(
     const claimed = matrixClaims(controls).rows;
     let html = "";
     let row: string[] = [];
-    let rowKind: string | null = null;
     const flush = () => {
         if (row.length) {
             html += `<div class="control-row">${row.join("")}</div>`;
             row = [];
         }
-        rowKind = null;
     };
     for (const control of controls) {
         if (claimed.has(control.id) || control.kind === "hidden") {
             continue;
         }
         if (isInline(control)) {
-            if (rowKind !== null && rowKind !== control.kind) {
-                flush();
-            }
-            rowKind = control.kind;
             row.push(renderControl(control, context, location, invocations, controls, reportSetupRequired));
             const actions = afterControlHtml.get(control.id);
             if (actions) {

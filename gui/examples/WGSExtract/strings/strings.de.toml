@@ -1662,7 +1662,7 @@
 "options.cli.compare_sections.snps.title" = "Passende SNPs anzeigen"  # i18n-source-hash:787aa329
 "controls.cli.compare_min_cm.label" = "Minimales Segment (cM)"  # i18n-source-hash:c9dfd443
 "controls.cli.compare_min_cm.tooltip" = "Minimale gemeinsame Segmentlaenge in Centimorgan (Standard: 7)."  # i18n-source-hash:a01f8216
-"controls.cli.compare_min_snps.label" = "SNP-Fenstergroessen-Schwellenwert"  # i18n-source-hash:024488f5
+"controls.cli.compare_min_snps.label" = "SNP-Schwellenwert"  # i18n-source-hash:7846c0a6
 "controls.cli.compare_min_snps.tooltip" = "Mindestanzahl aufeinanderfolgender uebereinstimmender SNPs fuer ein gemeinsames Segment (Standard: 300)."  # i18n-source-hash:d1e4a15b
 "controls.cli.compare_prevent_hard_breaks.label" = "Harte Umbrueche verhindern"  # i18n-source-hash:895b0f35
 "controls.cli.compare_prevent_hard_breaks.tooltip" = "Verhindert das Teilen eines Segments ueber grosse physische Luecken (> 500 kb, bis 25 Mb), z. B. Zentromere oder N-Regionen."  # i18n-source-hash:24048be6

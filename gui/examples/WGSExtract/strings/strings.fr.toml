@@ -1662,7 +1662,7 @@
 "options.cli.compare_sections.snps.title" = "Afficher les SNPs correspondants"  # i18n-source-hash:787aa329
 "controls.cli.compare_min_cm.label" = "Segment minimal (cM)"  # i18n-source-hash:c9dfd443
 "controls.cli.compare_min_cm.tooltip" = "Longueur minimale des segments partages en centimorgans (defaut : 7)."  # i18n-source-hash:a01f8216
-"controls.cli.compare_min_snps.label" = "Seuil de fenetre SNP"  # i18n-source-hash:024488f5
+"controls.cli.compare_min_snps.label" = "Seuil SNP"  # i18n-source-hash:7846c0a6
 "controls.cli.compare_min_snps.tooltip" = "Nombre minimal de SNPs correspondants consecutifs requis pour appeler un segment partage (defaut : 300)."  # i18n-source-hash:d1e4a15b
 "controls.cli.compare_prevent_hard_breaks.label" = "Empecher les coupures franches"  # i18n-source-hash:895b0f35
 "controls.cli.compare_prevent_hard_breaks.tooltip" = "Empeche la coupure d'un segment partage sur de grands espaces physiques (> 500 kb, jusqu'a 25 Mb), tels que les centromeres ou regions N."  # i18n-source-hash:24048be6

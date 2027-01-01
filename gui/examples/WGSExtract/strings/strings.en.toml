@@ -1737,7 +1737,7 @@
 "options.cli.compare_sections.snps.title" = "Show Matching SNPs"
 "controls.cli.compare_min_cm.label" = "Minimum segment (cM)"
 "controls.cli.compare_min_cm.tooltip" = "Minimum shared segment length in centiMorgans (default: 7)."
-"controls.cli.compare_min_snps.label" = "SNP Window Size Threshold"
+"controls.cli.compare_min_snps.label" = "SNP Threshold"
 "controls.cli.compare_min_snps.tooltip" = "Minimum number of consecutive matching SNPs required to call a segment a match (default: 300)."
 "controls.cli.compare_prevent_hard_breaks.label" = "Prevent Hard Breaks"
 "controls.cli.compare_prevent_hard_breaks.tooltip" = "Prevent splitting a matching segment across large physical gaps (> 500 kb, up to 25 Mb), such as centromeres or N regions."
