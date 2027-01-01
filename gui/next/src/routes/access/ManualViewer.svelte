@@ -131,6 +131,9 @@
     font-weight: 600;
     cursor: pointer;
   }
+  summary:focus-visible {
+    outline-offset: -2px;
+  }
   form {
     display: grid;
     gap: 0.85rem;
