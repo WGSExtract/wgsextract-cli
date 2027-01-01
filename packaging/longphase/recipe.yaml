@@ -10,7 +10,7 @@ source:
   sha256: 9590355281762a951e0a0cc11efdfa772bce9bb7494d77631d98ecb071ce586b
 
 build:
-  number: 3
+  number: 4
   string: ${{ target_platform | replace('-', '') }}_wgse_${{ build_number }}
   skip:
     - not (linux and (aarch64 or x86_64))

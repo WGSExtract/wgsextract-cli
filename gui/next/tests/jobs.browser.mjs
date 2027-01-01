@@ -2277,6 +2277,84 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   assert.equal(attempts, 2);
 });
 
+test(
+  "Jobs history cancellation restores focus when disconnect disables the connected opener",
+  { timeout: 60_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t, { installClock: true });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const jobs = [
+      {
+        id: "disconnected-synthetic-job",
+        op: "qc/coverage",
+        status: "succeeded",
+        created: "2026-12-06T02:00:00Z",
+        finished: "2026-12-06T02:10:00Z",
+        output_count: 1,
+      },
+    ];
+    let disconnected = false;
+    const removalRequests = [];
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+    await page.route(listUrl, (route) =>
+      disconnected
+        ? route.fulfill({ status: 503, json: { error: { code: "job_server_unavailable" } } })
+        : route.fulfill({ json: { jobs, complete: true } })
+    );
+    await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+    await page.route("**/v1/job-history/**", (route) => {
+      removalRequests.push(route.request().url());
+      return route.fulfill({ json: { removed: [] } });
+    });
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+    const history = page.getByRole("region", { name: "History" });
+    const row = history.locator('[data-job-id="disconnected-synthetic-job"]');
+    const opener = row.locator(".history-remove");
+    const heading = history.getByRole("heading", { name: "History", exact: true });
+    await row.getByRole("checkbox").check();
+    await opener.click();
+    const originalOpener = await opener.elementHandle();
+    assert.ok(originalOpener);
+    t.after(() => originalOpener.dispose());
+    const dialog = page.getByRole("dialog");
+    const keep = dialog.getByRole("button", { name: "Keep history" });
+    await keep.waitFor();
+
+    // Unlike removal in another window, a disconnect keeps the same DOM button but disables it.
+    disconnected = true;
+    const failedRefresh = page.waitForResponse(listUrl);
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await page.clock.runFor(100);
+    assert.equal((await failedRefresh).status(), 503);
+    await row.locator(".history-remove:disabled").waitFor({ state: "attached" });
+    assert.equal(await originalOpener.evaluate((el) => el.isConnected && el.disabled), true);
+    assert.equal(await dialog.getByRole("button", { name: "Remove from history", exact: true }).isDisabled(), true);
+    assert.equal(
+      await keep.evaluate((el) => el === document.activeElement),
+      true,
+      "disconnect must not steal dialog focus"
+    );
+
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(
+      await heading.evaluate((el) => el === document.activeElement),
+      true,
+      "a connected disabled opener needs the History fallback"
+    );
+    assert.equal(await heading.getAttribute("tabindex"), "-1", "the fallback is not an extra tab stop");
+    assert.equal(await originalOpener.evaluate((el) => el.isConnected && el.disabled), true);
+    assert.equal(await row.getByRole("checkbox").isChecked(), true, "cancellation retains selection");
+    assert.deepEqual(removalRequests, [], "disconnected cancellation never removes history");
+  }
+);
+
 for (const dismiss of ["Keep history", "Escape"]) {
   test(
     `Jobs history cancellation restores focus when another window removes the opener (${dismiss})`,
@@ -2474,6 +2552,226 @@ for (const navigateBeforeCompletion of [false, true]) {
     }
   );
 }
+
+test(
+  "Jobs selected history removal keeps hidden selections and the dialog snapshot",
+  { timeout: 60_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t, { installClock: true });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const finishedJob = (index) => ({
+      id: `h${index}`,
+      op: "qc/coverage",
+      status: "succeeded",
+      created: `2026-12-06T0${8 - index}:00:00Z`,
+      finished: `2026-12-06T0${8 - index}:10:00Z`,
+      output_count: 1,
+    });
+    let jobs = Array.from({ length: 7 }, (_, index) => finishedJob(index + 1));
+    const requests = [];
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+    await page.route(listUrl, (route) => route.fulfill({ json: { jobs, complete: true } }));
+    await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+    await page.route("**/v1/job-history/**", (route) => {
+      const request = route.request();
+      assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
+      const ids = request.postDataJSON()?.ids ?? [];
+      requests.push({ method: request.method(), ids });
+      const removed = jobs.filter((job) => ids.includes(job.id)).map((job) => job.id);
+      jobs = jobs.filter((job) => !removed.includes(job.id));
+      return route.fulfill({ json: { removed } });
+    });
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+    const history = page.getByRole("region", { name: "History", exact: true });
+    const more = history.locator(".history-more");
+    const h7 = history.locator('[data-job-id="h7"]');
+    const h5 = history.locator('[data-job-id="h5"]');
+    const h0 = history.locator('[data-job-id="h0"]');
+    await more.click();
+    await h7.getByRole("checkbox").check();
+    await more.click();
+    await h7.waitFor({ state: "detached" });
+    await h5.getByRole("checkbox").check();
+    const selected = history.getByRole("button", { name: "Remove selected (1)", exact: true });
+    await selected.click();
+    const dialog = page.getByRole("dialog");
+    const keep = dialog.getByRole("button", { name: "Keep history", exact: true });
+    await keep.waitFor();
+
+    jobs = [finishedJob(0), ...jobs];
+    const refreshed = page.waitForResponse(listUrl);
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await page.clock.runFor(100);
+    await refreshed;
+    await h0.waitFor();
+    await h5.waitFor({ state: "detached" });
+    assert.equal(await keep.evaluate((el) => el === document.activeElement), true);
+    await dialog.getByRole("button", { name: "Remove from history", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const heading = history.getByRole("heading", { name: "History", exact: true });
+    await page.waitForFunction((element) => element === document.activeElement, await heading.elementHandle());
+    assert.deepEqual(
+      requests,
+      [{ method: "POST", ids: ["h5"] }],
+      "confirm must use only visible IDs captured when opening"
+    );
+
+    await more.click();
+    await h7.waitFor();
+    assert.equal(await h7.getByRole("checkbox").isChecked(), true, "hidden selection remains remembered");
+    assert.equal(await h0.getByRole("checkbox").isChecked(), false, "new history was never selected");
+    assert.equal(await h5.count(), 0);
+    assert.deepEqual(jobs.map((job) => job.id).sort(), ["h0", "h1", "h2", "h3", "h4", "h6", "h7"]);
+  }
+);
+
+async function checkHistoryConfirmation(t, mode) {
+  const { page, url } = await openBrowser(t, { installClock: true });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  const failed = {
+    id: "original-failure",
+    op: "reads/sort",
+    status: "failed",
+    created: "2026-12-06T00:00:00Z",
+    finished: "2026-12-06T00:10:00Z",
+    output_count: 0,
+    error: { message: "Synthetic sort failure" },
+  };
+  const retry = {
+    id: "successful-retry",
+    op: failed.op,
+    status: "succeeded",
+    created: "2026-12-06T02:00:00Z",
+    finished: "2026-12-06T02:10:00Z",
+    output_count: 1,
+    rerun_of: failed.id,
+  };
+  const stable = { ...retry, id: "captured-history", rerun_of: undefined };
+  const newlyFinished = { ...stable, id: "new-history", finished: "2026-12-06T03:00:00Z" };
+  const hasStable = mode !== "clear-empty";
+  let jobs = [failed, retry, ...(hasStable ? [stable] : [])];
+  const requests = [];
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+  );
+  await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+  const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+  await page.route(listUrl, (route) => route.fulfill({ json: { jobs, complete: true } }));
+  await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+  await page.route("**/v1/job-history/**", (route) => {
+    const request = route.request();
+    assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
+    const ids =
+      request.method() === "POST" ? request.postDataJSON().ids : [new URL(request.url()).pathname.split("/").at(-1)];
+    requests.push({ method: request.method(), ids });
+    const removed = jobs.filter((job) => ids.includes(job.id)).map((job) => job.id);
+    jobs = jobs.filter((job) => !removed.includes(job.id));
+    return route.fulfill({ json: { removed } });
+  });
+  await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+  const history = page.getByRole("region", { name: "History", exact: true });
+  const attention = page.getByRole("region", { name: "Needs you", exact: true });
+  const failedRow = history.locator(`[data-job-id="${failed.id}"]`);
+  const stableRow = history.locator(`[data-job-id="${stable.id}"]`);
+  const clear = history.getByRole("button", { name: "Clear finished history", exact: true });
+  const heading = history.getByRole("heading", { name: "History", exact: true });
+  await failedRow.waitFor();
+  assert.equal(await attention.getByRole("article").count(), 0, "successful retry initially resolves the failure");
+  if (mode === "selected") {
+    await failedRow.getByRole("checkbox").check();
+    await history.getByRole("button", { name: "Remove selected (1)", exact: true }).click();
+  } else if (mode === "single") {
+    await failedRow.locator(".history-remove").click();
+  } else {
+    if (hasStable) await stableRow.getByRole("checkbox").check();
+    await clear.click();
+  }
+  const dialog = page.getByRole("dialog");
+  const keep = dialog.getByRole("button", { name: "Keep history", exact: true });
+  await keep.waitFor();
+
+  // Another window removes the successful retry; a different job finishes meanwhile.
+  jobs = [failed, ...(hasStable ? [stable] : []), newlyFinished];
+  const refreshed = page.waitForResponse(listUrl);
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+  await page.clock.runFor(100);
+  await refreshed;
+  await failedRow.waitFor({ state: "detached" });
+  await attention.getByRole("article").waitFor();
+  await history.locator(`[data-job-id="${newlyFinished.id}"]`).waitFor();
+  assert.equal(
+    await keep.evaluate((el) => el === document.activeElement),
+    true,
+    "snapshot must not steal dialog focus"
+  );
+
+  if (mode === "cancel") {
+    await keep.click();
+  } else {
+    const confirm = dialog.getByRole("button", {
+      name: mode.startsWith("clear") ? "Clear finished history" : "Remove from history",
+      exact: true,
+    });
+    await confirm.click();
+  }
+  await dialog.waitFor({ state: "hidden" });
+  // Closing the dialog can focus Clear before removal settles; wait until it is enabled too.
+  const focusTarget = mode === "selected" || mode === "single" ? heading : clear;
+  await page.waitForFunction(
+    (element) => element === document.activeElement && !element.matches(":disabled"),
+    await focusTarget.elementHandle()
+  );
+  const expected =
+    mode === "clear"
+      ? [{ method: "POST", ids: [stable.id] }]
+      : mode === "selected"
+        ? [{ method: "POST", ids: [failed.id] }]
+        : mode === "single"
+          ? [{ method: "DELETE", ids: [failed.id] }]
+          : [];
+  assert.deepEqual(requests, expected, "Clear must send only captured IDs still in History, never an empty list");
+  const explicit = mode === "selected" || mode === "single";
+  assert.equal(await attention.getByRole("article").count(), explicit ? 0 : 1);
+  assert.equal(
+    jobs.some((job) => job.id === failed.id),
+    !explicit
+  );
+  assert.equal(
+    await history.locator(`[data-job-id="${newlyFinished.id}"]`).count(),
+    1,
+    "new history is not captured retroactively"
+  );
+  assert.equal(await stableRow.count(), hasStable && mode !== "clear" ? 1 : 0);
+  if (mode === "cancel") assert.equal(await stableRow.getByRole("checkbox").isChecked(), true);
+}
+
+test("Jobs history confirmation rechecks only Clear IDs (clear)", { timeout: 60_000 }, (t) =>
+  checkHistoryConfirmation(t, "clear")
+);
+
+test("Jobs history confirmation rechecks only Clear IDs (clear-empty)", { timeout: 60_000 }, (t) =>
+  checkHistoryConfirmation(t, "clear-empty")
+);
+
+test("Jobs history confirmation rechecks only Clear IDs (selected)", { timeout: 60_000 }, (t) =>
+  checkHistoryConfirmation(t, "selected")
+);
+
+test("Jobs history confirmation rechecks only Clear IDs (single)", { timeout: 60_000 }, (t) =>
+  checkHistoryConfirmation(t, "single")
+);
+
+test("Jobs history confirmation rechecks only Clear IDs (cancel)", { timeout: 60_000 }, (t) =>
+  checkHistoryConfirmation(t, "cancel")
+);
 
 test(
   "#2203: local desktop removes single and bulk job history with output-preservation confirmation and hides controls remotely",
