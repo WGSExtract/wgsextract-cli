@@ -37,6 +37,17 @@ The app keeps two workspaces cleanly separated:
 - **Bundle Workspace (`{{bundleWorkspace}}`)**: App-managed bundle copy, saved
   UI state, and run logs in the OS Application Support / LocalAppData folder.
 
+## Reference build naming
+
+Do not use `GRCh` or `HG` (`GRCh37`, `GRCh38`, `hg19`, `hg38`) as a **major
+build** designation in the UI, reports, or exports; those name specific
+reference models with distinct N regions, contig names, and mitochondrial
+sequences. Use **Build 36** (`36`), **Build 37** (`37`), **Build 38** (`38`),
+and **T2T CHM13** (or specific T2T builds like **T2T PR1**, **T2T HG002**).
+See [`docs/terminology.md#reference-genomes`](../../docs/terminology.md#reference-genomes)
+for the full four-part reference model rules, including why `18`/`19` are
+reserved for Yoruba-mtDNA models rather than major build aliases.
+
 ## Privacy and network boundary
 
 WGS Extract serves two audiences with different expectations:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.builds import major_build_name
 from wgsextract_cli.core.microarray.raw_compare import RawCompareSummary, RawFileStats
 from wgsextract_cli.core.raw.segment_match import render_segment_painter_html
 
@@ -24,7 +24,7 @@ def _fmt_pct(
 
 
 def _file_descriptor(stats: RawFileStats) -> str:
-    build = display_build(stats.build) or stats.build or "Unknown"
+    build = major_build_name(stats.build) or stats.build or "Unknown"
     parts = [stats.vendor_version, build]
     if stats.inferred_sex:
         parts.append(stats.inferred_sex)
@@ -126,12 +126,13 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
 
     if summary.segment_match is not None:
         sm = summary.segment_match
+        build_part = f" [{sm.build}]" if sm.build else ""
         lines += [
             "",
             "SHARED DNA SEGMENTS",
             "-------------------",
             (
-                f"Segments:    {sm.segment_count:,} shared segment(s) (>= {sm.min_cm:g} cM, >= {sm.min_snps:,} SNPs) "
+                f"Segments:    {sm.segment_count:,} shared segment(s){build_part} (>= {sm.min_cm:g} cM, >= {sm.min_snps:,} SNPs) "
                 f"| Total: {sm.total_shared_cm:.2f} cM "
                 f"(Full/IBD2: {sm.full_match_cm:.2f} cM, Half/IBD1: {sm.half_match_cm:.2f} cM) "
                 f"| Largest: {sm.largest_segment_cm:.2f} cM"

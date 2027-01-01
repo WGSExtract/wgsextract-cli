@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from wgsextract_cli.core.builds import canonical_build, display_build
+from wgsextract_cli.core.builds import canonical_build, major_build_name
 from wgsextract_cli.core.microarray.raw_compare import (
     RawCompareSummary,
     compare_raw_files,
@@ -363,12 +363,12 @@ def compare_cfasta_pair(
         b2 = canonical_build(r2.build) or build_key(r2.build)
         build_mismatch = bool(b1 and b2 and b1 != b2)
         if build_mismatch:
-            d1 = display_build(r1.build) or r1.build or b1
-            d2 = display_build(r2.build) or r2.build or b2
+            d1 = major_build_name(r1.build) or r1.build or b1
+            d2 = major_build_name(r2.build) or r2.build or b2
             raise WGSExtractError(
                 f"Cannot coordinate-compare two consensus FASTA files on different "
-                f"major reference builds ({d1} vs {d2}). Both cFASTA files must use "
-                "the same major reference build."
+                f"major builds ({d1} vs {d2}). Both cFASTA files must use "
+                "the same major build."
             )
 
         converter = GeneticMapConverter(
@@ -567,6 +567,7 @@ def compare_cfasta_pair(
         contig_lengths=contig_lengths,
         min_snps=min_snps,
         uncalled_regions=uncalled_regions or None,
+        build=major_build_name(r1.build or r2.build),
     )
     return CfastaCompareSummary(
         mode="cfasta_vs_cfasta",

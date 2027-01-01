@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from wgsextract_cli import __version__
-from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.builds import canonical_build, major_build_name
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.microarray.raw_compare import (
     RawCompareSummary,
@@ -18,7 +18,6 @@ from wgsextract_cli.core.microarray.raw_liftover import (
     provenance_line,
 )
 from wgsextract_cli.core.microarray.raw_liftover_chains import (
-    BUILD_NAMES,
     chain_directories,
     missing_chains_message,
     target_status,
@@ -217,6 +216,8 @@ def compare_cfasta_as_microarray(
         if cfa_b and chip_b and cfa_b != chip_b:
             dirs = chain_directories(str(reflib) if reflib else None)
             status = target_status(chip_b, cfa_b, dirs)
+            cfa_label = major_build_name(cfa_b) or cfa_b
+            chip_label = major_build_name(chip_b) or chip_b
             if status.state != "ready":
                 detail = (
                     missing_chains_message(status, chip_b)
@@ -224,8 +225,8 @@ def compare_cfasta_as_microarray(
                     else unavailable_message(chip_b, cfa_b)
                 )
                 raise WGSExtractError(
-                    f"Cannot compare cFASTA ({BUILD_NAMES.get(cfa_b, cfa_b)}) against "
-                    f"microarray RAW ({BUILD_NAMES.get(chip_b, chip_b)}) without "
+                    f"Cannot compare cFASTA ({cfa_label}) against "
+                    f"microarray RAW ({chip_label}) without "
                     f"lifting over the microarray file. {detail}"
                 )
             lifted_path = Path(tmpdir) / f"{chip_path.stem}_lifted_{cfa_b}.txt"
@@ -240,8 +241,8 @@ def compare_cfasta_as_microarray(
             effective_chip_path = lifted_path
             effective_parsed_chip = parse_raw_file(lifted_path, template_roots=roots)
             liftover_note = (
-                f"Lifted {chip_path.name} from {BUILD_NAMES.get(chip_b, chip_b)} to "
-                f"{BUILD_NAMES.get(cfa_b, cfa_b)} ({tally.lifted:,} of {tally.total:,} "
+                f"Lifted {chip_path.name} from {chip_label} to "
+                f"{cfa_label} ({tally.lifted:,} of {tally.total:,} "
                 f"markers kept) to match {cfasta_path.name}."
             )
 

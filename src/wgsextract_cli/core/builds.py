@@ -231,6 +231,30 @@ def display_build(build: str | None) -> str | None:
     return build
 
 
+def major_build_name(build: str | None) -> str | None:
+    """User-facing coordinate major build: Build 36, Build 37, Build 38, or T2T build.
+
+    Never uses reference-model prefixes (GRCh/HG/NCBI) as major build labels.
+    """
+    if not build:
+        return None
+    key = _build_key(build)
+    if key in T2T_PR1_ALIASES:
+        return "T2T PR1"
+    if key in T2T_HG002_ALIASES:
+        return "T2T HG002"
+    canonical = canonical_build(build)
+    if canonical == "hg18":
+        return "Build 36"
+    if canonical == "hg19":
+        return "Build 37"
+    if canonical == "hg38":
+        return "Build 38"
+    if canonical == "t2t":
+        return "T2T CHM13"
+    return build
+
+
 def compact_build(build: str | None) -> str | None:
     """Short Major Build token for Build columns: 36, 37, 38, or T1, T2 and T3 for
     T2T-CHM13 (aka T2T-HS1), T2T-HG002 and T2T-PR1. hg19 (the

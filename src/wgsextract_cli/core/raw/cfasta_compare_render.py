@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.builds import major_build_name
 
 from .cfasta_compare_models import CfastaCompareSummary
 from .segment_match import render_segment_painter_html
@@ -33,8 +33,8 @@ def render_cfasta_compare_text(summary: CfastaCompareSummary) -> str:
         if summary.mode == "cfasta_vs_cfasta"
         else "cFASTA vs Microarray RAW"
     )
-    b1 = display_build(summary.file1.build) or summary.file1.build or "Unknown"
-    b2 = display_build(summary.file2.build) or summary.file2.build or "Unknown"
+    b1 = major_build_name(summary.file1.build) or summary.file1.build or "Unknown"
+    b2 = major_build_name(summary.file2.build) or summary.file2.build or "Unknown"
     t = summary.totals
     lines = [
         f"*** CONSENSUS FASTA COMPARISON ({mode_label}) ***",
@@ -58,8 +58,9 @@ def render_cfasta_compare_text(summary: CfastaCompareSummary) -> str:
         lines.append(f"Non-SNV:     {t.non_snv_skipped:,} skipped (indels/deletions)")
     if summary.segment_match is not None:
         sm = summary.segment_match
+        build_part = f" [{sm.build}]" if sm.build else ""
         lines.append(
-            f"Segments:    {sm.segment_count:,} shared segment(s) (>= {sm.min_cm:g} cM, >= {sm.min_snps:,} SNPs) "
+            f"Segments:    {sm.segment_count:,} shared segment(s){build_part} (>= {sm.min_cm:g} cM, >= {sm.min_snps:,} SNPs) "
             f"| Total: {sm.total_shared_cm:.2f} cM "
             f"(Full/IBD2: {sm.full_match_cm:.2f} cM, Half/IBD1: {sm.half_match_cm:.2f} cM) "
             f"| Largest: {sm.largest_segment_cm:.2f} cM"
@@ -103,8 +104,8 @@ def render_cfasta_compare_body_html(summary: CfastaCompareSummary) -> str:
         if summary.mode == "cfasta_vs_cfasta"
         else "cFASTA vs Microarray RAW"
     )
-    b1 = display_build(summary.file1.build) or summary.file1.build or "Unknown"
-    b2 = display_build(summary.file2.build) or summary.file2.build or "Unknown"
+    b1 = major_build_name(summary.file1.build) or summary.file1.build or "Unknown"
+    b2 = major_build_name(summary.file2.build) or summary.file2.build or "Unknown"
     t = summary.totals
     meta_rows = [
         ("Mode", mode_label),

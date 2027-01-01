@@ -378,8 +378,9 @@ def test_bfa_binary_encoding_equals_anchor_and_segment_matching(tmp_path: Path) 
     assert csv_path.is_file()
     csv_lines = csv_path.read_text(encoding="utf-8").splitlines()
     assert csv_lines[0].startswith(
-        "chrom,start_bp,end_bp,length_bp,start_cm,end_cm,length_cm,match_type"
+        "build,chrom,start_bp,end_bp,length_bp,start_cm,end_cm,length_cm,match_type"
     )
+    assert csv_lines[1].startswith("Build 38,")
     assert len(csv_lines) == 2
 
     html_path = out_dir / "p1_vs_p2_compare.html"
@@ -617,6 +618,8 @@ def test_raw_vs_raw_segment_matching_and_karyogram(tmp_path, compare):
     assert len(seg_csvs) == 1
     csv_text = seg_csvs[0].read_text(encoding="utf-8")
     assert "length_cm" in csv_text
+    assert csv_text.startswith("build,chrom,start_bp,")
+    assert "Build 38,1," in csv_text
     assert ",full," in csv_text
     assert ",half," in csv_text
 
@@ -700,7 +703,7 @@ def test_cross_build_cfasta_pair_is_rejected(tmp_path: Path) -> None:
         ">chr1 [LN=10] [reference=hg38] [format=wgse-consensus-fasta/1]\nAAAAAAAAAA\n",
         encoding="utf-8",
     )
-    with pytest.raises(WGSExtractError, match="different major reference builds"):
+    with pytest.raises(WGSExtractError, match="different major builds"):
         compare_cfasta_files(p37, p38)
 
 
@@ -800,10 +803,13 @@ def test_large_uncalled_n_regions_render_hatched_in_karyogram() -> None:
     # 1. Sparse markers on chr13 starting at 19 Mb (acrocentric p-arm N region).
     markers = {"13": [(19_000_000 + i * 500_000, IBS_EXACT) for i in range(40)]}
     summary = detect_marker_segments(markers, build="GRCh38", min_cm=7.0, min_snps=20)
+    assert summary.build == "Build 38"
     assert summary.uncalled_regions is not None
     assert "13" in summary.uncalled_regions
     assert summary.uncalled_regions["13"][0] == (1, 18_999_999)
     html = render_segment_painter_html(summary)
+    assert "Build 38" in html
+    assert "GRCh38" not in html
     assert "Uncalled / N Region" in html
     assert "repeating-linear-gradient" in html
     assert "chr13: 1-18,999,999 bp (Uncalled / N region" in html

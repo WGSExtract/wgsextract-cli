@@ -19,14 +19,13 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli import __version__
-from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.builds import canonical_build, major_build_name
 from wgsextract_cli.core.microarray.raw_info import _infer_sex, _SeqAccum, _x_is_haploid
 from wgsextract_cli.core.microarray.raw_liftover import (
     lift_raw_file,
     provenance_line,
 )
 from wgsextract_cli.core.microarray.raw_liftover_chains import (
-    BUILD_NAMES,
     chain_directories,
     target_status,
 )
@@ -674,8 +673,8 @@ def compare_raw_files(
                     orig_b2 = b2
                     b2 = b1
                     liftover_note = (
-                        f"Lifted {p2.name} from {BUILD_NAMES.get(orig_b2, orig_b2)} to "
-                        f"{BUILD_NAMES.get(b1, b1)} ({tally.lifted:,} of {tally.total:,} "
+                        f"Lifted {p2.name} from {major_build_name(orig_b2) or orig_b2} to "
+                        f"{major_build_name(b1) or b1} ({tally.lifted:,} of {tally.total:,} "
                         "markers kept) for coordinate comparison."
                     )
 

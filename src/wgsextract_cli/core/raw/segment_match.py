@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.builds import canonical_build, major_build_name
 from wgsextract_cli.core.chromosomes import autosome_lengths, chromosome_name
 from wgsextract_cli.core.par_regions import get_par_regions
 
@@ -136,6 +136,7 @@ class SegmentMatchSummary:
     segments_file: str | None = None
     min_snps: int = DEFAULT_MIN_SNPS
     uncalled_regions: dict[str, tuple[tuple[int, int], ...]] | None = None
+    build: str | None = None
 
     @property
     def segment_count(self) -> int:
@@ -166,10 +167,12 @@ class SegmentMatchSummary:
             segments_file=filename,
             min_snps=self.min_snps,
             uncalled_regions=self.uncalled_regions,
+            build=self.build,
         )
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "build": self.build,
             "min_cm": self.min_cm,
             "min_snps": self.min_snps,
             "genetic_map_source": self.genetic_map_source,
@@ -794,15 +797,18 @@ def detect_marker_segments(
         contig_lengths=contig_lengths,
         min_snps=min_snps,
         uncalled_regions=uncalled_by_chrom or None,
+        build=major_build_name(build),
     )
 
 
 def write_segments_csv(dest: Path, summary: SegmentMatchSummary) -> None:
     """Write GEDMatch-style shared segments to a downloadable UTF-8 CSV file."""
+    build_label = major_build_name(summary.build) or summary.build or "Unknown"
     with dest.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(
             [
+                "build",
                 "chrom",
                 "start_bp",
                 "end_bp",
@@ -820,6 +826,7 @@ def write_segments_csv(dest: Path, summary: SegmentMatchSummary) -> None:
         for seg in summary.segments:
             writer.writerow(
                 [
+                    build_label,
                     seg.chrom,
                     seg.start_bp,
                     seg.end_bp,
@@ -923,6 +930,9 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         else ""
     )
 
+    build_label = major_build_name(summary.build) or summary.build or "Unknown"
+    build_prefix = f"{esc(build_label)} &middot; " if summary.build else ""
+
     painter_html = (
         '<div style="margin:12px 0;padding:12px;background:#fff;border:1px solid #d8dee6;border-radius:6px;">'
         '<div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:10px;font-size:12px;color:#334155;">'
@@ -930,7 +940,7 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         '<span><span style="display:inline-block;width:12px;height:12px;background:#2563eb;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Half Match (IBD1 / HIR)</span>'
         '<span><span style="display:inline-block;width:12px;height:12px;background:#e5e7eb;border:1px solid #cbd5e1;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>No Match</span>'
         f"{uncalled_legend}"
-        f'<span style="margin-left:auto;font-weight:600;">Total: {summary.total_shared_cm:.2f} cM across {summary.segment_count:,} segment(s) (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs)</span>'
+        f'<span style="margin-left:auto;font-weight:600;">{build_prefix}Total: {summary.total_shared_cm:.2f} cM across {summary.segment_count:,} segment(s) (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs)</span>'
         "</div>"
         f"{''.join(rows_html)}"
         "</div>"
@@ -986,8 +996,14 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         if summary.genetic_map_source == "genetic_map"
         else "Per-chromosome genetic length estimate (offline)"
     )
+    build_row = (
+        f'<tr><th style="white-space:nowrap;">Compare Build</th><td>{esc(build_label)}</td></tr>'
+        if summary.build
+        else ""
+    )
     summary_stats = (
         '<table class="cfa-meta"><tbody>'
+        f"{build_row}"
         f'<tr><th style="white-space:nowrap;">Shared Segments</th><td>{summary.segment_count:,} (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs)</td></tr>'
         f"<tr><th>Total Shared DNA</th><td>{summary.total_shared_cm:.2f} cM "
         f"(Full / IBD2: {summary.full_match_cm:.2f} cM | Half / IBD1: {summary.half_match_cm:.2f} cM)</td></tr>"
