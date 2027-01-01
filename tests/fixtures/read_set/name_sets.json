@@ -40,5 +40,29 @@
       "run_R1_2.fq.gz"
     ],
     "status": "ambiguous"
+  },
+  {
+    "name": "numeric-trim-galore-literal-pair",
+    "files": [
+      "patient_1_val_1.fq.gz",
+      "patient_1_val_2.fq.gz"
+    ],
+    "status": "complete_pair"
+  },
+  {
+    "name": "run-token-trim-galore-literal-pair",
+    "files": [
+      "run.R1.rep_1_val_1.fq.gz",
+      "run.R1.rep_1_val_2.fq.gz"
+    ],
+    "status": "complete_pair"
+  },
+  {
+    "name": "numeric-trim-galore-two-read-ones",
+    "files": [
+      "patient_1_val_1.fq.gz",
+      "patient_2_val_1.fq.gz"
+    ],
+    "status": "ambiguous"
   }
 ]

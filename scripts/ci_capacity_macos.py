@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.ci_certifications import MACOS_PR_LAYERS, certifications
-from scripts.ci_changes import glimpse2_routes, routes
+from scripts.ci_changes import glimpse2_routes, gui_ci_routes, routes
 from scripts.ci_macos_routes import platform_code_relevant
 from scripts.ci_select_tests import (
     macos_test_required,
@@ -45,6 +45,7 @@ READY_MAC = {
         (
             "daemon/**",
             "gui/**",
+            "tests/fixtures/read_set/**",
             "policy/**",
             "scripts/ancestry_reference/regions.py",
             "scripts/ci_gofmt.py",
@@ -260,6 +261,8 @@ def forecast(
                 for path in paths
             )
         }
+        if gui_ci_routes(paths)["read_set_only"]:
+            result.pop("gui-ci.yml", None)
         if "glimpse2.yml" in result and not glimpse2_routes(paths)["arm64"]:
             del result["glimpse2.yml"]
         cli = routes(paths)["cli"]

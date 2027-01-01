@@ -62,7 +62,7 @@ REPOSITORY = "WGSExtract/wgsextract-cli"
 STAGES = {
     "static": "routing, lint, types, wording, contracts and the site build",
     "policy": "routed CI-policy and documentation tests, and repository guards",
-    "gui": "daemon test compilation, app tool schema, lint and unit tests",
+    "gui": "daemon test compilation, read-set fixtures, app tool schema, lint and unit tests",
     "browser": "the New UI browser suite, or only its live-daemon test",
     "bugfix": "red-green replay for the bugs this branch closes",
     "tests": "the other tests CI selects for this diff",
@@ -236,6 +236,19 @@ def gui_steps(head: HeadSelection) -> list[Step]:
             env={"CGO_ENABLED": "0"},
         )
     )
+    routes = gui_ci_routes(head.paths)
+    if routes["read_set_only"]:
+        steps.append(
+            Step(
+                "gui",
+                "read-set-go",
+                ["go", "test", "-trimpath", "-count=1", "./internal/library"],
+                "daemon",
+                env={"CGO_ENABLED": "0"},
+            )
+        )
+    # The app tests already execute both Next read-set fixture consumers.
+    # Keep the existing compilation, schema, lint and unit checks as well.
     # The app's lint tools are in its uv environment; its tests parse the bundled
     # commands with the CLI, so they need this environment's Python.
     for action, python in (
@@ -244,7 +257,6 @@ def gui_steps(head: HeadSelection) -> list[Step]:
     ):
         command = [*python, "tools/tasks.py", action]
         steps.append(Step("gui", f"app-{action}", command, "gui", _app_ready, True))
-    routes = gui_ci_routes(head.paths)
     # The two browser jobs in gui-ci.yml; at most one is routed.
     for route, name, jobs, tests in (
         ("next_browser", "next-ui", BROWSER_JOBS, "tests/*.browser.mjs"),

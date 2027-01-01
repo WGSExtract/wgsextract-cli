@@ -49,5 +49,14 @@
  {"path":"s_R1.trimmed_val_1.fq.gz","role":"r1","family":"s_r1.trimmed_val_#","extension":".fq.gz","mate":"s_R2.trimmed_val_2.fq.gz","pair_stem":"s.trimmed_val_1"},
  {"path":"s_R2.trimmed_val_2.fq.gz","role":"r2","family":"s_r2.trimmed_val_#","extension":".fq.gz","mate":"s_R1.trimmed_val_1.fq.gz","pair_stem":"s.trimmed_val_2"},
  {"path":"1_001.fq.gz","role":"r1","family":"#_001","extension":".fq.gz","mate":"2_001.fq.gz","pair_stem":"_001"},
- {"path":"2_001.fq.gz","role":"r2","family":"#_001","extension":".fq.gz","mate":"1_001.fq.gz","pair_stem":"_001"}
+ {"path":"2_001.fq.gz","role":"r2","family":"#_001","extension":".fq.gz","mate":"1_001.fq.gz","pair_stem":"_001"},
+ {"path":"patient_1_val_1.fq.gz","role":"r1","family":"patient_1_val_#","extension":".fq.gz","pair_stem":"patient_1_val","mate":"patient_1_val_2.fq.gz"},
+ {"path":"patient_1_val_2.fq.gz","role":"r2","family":"patient_1_val_#","extension":".fq.gz","pair_stem":"patient_1_val","mate":"patient_1_val_1.fq.gz"},
+ {"path":"patient_1_001_val_1.fq.gz","role":"r1","family":"patient_1_001_val_#","extension":".fq.gz","pair_stem":"patient_1_001_val","mate":"patient_1_001_val_2.fq.gz"},
+ {"path":"patient_1_001_val_2.fq.gz","role":"r2","family":"patient_1_001_val_#","extension":".fq.gz","pair_stem":"patient_1_001_val","mate":"patient_1_001_val_1.fq.gz"},
+ {"path":"run.R1.rep_1_val_1.fq.gz","role":"r1","family":"run.r1.rep_1_val_#","extension":".fq.gz","pair_stem":"run.R1.rep_1_val","mate":"run.R1.rep_1_val_2.fq.gz"},
+ {"path":"run.R1.rep_1_val_2.fq.gz","role":"r2","family":"run.r1.rep_1_val_#","extension":".fq.gz","pair_stem":"run.R1.rep_1_val","mate":"run.R1.rep_1_val_1.fq.gz"},
+ {"path":"run.R2.rep_1_val_1.fq.gz","role":"r1","family":"run.r2.rep_1_val_#","extension":".fq.gz","pair_stem":"run.R2.rep_1_val","mate":"run.R2.rep_1_val_2.fq.gz"},
+ {"path":"run.R2.rep_1_val_2.fq.gz","role":"r2","family":"run.r2.rep_1_val_#","extension":".fq.gz","pair_stem":"run.R2.rep_1_val","mate":"run.R2.rep_1_val_1.fq.gz"},
+ {"path":"patient_2_val_1.fq.gz","role":"r1","family":"patient_2_val_#","extension":".fq.gz","pair_stem":"patient_2_val","mate":"patient_2_val_2.fq.gz"}
 ]
