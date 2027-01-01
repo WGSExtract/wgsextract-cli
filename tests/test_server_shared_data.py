@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_ci_scheduling import REPO_ROOT
-from tests.test_ci_scheduling import (
+from tests.pytester_helpers import REPO_ROOT
+from tests.pytester_helpers import (
     _repo_on_subprocess_path as _repo_on_subprocess_path,
 )
 
