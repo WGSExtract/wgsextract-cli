@@ -21,7 +21,12 @@ _UNSET = _Unset()
 
 
 def _discard_staged(staged: Path, created: os.stat_result | None) -> None:
-    """Remove only our failed write, not a replacement at the same name."""
+    """Best-effort cleanup after checking the staged file's identity.
+
+    Windows checks identity and marks deletion through the same handle.
+    POSIX checks identity before a separate unlink, so concurrent replacement
+    is not excluded. Neither identity check excludes file-ID reuse.
+    """
     if created is None or not created.st_ino:
         raise OSError("file identity unavailable")
     if sys.platform != "win32":
