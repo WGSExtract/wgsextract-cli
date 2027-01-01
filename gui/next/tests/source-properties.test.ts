@@ -423,3 +423,34 @@ test("explicit Build 36 (hg18 / NCBI36) metadata is treated as known-unsupported
   assert.equal(hasUnsupportedBuild("/refs/hg18/GRCh38.fa.gz"), false);
   assert.equal(normalizeBuild("/refs/hg18/GRCh38.fa.gz"), "grch38");
 });
+
+test("#3277: display-only Windows aliases do not change build or sex inference or manual values", () => {
+  const path = "D:\\Run A\\sample.hg38.bam";
+  const alias = "D:/Run A/sample.hg38.bam";
+  const file: GenomeFile = { ...byronVcf, path, name: "sample.hg38.bam", tag: "BAM", build: "hg18", sex: "female" };
+  const library = { people: [], unassigned: [file] };
+  const schema: InputSchema = {
+    properties: {
+      build: { type: "string", enum: ["GRCh37", "GRCh38"] },
+      sex: { type: "string", enum: ["male", "female"] },
+    },
+  };
+  const infer = (input: string) => inferredToolProperties({ op: "health/pgs", schema, library, path: input });
+  assert.deepEqual(infer(path), { sex: "female" });
+  assert.deepEqual(infer(alias), { build: "GRCh38" });
+  file.build = "hg19";
+  assert.deepEqual(infer(path), { build: "GRCh37", sex: "female" });
+  assert.deepEqual(infer(alias), { build: "GRCh38" });
+  const drafts = { build: "GRCh37", sex: "male", input: alias };
+  assert.deepEqual(
+    applyInferredProperties({
+      inferred: infer(alias),
+      drafts,
+      errors: {},
+      autoFilled: new Set(),
+      manualFields: new Set(["build", "sex"]),
+    }),
+    []
+  );
+  assert.deepEqual(drafts, { build: "GRCh37", sex: "male", input: alias });
+});
