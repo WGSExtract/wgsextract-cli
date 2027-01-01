@@ -358,8 +358,8 @@ class ConsensusCompareParams(Params):
         minimum=0.0,
     )
     min_snps: int = param(
-        500,
-        help="Minimum number of matched SNPs/sites to report a shared segment (default: 500).",
+        300,
+        help="SNP window size threshold: minimum number of consecutive matching SNPs/sites required to call a shared segment (default: 300).",
         minimum=1,
     )
     max_mismatches: int = param(

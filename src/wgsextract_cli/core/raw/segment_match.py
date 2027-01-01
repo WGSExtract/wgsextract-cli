@@ -63,7 +63,7 @@ _DEFAULT_CM_PER_MB = 1.2
 
 # Default gap and error thresholds for GEDMatch-style segment detection.
 DEFAULT_MIN_CM = 7.0
-DEFAULT_MIN_SNPS = 500
+DEFAULT_MIN_SNPS = 300
 DEFAULT_MAX_GAP_BP = 1_000_000
 DEFAULT_WINDOW_BP = 10_000
 _INLINE_SEGMENT_TABLE_LIMIT = 20
@@ -866,25 +866,15 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
 
     if summary.segment_count == 0:
         table_html = (
-            f"<p style='font-size:13px;color:#64748b;'>"
+            f"<p class='muted-note' style='font-size:13px;color:var(--muted,#64748b);'>"
             f"No shared segments &ge; {summary.min_cm:g} cM detected.</p>"
         )
     elif summary.segment_count > _INLINE_SEGMENT_TABLE_LIMIT:
-        if summary.segments_file:
-            fn = esc(summary.segments_file)
-            table_html = (
-                f"<p style='font-size:13px;color:#475569;'>"
-                f"{summary.segment_count:,} shared segments exceed the "
-                f"{_INLINE_SEGMENT_TABLE_LIMIT}-segment inline limit; see "
-                f'<a href="{fn}" download="{fn}">{fn}</a> for the complete table.</p>'
-            )
-        else:
-            table_html = (
-                f"<p style='font-size:13px;color:#475569;'>"
-                f"{summary.segment_count:,} shared segments exceed the "
-                f"{_INLINE_SEGMENT_TABLE_LIMIT}-segment inline limit; see the "
-                "exported segments CSV for the complete table.</p>"
-            )
+        table_html = (
+            f"<p class='muted-note' style='font-size:13px;color:var(--muted,#64748b);'>"
+            f"{summary.segment_count:,} shared segments found &mdash; the segment table "
+            "is too large to display here. Look in the CSV file referenced above.</p>"
+        )
     else:
         seg_table_rows: list[str] = []
         for seg in summary.segments:

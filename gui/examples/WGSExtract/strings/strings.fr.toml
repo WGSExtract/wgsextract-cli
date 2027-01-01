@@ -1658,12 +1658,12 @@
 "controls.cli.compare_file2.tooltip" = "Second fichier RAW microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) a comparer."  # i18n-source-hash:1978829a
 "controls.cli.compare_min_cm.label" = "Segment minimal (cM)"  # i18n-source-hash:c9dfd443
 "controls.cli.compare_min_cm.tooltip" = "Longueur minimale des segments partages en centimorgans (defaut : 7)."  # i18n-source-hash:a01f8216
-"controls.cli.compare_min_snps.label" = "SNPs correspondants minimum"  # i18n-source-hash:31490897
-"controls.cli.compare_min_snps.tooltip" = "Nombre minimal de SNPs ou positions correspondantes pour un segment partage (defaut : 500)."  # i18n-source-hash:ce1de063
+"controls.cli.compare_min_snps.label" = "Seuil de fenetre SNP"  # i18n-source-hash:024488f5
+"controls.cli.compare_min_snps.tooltip" = "Nombre minimal de SNPs correspondants consecutifs requis pour appeler un segment partage (defaut : 300)."  # i18n-source-hash:d1e4a15b
 "controls.cli.compare_region.label" = "Region (optionnelle)"  # i18n-source-hash:aaa401fd
 "controls.cli.compare_region.tooltip" = "Chromosome ou intervalle optionnel pour restreindre la comparaison, par ex. chr21 ou chr1:1000000-2000000."  # i18n-source-hash:1c454f21
 "actions.cli.compare-files.title" = "Comparer deux fichiers"  # i18n-source-hash:4f14e19b
-"actions.cli.compare-files.tooltip" = "Compare deux fichiers RAW ou cFASTA avec un graphique de segments, un tableau et un CSV (>= 7 cM, >= 500 SNPs par defaut)."  # i18n-source-hash:411c7e53
+"actions.cli.compare-files.tooltip" = "Compare deux fichiers RAW ou cFASTA avec un graphique de segments, un tableau et un CSV (>= 7 cM, >= 300 SNPs par defaut)."  # i18n-source-hash:4c991134
 
 "sections.cli.cfasta-compare.title" = "Comparer cFASTA / Puce ADN"  # i18n-source-hash:3d7c4b76
 "controls.cli.cfasta_compare_file1.label" = "Premier fichier (.cfa ou RAW)"  # i18n-source-hash:73de6b7d

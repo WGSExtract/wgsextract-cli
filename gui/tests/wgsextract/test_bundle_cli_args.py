@@ -431,7 +431,7 @@ class BundleSandbox:
             "cfasta_compare_region": "chr21:1-1000",
             "compare_region": "chr21:1-1000",
             "compare_min_cm": "7",
-            "compare_min_snps": "500",
+            "compare_min_snps": "300",
             "cfa_phase_region": "chr21:1-1000",
             "cfa_min_dp": "10",
             "admixture_bootstrap": "50",

@@ -174,7 +174,7 @@
           "id": "compare_min_snps",
           "label": "controls.cli.compare_min_snps.label",
           "kind": "text",
-          "value": "500",
+          "value": "300",
           "tooltip": "controls.cli.compare_min_snps.tooltip"
         },
         {
