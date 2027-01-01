@@ -3120,9 +3120,22 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
 
 const numericMates = ["patient_1_val_1.fq", "patient_2_val_2.fq"];
 
-async function numericIntake(t, { owner = false, literal = false } = {}) {
+async function numericIntake(t, { owner = false, literal = false, existing } = {}) {
   const mateNames = literal ? [...numericMates, "patient_1_val_2.fq"] : numericMates;
-  const { url } = await sharedRealEditsPreview(t, { paired: true, mateNames });
+  const { url, people } = await sharedRealEditsPreview(t, { paired: true, mateNames });
+  if (existing) {
+    const name = "patient_1_val_2.fq";
+    const id = "9".repeat(64);
+    const path = existing === "other-folder" ? `other/${name}` : name;
+    people[existing === "other-person" ? 1 : 0].files.push({
+      id,
+      name,
+      kind: "FASTQ",
+      size_bytes: 20,
+      status: "ready",
+      selection: { root: "root1", path, file_version: id },
+    });
+  }
   const page = await (await openBrowser(t)).newPage();
   const requests = [];
   page.on("request", (request) => {
@@ -3147,7 +3160,7 @@ for (const order of [numericMates, [...numericMates].reverse()]) {
     await button("Review files").click();
     assert.equal(await review.getByLabel("Whose is it?").count(), 2);
     await button("Add 2 items").click();
-    await page.getByRole("link", { name: "Open Example Sample", exact: true }).waitFor();
+    await page.locator(".review-actions").getByRole("link", { name: "Open Example Sample", exact: true }).waitFor();
     assert.deepEqual(
       requests.map(({ path }) => path),
       [numericMates[1], "new.vcf", numericMates[0]]
@@ -3226,6 +3239,156 @@ test(
     assert.equal(requests[0].name, "Dana");
     assert.ok(requests[1].person_id);
     assert.equal(requests[2].person_id, requests[1].person_id);
+  }
+);
+
+for (const scope of ["same", "other-person", "other-folder"]) {
+  test(
+    `#3233: Add counts an existing literal FASTQ in the intended folder (${scope})`,
+    { timeout: 45_000 },
+    async (t) => {
+      const { page, requests, button, choose, review } = await numericIntake(t, { owner: true, existing: scope });
+      for (const name of numericMates) await choose(name);
+      await button("Review files").click();
+      const competing = scope === "same";
+      assert.equal(await review.getByLabel("Whose is it?").count(), competing ? 2 : 1);
+      await button(competing ? "Add 2 files" : "Add 1 item").click();
+      await page.locator(".review-actions").getByRole("link", { name: "Open Example Sample", exact: true }).waitFor();
+      assert.deepEqual(
+        requests.map(({ path }) => path),
+        competing ? numericMates : [...numericMates].reverse()
+      );
+    }
+  );
+}
+
+for (const outcome of [
+  "missing",
+  "saved",
+  "other-person",
+  "changed-version",
+  "changed-root",
+  "changed-path",
+  "conflict",
+  "duplicate",
+  "truncated",
+  "stale",
+  "new-person",
+]) {
+  test(
+    `#3233: uncertain numeric R2 requires exact refreshed ownership (${outcome})`,
+    { timeout: 45_000 },
+    async (t) => {
+      const { page, requests, button, choose, review, row } = await numericIntake(t, {
+        owner: outcome !== "new-person",
+      });
+      for (const name of numericMates) await choose(name);
+      await button("Review files").click();
+      if (outcome === "new-person") {
+        for (const name of numericMates) await row(name).getByLabel("Name of the new person").fill("Dana");
+        await page.keyboard.press("Tab");
+      }
+      await page.route(
+        "**/v1/library/register",
+        (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable" } } }),
+        { times: 1 }
+      );
+      await button("Add 1 item").click();
+      await button("Refresh library").waitFor();
+      assert.deepEqual(
+        requests.map(({ path }) => path),
+        [numericMates[1]]
+      );
+      await page.route(
+        "**/v1/library?*",
+        async (route) => {
+          const response = await route.fetch();
+          const json = await response.json();
+          if (outcome !== "missing") {
+            const second = json.unassigned.find(({ name }) => name === numericMates[1]);
+            json.unassigned = json.unassigned.filter(({ name }) => name !== numericMates[1]);
+            if (outcome === "new-person") json.people.push({ id: "e".repeat(32), name: "Dana", files: [] });
+            const owner = outcome === "other-person" ? 1 : outcome === "new-person" ? 2 : 0;
+            if (outcome === "changed-version") second.selection.file_version = "f".repeat(64);
+            if (outcome === "changed-root") second.selection.root = "root2";
+            if (outcome === "changed-path") second.selection.path = `other/${second.name}`;
+            if (outcome === "conflict") second.ownership_conflict = true;
+            if (outcome === "truncated") json.truncated = true;
+            if (outcome === "duplicate") json.people[1].files.push(second);
+            json.people[owner].files.push(second);
+          }
+          const headers = response.headers();
+          if (outcome === "stale") headers["x-wgse-library-stale"] = "1";
+          await route.fulfill({ response, headers, json });
+        },
+        { times: 1 }
+      );
+      await button("Refresh library").click();
+      await button("Refresh library").waitFor({ state: "hidden" });
+      if (outcome === "saved") {
+        assert.equal(await review.getByRole("alert").count(), 0);
+        await button("Add file").click();
+        await page.locator(".review-actions").getByRole("link", { name: "Open Example Sample", exact: true }).waitFor();
+        assert.deepEqual(
+          requests.map(({ path }) => path),
+          [numericMates[1], numericMates[0]]
+        );
+        assert.equal(requests[1].person_id, personId);
+      } else {
+        assert.equal(await button("Add file").count(), 0);
+        assert.equal(await button("Choose pair again").count(), 1);
+        const warning = await review.getByRole("alert").innerText();
+        assert.ok(numericMates.every((name) => warning.includes(name)));
+        assert.equal(requests.length, 1);
+        if (outcome === "missing") {
+          await button("Choose pair again").click();
+          for (const name of numericMates) await choose(name);
+          await button("Review files").click();
+          assert.equal(requests.length, 1);
+          await button("Add 1 item").click();
+          await page
+            .locator(".review-actions")
+            .getByRole("link", { name: "Open Example Sample", exact: true })
+            .waitFor();
+          assert.deepEqual(
+            requests.map(({ path }) => path),
+            [numericMates[1], numericMates[1], numericMates[0]]
+          );
+        }
+      }
+    }
+  );
+}
+
+test(
+  "#3233: unresolved numeric pair stays held across regrouping without blocking unrelated requests",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, requests, button, choose } = await numericIntake(t, { owner: true, literal: true });
+    for (const name of [...numericMates, "new.vcf"]) await choose(name);
+    await button("Review files").click();
+    await page.route(
+      "**/v1/library/register",
+      (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable" } } }),
+      { times: 1 }
+    );
+    await button("Add 2 items").click();
+    await button("Refresh library").click();
+    await button("Refresh library").waitFor({ state: "hidden" });
+    assert.equal(await button("Add file").count(), 1);
+    await button("Change selection").click();
+    await choose("patient_1_val_2.fq");
+    await button("Review files").click();
+    await button("Add 2 files").click();
+    await button("Choose pair again").click();
+    assert.deepEqual(
+      requests.map(({ path }) => path),
+      [numericMates[1], "new.vcf", "patient_1_val_2.fq"]
+    );
+    for (const name of numericMates)
+      assert.equal(await page.getByRole("button", { name }).getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("button", { name: "new.vcf" }).getAttribute("aria-pressed"), "true"); // locator-guard: dynamic — retained fixture filename
+    assert.equal(requests.length, 3);
   }
 );
 

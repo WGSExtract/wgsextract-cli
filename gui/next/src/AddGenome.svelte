@@ -13,7 +13,7 @@
   import { ownershipProblem, staleLibraryMessage } from "./library-limit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
-  import type { GenomeFile, Library, Person } from "./library.ts";
+  import type { GenomeFile, LibraryReadResult, Person } from "./library.ts";
   import {
     buildReference,
     fileDepth,
@@ -23,6 +23,7 @@
     referenceIssue,
     relativeFolder,
   } from "./routes/library/model.ts";
+  import { confirmedNumericMate, hasNumericCompetitor } from "./routes/library/intake-pairs.ts";
   import { parentPath, readGroups, type ReadGroup } from "./routes/library/read-pairs.ts";
   import { text } from "./strings.ts";
 
@@ -43,7 +44,7 @@
     initialFiles: BrowseEntry[];
     inventory: GenomeFile[];
     assignment?: boolean;
-    refresh: () => Promise<Library | undefined>;
+    refresh: () => Promise<LibraryReadResult | undefined>;
   } = $props();
   type Choice = {
     file: BrowseEntry;
@@ -55,6 +56,7 @@
     reselect?: boolean;
     error?: string;
   };
+  type NumericPair = { first: Choice; second: Choice };
   const skip = "skip";
   const limit = 20;
   const scope = new AbortController();
@@ -64,6 +66,7 @@
   const key = ({ root, path }: BrowseEntry) => `${root}/${path}`;
   let trail: BrowseEntry[] = $state([]);
   let choices: Choice[] = $state([]);
+  let heldPairs = $state.raw<NumericPair[]>([]);
   let editingName = $state<Choice>();
   let picking = $state(false);
   let scanningFolder = $state(false);
@@ -82,7 +85,11 @@
   let nextAction = $state<HTMLAnchorElement>();
   let selectionVersion = "";
   let omittedAddedFiles = $state<Set<string>>(new Set());
-  const unsaved = $derived(choices.filter((choice) => !choice.receipt && !choice.uncertain));
+  // Keep a failed pair together even if later selections change filename groups.
+  const active = $derived(
+    choices.filter((choice) => !heldPairs.some(({ first, second }) => choice === first || choice === second))
+  );
+  const unsaved = $derived(active.filter((choice) => !choice.receipt && !choice.uncertain));
   const wanted = $derived(unsaved.filter(({ personId }) => personId !== skip));
   const added = $derived(choices.filter((choice) => choice.receipt));
   const intakeBusy = $derived(saving || refreshing);
@@ -100,8 +107,12 @@
     new Map(inventory.flatMap((file) => (file.selection?.file_version ? [[file.selection.file_version, file]] : [])))
   );
 
-  function sameDestination(a: Choice, b: Choice) {
-    if (a.personId || b.personId) return a.personId !== skip && a.personId === b.personId;
+  function canGroupNumericPair(a: Choice, b: Choice) {
+    if (a.personId || b.personId) {
+      if (a.personId === skip || a.personId !== b.personId) return false;
+      const owner = people.find(({ id }) => id === a.personId);
+      return owner && !hasNumericCompetitor(owner.files, a.file, b.file);
+    }
     // A matching prefix must not remove the input while someone is typing.
     if (editingName === a || editingName === b) return false;
     return Boolean(a.name.trim()) && a.name.trim() === b.name.trim();
@@ -109,13 +120,13 @@
 
   const groups = $derived(
     readGroups(
-      choices.map((choice) => ({ choice, name: choice.file.name })),
+      active.map((choice) => ({ choice, name: choice.file.name })),
       ({ choice }) =>
         choice.file.kind === "FASTQ" ? JSON.stringify([choice.file.root, parentPath(choice.file.path)]) : undefined
     )
       .flatMap<ReadGroup<{ choice: Choice; name: string }>>((group) => {
         const [first, second] = group.files;
-        if (!group.numericRepeat || !second || sameDestination(first.choice, second.choice)) return [group];
+        if (!group.numericRepeat || !second || canGroupNumericPair(first.choice, second.choice)) return [group];
         return group.files.map((file) => ({ name: file.name, files: [file] }));
       })
       .sort((a, b) => Number(a.files[0].choice.file.kind === "FASTQ") - Number(b.files[0].choice.file.kind === "FASTQ"))
@@ -129,10 +140,12 @@
   const completeItems = $derived(groups.filter(({ files }) => files.every(({ choice }) => choice.receipt)).length);
   const savedPeople = $derived([...new Set(added.flatMap(({ receipt }) => (receipt ? [receipt.person_id] : [])))]);
   const savedPersonId = $derived(
-    !wanted.length && !requiresReview && !refreshFailed && savedPeople.length === 1 ? savedPeople[0] : undefined
+    !wanted.length && !heldPairs.length && !requiresReview && !refreshFailed && savedPeople.length === 1
+      ? savedPeople[0]
+      : undefined
   );
   const savedPerson = $derived(people.find(({ id }) => id === savedPersonId));
-  const found = $derived(text.foundFiles(groups.length + droppedReports.length));
+  const found = $derived(text.foundFiles(groups.length + heldPairs.length + droppedReports.length));
   const addLabel = $derived(
     pendingItems === wanted.length
       ? text.addCount(wanted.length)
@@ -200,11 +213,11 @@
   function choose(file: BrowseEntry, toggle = true) {
     const existing = choices.find((choice) => sameBrowseFile(choice.file, file));
     if (existing) {
-      if (toggle && !existing.receipt && !existing.uncertain) choices = choices.filter((choice) => choice !== existing);
+      if (toggle && unsaved.includes(existing)) choices = choices.filter((choice) => choice !== existing);
     } else if (file.file_version && choices.length < limit) {
       selectionVersion ||= version;
       const peer = readGroups(
-        [...choices, { file }].map((candidate) => ({ name: candidate.file.name, candidate })),
+        [...active, { file }].map((candidate) => ({ name: candidate.file.name, candidate })),
         ({ candidate }) =>
           candidate.file.kind === "FASTQ"
             ? JSON.stringify([candidate.file.root, parentPath(candidate.file.path)])
@@ -226,6 +239,12 @@
         name: selectedPeer?.name ?? "",
       });
     }
+  }
+
+  function choosePairAgain(pair: NumericPair) {
+    choices = choices.filter((choice) => choice !== pair.first && choice !== pair.second);
+    heldPairs = heldPairs.filter((held) => held !== pair);
+    void pick("files");
   }
 
   async function review() {
@@ -250,16 +269,23 @@
             : []
         );
       }
-      return inventory?.version;
+      return inventory;
     } finally {
       refreshing = false;
     }
   }
 
   async function refreshReview() {
-    const nextVersion = await reload();
-    if (!nextVersion) return;
-    selectionVersion = nextVersion;
+    const fresh = await reload();
+    if (!fresh?.version || scope.signal.aborted) return;
+    selectionVersion = fresh.version;
+    heldPairs = heldPairs.filter(({ second }) => {
+      const id = confirmedNumericMate(fresh, second.personId, second.file);
+      if (!id) return true;
+      second.receipt = { person_id: second.personId, file_id: id };
+      second.uncertain = false;
+      return false;
+    });
     requiresReview = "";
     for (const choice of unsaved) {
       if (choice.personId && choice.personId !== skip && !people.some(({ id }) => id === choice.personId)) {
@@ -306,6 +332,7 @@
     if (!canSave) return;
     editingName = undefined;
     const batch = [...wanted];
+    const numericPairs: NumericPair[] = [];
     // Registering R1 alone saves a single-end default that numeric inference
     // must respect. Swap only these two pending requests, not unrelated files.
     for (const { files, numericRepeat } of groups) {
@@ -313,7 +340,9 @@
       const [first, second] = files;
       const one = batch.indexOf(first.choice);
       const two = batch.indexOf(second.choice);
-      if (one >= 0 && one < two) {
+      if (one < 0 || two < 0) continue;
+      numericPairs.push({ first: first.choice, second: second.choice });
+      if (one < two) {
         batch[one] = second.choice;
         batch[two] = first.choice;
       }
@@ -345,7 +374,10 @@
             break;
           }
         } catch (reason) {
-          if (!scope.signal.aborted) failed(choice, reason);
+          if (scope.signal.aborted) return;
+          failed(choice, reason);
+          const pair = numericPairs.find(({ second }) => second === choice);
+          if (pair && choice.uncertain) heldPairs = [...heldPairs, pair];
           break;
         }
       }
@@ -497,6 +529,21 @@
           {/if}
         </div>
         <ol class="sheet sheet-rows review-list">
+          {#each heldPairs as pair (key(pair.second.file))}
+            <li>
+              <p role="alert" class="library-edit-error">
+                {message("next.intake.uncertainPair", { first: pair.first.file.name, second: pair.second.file.name })}
+              </p>
+              <button
+                class="ui-button"
+                type="button"
+                disabled={intakeBusy || Boolean(requiresReview)}
+                onclick={() => choosePairAgain(pair)}
+              >
+                {message("next.intake.choosePairAgain")}
+              </button>
+            </li>
+          {/each}
           {#each groups as group (key(group.files[0].choice.file))}
             {@const lead = group.files[0].choice}
             {@const members = group.files.map(({ choice }) => choice)}

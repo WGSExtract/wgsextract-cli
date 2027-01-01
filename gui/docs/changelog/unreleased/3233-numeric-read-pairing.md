@@ -8,3 +8,7 @@
   Add both mates together for the same person to save the pair as the default
   when no reads are already selected. If you add R1 separately first, adding
   R2 later keeps the saved single-end choice.
+
+  Add files checks for competing mates already listed for that person in the
+  same folder. If it can’t confirm that R2 was added, it holds R1 until a
+  library refresh confirms R2 or you choose the files again.
