@@ -2180,6 +2180,7 @@ test(
     const jobList = [];
     const estimates = [];
     const attempts = [];
+    const realSubmissionRecorded = Promise.withResolvers();
     await page.route("**/api/next/settings", (route) =>
       route.fulfill({
         json: {
@@ -2206,6 +2207,7 @@ test(
       const id = route.request().headers()["x-wgse-job-id"];
       const body = route.request().postDataJSON();
       attempts.push({ id, body });
+      if (attempts.length === 3) realSubmissionRecorded.resolve();
       if (attempts.length === 1) return route.abort();
       jobList.push({
         id,
@@ -2257,6 +2259,7 @@ test(
     void realSubmission.catch(() => undefined);
     await start.and(page.locator(":enabled")).click();
     await realSubmission;
+    await realSubmissionRecorded.promise;
     assert.equal(attempts.length, 3);
     assert.notEqual(attempts[2].id, attempts[0].id);
     assert.notEqual(attempts[2].body.dry_run, true);
@@ -2322,6 +2325,7 @@ test(
     });
     const jobList = [];
     const attempts = [];
+    const realSubmissionRecorded = Promise.withResolvers();
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
     await page.route(/\/(?:v1|api\/next)\/jobs\/(?!events(?:\?|$))[^/?]+(?:\?.*)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
@@ -2338,6 +2342,7 @@ test(
       const body = route.request().postDataJSON();
       const digest = query.get("online_only_digest");
       attempts.push({ id, body, digest, allow: query.get("allow_online_only") });
+      if (attempts.length === 4) realSubmissionRecorded.resolve();
       if (attempts.length === 1) return route.abort();
       if (digest !== current) {
         files = ["/fixture/calls.vcf.gz", "/fixture/calls.vcf.gz.tbi"];
@@ -2411,6 +2416,7 @@ test(
     void realSubmission.catch(() => undefined);
     await start.and(page.locator(":enabled")).click();
     await realSubmission;
+    await realSubmissionRecorded.promise;
     assert.equal(attempts.length, 4);
     assert.notEqual(attempts[3].id, attempts[0].id);
     assert.notEqual(attempts[3].body.dry_run, true);
