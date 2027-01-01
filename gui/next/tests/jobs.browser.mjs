@@ -2474,6 +2474,7 @@ for (const navigateBeforeCompletion of [false, true]) {
         releaseRemoval = resolve;
       });
       t.after(() => releaseRemoval());
+      const removalRecorded = Promise.withResolvers();
       const removalRequests = [];
       await page.route("**/api/next/settings", (route) =>
         route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
@@ -2486,6 +2487,7 @@ for (const navigateBeforeCompletion of [false, true]) {
         const request = route.request();
         assert.equal(request.headers()["x-gfc-token"], "fixture-shell-credential");
         removalRequests.push({ method: request.method(), path: new URL(request.url()).pathname });
+        removalRecorded.resolve();
         await removalHeld;
         jobs = jobs.filter((listed) => listed.id !== job.id);
         await route.fulfill({ json: { removed: [job.id] } });
@@ -2507,6 +2509,8 @@ for (const navigateBeforeCompletion of [false, true]) {
       const sent = page.waitForRequest("**/v1/job-history/**");
       await page.getByRole("dialog").getByRole("button", { name: "Remove from history", exact: true }).click();
       await sent;
+      // The request event can arrive before the route mock records it; keep the response held.
+      await removalRecorded.promise;
       assert.deepEqual(removalRequests, [{ method: "DELETE", path: "/v1/job-history/only-synthetic-job" }]);
 
       if (navigateBeforeCompletion) {
