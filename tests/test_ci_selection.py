@@ -17,7 +17,6 @@ import pytest
 
 from scripts import (
     ci_changes,
-    ci_moves,
     ci_run_tests,
     ci_select_tests,
     ci_test_dependencies,
@@ -44,6 +43,8 @@ from scripts.ci_test_dependencies import (
 )
 from scripts.ci_test_tiers import shared_fake_data
 from tests.ci_routing_helpers import stage_router
+from tests.ci_selection_helpers import _isolate_ci_caches as _isolate_ci_caches
+from tests.ci_selection_helpers import repository as repository
 
 CI_POLICY = True
 
@@ -90,34 +91,6 @@ _PACKAGE_SMOKE_TEMPLATE_FILES = {
 def _env_without_pythonpath() -> dict[str, str]:
     """Return a child environment stripped of ``PYTHONPATH`` for standalone script runs."""
     return {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
-
-
-def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
-    """Replace process-global CI scanner caches for the duration of ``mp``."""
-
-    def _fresh_cache(fn: Any) -> Any:
-        return functools.lru_cache(maxsize=None)(fn.__wrapped__)
-
-    fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
-    fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
-    fresh_graph = _fresh_cache(ci_select_tests.import_graph)
-    fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
-    fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
-    fresh_docs = _fresh_cache(ci_test_dependencies.present_docs_test_targets)
-
-    mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
-    mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
-    mp.setattr(ci_test_dependencies, "test_inputs", fresh_inputs)
-    mp.setattr(ci_select_tests, "test_inputs", fresh_inputs)
-    mp.setattr(ci_moves, "test_inputs", fresh_inputs)
-    mp.setattr(ci_changes, "test_inputs", fresh_inputs)
-    mp.setattr(ci_select_tests, "import_graph", fresh_graph)
-    mp.setattr(ci_moves, "import_graph", fresh_graph)
-    mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
-    mp.setattr(ci_moves, "selection_context", fresh_ctx)
-    mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
-    mp.setattr(ci_test_dependencies, "present_docs_test_targets", fresh_docs)
-    mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
 
 
 def _run_router_in_process(root: Path, base: str, *args: str) -> str:
@@ -215,6 +188,71 @@ def _package_smoke_git_template(
         ["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True, encoding="utf-8"
     ).strip()
     return repo_dir, head
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["src/wgsextract_cli/main.py", "src/wgsextract_cli/commands/inspect/vcf.py"],
+)
+def test_ci_selection_helpers_keep_tree_scan_but_not_cache_tests(source: str) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert selected != "all"
+    assert "tests/test_ci_embedded_scan_superset.py" in selected
+    assert "tests/test_ci_scan_cache.py" not in selected
+    assert "tests/test_cli_parser.py" in selected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "tests/ci_selection_helpers.py",
+        "scripts/ci_select_tests.py",
+        "scripts/ci_test_dependencies.py",
+        "scripts/ci_moves.py",
+        "scripts/ci_changes.py",
+    ],
+)
+def test_ci_selection_helpers_keep_cache_and_repository_consumers(source: str) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert selected != "all"
+    assert {
+        "tests/test_ci_selection.py",
+        "tests/test_ci_scan_cache.py",
+        "tests/test_ci_embedded_scan_superset.py",
+        "tests/test_ci_embedded_scripts.py",
+        "tests/test_ci_moves.py",
+    } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    ("consumer", "direct_helper"),
+    [
+        ("tests.test_ci_selection", "tests.ci_selection_helpers"),
+        ("tests.test_ci_scan_cache", "tests.ci_selection_helpers"),
+        ("tests.test_ci_embedded_scan_superset", "tests.test_ci_selection"),
+        ("tests.test_ci_embedded_scripts", "tests.test_ci_selection"),
+        ("tests.test_ci_moves", "tests.test_ci_selection"),
+    ],
+)
+def test_ci_selection_helpers_preserve_import_edges(
+    consumer: str, direct_helper: str
+) -> None:
+    graph = import_graph(ROOT)
+    assert direct_helper in graph.import_edges[consumer]
+    assert "tests.ci_selection_helpers" in graph.reaches(consumer, imports_only=True)
+
+
+def test_ci_selection_helpers_keep_scanner_dependencies_without_cli_dispatch() -> None:
+    graph = import_graph(ROOT)
+    assert {
+        "scripts.ci_changes",
+        "scripts.ci_moves",
+        "scripts.ci_select_tests",
+        "scripts.ci_test_dependencies",
+    } <= graph.import_edges["tests.ci_selection_helpers"]
+    assert "tests.test_ci_selection" not in graph.reaches(
+        "tests.test_ci_scan_cache", imports_only=True
+    )
 
 
 def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
@@ -394,14 +432,6 @@ def test_1537_server_openapi_changes_select_contracts() -> None:
 @pytest.mark.parametrize("path", ["tests/test_server_fastq.py"])
 def test_1537_shared_server_data_still_uses_the_serial_worker(path: str) -> None:
     assert shared_fake_data(ROOT / path)
-
-
-def repository(tmp_path: Path, files: dict[str, str]) -> Path:
-    for name, text in files.items():
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    return tmp_path
 
 
 def test_1709_split_fakes_select_nested_suffix_tests(tmp_path: Path) -> None:

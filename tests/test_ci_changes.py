@@ -1013,6 +1013,18 @@ def test_1874_release_certification_fixture_stays_in_the_ci_policy_lane() -> Non
     assert "tests/test_ci_certify.py" in ci_test_targets(paths)
 
 
+def test_ci_selection_helpers_stay_in_the_ci_policy_lane() -> None:
+    paths = ["tests/ci_selection_helpers.py"]
+    assert not routes(paths)["cli"]
+    assert {
+        "tests/test_ci_selection.py",
+        "tests/test_ci_scan_cache.py",
+        "tests/test_ci_embedded_scan_superset.py",
+        "tests/test_ci_embedded_scripts.py",
+        "tests/test_ci_moves.py",
+    } <= set(ci_test_targets(paths))
+
+
 def test_1373_main_push_dedupe_edits_run_the_cache_regressions() -> None:
     for path in ("scripts/ci_merge_group_passes.py", "scripts/ci_run_tests.py"):
         assert not routes([path])["cli"], path

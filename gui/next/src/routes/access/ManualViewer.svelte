@@ -124,17 +124,20 @@
 
 <style>
   .manual-files {
-    padding: 1rem;
     margin-block: 1rem;
   }
   summary {
+    padding: 1rem;
     font-weight: 600;
     cursor: pointer;
+  }
+  summary:focus-visible {
+    outline-offset: -2px;
   }
   form {
     display: grid;
     gap: 0.85rem;
-    margin-block-start: 1rem;
+    padding: 0 1rem 1rem;
   }
   label {
     display: grid;

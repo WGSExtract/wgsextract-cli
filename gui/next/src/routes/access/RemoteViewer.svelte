@@ -371,17 +371,20 @@
 
 <style>
   .remote-viewer {
-    padding: 1rem;
     margin-block: 1rem;
   }
   summary {
+    padding: 1rem;
     font-weight: 600;
     cursor: pointer;
+  }
+  summary:focus-visible {
+    outline-offset: -2px;
   }
   .remote-body {
     display: grid;
     gap: 0.85rem;
-    margin-block-start: 1rem;
+    padding: 0 1rem 1rem;
   }
   .remote-body p {
     margin: 0;
