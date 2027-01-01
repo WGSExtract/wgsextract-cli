@@ -13,8 +13,8 @@ from scripts import _ci_select_graph, ci_select_tests
 from scripts.ci_scan_cache import digest
 from scripts.ci_select_tests import import_graph, select_tests
 from scripts.ci_test_dependencies import ROOT
+from tests.ci_selection_helpers import repository
 from tests.fixtures import ci_select_scan_baseline
-from tests.test_ci_selection import repository
 
 CI_POLICY = True
 
