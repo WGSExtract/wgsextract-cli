@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_ci_scheduling import _clear_outer_xdist_env
-from tests.test_ci_scheduling import (
+from tests.pytester_helpers import _clear_outer_xdist_env
+from tests.pytester_helpers import (
     _repo_on_subprocess_path as _repo_on_subprocess_path,
 )
 
