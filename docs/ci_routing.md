@@ -1714,6 +1714,16 @@ never run the Rust check matrix. Keeping `gui-ci.yml` separate preserves its
 broader PR paths, nightly schedule, lost-runner reporting, and independent
 PR cancellation group. No GUI job is part of the `required` area verdict.
 
+Read-set fixture-only PRs (`tests/fixtures/read_set/**`) run the Go library
+suite and the two Next unit suites that consume those fixtures (#3271). They
+add two Ubuntu jobs: routing (five-minute timeout) and consumers (ten-minute
+timeout), with no browser, Windows or macOS jobs. Mixed diffs retain the full
+existing GUI suites; empty or uncertain diffs cannot select the fixture-only
+route. The macOS admission forecast uses the same route and retains its
+conservative fallback for incomplete API diffs. These checks remain separate
+from the area `required` verdict and merge-group guards; the readiness checker
+blocks a failing or pending GUI consumer job like other standalone checks.
+
 The existing routed Linux New UI browser shards replay the four Classic-derived
 plans against the offline mock. Scheduled and manual runs retain the aggregate
 report, per-plan reports and step logs as `new-ui-offline-scenarios-shard-*`.

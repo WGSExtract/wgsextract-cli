@@ -6,16 +6,21 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
+from scripts import ci_capacity_macos
 from scripts.ci_changes import (
     SITE_PREFIXES,
+    changed_entries,
     gui_ci_routes,
     routes,
     windows_arm64_routes,
 )
 from scripts.ci_test_dependencies import docs_test_targets, repository_guard_targets
+from scripts.pr_checks_ready import checks_ready
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
 )
@@ -416,6 +421,7 @@ def test_2292_policy_change_triggers_gui_ci_and_next_browser() -> None:
         "workflows": False,
         "next_browser": True,
         "next_browser_daemon_only": False,
+        "read_set_only": False,
     }
 
 
@@ -427,6 +433,7 @@ def test_2292_ancestry_regions_change_triggers_gui_ci_and_next_browser() -> None
         "workflows": False,
         "next_browser": True,
         "next_browser_daemon_only": False,
+        "read_set_only": False,
     }
 
 
@@ -544,3 +551,174 @@ def test_arm64_pytest_job_installs_native_go_before_using_fake_tools() -> None:
     ]
     assert 'go: "true"' in setup
     assert "npm-install: none" in setup
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = "tests/fixtures/read_set/names.json"
+
+
+@pytest.mark.parametrize(
+    "name", ["names", "name_sets", "resolution", "ranking", "diagnostics"]
+)
+@pytest.mark.parametrize("action", ["synchronize", "ready_for_review"])
+def test_3271_read_set_fixture_triggers_gui_consumers(name: str, action: str) -> None:
+    selected = triggered_workflows(
+        [f"tests/fixtures/read_set/{name}.json"], "pull_request", action=action
+    )
+    assert "gui-ci.yml" in selected
+    assert not {"gui-dev-setup.yml", "gui-rust.yml"} & selected
+
+
+@pytest.mark.parametrize(
+    ("paths", "fixture_only"),
+    [
+        ([FIXTURE], True),
+        ([FIXTURE, "tests/fixtures/read_set/name_sets.json"], True),
+        (["tests/fixtures/read_set/future.json"], True),
+        ([], False),
+        (["tests/fixtures/read_set_other/names.json"], False),
+        (["tests/fixtures/unrelated.json"], False),
+        ([FIXTURE, "gui/next/src/read-set-change.ts"], False),
+        ([FIXTURE, "daemon/read-set-change.go"], False),
+        ([FIXTURE, "unknown/input.txt"], False),
+        ([FIXTURE, "README.md"], False),
+    ],
+)
+def test_3271_read_set_only_route_preserves_mixed_diffs(
+    paths: list[str], fixture_only: bool
+) -> None:
+    selected = gui_ci_routes(paths)
+    assert selected["read_set_only"] is fixture_only
+    if fixture_only:
+        assert not selected["next_browser"]
+        assert not selected["next_browser_daemon_only"]
+        assert not selected["workflows"]
+    else:
+        without_fixtures = [
+            p for p in paths if not p.startswith("tests/fixtures/read_set/")
+        ]
+        for route in ("workflows", "next_browser", "next_browser_daemon_only"):
+            assert selected[route] == gui_ci_routes(without_fixtures)[route]
+
+
+def test_3271_unrelated_fixture_does_not_trigger_gui() -> None:
+    assert "gui-ci.yml" not in triggered_workflows(
+        ["tests/fixtures/unrelated.json"], "pull_request"
+    )
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_3271_read_set_capacity_matches_hosted_route(
+    monkeypatch: pytest.MonkeyPatch, mixed: bool
+) -> None:
+    paths = [FIXTURE]
+    if mixed:
+        paths.append("gui/next/src/read-set-change.ts")
+    monkeypatch.setattr(ci_capacity_macos, "select_tests", lambda _: [])
+    monkeypatch.setattr(ci_capacity_macos, "ready_test_selection", lambda *_: [])
+    monkeypatch.setattr(
+        ci_capacity_macos, "macos_test_required", lambda *_, **__: False
+    )
+    monkeypatch.setattr(
+        ci_capacity_macos, "os_selection", lambda *_, **__: {"macos": []}
+    )
+    result = ci_capacity_macos.forecast(
+        "owner/repo",
+        {"base": {"sha": "base", "ref": "main"}, "head": {"sha": "head"}},
+        lambda _: {
+            "files": [{"filename": p, "status": "modified", "patch": ""} for p in paths]
+        },
+        check_certificate=False,
+    )
+    assert result.get("gui-ci.yml", 0) == int(mixed)
+
+
+def test_3271_read_set_workflow_runs_consumers_without_platform_jobs() -> None:
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/gui-ci.yml").read_text(encoding="utf-8")
+    )
+    jobs = workflow["jobs"]
+    consumer = jobs["read-set"]
+    assert consumer["runs-on"] == "ubuntu-latest"
+    assert consumer["needs"] == "changes"
+    assert "needs.changes.outputs.read_set_only == 'true'" in consumer["if"]
+    commands = "\n".join(step.get("run", "") for step in consumer["steps"])
+    assert "go test -trimpath -count=1 ./internal/library" in commands
+    assert "tests/read-pairs.test.ts tests/library-metadata.test.ts" in commands
+    assert "npm ci --ignore-scripts" in commands
+    for job in ("mac-cert", "checks", "test"):
+        assert "needs.changes.outputs.read_set_only != 'true'" in jobs[job]["if"]
+        assert "changes" in jobs[job]["needs"]
+    assert "read_set_only=false" in jobs["changes"]["steps"][-1]["run"]
+    assert workflow["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.parametrize("bucket", ["fail", "pending", "pass"])
+def test_3271_read_set_consumer_failure_blocks_readiness(bucket: str) -> None:
+    checks: list[dict[str, Any]] = [
+        {
+            "name": name,
+            "workflow": "PR area checks",
+            "bucket": "pass",
+            "link": f"https://github.com/o/r/actions/runs/1/job/{i}",
+        }
+        for i, name in enumerate(("changes", "required"))
+    ]
+    checks.append(
+        {
+            "name": "GUI read-set fixture consumers (Linux)",
+            "workflow": "GUI CI",
+            "bucket": bucket,
+        }
+    )
+    assert checks_ready(checks, run_id=1) is (bucket == "pass")
+
+
+@pytest.mark.parametrize("into_fixtures", [False, True])
+def test_3271_read_set_rename_keeps_both_sides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, into_fixtures: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    source, destination = FIXTURE, "gui/next/renamed.json"
+    if into_fixtures:
+        source, destination = destination, source
+    Path(source).parent.mkdir(parents=True)
+    Path(source).write_text("[]", encoding="utf-8")
+    subprocess.run(["git", "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "base",
+        ],
+        check=True,
+    )
+    Path(destination).parent.mkdir(parents=True, exist_ok=True)
+    Path(source).rename(destination)
+    subprocess.run(["git", "add", "-A"], check=True)
+    entries = changed_entries("HEAD", "--cached", two_dot=True)
+    assert set(entries) == {("D", source), ("A", destination)}
+    selected = gui_ci_routes([path for _, path in entries])
+    assert not selected["read_set_only"]
+    assert selected["next_browser"]
+
+
+@pytest.mark.parametrize("diff", [None, {"files": [{"filename": FIXTURE}] * 300}])
+def test_3271_read_set_unknown_or_truncated_forecast_keeps_mac_demand(
+    diff: Any,
+) -> None:
+    result = ci_capacity_macos.forecast(
+        "owner/repo",
+        {"base": {"sha": "base", "ref": "main"}, "head": {"sha": "head"}},
+        lambda _: diff,
+        check_certificate=False,
+    )
+    assert result["gui-ci.yml"] == 1
