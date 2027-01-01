@@ -14,9 +14,9 @@ from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.microarray.raw_compare import RawCompareSummary
 from wgsextract_cli.core.microarray.raw_compare_render import (
     render_raw_compare_body_html,
-    render_raw_compare_html,
     render_raw_compare_text,
     write_mismatches_tsv,
+    write_raw_compare_html,
 )
 from wgsextract_cli.core.raw.cfasta_compare import compare_cfasta_files
 from wgsextract_cli.core.raw.cfasta_compare_render import (
@@ -77,12 +77,11 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
             staged: dict[Path, Path] = {}
             if params.html:
                 staged_html = work_dir / html_path.name
-                staged_html.write_text(
-                    render_raw_compare_html(
-                        summary, version=__version__, show_snps=params.show_snps
-                    ),
-                    encoding="utf-8",
-                    newline="\n",
+                write_raw_compare_html(
+                    staged_html,
+                    summary,
+                    version=__version__,
+                    show_snps=params.show_snps,
                 )
                 staged[staged_html] = html_path
             if summary.segment_match is not None:

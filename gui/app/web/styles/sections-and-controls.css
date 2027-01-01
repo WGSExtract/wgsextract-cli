@@ -313,6 +313,11 @@ input[type="checkbox"] {
 .control-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3) 32px;
+}
+
+.control-row:has(.form-row-inline) {
   align-items: center;
   gap: var(--space-3) 20px;
 }

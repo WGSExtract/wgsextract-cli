@@ -645,6 +645,7 @@ def compare_raw_files(
     min_snps: int = DEFAULT_MIN_SNPS,
     prevent_hard_breaks: bool = False,
     include_segments: bool = True,
+    auto_liftover: bool = False,
     reflib: Path | None = None,
 ) -> RawCompareSummary:
     """Compare two consumer microarray RAW files and compute concordance statistics."""
@@ -656,7 +657,7 @@ def compare_raw_files(
 
         b1 = canonical_build(parsed1.build) or build_key(parsed1.build)
         b2 = canonical_build(parsed2.build) or build_key(parsed2.build)
-        if b1 and b2 and b1 != b2:
+        if auto_liftover and b1 and b2 and b1 != b2:
             dirs = chain_directories(str(reflib) if reflib else None)
             status = target_status(b2, b1, dirs)
             if status.state == "ready":

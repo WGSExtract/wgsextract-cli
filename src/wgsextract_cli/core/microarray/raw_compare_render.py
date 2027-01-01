@@ -434,6 +434,21 @@ def render_raw_compare_body_html(
     )
 
 
+def write_raw_compare_html(
+    path: Path,
+    summary: RawCompareSummary,
+    *,
+    version: str,
+    show_snps: bool = True,
+) -> None:
+    """Write the standalone HTML comparison report to ``path``."""
+    path.write_text(
+        render_raw_compare_html(summary, version=version, show_snps=show_snps),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
 def render_raw_compare_html(
     summary: RawCompareSummary, *, version: str, show_snps: bool = True
 ) -> str:

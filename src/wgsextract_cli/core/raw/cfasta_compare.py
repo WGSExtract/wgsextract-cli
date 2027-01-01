@@ -637,6 +637,7 @@ def compare_cfasta_files(
             min_snps=min_snps,
             prevent_hard_breaks=prevent_hard_breaks,
             include_segments=include_segments,
+            auto_liftover=True,
             reflib=reflib,
         )
     elif c1:

@@ -230,6 +230,12 @@
           "resultCard": true,
           "title": "actions.cli.compare-files.title",
           "tooltip": "actions.cli.compare-files.tooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "compare_sections",
+              "equals": ""
+            }
+          ],
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
@@ -238,11 +244,13 @@
               "--input",
               "{{compare_file1}}",
               "--input2",
-              "{{compare_file2}}",
-              "--sections",
-              "{{compare_sections}}"
+              "{{compare_file2}}"
             ],
             "optionalArguments": [
+              [
+                "--sections",
+                "{{compare_sections}}"
+              ],
               [
                 "--min-cm",
                 "{{compare_min_cm}}"

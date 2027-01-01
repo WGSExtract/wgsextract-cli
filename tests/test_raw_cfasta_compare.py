@@ -294,14 +294,13 @@ def test_raw_compare_review_regressions(tmp_path: Path, compare) -> None:
     )
     assert bad_reg.exit_code != 0
 
-    chip_out = tmp_path / "chip_out"
-    res_chip = compare(
-        ConsensusCompareParams(input=f1, input2=chip, outdir=chip_out, html=False),
-        check=False,
-    )
-    assert res_chip.exit_code != 0
-    assert res_chip.error is not None
-    assert "lifting over" in res_chip.error.message.lower()
+    from wgsextract_cli.core.raw.cfasta_compare import compare_cfasta_files
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    empty_ref = tmp_path / "empty_ref"
+    empty_ref.mkdir()
+    with pytest.raises(WGSExtractError, match="lifting over"):
+        compare_cfasta_files(f1, chip, reflib=empty_ref)
 
 
 def test_bfa_binary_encoding_equals_anchor_and_segment_matching(tmp_path: Path) -> None:
