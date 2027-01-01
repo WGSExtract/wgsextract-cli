@@ -362,6 +362,11 @@ class ConsensusCompareParams(Params):
         help="SNP window size threshold: minimum number of consecutive matching SNPs/sites required to call a shared segment (default: 300).",
         minimum=1,
     )
+    prevent_hard_breaks: bool = param(
+        False,
+        help="Prevent splitting a shared segment across large physical gaps (> 500 kb, up to 25 Mb) such as centromeres or N regions.",
+        action="boolean_optional",
+    )
     sections: str = param(
         "segments,snps",
         help="Comma-separated comparison sections to show: segments, snps (default: segments,snps).",

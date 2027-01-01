@@ -199,6 +199,19 @@
           "tooltip": "controls.cli.compare_min_snps.tooltip"
         },
         {
+          "id": "compare_prevent_hard_breaks",
+          "label": "controls.cli.compare_prevent_hard_breaks.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "tooltip": "controls.cli.compare_prevent_hard_breaks.tooltip",
+          "options": [
+            {
+              "id": "--prevent-hard-breaks",
+              "title": "options.cli.compare_prevent_hard_breaks.enabled.title"
+            }
+          ]
+        },
+        {
           "id": "compare_region",
           "label": "controls.cli.compare_region.label",
           "kind": "text",
@@ -235,6 +248,9 @@
               [
                 "--min-snps",
                 "{{compare_min_snps}}"
+              ],
+              [
+                "{{compare_prevent_hard_breaks}}"
               ],
               [
                 "--region",

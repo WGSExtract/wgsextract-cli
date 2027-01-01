@@ -433,6 +433,7 @@ class BundleSandbox:
             "compare_sections": "segments,snps",
             "compare_min_cm": "7",
             "compare_min_snps": "300",
+            "compare_prevent_hard_breaks": "--prevent-hard-breaks",
             "cfa_phase_region": "chr21:1-1000",
             "cfa_min_dp": "10",
             "admixture_bootstrap": "50",

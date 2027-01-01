@@ -50,6 +50,7 @@ def run_raw_compare(params: ConsensusCompareParams) -> None:
         max_mismatches=params.max_mismatches,
         min_cm=params.min_cm,
         min_snps=params.min_snps,
+        prevent_hard_breaks=params.prevent_hard_breaks,
         include_segments=params.show_segments,
         reflib=reflib_path,
         template_roots=_template_roots(str(params.ref) if params.ref else None),

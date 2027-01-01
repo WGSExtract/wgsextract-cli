@@ -1664,6 +1664,9 @@
 "controls.cli.compare_min_cm.tooltip" = "Minimale gemeinsame Segmentlaenge in Centimorgan (Standard: 7)."  # i18n-source-hash:a01f8216
 "controls.cli.compare_min_snps.label" = "SNP-Fenstergroessen-Schwellenwert"  # i18n-source-hash:024488f5
 "controls.cli.compare_min_snps.tooltip" = "Mindestanzahl aufeinanderfolgender uebereinstimmender SNPs fuer ein gemeinsames Segment (Standard: 300)."  # i18n-source-hash:d1e4a15b
+"controls.cli.compare_prevent_hard_breaks.label" = "Lueckenbehandlung"  # i18n-source-hash:60bacb61
+"controls.cli.compare_prevent_hard_breaks.tooltip" = "Verhindert das Teilen eines Segments ueber grosse physische Luecken (> 500 kb, bis 25 Mb), z. B. Zentromere oder N-Regionen."  # i18n-source-hash:24048be6
+"options.cli.compare_prevent_hard_breaks.enabled.title" = "Harte Umbrueche verhindern"  # i18n-source-hash:895b0f35
 "controls.cli.compare_region.label" = "Region (optional)"  # i18n-ignore
 "controls.cli.compare_region.tooltip" = "Optionales Chromosom oder Intervall zur Einschraenkung des Vergleichs, z. B. chr21 oder chr1:1000000-2000000."  # i18n-source-hash:1c454f21
 "actions.cli.compare-files.title" = "Zwei Dateien vergleichen"  # i18n-source-hash:4f14e19b

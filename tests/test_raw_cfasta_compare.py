@@ -677,15 +677,15 @@ def test_detect_marker_segments_folds_xy_par_into_x():
     from wgsextract_cli.core.raw.segment_match import detect_marker_segments
 
     markers = {
-        "XY": [(500_000, IBS_EXACT), (1_400_000, IBS_EXACT)],
-        "X": [(2_300_000, IBS_EXACT), (3_200_000, IBS_EXACT)],
+        "XY": [(500_000, IBS_EXACT), (900_000, IBS_EXACT)],
+        "X": [(1_300_000, IBS_EXACT), (1_700_000, IBS_EXACT)],
     }
     summary = detect_marker_segments(markers, build="GRCh38", min_cm=1.0, min_snps=2)
     assert summary.segment_count == 1
     seg = summary.segments[0]
     assert seg.chrom == "X"
     assert seg.start_bp == 500_000
-    assert seg.end_bp == 3_200_000
+    assert seg.end_bp == 1_700_000
     assert seg.called_sites == 4
 
 
@@ -867,3 +867,33 @@ def test_compare_sections_toggle_segments_and_snps(tmp_path: Path, compare) -> N
     assert "Chromosome Summary" in snp_html
     assert "Shared DNA Segments" not in snp_html
     assert len(list(out_snp.rglob("*_segments.csv"))) == 0
+
+
+def test_prevent_hard_breaks_spans_large_physical_gap() -> None:
+    from wgsextract_cli.core.raw.bfa import IBS_EXACT
+    from wgsextract_cli.core.raw.segment_match import (
+        detect_marker_segments,
+        render_segment_painter_html,
+    )
+
+    # Two 10 Mb matching blocks separated by a 5 Mb centromere/N gap on chr1.
+    left = [(1_000_000 + i * 400_000, IBS_EXACT) for i in range(25)]
+    right = [(16_000_000 + i * 400_000, IBS_EXACT) for i in range(25)]
+    markers = {"1": left + right}
+
+    # Default (prevent_hard_breaks=False): splits into 2 segments at the 5 Mb gap.
+    split = detect_marker_segments(
+        markers, build="GRCh38", min_cm=7.0, min_snps=20, prevent_hard_breaks=False
+    )
+    assert split.segment_count == 2
+    assert split.prevent_hard_breaks is False
+
+    # With prevent_hard_breaks=True: bridges the 5 Mb gap into 1 continuous segment.
+    merged = detect_marker_segments(
+        markers, build="GRCh38", min_cm=7.0, min_snps=20, prevent_hard_breaks=True
+    )
+    assert merged.segment_count == 1
+    assert merged.prevent_hard_breaks is True
+    assert merged.segments[0].start_bp == left[0][0]
+    assert merged.segments[0].end_bp == right[-1][0]
+    assert "prevent hard breaks" in render_segment_painter_html(merged)

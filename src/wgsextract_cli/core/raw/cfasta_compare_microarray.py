@@ -198,6 +198,7 @@ def compare_cfasta_as_microarray(
     template_roots: list[str] | None = None,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
+    prevent_hard_breaks: bool = False,
     include_segments: bool = True,
     reflib: Path | None = None,
 ) -> RawCompareSummary:
@@ -258,6 +259,7 @@ def compare_cfasta_as_microarray(
                 template_roots=roots,
                 min_cm=min_cm,
                 min_snps=min_snps,
+                prevent_hard_breaks=prevent_hard_breaks,
                 include_segments=include_segments,
                 reflib=reflib,
             )
@@ -275,6 +277,7 @@ def compare_cfasta_as_microarray(
             template_roots=roots,
             min_cm=min_cm,
             min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
             include_segments=include_segments,
             reflib=reflib,
         )

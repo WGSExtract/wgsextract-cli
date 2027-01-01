@@ -1664,6 +1664,9 @@
 "controls.cli.compare_min_cm.tooltip" = "Comprimento minimo de segmento compartilhado em centimorgans (padrao: 7)."  # i18n-source-hash:a01f8216
 "controls.cli.compare_min_snps.label" = "Limite de janela de SNPs"  # i18n-source-hash:024488f5
 "controls.cli.compare_min_snps.tooltip" = "Numero minimo de SNPs correspondentes consecutivos necessarios para chamar um segmento compartilhado (padrao: 300)."  # i18n-source-hash:d1e4a15b
+"controls.cli.compare_prevent_hard_breaks.label" = "Tratamento de lacunas"  # i18n-source-hash:60bacb61
+"controls.cli.compare_prevent_hard_breaks.tooltip" = "Evita dividir um segmento compartilhado em grandes lacunas fisicas (> 500 kb, ate 25 Mb), como centromeros ou regioes N."  # i18n-source-hash:24048be6
+"options.cli.compare_prevent_hard_breaks.enabled.title" = "Evitar quebras rigidas"  # i18n-source-hash:895b0f35
 "controls.cli.compare_region.label" = "Regiao (opcional)"  # i18n-source-hash:aaa401fd
 "controls.cli.compare_region.tooltip" = "Cromossomo ou intervalo opcional para restringir a comparacao, ex. chr21 ou chr1:1000000-2000000."  # i18n-source-hash:1c454f21
 "actions.cli.compare-files.title" = "Comparar dois arquivos"  # i18n-source-hash:4f14e19b

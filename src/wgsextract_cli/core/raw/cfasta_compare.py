@@ -67,8 +67,10 @@ from .consensus_codes import (
 )
 from .reader import ConsensusFastaReader, FaiEntry, is_cfasta_file
 from .segment_match import (
+    DEFAULT_MAX_GAP_BP,
     DEFAULT_MIN_CM,
     DEFAULT_MIN_SNPS,
+    PREVENT_HARD_BREAKS_MAX_GAP_BP,
     ContigSegmentTracker,
     GeneticMapConverter,
     SegmentMatchSummary,
@@ -333,6 +335,7 @@ def compare_cfasta_pair(
     max_mismatches: int = _DEFAULT_MAX_MISMATCHES,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
+    prevent_hard_breaks: bool = False,
     include_segments: bool = True,
     reflib: Path | None = None,
 ) -> CfastaCompareSummary:
@@ -398,7 +401,12 @@ def compare_cfasta_pair(
         ) -> None:
             acc = _ContigAcc(label)
             contig_lengths[label] = full_len
-            tracker = ContigSegmentTracker(label, full_len)
+            max_gap = (
+                PREVENT_HARD_BREAKS_MAX_GAP_BP
+                if prevent_hard_breaks
+                else DEFAULT_MAX_GAP_BP
+            )
+            tracker = ContigSegmentTracker(label, full_len, max_gap_bp=max_gap)
             _compare_contig_chunks(
                 acc,
                 tracker,
@@ -570,6 +578,7 @@ def compare_cfasta_pair(
             min_snps=min_snps,
             uncalled_regions=uncalled_regions or None,
             build=major_build_name(r1.build or r2.build),
+            prevent_hard_breaks=prevent_hard_breaks,
         )
         if include_segments
         else None
@@ -597,6 +606,7 @@ def compare_cfasta_files(
     max_mismatches: int = _DEFAULT_MAX_MISMATCHES,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
+    prevent_hard_breaks: bool = False,
     include_segments: bool = True,
     reflib: Path | None = None,
     template_roots: list[str] | None = None,
@@ -614,6 +624,7 @@ def compare_cfasta_files(
             max_mismatches=max_mismatches,
             min_cm=min_cm,
             min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
             include_segments=include_segments,
             reflib=reflib,
         )
@@ -624,6 +635,7 @@ def compare_cfasta_files(
             template_roots=template_roots or [],
             min_cm=min_cm,
             min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
             include_segments=include_segments,
             reflib=reflib,
         )
@@ -636,6 +648,7 @@ def compare_cfasta_files(
             template_roots=template_roots,
             min_cm=min_cm,
             min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
             include_segments=include_segments,
             reflib=reflib,
         )
@@ -648,6 +661,7 @@ def compare_cfasta_files(
             template_roots=template_roots,
             min_cm=min_cm,
             min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
             include_segments=include_segments,
             reflib=reflib,
         )

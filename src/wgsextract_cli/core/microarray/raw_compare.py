@@ -643,6 +643,7 @@ def compare_raw_files(
     compared_on: str | None = None,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
+    prevent_hard_breaks: bool = False,
     include_segments: bool = True,
     reflib: Path | None = None,
 ) -> RawCompareSummary:
@@ -836,6 +837,7 @@ def compare_raw_files(
             reflib=reflib,
             min_cm=min_cm,
             min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
         )
         if include_segments and markers_by_chrom
         else None

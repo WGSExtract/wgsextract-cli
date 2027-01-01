@@ -64,7 +64,8 @@ _DEFAULT_CM_PER_MB = 1.2
 # Default gap and error thresholds for GEDMatch-style segment detection.
 DEFAULT_MIN_CM = 7.0
 DEFAULT_MIN_SNPS = 300
-DEFAULT_MAX_GAP_BP = 1_000_000
+DEFAULT_MAX_GAP_BP = 500_000
+PREVENT_HARD_BREAKS_MAX_GAP_BP = 25_000_000
 DEFAULT_WINDOW_BP = 10_000
 _INLINE_SEGMENT_TABLE_LIMIT = 20
 # In 30x WGS, IBD1 (half-match) has ~1,000 het differences (IBS1) per Mb (~0.1%),
@@ -137,6 +138,7 @@ class SegmentMatchSummary:
     min_snps: int = DEFAULT_MIN_SNPS
     uncalled_regions: dict[str, tuple[tuple[int, int], ...]] | None = None
     build: str | None = None
+    prevent_hard_breaks: bool = False
 
     @property
     def segment_count(self) -> int:
@@ -168,6 +170,7 @@ class SegmentMatchSummary:
             min_snps=self.min_snps,
             uncalled_regions=self.uncalled_regions,
             build=self.build,
+            prevent_hard_breaks=self.prevent_hard_breaks,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -175,6 +178,7 @@ class SegmentMatchSummary:
             "build": self.build,
             "min_cm": self.min_cm,
             "min_snps": self.min_snps,
+            "prevent_hard_breaks": self.prevent_hard_breaks,
             "genetic_map_source": self.genetic_map_source,
             "segment_count": self.segment_count,
             "total_shared_cm": round(self.total_shared_cm, 2),
@@ -594,7 +598,8 @@ def detect_marker_segments(
     reflib: Path | None = None,
     min_cm: float = DEFAULT_MIN_CM,
     min_snps: int = DEFAULT_MIN_SNPS,
-    max_gap_bp: int = DEFAULT_MAX_GAP_BP,
+    max_gap_bp: int | None = None,
+    prevent_hard_breaks: bool = False,
     full_match_max_partial_rate: float = _MARKER_FULL_MATCH_MAX_PARTIAL_RATE,
     min_clean_markers_for_error_bridge: int = _MARKER_ERROR_BRIDGE_CLEAN_SNPS,
 ) -> SegmentMatchSummary:
@@ -604,6 +609,15 @@ def detect_marker_segments(
     ``chr``-prefixed equivalents) to ``(pos_1based, ibs_cls)`` pairs where
     ``ibs_cls`` is ``IBS_EXACT``, ``IBS_PARTIAL``, or ``IBS_MISMATCH``.
     """
+    eff_max_gap = (
+        max_gap_bp
+        if max_gap_bp is not None
+        else (
+            PREVENT_HARD_BREAKS_MAX_GAP_BP
+            if prevent_hard_breaks
+            else DEFAULT_MAX_GAP_BP
+        )
+    )
     grouped: dict[str, list[tuple[int, int]]] = {}
     for raw_chrom, entries in markers_by_chrom.items():
         if not entries:
@@ -668,7 +682,7 @@ def detect_marker_segments(
 
             while j < n:
                 pos_j, cls_j = markers[j]
-                if pos_j - markers[j - 1][0] > max_gap_bp:
+                if pos_j - markers[j - 1][0] > eff_max_gap:
                     break
 
                 if cls_j != IBS_MISMATCH:
@@ -681,12 +695,12 @@ def detect_marker_segments(
                 # preceded by a clean stretch and followed by clean markers.
                 has_next_clean = (
                     j + 1 < n
-                    and markers[j + 1][0] - pos_j <= max_gap_bp
+                    and markers[j + 1][0] - pos_j <= eff_max_gap
                     and markers[j + 1][1] != IBS_MISMATCH
                 )
                 next_after_not_err = (
                     j + 2 >= n
-                    or markers[j + 2][0] - markers[j + 1][0] > max_gap_bp
+                    or markers[j + 2][0] - markers[j + 1][0] > eff_max_gap
                     or markers[j + 2][1] != IBS_MISMATCH
                 )
                 if (
@@ -798,6 +812,7 @@ def detect_marker_segments(
         min_snps=min_snps,
         uncalled_regions=uncalled_by_chrom or None,
         build=major_build_name(build),
+        prevent_hard_breaks=prevent_hard_breaks,
     )
 
 
@@ -1001,10 +1016,11 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         if summary.build
         else ""
     )
+    hb_note = ", prevent hard breaks" if summary.prevent_hard_breaks else ""
     summary_stats = (
         '<table class="cfa-meta"><tbody>'
         f"{build_row}"
-        f'<tr><th style="white-space:nowrap;">Shared Segments</th><td>{summary.segment_count:,} (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs)</td></tr>'
+        f'<tr><th style="white-space:nowrap;">Shared Segments</th><td>{summary.segment_count:,} (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs{hb_note})</td></tr>'
         f"<tr><th>Total Shared DNA</th><td>{summary.total_shared_cm:.2f} cM "
         f"(Full / IBD2: {summary.full_match_cm:.2f} cM | Half / IBD1: {summary.half_match_cm:.2f} cM)</td></tr>"
         f"<tr><th>Largest Segment</th><td>{summary.largest_segment_cm:.2f} cM</td></tr>"
