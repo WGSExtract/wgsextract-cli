@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -256,6 +257,9 @@ func (s *Server) handleNativeV1LibraryGet(w http.ResponseWriter, r *http.Request
 		return true
 	}
 
+	if runtime.GOOS == "windows" && includeUnlisted && !stale && !snap.Truncated {
+		w.Header().Set("X-WGSE-Picker-Scope", s.pickerScope(ws, snap.Version))
+	}
 	writeLibraryResponse(w, r, snap, includeUnlisted, false, stale)
 	return true
 }

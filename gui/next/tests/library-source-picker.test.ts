@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { acceptsDna } from "../src/guided/dna-test.ts";
 import { acceptsConversionSource } from "../src/guided/convert.ts";
-import {
+import * as picker from "../src/components/library-source-picker.ts";
+import type { GenomeFile, Person } from "../src/library.ts";
+
+const {
   buildLibrarySourceGroups,
   evaluateLibraryFile,
   fileDisplayFacts,
   findLibrarySourceByPath,
-} from "../src/components/library-source-picker.ts";
-import type { GenomeFile, Person } from "../src/library.ts";
+  pickerCaseRequest,
+  resolvePickerCaseMatch,
+} = picker;
 
 function makeFile(overrides: Partial<GenomeFile> & Pick<GenomeFile, "id" | "name" | "tag">): GenomeFile {
   return {
@@ -335,4 +339,63 @@ test("#3277: picker display matching never folds case or normalizes path compone
       []
     );
   }
+});
+
+test("#3277: a live case match ticks only its picker row without changing eligibility or inference", () => {
+  const selectedPath = "D:\\Run A\\genome one.cram";
+  const input = {
+    people: [windowsPerson],
+    accepts: () => false,
+    selectedPath,
+    caseMatch: { file: windowsFile, person: windowsPerson },
+  };
+  assert.deepEqual(selectedFileIds(input), [windowsFile.id]);
+  const row = buildLibrarySourceGroups(input).groups[0]?.files[0];
+  assert.equal(row?.selectable, false);
+  assert.equal(row?.path, windowsFile.path);
+  assert.equal(findLibrarySourceByPath(input.people, [], selectedPath), undefined);
+  assert.deepEqual(selectedFileIds({ ...input, selectedPersonId: "other" }), []);
+  const exact = { ...windowsFile, id: "exact", path: selectedPath };
+  assert.deepEqual(selectedFileIds({ ...input, unassigned: [exact] }), [exact.id]);
+});
+
+test("#3277: case lookup needs a fresh desktop scope and skips exact and slash matches", () => {
+  const request = (path: string, scope?: string) =>
+    pickerCaseRequest([windowsPerson], [], path, windowsPerson.id, scope, "revision");
+  assert.equal(request("D:/Run A/genome one.cram"), undefined);
+  for (const path of [windowsFile.path ?? "", "D:/Run A/Genome One.CRAM", "/data/x.cram", "//host/x.cram"]) {
+    assert.equal(request(path, "scope"), undefined);
+  }
+  assert.deepEqual(request("D:/Run A/genome one.cram", "scope")?.body, {
+    path: "D:/Run A/genome one.cram",
+    person_id: windowsPerson.id,
+    scope: "scope",
+  });
+});
+
+test("#3277: canceled, ambiguous and wrong-person replies cannot mark a picker row", async (t) => {
+  const saved = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = saved;
+  });
+  const path = "D:/Run A/genome one.cram";
+  const request = pickerCaseRequest([windowsPerson], [], path, undefined, "scope", "revision");
+  assert.ok(request);
+  const response = { file_id: windowsFile.id, person_id: windowsPerson.id };
+  const controller = new AbortController();
+  globalThis.fetch = () => Promise.resolve(Response.json(response));
+  const delayed = resolvePickerCaseMatch(request, controller.signal);
+  controller.abort();
+  assert.equal(await delayed, undefined);
+  const current = new AbortController().signal;
+  assert.equal((await resolvePickerCaseMatch(request, current))?.file, windowsFile);
+  const duplicate = { ...request, rows: [...request.rows, ...request.rows] };
+  assert.equal(await resolvePickerCaseMatch(duplicate, current), undefined);
+  const orphan = pickerCaseRequest([], [windowsFile], path, undefined, "scope", undefined);
+  assert.ok(orphan);
+  assert.equal(await resolvePickerCaseMatch(orphan, current), undefined);
+  globalThis.fetch = () => Promise.resolve(Response.json({ ...response, person_id: "" }));
+  assert.equal((await resolvePickerCaseMatch(orphan, current))?.file, windowsFile);
+  globalThis.fetch = () => Promise.resolve(Response.json({}, { status: 404 }));
+  assert.equal(await resolvePickerCaseMatch(request, current), undefined);
 });

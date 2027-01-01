@@ -338,6 +338,85 @@ test(
 );
 
 test(
+  "#3277: the source picker shows only the current Windows case match and cancels lookup on close",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    const library = globalThis.structuredClone(fixtureLibrary);
+    library.people[0].files[0].path = "D:\\Data\\byron.cram";
+    library.people[1].files[0].path = "D:\\Data\\person-aligned.cram";
+    await page.route(`${url}/v1/library*`, (route) =>
+      route.fulfill({ headers: { "X-WGSE-Picker-Scope": "scope-1" }, json: library })
+    );
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+      globalThis.pickerRequests = [];
+      const fetch = globalThis.fetch.bind(globalThis);
+      globalThis.fetch = (input, init) => {
+        if (new URL(input, globalThis.location.href).pathname !== "/api/next/library/picker-match") {
+          return fetch(input, init);
+        }
+        // Let a delayed response body finish even after the request has been canceled.
+        const reply = Promise.withResolvers();
+        const request = { method: init.method, body: JSON.parse(init.body), signal: init.signal, reply };
+        globalThis.pickerRequests.push(request);
+        return Promise.resolve({ ok: true, json: () => reply.promise });
+      };
+    });
+    await page.goto(`${url}/next/task/microarray`);
+    const source = page.getByRole("region", { name: "Source file" });
+    const input = source.getByRole("textbox", { name: "Made from" });
+    const alias = "D:\\Data\\BYRON.cram";
+    await input.fill(alias);
+    const field = await input.elementHandle();
+    await source.getByRole("button", { name: "Choose from Library…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Choose a person and file" });
+    await dialog.getByRole("button", { name: /byron\.cram/ }).waitFor();
+    const ticks = dialog.getByRole("button", { pressed: true });
+    assert.deepEqual(
+      await page.evaluate(() => globalThis.pickerRequests.map(({ method, body }) => ({ method, body }))),
+      [{ method: "POST", body: { path: alias, person_id: "", scope: "scope-1" } }]
+    );
+    assert.equal(await ticks.count(), 0);
+    const reply = (index) =>
+      page.evaluate(async (i) => {
+        globalThis.pickerRequests[i].reply.resolve({ file_id: "byron-cram", person_id: "byron-1" });
+        await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+      }, index);
+    await reply(0);
+    assert.equal(await dialog.getByRole("button", { name: /byron\.cram/, pressed: true }).count(), 1);
+    assert.equal(await ticks.count(), 1);
+    assert.equal(await field.inputValue(), alias);
+
+    // Update the bound source behind the modal without closing or remounting the dialog.
+    const changePath = (path) =>
+      field.evaluate((el, value) => {
+        el.value = value;
+        el.dispatchEvent(new globalThis.Event("input", { bubbles: true }));
+      }, path);
+    const previous = "D:\\Data\\Byron.cram";
+    await changePath(previous);
+    assert.equal(await ticks.count(), 0);
+    const other = "D:\\Data\\PERSON-ALIGNED.cram";
+    await changePath(other);
+    const paths = await page.evaluate(() => globalThis.pickerRequests.map(({ body }) => body.path));
+    assert.deepEqual(paths, [alias, previous, other]);
+    await reply(1);
+    assert.equal(await ticks.count(), 0, "a late reply must not tick the previous file");
+    assert.equal(await page.evaluate(() => globalThis.pickerRequests[2].signal.aborted), false);
+    await dialog.evaluate((el) => {
+      globalThis.pickerClosed = new Promise((resolve) => el.addEventListener("close", () => resolve(), { once: true }));
+    });
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => globalThis.pickerClosed);
+    assert.equal(await page.evaluate(() => globalThis.pickerRequests[2].signal.reason?.name), "AbortError");
+    assert.equal(await input.inputValue(), other);
+  }
+);
+
+test(
   "ToolForm primary From Library… updates URL and job origin, excludes non-genome fields/FASTQ, and preserves manual overrides across switches",
   { timeout: 45_000 },
   async (t) => {

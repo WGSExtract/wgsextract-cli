@@ -181,6 +181,7 @@
   let unassigned: GenomeFile[] = $state([]);
   let unlisted: GenomeFile[] = $state([]);
   let version = $state<string>();
+  let pickerScope = $state<string>();
   let loadId = 0;
   let libraryReadStartedAt: number | undefined;
   let editor = $state<{ action: LibraryAction; version: string }>();
@@ -306,6 +307,8 @@
   provideLibraryCatalog({
     people: () => orderedPeople,
     unassigned: () => unassigned,
+    pickerScope: () => (loadState === "ready" && !refreshing && !refreshError ? pickerScope : undefined),
+    workspaceRevision: () => desktopSettings?.workspaceRevision,
     loading: () => loadState === "loading",
     truncated: () => truncated,
     accessOnly: () => (desktopSettings ? Boolean(desktopSettings.allowedRootsAccessOnly) : undefined),
@@ -555,7 +558,7 @@
     rootDiagnostics = library.root_diagnostics ?? [];
     truncated = library.truncated === true;
     const previousDisks = disks;
-    ({ people, unassigned, unlisted, version } = library);
+    ({ people, unassigned, unlisted, version, pickerScope } = library);
     disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
     const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
     metadataPending = !library.stale && (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork));
