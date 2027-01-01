@@ -277,7 +277,7 @@ def check_url(
                 release = _release_asset(url)
                 if failed_releases is not None and release[:3] in failed_releases:
                     raise ValueError(
-                        "GitHub metadata retries exhausted for this release"
+                        "GitHub metadata unavailable earlier in this audit"
                     )
                 _check_integrity(release, pin)
         except OSError as exc:
@@ -285,13 +285,18 @@ def check_url(
                 exc.close()
             delay = next(backoffs, None)
             transient = _transient(exc)
+            retry_after = _retry_after(exc) if transient else 0.0
+            if (
+                transient
+                and (delay is None or retry_after > MAX_RETRY_AFTER)
+                and release is not None
+                and failed_releases is not None
+            ):
+                # Keep only a release key, never a response or exception. The
+                # caller owns this set for one audit; later URLs still probe.
+                failed_releases.add(release[:3])
             if delay is None or not transient:
-                if transient and release is not None and failed_releases is not None:
-                    # Keep only a release key, never a response or exception. The
-                    # caller owns this set for one audit; later URLs still probe.
-                    failed_releases.add(release[:3])
                 raise
-            retry_after = _retry_after(exc)
             if retry_after > MAX_RETRY_AFTER:
                 raise ValueError(
                     f"{exc}; Retry-After exceeds {MAX_RETRY_AFTER}s"

@@ -442,7 +442,70 @@ def test_3292_exhausted_release_fails_later_assets_without_more_metadata_retries
         assert sleeps == [5, 20] * (run + 1)
         output = capsys.readouterr().out
         assert "Checked 2 URLs; 2 failures." in output
-        assert "metadata retries exhausted for this release" in output
+        assert "metadata unavailable earlier in this audit" in output
+
+
+@pytest.mark.parametrize(
+    "timeout_first", [False, True], ids=["over-cap", "timeout-then-over-cap"]
+)
+def test_3292_over_cap_metadata_fails_later_assets_without_more_requests(
+    timeout_first: bool,
+    metadata_transport: tuple[Mock, Mock, list[float]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    transport, api, sleeps = metadata_transport
+    over_cap = subprocess.CalledProcessError(
+        1, ["gh", "api"], output=metadata_reply({}, 503, "121")
+    )
+    errors: list[Exception] = [over_cap]
+    if timeout_first:
+        errors.insert(0, subprocess.TimeoutExpired(["gh", "api"], 60))
+    api.side_effect = errors * 2
+    monkeypatch.setattr(
+        checks,
+        "snapshot",
+        lambda _: {MIRROR_URL: MIRROR_PIN, MIRROR_URL + "-other": MIRROR_PIN},
+    )
+
+    assert checks.main(["--out", str(tmp_path / "urls.json")]) == 1
+    assert api.call_count == len(errors)
+    assert transport.call_count == 2
+    assert sleeps == ([5] if timeout_first else [])
+    output = capsys.readouterr().out
+    assert "Retry-After exceeds 120s" in output
+    assert "metadata unavailable earlier in this audit" in output
+    assert "Checked 2 URLs; 2 failures." in output
+
+
+def test_3292_over_cap_transport_does_not_mark_release_unavailable(
+    metadata_transport: tuple[Mock, Mock, list[float]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    transport, api, sleeps = metadata_transport
+    transport.side_effect = [
+        HTTPError(
+            MIRROR_URL + "-other", 503, "unavailable", {"Retry-After": "121"}, None
+        ),
+        transport.return_value,
+    ]
+    api.side_effect = metadata_success
+    monkeypatch.setattr(
+        checks,
+        "snapshot",
+        lambda _: {MIRROR_URL + "-other": MIRROR_PIN, MIRROR_URL: MIRROR_PIN},
+    )
+
+    assert checks.main(["--out", str(tmp_path / "urls.json")]) == 1
+    assert api.call_count == 2
+    assert transport.call_count == 2
+    assert sleeps == []
+    output = capsys.readouterr().out
+    assert f"OK {MIRROR_URL}\n" in output
+    assert "Checked 2 URLs; 1 failures." in output
 
 
 def test_3292_metadata_timeout_uses_same_retry_budget(
@@ -469,7 +532,7 @@ def test_3292_real_child_metadata_framing_and_main_redaction(
     mode: str,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     response = Mock(status=206)
     response.read.return_value = b"x"
@@ -522,7 +585,7 @@ def test_3292_real_child_metadata_framing_and_main_redaction(
     try:
         failed = mode in {"redaction", "statusless"}
         assert checks.main(["--out", str(tmp_path / "urls.json")]) == int(failed)
-        output = capsys.readouterr()
+        output = capfd.readouterr()
         for marker in ("header-marker", "body-marker", "stderr-marker"):
             assert marker not in output.out + output.err
         if mode == "statusless":
