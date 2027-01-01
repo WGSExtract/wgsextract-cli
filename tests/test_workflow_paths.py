@@ -812,27 +812,62 @@ def test_3271_read_set_go_failure_propagates_from_preflight(
     ]
 
 
-@pytest.mark.skipif(
-    not shutil.which("node", path=ci_preflight.host_path())
-    or not shutil.which("npm", path=ci_preflight.host_path()),
-    reason="requires host Node and npm",
-)
+@pytest.fixture
+def read_set_node_bin() -> Path:
+    node = shutil.which("node", path=ci_preflight.host_path())
+    if node is None or not shutil.which("npm", path=ci_preflight.host_path()):
+        pytest.skip("requires host Node and npm")
+    # Probe the needed flag, not just Node's major version: early Node 22 lacks it.
+    # Resolve version-manager shims before moving outside the prepared checkout.
+    probe = subprocess.run(
+        [node, "--experimental-strip-types", "-p", "process.execPath"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if probe.returncode:
+        pytest.skip("requires Node with --experimental-strip-types")
+    return Path(probe.stdout.strip()).parent
+
+
+@pytest.mark.parametrize("supported", [False, True])
+def test_3271_read_set_node_probe_requires_strip_types(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    supported: bool,
+) -> None:
+    executable = tmp_path / "bin" / "node"
+    monkeypatch.setattr(shutil, "which", lambda *_, **__: str(executable))
+
+    def probe(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert "--experimental-strip-types" in command
+        return subprocess.CompletedProcess(
+            command, 0 if supported else 9, stdout=f"{executable}\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", probe)
+    if supported:
+        assert request.getfixturevalue("read_set_node_bin") == executable.parent
+    else:
+        with pytest.raises(pytest.skip.Exception, match="--experimental-strip-types"):
+            request.getfixturevalue("read_set_node_bin")
+
+
 @pytest.mark.parametrize(
     "failing_suite", ["read-pairs.test.ts", "library-metadata.test.ts"]
 )
 def test_3271_app_test_includes_read_set_suites_and_propagates_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing_suite: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failing_suite: str,
+    read_set_node_bin: Path,
 ) -> None:
     # Exercise the real app -> npm -> Node runner chain without app dependencies.
     # Sentinels have the consumer filenames and fail in turn, so neither may be skipped.
-    # Resolve version-manager shims before moving outside the prepared checkout.
-    node = shutil.which("node", path=ci_preflight.host_path())
-    assert node is not None
-    node_bin = Path(
-        subprocess.check_output([node, "-p", "process.execPath"], text=True).strip()
-    ).parent
     monkeypatch.setenv(
-        "PATH", os.pathsep.join((str(node_bin), ci_preflight.host_path()))
+        "PATH", os.pathsep.join((str(read_set_node_bin), ci_preflight.host_path()))
     )
     gui = tmp_path / "gui"
     sources = (
@@ -864,7 +899,10 @@ def test_3271_app_test_includes_read_set_suites_and_propagates_failure(
     for name in ("read-pairs.test.ts", "library-metadata.test.ts"):
         body = 'throw new Error("consumer failed");' if name == failing_suite else ""
         (tests / name).write_text(
-            f'import test from "node:test";\ntest("{name}", () => {{ {body} }});\n',
+            'import test from "node:test";\n'
+            f'const suite: string = "{name}";\n'
+            'test(suite, () => { console.log("read-set consumer executed: " + suite); '
+            f"{body} }});\n",
             encoding="utf-8",
         )
     fixture = "/".join(("tests", "fixtures", "read_set", "names.json"))
@@ -881,5 +919,5 @@ def test_3271_app_test_includes_read_set_suites_and_propagates_failure(
     assert outcome.log is not None
     output = outcome.log.read_text(encoding="utf-8")
     for name in ("read-pairs.test.ts", "library-metadata.test.ts"):
-        assert name in output
+        assert f"read-set consumer executed: {name}" in output
     assert "consumer failed" in output
