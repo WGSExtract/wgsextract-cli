@@ -1021,7 +1021,10 @@ def test_1046_nightly_detects_replaced_release_assets(source, monkeypatch, chang
     monkeypatch.setattr(
         checks.subprocess,
         "check_output",
-        lambda argv, **kwargs: "123" if "--jq" in argv else json.dumps([[metadata]]),
+        lambda argv, **kwargs: (
+            "HTTP/2.0 200 OK\n\n"
+            + json.dumps([metadata] if "--paginate" in argv else {"id": 123})
+        ),
     )
     checks.github_assets.cache_clear()
     pin = {"sha256": digest, "size": len(b"mirrored data")}

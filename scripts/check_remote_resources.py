@@ -11,6 +11,8 @@ import sys
 import time
 from collections.abc import Iterable
 from datetime import timezone
+from email import message_from_string
+from email.message import Message
 from email.utils import parsedate_to_datetime
 from fnmatch import fnmatchcase
 from functools import cache
@@ -122,27 +124,78 @@ def live_test_targets(paths: Iterable[str]) -> list[str]:
     return targets
 
 
-@cache
-def github_assets(owner: str, repo: str, tag: str) -> dict[str, dict[str, Any]]:
-    release_id = subprocess.check_output(
-        ["gh", "api", f"repos/{owner}/{repo}/releases/tags/{tag}", "--jq", ".id"],
-        text=True,
-        encoding="utf-8",
-    ).strip()
-    pages = json.loads(
-        subprocess.check_output(
-            [
-                "gh",
-                "api",
-                "--paginate",
-                "--slurp",
-                f"repos/{owner}/{repo}/releases/{release_id}/assets?per_page=100",
-            ],
+def _github_api(endpoint: str, *, paginate: bool = False) -> list[Any]:
+    """Read gh's framed responses; never classify errors from free-form stderr."""
+    exit_code = 0
+    try:
+        output = subprocess.check_output(
+            ["gh", "api", "--include", *(["--paginate"] if paginate else []), endpoint],
             text=True,
             encoding="utf-8",
+            stderr=subprocess.PIPE,
+            timeout=60,
         )
+    except subprocess.TimeoutExpired:
+        raise TimeoutError("GitHub metadata request timed out") from None
+    except subprocess.CalledProcessError as exc:
+        output = exc.output or ""
+        exit_code = exc.returncode
+    pages = []
+    decoder = json.JSONDecoder()
+    while output.strip():
+        header, separator, body = output.lstrip().partition("\n\n")
+        status_line, _, fields = header.partition("\n")
+        status = re.fullmatch(
+            r"HTTP/[0-9]+(?:\.[0-9]+)? ([1-5][0-9]{2})(?: .*)?", status_line
+        )
+        if not separator or not status:
+            raise ValueError(
+                f"Malformed GitHub metadata response (gh exit {exit_code})"
+            )
+        code = int(status[1])
+        if code != 200:
+            # Copy only the retry hint. Headers/bodies may contain credentials or
+            # signed URLs and must not reach audit logs or exception messages.
+            headers = Message()
+            retry_after = message_from_string(fields).get("Retry-After")
+            if retry_after is not None:
+                headers["Retry-After"] = retry_after
+            raise HTTPError(
+                endpoint, code, "GitHub metadata request failed", headers, None
+            )
+        try:
+            page, end = decoder.raw_decode(body.lstrip())
+        except ValueError:
+            raise ValueError("Malformed GitHub metadata JSON") from None
+        pages.append(page)
+        output = body.lstrip()[end:]
+    if exit_code or not pages:
+        raise ValueError(
+            f"GitHub metadata request failed without an HTTP error status (gh exit {exit_code})"
+        )
+    return pages
+
+
+@cache
+def github_assets(owner: str, repo: str, tag: str) -> dict[str, dict[str, Any]]:
+    releases = _github_api(f"repos/{owner}/{repo}/releases/tags/{tag}")
+    if len(releases) != 1 or not isinstance(releases[0], dict):
+        raise ValueError("Malformed GitHub release metadata")
+    release_id = releases[0].get("id")
+    if type(release_id) is not int or release_id <= 0:
+        raise ValueError("Missing GitHub release ID")
+    pages = _github_api(
+        f"repos/{owner}/{repo}/releases/{release_id}/assets?per_page=100", paginate=True
     )
-    return {asset["name"]: asset for page in pages for asset in page}
+    assets = {}
+    for page in pages:
+        if not isinstance(page, list):
+            raise ValueError("Malformed GitHub asset metadata")
+        for asset in page:
+            if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
+                raise ValueError("Missing GitHub asset name")
+            assets[asset["name"]] = asset
+    return assets
 
 
 def _transient(error: OSError) -> bool:
@@ -186,38 +239,64 @@ def _retry_after(error: OSError) -> float:
         return 0.0
 
 
-def _probe_url(url: str) -> int:
+def _probe_url(url: str) -> None:
     headers = {"Range": "bytes=0-0", "User-Agent": "wgsextract-cli"}
+    with urlopen(Request(url, headers=headers), timeout=60) as response:
+        if not url.startswith("ftp://") and response.status not in (200, 206):
+            raise ValueError(f"HTTP {response.status}")
+        try:
+            first_byte = response.read(1)
+        except IncompleteRead as exc:
+            raise RemoteDisconnected("connection closed before response body") from exc
+        if not first_byte:
+            ranged = getattr(response, "status", None) == 206 and re.fullmatch(
+                r"bytes 0-[0-9]+/(?:[1-9][0-9]*|\*)",
+                response.headers.get("Content-Range", ""),
+            )
+            if getattr(response, "length", 0) or ranged:
+                raise RemoteDisconnected("connection closed before response body")
+            raise ValueError("empty response")
+
+
+def check_url(
+    url: str,
+    pin: dict[str, Any],
+    *,
+    failed_releases: set[tuple[str, str, str]] | None = None,
+) -> int:
     backoffs = iter((5, 20))
     attempts = 1
+    probed = False
+    release: tuple[str, str, str, str] | None = None
     while True:
         try:
-            with urlopen(Request(url, headers=headers), timeout=60) as response:
-                if not url.startswith("ftp://") and response.status not in (200, 206):
-                    raise ValueError(f"HTTP {response.status}")
-                try:
-                    first_byte = response.read(1)
-                except IncompleteRead as exc:
-                    raise RemoteDisconnected(
-                        "connection closed before response body"
-                    ) from exc
-                if not first_byte:
-                    ranged = getattr(response, "status", None) == 206 and re.fullmatch(
-                        r"bytes 0-[0-9]+/(?:[1-9][0-9]*|\*)",
-                        response.headers.get("Content-Range", ""),
+            if not probed:
+                _probe_url(url)
+                probed = True
+            if pin:
+                release = _release_asset(url)
+                if failed_releases is not None and release[:3] in failed_releases:
+                    raise ValueError(
+                        "GitHub metadata unavailable earlier in this audit"
                     )
-                    if getattr(response, "length", 0) or ranged:
-                        raise RemoteDisconnected(
-                            "connection closed before response body"
-                        )
-                    raise ValueError("empty response")
+                _check_integrity(release, pin)
         except OSError as exc:
             if isinstance(exc, HTTPError):
                 exc.close()
             delay = next(backoffs, None)
-            if delay is None or not _transient(exc):
+            transient = _transient(exc)
+            retry_after = _retry_after(exc) if transient else 0.0
+            if (
+                transient
+                and (delay is None or retry_after > MAX_RETRY_AFTER)
+                and release is not None
+                and failed_releases is not None
+            ):
+                # Keep only a release key, never a response or exception. The
+                # caller owns this set for one audit; later URLs still probe.
+                failed_releases.add(release[:3])
+            if delay is None or not transient:
                 raise
-            retry_after = _retry_after(exc)
             if retry_after > MAX_RETRY_AFTER:
                 raise ValueError(
                     f"{exc}; Retry-After exceeds {MAX_RETRY_AFTER}s"
@@ -228,27 +307,29 @@ def _probe_url(url: str) -> int:
             return attempts
 
 
-def check_url(url: str, pin: dict[str, Any]) -> int:
-    attempts = _probe_url(url)
-    if pin:
-        parsed = urlsplit(url)
-        parts = [unquote(part) for part in parsed.path.strip("/").split("/")]
-        if (
-            parsed.netloc != "github.com"
-            or len(parts) != 6
-            or parts[2:4] != ["releases", "download"]
-        ):
-            raise ValueError("Integrity metadata requires a GitHub release asset")
-        owner, repo, _, _, tag, name = parts
-        asset = github_assets(owner, repo, tag).get(name, {})
-        if (
-            asset.get("digest") != f"sha256:{pin['sha256']}"
-            or asset.get("size") != pin["size"]
-        ):
-            raise ValueError(
-                "MIRROR_INTEGRITY: GitHub asset digest/size differs from manifest"
-            )
-    return attempts
+def _release_asset(url: str) -> tuple[str, str, str, str]:
+    parsed = urlsplit(url)
+    parts = [unquote(part) for part in parsed.path.strip("/").split("/")]
+    if (
+        parsed.netloc != "github.com"
+        or len(parts) != 6
+        or parts[2:4] != ["releases", "download"]
+    ):
+        raise ValueError("Integrity metadata requires a GitHub release asset")
+    owner, repo, _, _, tag, name = parts
+    return owner, repo, tag, name
+
+
+def _check_integrity(release: tuple[str, str, str, str], pin: dict[str, Any]) -> None:
+    owner, repo, tag, name = release
+    asset = github_assets(owner, repo, tag).get(name, {})
+    if (
+        asset.get("digest") != f"sha256:{pin['sha256']}"
+        or asset.get("size") != pin["size"]
+    ):
+        raise ValueError(
+            "MIRROR_INTEGRITY: GitHub asset digest/size differs from manifest"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -339,9 +420,10 @@ def main(argv: list[str] | None = None) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(urls, indent=2) + "\n", encoding="utf-8")
     failures = []
+    failed_releases: set[tuple[str, str, str]] = set()
     for url, pin in urls.items():
         try:
-            attempts = check_url(url, pin)
+            attempts = check_url(url, pin, failed_releases=failed_releases)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             from wgsextract_cli.core.resource_mirrors import resources
 
