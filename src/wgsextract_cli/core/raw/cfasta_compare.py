@@ -341,6 +341,7 @@ def compare_cfasta_pair(
     truncated_flag = [False]
     contig_accs: list[_ContigAcc] = []
     contig_lengths: dict[str, int] = {}
+    uncalled_regions: dict[str, tuple[tuple[int, int], ...]] = {}
     all_segments: list[SharedSegment] = []
 
     with ConsensusFastaReader(path1) as r1, ConsensusFastaReader(path2) as r2:
@@ -415,6 +416,9 @@ def compare_cfasta_pair(
             all_segments.extend(
                 tracker.finalize_segments(converter, min_cm=min_cm, min_snps=min_snps)
             )
+            gaps = tracker.uncalled_intervals()
+            if gaps:
+                uncalled_regions[label] = gaps
 
         if r1.indexed and r2.indexed:
             pairs: list[tuple[str, str, int, int, int]] = []
@@ -562,6 +566,7 @@ def compare_cfasta_pair(
         segments=tuple(all_segments),
         contig_lengths=contig_lengths,
         min_snps=min_snps,
+        uncalled_regions=uncalled_regions or None,
     )
     return CfastaCompareSummary(
         mode="cfasta_vs_cfasta",

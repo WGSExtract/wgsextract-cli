@@ -785,3 +785,32 @@ def test_segment_painter_omits_inline_table_when_over_20_segments() -> None:
     assert "segment table is too large to display here" in html
     assert "sib1_vs_sib2_segments.csv" in html
     assert "21 (&ge; 7 cM, &ge; 300 SNPs)" in html
+
+
+def test_large_uncalled_n_regions_render_hatched_in_karyogram() -> None:
+    import numpy as np
+
+    from wgsextract_cli.core.raw.bfa import IBS_BOTH_UNREAD, IBS_EXACT
+    from wgsextract_cli.core.raw.segment_match import (
+        ContigSegmentTracker,
+        detect_marker_segments,
+        render_segment_painter_html,
+    )
+
+    # 1. Sparse markers on chr13 starting at 19 Mb (acrocentric p-arm N region).
+    markers = {"13": [(19_000_000 + i * 500_000, IBS_EXACT) for i in range(40)]}
+    summary = detect_marker_segments(markers, build="GRCh38", min_cm=7.0, min_snps=20)
+    assert summary.uncalled_regions is not None
+    assert "13" in summary.uncalled_regions
+    assert summary.uncalled_regions["13"][0] == (1, 18_999_999)
+    html = render_segment_painter_html(summary)
+    assert "Uncalled / N Region" in html
+    assert "repeating-linear-gradient" in html
+    assert "chr13: 1-18,999,999 bp (Uncalled / N region" in html
+
+    # 2. Dense WGS ContigSegmentTracker detects large leading N/uncalled stretch.
+    tracker = ContigSegmentTracker("chr13", 114_364_328)
+    tracker.add_chunk(1, np.full(18_000_000, IBS_BOTH_UNREAD, dtype=np.uint8))
+    tracker.add_chunk(18_000_001, np.full(2_000_000, IBS_EXACT, dtype=np.uint8))
+    gaps = tracker.uncalled_intervals()
+    assert gaps[0] == (1, 18_000_000)

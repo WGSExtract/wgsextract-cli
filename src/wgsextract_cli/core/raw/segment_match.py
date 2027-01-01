@@ -79,6 +79,7 @@ _MARKER_ERROR_BRIDGE_CLEAN_SNPS = 50
 _MARKER_STATE_WINDOW_SNPS = 50
 _WGS_STATE_WINDOW_BP = 500_000
 _MIN_SPLIT_SUBSEGMENT_CM = 2.0
+_LARGE_UNCALLED_GAP_BP = 2_000_000
 _HUMAN_SCALE_MIN_POS = 10_000_000
 
 
@@ -134,6 +135,7 @@ class SegmentMatchSummary:
     contig_lengths: dict[str, int]
     segments_file: str | None = None
     min_snps: int = DEFAULT_MIN_SNPS
+    uncalled_regions: dict[str, tuple[tuple[int, int], ...]] | None = None
 
     @property
     def segment_count(self) -> int:
@@ -163,6 +165,7 @@ class SegmentMatchSummary:
             contig_lengths=self.contig_lengths,
             segments_file=filename,
             min_snps=self.min_snps,
+            uncalled_regions=self.uncalled_regions,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -485,6 +488,30 @@ class ContigSegmentTracker:
 
         return segments
 
+    def uncalled_intervals(
+        self, *, min_gap_bp: int = _LARGE_UNCALLED_GAP_BP
+    ) -> tuple[tuple[int, int], ...]:
+        """Return 1-based inclusive intervals of large uncalled / N stretches (>= ``min_gap_bp``)."""
+        if not self.eligible_for_segments or self._n_bins == 0:
+            return ()
+        called = self._exact + self._partial + self._mismatch
+        win = self.window_bp
+        n = self._n_bins
+        intervals: list[tuple[int, int]] = []
+        i = 0
+        while i < n:
+            if called[i] != 0:
+                i += 1
+                continue
+            start_bin = i
+            while i < n and called[i] == 0:
+                i += 1
+            start_bp = start_bin * win + 1
+            end_bp = min(self.contig_len, i * win)
+            if end_bp - start_bp + 1 >= min_gap_bp:
+                intervals.append((start_bp, end_bp))
+        return tuple(intervals)
+
 
 def _smooth_and_merge_runs(
     win_spans: list[tuple[int, int, str]],
@@ -596,6 +623,7 @@ def detect_marker_segments(
 
     converter = GeneticMapConverter(build=build, reflib=reflib)
     contig_lengths: dict[str, int] = {}
+    uncalled_by_chrom: dict[str, tuple[tuple[int, int], ...]] = {}
     all_segments: list[SharedSegment] = []
     min_sub_cm = min(min_cm, _MIN_SPLIT_SUBSEGMENT_CM)
     min_markers = max(2, min_snps)
@@ -608,6 +636,20 @@ def detect_marker_segments(
         max_pos = markers[-1][0]
         contig_len = max(ref_lengths.get(canon, 0), max_pos)
         contig_lengths[canon] = contig_len
+
+        # Detect large uncalled / N-gap regions (e.g. acrocentric p-arms on chr13-15, centromeres).
+        gaps: list[tuple[int, int]] = []
+        if markers[0][0] - 1 >= _LARGE_UNCALLED_GAP_BP:
+            gaps.append((1, markers[0][0] - 1))
+        for idx_g in range(1, len(markers)):
+            g_start = markers[idx_g - 1][0] + 1
+            g_end = markers[idx_g][0] - 1
+            if g_end - g_start + 1 >= _LARGE_UNCALLED_GAP_BP:
+                gaps.append((g_start, g_end))
+        if contig_len - markers[-1][0] >= _LARGE_UNCALLED_GAP_BP:
+            gaps.append((markers[-1][0] + 1, contig_len))
+        if gaps:
+            uncalled_by_chrom[canon] = tuple(gaps)
 
         n = len(markers)
         i = 0
@@ -751,6 +793,7 @@ def detect_marker_segments(
         segments=tuple(all_segments),
         contig_lengths=contig_lengths,
         min_snps=min_snps,
+        uncalled_regions=uncalled_by_chrom or None,
     )
 
 
@@ -807,8 +850,18 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         if canon in _KARYOGRAM_RANK and length > 0:
             lengths_by_canon[canon] = max(lengths_by_canon.get(canon, 0), length)
 
+    uncalled_by_canon: dict[str, list[tuple[int, int]]] = {}
+    for chrom, intervals in (summary.uncalled_regions or {}).items():
+        canon = chromosome_name(chrom, prefixed=False)
+        if canon in _KARYOGRAM_RANK:
+            uncalled_by_canon.setdefault(canon, []).extend(intervals)
+
     chroms = [c for c in _KARYOGRAM_ORDER if c in lengths_by_canon]
     max_len = max((lengths_by_canon[c] for c in chroms), default=1)
+    has_uncalled = any(uncalled_by_canon.get(c) for c in chroms)
+    hatch_bg = (
+        "repeating-linear-gradient(-45deg,#cbd5e1,#cbd5e1 3px,#f1f5f9 3px,#f1f5f9 6px)"
+    )
 
     rows_html: list[str] = []
     for canon in chroms:
@@ -816,6 +869,21 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         bar_width_pct = max(2.0, (100.0 * c_len) / max_len)
         segs = by_canon.get(canon, [])
         seg_divs: list[str] = []
+        for u_start, u_end in uncalled_by_canon.get(canon, ()):
+            u_left = max(0.0, min(100.0, (100.0 * (u_start - 1)) / c_len))
+            u_width = max(
+                0.35, min(100.0 - u_left, (100.0 * (u_end - u_start + 1)) / c_len)
+            )
+            u_mb = (u_end - u_start + 1) / 1_000_000.0
+            u_title = (
+                f"chr{canon}: {u_start:,}-{u_end:,} bp "
+                f"(Uncalled / N region, {u_mb:.1f} Mb)"
+            )
+            seg_divs.append(
+                f'<div title="{esc(u_title)}" style="position:absolute;top:0;bottom:0;'
+                f"left:{u_left:.3f}%;width:{u_width:.3f}%;background:{hatch_bg};"
+                '"></div>'
+            )
         for seg in segs:
             left_pct = max(0.0, min(100.0, (100.0 * (seg.start_bp - 1)) / c_len))
             width_pct = max(
@@ -846,12 +914,22 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
             "</div>"
         )
 
+    uncalled_legend = (
+        '<span><span style="display:inline-block;width:12px;height:12px;'
+        "background:repeating-linear-gradient(-45deg,#cbd5e1,#cbd5e1 2px,#f1f5f9 2px,#f1f5f9 4px);"
+        'border:1px solid #94a3b8;border-radius:2px;vertical-align:middle;margin-right:4px;">'
+        "</span>Uncalled / N Region</span>"
+        if has_uncalled
+        else ""
+    )
+
     painter_html = (
         '<div style="margin:12px 0;padding:12px;background:#fff;border:1px solid #d8dee6;border-radius:6px;">'
         '<div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:10px;font-size:12px;color:#334155;">'
         '<span><span style="display:inline-block;width:12px;height:12px;background:#16a34a;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Full Match (IBD2 / FIR)</span>'
         '<span><span style="display:inline-block;width:12px;height:12px;background:#2563eb;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Half Match (IBD1 / HIR)</span>'
         '<span><span style="display:inline-block;width:12px;height:12px;background:#e5e7eb;border:1px solid #cbd5e1;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>No Match</span>'
+        f"{uncalled_legend}"
         f'<span style="margin-left:auto;font-weight:600;">Total: {summary.total_shared_cm:.2f} cM across {summary.segment_count:,} segment(s) (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs)</span>'
         "</div>"
         f"{''.join(rows_html)}"
