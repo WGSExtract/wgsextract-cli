@@ -169,6 +169,7 @@
           "kind": "checkboxGroup",
           "layout": "grid2",
           "tooltip": "controls.cli.compare_sections.tooltip",
+          "advancedOnly": true,
           "options": [
             {
               "id": "segments",
@@ -188,7 +189,8 @@
           "kind": "text",
           "layout": "inline",
           "value": "7",
-          "tooltip": "controls.cli.compare_min_cm.tooltip"
+          "tooltip": "controls.cli.compare_min_cm.tooltip",
+          "advancedOnly": true
         },
         {
           "id": "compare_min_snps",
@@ -196,7 +198,8 @@
           "kind": "text",
           "layout": "inline",
           "value": "300",
-          "tooltip": "controls.cli.compare_min_snps.tooltip"
+          "tooltip": "controls.cli.compare_min_snps.tooltip",
+          "advancedOnly": true
         },
         {
           "id": "compare_prevent_hard_breaks",
@@ -204,6 +207,7 @@
           "kind": "checkboxGroup",
           "layout": "inline",
           "tooltip": "controls.cli.compare_prevent_hard_breaks.tooltip",
+          "advancedOnly": true,
           "options": [
             {
               "id": "--prevent-hard-breaks",
