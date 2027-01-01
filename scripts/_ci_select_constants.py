@@ -11,6 +11,7 @@ CI_TEST_HELPERS = frozenset(
         "tests/ci_certify_helpers.py",
         "tests/ci_routing_helpers.py",
         "tests/ci_selection_helpers.py",
+        "tests/pytester_helpers.py",
     }
 )
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")

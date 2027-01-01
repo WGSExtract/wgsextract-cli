@@ -255,6 +255,71 @@ def test_ci_selection_helpers_keep_scanner_dependencies_without_cli_dispatch() -
     )
 
 
+@pytest.mark.parametrize(
+    "source",
+    ["src/wgsextract_cli/main.py", "src/wgsextract_cli/commands/inspect/vcf.py"],
+)
+def test_pytester_helpers_remove_only_incidental_cli_dependencies(source: str) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert selected != "all"
+    assert "tests/test_server_shared_data.py" not in selected
+    assert "tests/test_microarray_template_cache.py" not in selected
+    # The cache-identity test really imports realign modules; keep its CLI edges.
+    assert "tests/test_process_memory.py" in selected
+    assert "tests/test_cli_parser.py" in selected
+
+
+def test_pytester_helpers_keep_ci_policy_and_all_environment_consumers() -> None:
+    source = "tests/pytester_helpers.py"
+    assert ci_path(source, repository=ROOT)
+    selected = select_tests([source], repository=ROOT)
+    assert selected != "all"
+    assert ci_policy_tests(ROOT) <= set(selected)
+    assert {
+        "tests/test_ci_scheduling.py",
+        "tests/test_server_shared_data.py",
+        "tests/test_microarray_template_cache.py",
+        "tests/test_process_memory.py",
+    } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    ("source", "consumer"),
+    [
+        ("scripts/ci_test_tiers.py", "tests/test_server_shared_data.py"),
+        ("scripts/ci_select_tests.py", "tests/test_server_shared_data.py"),
+        (
+            "tests/microarray_template_cache.py",
+            "tests/test_microarray_template_cache.py",
+        ),
+        ("tests/test_realign.py", "tests/test_process_memory.py"),
+        ("tests/test_realign_resume.py", "tests/test_process_memory.py"),
+    ],
+)
+def test_pytester_helpers_preserve_real_consumer_dependencies(
+    source: str, consumer: str
+) -> None:
+    selected = select_tests([source], repository=ROOT)
+    assert selected != "all"
+    assert consumer in selected
+
+
+def test_pytester_helpers_preserve_direct_environment_imports() -> None:
+    graph = import_graph(ROOT)
+    for consumer in (
+        "tests.test_ci_scheduling",
+        "tests.test_server_shared_data",
+        "tests.test_microarray_template_cache",
+        "tests.test_process_memory",
+    ):
+        assert "tests.pytester_helpers" in graph.import_edges[consumer]
+        assert "tests.test_ci_scheduling" not in graph.import_edges[consumer]
+    assert graph.reaches("tests.pytester_helpers", imports_only=True) == {
+        "tests",
+        "tests.pytester_helpers",
+    }
+
+
 def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
     files = {
         "src/wgsextract_cli/__init__.py": "",
