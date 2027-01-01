@@ -456,6 +456,11 @@ def gui_ci_routes(paths: list[str]) -> dict[str, bool]:
         "workflows": workflows,
         "next_browser": next_browser,
         "next_browser_daemon_only": daemon_touched and not next_browser,
+        # Only a complete fixture-only diff may replace the existing GUI jobs.
+        # Empty, mixed and unknown inputs use the full GUI route, even when
+        # only the fixtures caused this workflow to start.
+        "read_set_only": bool(paths)
+        and all(path.startswith("tests/fixtures/read_set/") for path in paths),
     }
 
 

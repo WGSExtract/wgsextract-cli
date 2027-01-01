@@ -795,7 +795,7 @@ packages of `gui/app` and `gui/next`.
 |---|---|
 | `static` | Routing (including missing `CI_POLICY` markers), Ruff, types, workflow lint and security, settings, machine-path and wording checks, output contracts, release-note fragments, test smells, and the site build when routed |
 | `policy` | The routed CI-policy and documentation tests, plus every repository guard, such as the import and fan-out limits |
-| `gui` | When GUI CI would start: compile all daemon Go packages, including test files, without running Go tests; then run app lint and unit tests. The Tools form check against the CLI's options also runs for any CLI change |
+| `gui` | When GUI CI would start: compile all daemon Go packages, including test files; then run app lint and unit tests. Fixture-only read-set changes also execute the Go library suite; the app unit step already runs both Next fixture consumers. The Tools form check against the CLI's options also runs for any CLI change |
 | `browser` | The New UI browser suite, or only its live-daemon test for a daemon-only change, when GUI CI would run it. Needs Chromium: `npx playwright install chromium` in `gui/next` |
 | `bugfix` | The red-green replay, for the bugs that `--pr-body` closes or that `--bug N` names |
 | `tests` | The remaining tests CI's Ubuntu lane would select. For most batches that is nearly the whole suite |
@@ -1772,6 +1772,24 @@ distribution and Install Lab. Direct runs never build installers, and calls
 never run the Rust check matrix. Keeping `gui-ci.yml` separate preserves its
 broader PR paths, nightly schedule, lost-runner reporting, and independent
 PR cancellation group. No GUI job is part of the `required` area verdict.
+
+Read-set fixture-only PRs (`tests/fixtures/read_set/**`) run the Go library
+suite and the two Next unit suites that consume those fixtures (#3271). They
+add two Ubuntu jobs: routing (five-minute timeout) and consumers (ten-minute
+timeout), with no browser, Windows or macOS jobs. Mixed diffs use the full GUI
+route, even when the fixtures are the only paths that match a GUI trigger.
+For example, fixtures plus Python implementation/tests or a release note outside
+the subtree previously started no GUI workflow; they now add routing, Linux
+checks, Windows tests and macOS tests unless certified. Browser routing still
+applies: ordinary CLI Python source/tests and release notes add no New UI
+browser shards; changes to browser inputs still select those shards. Empty or
+uncertain diffs cannot select the fixture-only route. Local preflight retains its existing schema, all-package Go compilation,
+app lint and unit checks; fixture-only changes add Go library execution, while
+the existing app unit step runs both Next consumers without repeating them.
+The macOS admission forecast uses the same route and retains its
+conservative fallback for incomplete API diffs. These checks remain separate
+from the area `required` verdict and merge-group guards; the readiness checker
+blocks a failing or pending GUI consumer job like other standalone checks.
 
 The existing routed Linux New UI browser shards replay the four Classic-derived
 plans against the offline mock. Scheduled and manual runs retain the aggregate

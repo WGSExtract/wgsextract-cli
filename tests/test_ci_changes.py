@@ -1264,6 +1264,7 @@ def test_2292_gui_ci_routes_gates_workflows_and_next_browser_fail_open(
         "workflows": expected_workflows,
         "next_browser": expected_next_browser,
         "next_browser_daemon_only": expected_daemon_only,
+        "read_set_only": False,
     }
 
 
@@ -1385,7 +1386,10 @@ def test_2292_gui_ci_cli_mode_writes_outputs_on_two_dot_diff(
         "--output",
         str(output),
     )
-    expected = "workflows=false\nnext_browser=false\nnext_browser_daemon_only=false\n"
+    expected = (
+        "workflows=false\nnext_browser=false\nnext_browser_daemon_only=false\n"
+        "read_set_only=false\n"
+    )
     assert stdout == expected
     assert output.read_text(encoding="utf-8") == expected
 
