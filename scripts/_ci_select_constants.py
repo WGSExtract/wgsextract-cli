@@ -7,7 +7,11 @@ from typing import Any
 SITE_SOURCE_TEST = "tests/test_ci_site_sources.py"
 NATIVE_UPSTREAM_TEST = "tests/test_ci_native_upstream.py"
 CI_TEST_HELPERS = frozenset(
-    {"tests/ci_certify_helpers.py", "tests/ci_routing_helpers.py"}
+    {
+        "tests/ci_certify_helpers.py",
+        "tests/ci_routing_helpers.py",
+        "tests/ci_selection_helpers.py",
+    }
 )
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
 REMOTE_CERTIFICATION_TEST = "tests/test_ci_certify_remote.py"

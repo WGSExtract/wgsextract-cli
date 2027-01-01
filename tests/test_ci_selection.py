@@ -194,10 +194,10 @@ def _package_smoke_git_template(
     "source",
     ["src/wgsextract_cli/main.py", "src/wgsextract_cli/commands/inspect/vcf.py"],
 )
-def test_ci_selection_helpers_do_not_route_cli_changes(source: str) -> None:
+def test_ci_selection_helpers_keep_tree_scan_but_not_cache_tests(source: str) -> None:
     selected = select_tests([source], repository=ROOT)
     assert selected != "all"
-    assert "tests/test_ci_embedded_scan_superset.py" not in selected
+    assert "tests/test_ci_embedded_scan_superset.py" in selected
     assert "tests/test_ci_scan_cache.py" not in selected
     assert "tests/test_cli_parser.py" in selected
 
@@ -222,6 +222,37 @@ def test_ci_selection_helpers_keep_cache_and_repository_consumers(source: str) -
         "tests/test_ci_embedded_scripts.py",
         "tests/test_ci_moves.py",
     } <= set(selected)
+
+
+@pytest.mark.parametrize(
+    ("consumer", "direct_helper"),
+    [
+        ("tests.test_ci_selection", "tests.ci_selection_helpers"),
+        ("tests.test_ci_scan_cache", "tests.ci_selection_helpers"),
+        ("tests.test_ci_embedded_scan_superset", "tests.test_ci_selection"),
+        ("tests.test_ci_embedded_scripts", "tests.test_ci_selection"),
+        ("tests.test_ci_moves", "tests.test_ci_selection"),
+    ],
+)
+def test_ci_selection_helpers_preserve_import_edges(
+    consumer: str, direct_helper: str
+) -> None:
+    graph = import_graph(ROOT)
+    assert direct_helper in graph.import_edges[consumer]
+    assert "tests.ci_selection_helpers" in graph.reaches(consumer, imports_only=True)
+
+
+def test_ci_selection_helpers_keep_scanner_dependencies_without_cli_dispatch() -> None:
+    graph = import_graph(ROOT)
+    assert {
+        "scripts.ci_changes",
+        "scripts.ci_moves",
+        "scripts.ci_select_tests",
+        "scripts.ci_test_dependencies",
+    } <= graph.import_edges["tests.ci_selection_helpers"]
+    assert "tests.test_ci_selection" not in graph.reaches(
+        "tests.test_ci_scan_cache", imports_only=True
+    )
 
 
 def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
