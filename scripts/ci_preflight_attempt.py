@@ -54,9 +54,14 @@ def recover(directory: Path, identity: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Invalid preflight attempt receipt")
     if receipt.get("identity") != identity:
         raise ValueError("Preflight attempt inputs changed; use a new attempt name")
-    if receipt.get("state") not in {"running", "completed", "interrupted"}:
+    state = receipt.get("state")
+    if not isinstance(state, str) or state not in {
+        "running",
+        "completed",
+        "interrupted",
+    }:
         raise ValueError("Invalid preflight attempt state")
-    if receipt["state"] == "completed" and (
+    if state == "completed" and (
         type(receipt.get("exit_code")) is not int
         or receipt["exit_code"] not in {0, 1, 2}
     ):

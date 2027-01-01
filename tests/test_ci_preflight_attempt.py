@@ -228,6 +228,88 @@ def test_main_inputs_changed_during_attempt_return_non_result(
     assert ci_preflight.main([*args, "--recover"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("state", []),
+        ("state", {}),
+        ("state", None),
+        ("state", "unknown"),
+        ("exit_code", []),
+        ("exit_code", {}),
+        ("exit_code", False),
+        ("identity", []),
+        ("root", []),
+        ("root", None),
+        ("root", "not a receipt"),
+    ],
+    ids=[
+        "state-list",
+        "state-object",
+        "state-null",
+        "state-unknown",
+        "exit-code-list",
+        "exit-code-object",
+        "exit-code-bool",
+        "identity-list",
+        "root-list",
+        "root-null",
+        "root-string",
+    ],
+)
+def test_cli_malformed_receipt_returns_non_result_without_rewriting_evidence(
+    tmp_path: Path,
+    field: str,
+    value: object,
+) -> None:
+    # #3270 review: JSON containers in state escaped as TypeError / exit 1.
+    repository = Path(__file__).resolve().parents[1]
+    shutil.copytree(repository / ".github/workflows", tmp_path / ".github/workflows")
+    (tmp_path / ".gitignore").write_text("out/\n", encoding="utf-8")
+    for args in (
+        ("init", "-q"),
+        ("config", "user.email", "test@example.invalid"),
+        ("config", "user.name", "Test"),
+        ("add", "."),
+        ("commit", "-qm", "fixture"),
+    ):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+    command = [
+        sys.executable,
+        str(repository / "scripts/ci_preflight.py"),
+        "--base",
+        "HEAD",
+        "--only",
+        "bugfix",
+        "--attempt",
+        "malformed",
+    ]
+    # A no-change fixture has no bug checks; this creates a real CLI receipt
+    # without invoking dependency installation or the repository's test plan.
+    subprocess.run(command, cwd=tmp_path, check=True, capture_output=True, text=True)
+    directory = tmp_path / "out/preflight/attempts/malformed"
+    receipt = directory / "receipt.json"
+    payload = json.loads(receipt.read_text(encoding="utf-8"))
+    if field == "root":
+        payload = value
+    else:
+        payload[field] = value
+    receipt.write_text(json.dumps(payload), encoding="utf-8")
+    original = receipt.read_bytes()
+    summary_time = (directory / "summary.txt").stat().st_mtime_ns
+    result = subprocess.run(
+        [*command, "--recover"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2, result.stderr
+    assert "no complete result" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert receipt.read_bytes() == original
+    assert (directory / "summary.txt").stat().st_mtime_ns == summary_time
+
+
 @pytest.mark.parametrize("name", ["../escape", "/absolute", "a/b", ".", "", "a" * 81])
 def test_attempt_names_cannot_escape_output_directory(name: str) -> None:
     with pytest.raises(ValueError, match="Attempt name"):
