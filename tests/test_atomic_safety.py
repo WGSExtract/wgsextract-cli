@@ -475,7 +475,8 @@ def test_atomic_special_alignment_failure_preserves_the_existing_bam(
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     from wgsextract_cli.commands.alignment import backends, gpu
     from wgsextract_cli.commands.reads import align
-    from wgsextract_cli.core import parabricks
+    from wgsextract_cli.core import gatk_engines, parabricks
+    from wgsextract_cli.core.alignment import samtools_commands
     from wgsextract_cli.core.atomic_output import atomic_output_mode
 
     output = tmp_path / "sample_aligned.bam"
@@ -484,26 +485,37 @@ def test_atomic_special_alignment_failure_preserves_the_existing_bam(
         "1", "256M", str(tmp_path), "reference", "sample", "reads"
     )
     monkeypatch.setattr(backends, "get_tool_path", lambda tool: tool)
+    monkeypatch.setattr(gatk_engines, "resolve_gatk_tool", lambda: ("gatk", False))
+    monkeypatch.setattr(samtools_commands, "samtools_sort_consolidates", lambda: True)
     monkeypatch.setattr(backends, "run_pipeline", lambda *args, **kwargs: None)
     monkeypatch.setattr(parabricks, "host_path", str)
+    written: list[Path] = []
 
     def interrupted(command, *args, **kwargs):
         option = "--out-bam" if backend == "parabricks" else "-O"
         argv = args[0] if backend == "parabricks" else command
-        Path(argv[argv.index(option) + 1]).write_bytes(b"truncated BAM")
-        raise RuntimeError("interrupted")
+        staged = Path(argv[argv.index(option) + 1])
+        assert staged != output
+        staged.write_bytes(b"truncated BAM")
+        written.append(staged)
+        raise RuntimeError("interrupted special alignment")
 
     monkeypatch.setattr(parabricks, "run_pbrun", interrupted)
     monkeypatch.setattr(
         gpu if backend == "parabricks" else backends, "run_command", interrupted
     )
-    with atomic_output_mode(True), pytest.raises(RuntimeError):
+    with (
+        atomic_output_mode(True),
+        pytest.raises(RuntimeError, match="^interrupted special alignment$"),
+    ):
         if backend == "parabricks":
             align._gpu_align(
                 align.AlignJob(format="BAM", r1="reads"), setup, "fq2bam", [], []
             )
         else:
             align._sort_and_mark_ultima([], str(output), setup, "BAM", str(tmp_path))
+    assert len(written) == 1
+    assert not written[0].exists()
     assert output.read_bytes() == b"previous BAM"
     assert set(tmp_path.iterdir()) == {output}
 
