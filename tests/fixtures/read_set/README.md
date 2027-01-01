@@ -148,14 +148,14 @@ R1-derived stem `run.R1.sample_val_1`, despite different primary families.
 An optional three-digit chunk is retained. This applies only to `.fastq`, `.fq`
 and their `.gz` forms, including scripted CLI invocations with both flags.
 For `qc fastp --genome` and human or pet `reads align --genome` with neither
-mate flag (nor `--input` for alignment), a complete saved numeric pair also uses
+mate flag (nor `--input` for alignment), a saved or inferred numeric pair uses
 that correction when legacy naming would remove an earlier R1/R2 run token
-(`saved_read_pair=True`). Ordinary saved numeric names such as
+(`saved_read_pair=True`). Ordinary numeric names such as
 `sample_1_val_1` / `sample_2_val_2` retain `sample_1_val`.
-Literal pairs, other compressed suffixes, inferred choices, one-flag overrides,
+Literal pairs, other compressed suffixes, one-flag overrides,
 and direct API/app calls retain their previous names.
-The shared parser and automatic pairing rules do not change. Naming and
-unchanged fixture rows are tested in `tests/test_explicit_trim_galore_outputs.py`;
+The naming exceptions do not control discovery. `tests/test_explicit_trim_galore_outputs.py`
+checks the naming rules, including the first run with no saved read paths;
 `tests/test_saved_trim_galore_outputs.py` verifies sequential saved-pair fastp
 publication preserves each run's reads, reports and manifest.
 `tests/test_saved_align_outputs.py` checks saved human and pet alignments in both
@@ -177,3 +177,24 @@ repeats the mate after `_val_`, optionally preceded by a three-digit chunk.
 `name_sets.json` tests discovery and saved-anchor resolution from these actual
 names, including the ambiguous four-file chunk set. Catalogue ranking is still
 tested separately in `ranking.json`; these cases do not change that policy.
+
+In `name_sets.json`, `pairs` lists zero-based `[R1, R2]` file indices for
+unanchored discovery, Go companion links and desktop groups, in either input
+order. `anchor` is the expected mate index when the first file is saved as R1;
+if omitted, that saved choice stays single-end. `status` describes the whole
+inventory, so two independent runs can have two pairs but no single selection.
+
+For discovery only, `sample_1_val_1` and `sample_2_val_2` can form a second
+kind of match. Count all numeric spellings within one folder, run and optional
+three-digit chunk before pairing. Require exactly two files, opposite roles,
+matching repeats and the same recognised FASTQ suffix. A third spelling or a
+duplicate rules out this match. Literal pairs such as `patient_1_val_1` and
+`patient_1_val_2` still use the original family, even in a mixed set. This does
+not change individual filename observations, anchored choices, warnings or
+output stems.
+
+Add Genome only joins numeric repeats assigned to the same destination. It
+registers R2 before R1 when both are pending, since saving R1 alone creates a
+single-end default. A later, separate registration must respect that choice.
+The app counts case variants as competitors but still requires an exact
+sample spelling to group two files.

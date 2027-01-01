@@ -895,8 +895,8 @@ def pair_stem(
     With both --r1 and --r2 present (explicit_read_pair=True), matching numeric
     Trim Galore repeats use an R1-derived stem despite different primary families,
     for .fastq, .fq and their .gz forms. Other mismatches retain the caller's
-    suffix-stripped, shipped naming. Saved CLI fastp and alignment pairs may use
-    the same correction only when legacy naming removes an earlier R1/R2 run token.
+    suffix-stripped, shipped naming. Unoverridden --genome pairs (saved or
+    inferred) use the correction only if naming drops an earlier R1/R2 run token.
     This neither infers pairs nor validates reads.
     """
     if not r1 or not r2:

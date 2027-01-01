@@ -52,3 +52,47 @@ func readNameParts(filePath string) (role, family, extension string) {
 	}
 	return "unlabelled", stem, extension
 }
+
+var numericRepeat = regexp.MustCompile(`^(.+)[._-]([12])([._-][0-9]{3})?_val_#$`)
+var explicitReadEnd = regexp.MustCompile(`(^|[._-])(r|read)[12]$`)
+
+type repeatKey struct{ folder, family string }
+type repeatMember struct {
+	index           int
+	role, extension string
+	matches         bool
+}
+
+type numericRepeatGroups map[repeatKey][]repeatMember
+
+// Count all spellings before pairing. A mismatched repeat can be a literal
+// sample number, so neither it nor a duplicate may be discarded.
+func (groups numericRepeatGroups) add(index int, folder, family, role, extension string) {
+	if extension == "" || (role != "r1" && role != "r2") || !strings.HasSuffix(family, "_val_#") {
+		return
+	}
+	m := numericRepeat.FindStringSubmatchIndex(family)
+	if m == nil || explicitReadEnd.MatchString(family[:m[3]]) {
+		return // A number immediately after R1/R2 is a chunk.
+	}
+	key := repeatKey{folder, family[:m[4]] + "#" + family[m[5]:]}
+	groups[key] = append(groups[key], repeatMember{index, role, extension, family[m[4]] == role[1]})
+}
+
+// mates returns R1 -> R2 indices for discovery only.
+func (groups numericRepeatGroups) mates() map[int]int {
+	mates := map[int]int{}
+	for _, group := range groups {
+		if len(group) != 2 {
+			continue
+		}
+		a, b := group[0], group[1]
+		if a.role == "r2" {
+			a, b = b, a
+		}
+		if a.matches && b.matches && a.role != b.role && a.extension == b.extension {
+			mates[a.index] = b.index
+		}
+	}
+	return mates
+}

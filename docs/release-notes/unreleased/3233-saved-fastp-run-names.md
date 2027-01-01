@@ -1,7 +1,7 @@
 ## Fixes
 
-- Keep earlier R1/R2 run names in `qc fastp --genome` outputs when both numeric
-  Trim Galore mates are already saved and neither `--r1` nor `--r2` is supplied.
+- Keep earlier R1/R2 run names in `qc fastp --genome` outputs for saved or newly
+  discovered numeric Trim Galore mates when neither `--r1` nor `--r2` is supplied.
   For example, saved `run.R1.sample_1_val_1.fq` / `run.R1.sample_2_val_2.fq` now
   produce the stem `run.R1.sample_val_1`, instead of `run.sample_1_val_1`.
   The corresponding `run.R2` pair keeps `run.R2` too. Previously, processing
@@ -17,12 +17,11 @@
   `sample_1_val`. Existing files are not renamed: affected reruns write a new
   set under the corrected name. Scripts expecting the old name need updating.
 
-  Pairing, filename warnings, inferred choices, one-mate overrides, read-group
-  fields, migration, and API/app runs are unchanged.
+  Filename warnings, one-mate overrides, read-group fields, migration and
+  API/app naming are unchanged.
   Other compressed suffixes (`.bgz`, `.bgzf`, `.bz2`, `.ora`) retain their names.
-  This is another part of #3233, not a complete automatic-pairing or app fix.
 
-  Saved numeric pairs used by `reads align --genome`, including pet alignment,
+  Numeric pairs used by `reads align --genome`, including pet alignment,
   now keep these earlier R1/R2 run names too; see the companion #3233
   saved-alignment note. Other compressed suffixes can still lose run names;
   use separate output folders for those runs.

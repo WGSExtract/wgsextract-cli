@@ -2,11 +2,14 @@ package library
 
 import (
 	"encoding/json"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 func TestReadSetSharedContract(t *testing.T) {
@@ -151,53 +154,85 @@ func TestReadLegacyRankingSharedPolicy(t *testing.T) {
 	}
 }
 
-func TestReadFilenameSetsSharedContract(t *testing.T) {
+type readFilenameSet struct {
+	Name   string
+	Files  []string
+	Status string
+	Pairs  [][2]int
+	Anchor *int
+}
+
+func readFilenameSets(t *testing.T) []readFilenameSet {
+	t.Helper()
 	data, err := os.ReadFile("../../../tests/fixtures/read_set/name_sets.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cases []struct {
-		Name   string
-		Files  []string
-		Status string
-	}
+	var cases []readFilenameSet
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range cases {
+	return cases
+}
+
+func TestReadFilenameSetsSharedContract(t *testing.T) {
+	for _, tc := range readFilenameSets(t) {
 		t.Run(tc.Name, func(t *testing.T) {
 			var files []*readCandidate
 			for _, name := range tc.Files {
-				files = append(files, readCandidateFromMeta(name, OriginLab, confined.FileMeta{IsRegular: true}))
+				files = append(files, readCandidateFromMeta(filepath.FromSlash(name), OriginLab, confined.FileMeta{IsRegular: true}))
 			}
-			result := resolveReadSet(readRequest{Candidates: files})
-			if result.Status != tc.Status {
-				t.Fatalf("got %#v; want %s", result, tc.Status)
-			}
-			if tc.Status == "complete_pair" {
-				if result.Selected.R1 != files[0] || result.Selected.R2 != files[1] {
-					t.Fatalf("wrong pair: %#v", result.Selected)
+			inventory := slices.Clone(files)
+			for range 2 {
+				result := resolveReadSet(readRequest{Candidates: inventory})
+				if result.Status != tc.Status || (tc.Status == "ambiguous" && result.Selected != nil) {
+					t.Fatalf("got %#v; want %s", result, tc.Status)
 				}
-			} else {
-				if result.Selected != nil {
-					t.Fatalf("selected ambiguous set: %#v", result.Selected)
-				}
-				for _, choice := range result.Candidates {
-					if choice.R2 != nil && (choice.R1 == nil || choice.R1.Role != "r1" || choice.R2.Role != "r2") {
-						t.Fatalf("invalid pair: %#v", choice)
+				var pairs [][2]int
+				for _, c := range choicesOfReadResolution(result) {
+					if c.R1 != nil && c.R2 != nil {
+						pairs = append(pairs, [2]int{slices.Index(files, c.R1), slices.Index(files, c.R2)})
 					}
 				}
-			}
-			anchored := resolveReadSet(readRequest{Candidates: files, Saved: &readChoice{R1: files[0], Origin: "saved_legacy"}})
-			if tc.Name == "four-chunk-set" {
-				if anchored.Selected.R1 != files[0] || anchored.Selected.R2 != files[2] {
-					t.Fatalf("wrong anchored pair: %#v", anchored)
+				if !slices.Equal(pairs, tc.Pairs) {
+					t.Fatalf("pairs %v, want %v", pairs, tc.Pairs)
 				}
-			} else if tc.Status == "ambiguous" {
-				if anchored.Status != "single_end" || anchored.Selected.R1 != files[0] || anchored.Selected.R2 != nil {
-					t.Fatalf("paired two R1 files: %#v", anchored)
+				anchored := resolveReadSet(readRequest{Candidates: inventory, Saved: &readChoice{R1: files[0], Origin: "saved_legacy"}})
+				var mate *readCandidate
+				if tc.Anchor != nil {
+					mate = files[*tc.Anchor]
 				}
+				if anchored.Selected == nil || anchored.Selected.R1 != files[0] || anchored.Selected.R2 != mate || (mate == nil && anchored.Status != "single_end") {
+					t.Fatalf("wrong anchored choice: %#v", anchored)
+				}
+				slices.Reverse(inventory)
 			}
 		})
+	}
+}
+
+func TestNumericRepeatDoesNotChangeReadChoices(t *testing.T) {
+	meta := confined.FileMeta{IsRegular: true}
+	first := readCandidateFromMeta("sample_1_val_1.fq", OriginLab, meta)
+	second := readCandidateFromMeta("sample_2_val_2.fq", OriginLab, meta)
+	for _, origin := range []string{"saved_legacy", "explicit_run"} {
+		for _, tc := range []struct {
+			first, second *readCandidate
+			status        string
+		}{
+			{first, nil, "single_end"}, {nil, second, "missing_mate"}, {first, second, "complete_pair"},
+		} {
+			choice := &readChoice{tc.first, tc.second, origin}
+			req := readRequest{Candidates: []*readCandidate{first, second}}
+			if origin == "saved_legacy" {
+				req.Saved = choice
+			} else {
+				req.Explicit = choice
+			}
+			result := resolveReadSet(req)
+			if result.Status != tc.status || !reflect.DeepEqual(result.Selected, choice) || (tc.status == "complete_pair" && !slices.Contains(result.Warnings, "names_unverified")) {
+				t.Errorf("changed %s choice %s: %#v", origin, tc.status, result)
+			}
+		}
 	}
 }

@@ -2708,6 +2708,7 @@
 "next.intake.addItemsFor" = "%{items} (%{people})"  # i18n-source-hash:e4762923
 "next.intake.attentionCount" = "Trabalhos que precisam de atenção: %{count}"  # i18n-source-hash:3f0f041e
 "next.intake.attentionTitle" = "Trabalho exige atenção"  # i18n-source-hash:e3f7eeb1
+"next.intake.choosePairAgain" = "Escolher o par novamente"  # i18n-source-hash:9f75ba09
 "next.intake.elapsed" = "%{time} decorridos"  # i18n-source-hash:d06eda2f
 "next.intake.itemSummary" = "Itens adicionados: %{added} · Arquivos a adicionar: %{files} · Itens ignorados: %{skipped}"  # i18n-source-hash:ba9f5e36
 "next.intake.keepOriginal" = "O original permanece na biblioteca."  # i18n-source-hash:36e029e9
@@ -2720,6 +2721,7 @@
 "next.intake.realignRunning" = "Um novo alinhamento está sendo criado"  # i18n-source-hash:40ea6fa9
 "next.intake.realignStopping" = "O realinhamento está sendo interrompido"  # i18n-source-hash:245b4efb
 "next.intake.reviewJobs" = "Revisar trabalhos"  # i18n-source-hash:71890d1f
+"next.intake.uncertainPair" = "Não foi possível confirmar se %{second} foi adicionado. O arquivo %{first} não foi adicionado. Verifique a biblioteca antes de escolher os dois arquivos novamente."  # i18n-source-hash:4b563586
 "next.intake.whyGRCh38" = "Por que criar uma cópia GRCh38?"  # i18n-source-hash:5e8b105e
 "next.jobs.actionAlreadyFinished" = "Este trabalho já foi concluído."  # i18n-source-hash:b0d474ef
 "next.jobs.actionDemo" = "Os trabalhos não podem ser alterados na biblioteca de demonstração."  # i18n-source-hash:3f5c8849

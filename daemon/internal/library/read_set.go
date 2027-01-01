@@ -195,9 +195,18 @@ func resolveReadSet(req readRequest) readResolution {
 	}
 	var resolutions []readResolution
 	var pairedR1, pairedR2 []*readCandidate
-	for _, f := range inventory {
+	groups := numericRepeatGroups{}
+	for i, f := range inventory {
+		groups.add(i, f.Folder, f.Family, f.Role, f.Extension)
+	}
+	repeats := groups.mates()
+	for i, f := range inventory {
 		if f.Role != "r2" {
-			result := anchoredReadChoice(&readChoice{R1: f, Origin: "inferred"}, inventory, req.Excluded)
+			choice := &readChoice{R1: f, Origin: "inferred"}
+			if j, ok := repeats[i]; ok {
+				choice.R2 = inventory[j]
+			}
+			result := anchoredReadChoice(choice, inventory, req.Excluded)
 			resolutions = append(resolutions, result)
 			for _, c := range choicesOfReadResolution(result) {
 				if c.R1 != nil && c.R2 != nil {

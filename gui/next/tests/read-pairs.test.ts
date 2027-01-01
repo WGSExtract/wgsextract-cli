@@ -45,6 +45,27 @@ test("FASTQ grouping leaves competing or mismatched names separate", () => {
   }
 });
 
+test("numeric repeats count case variants as competitors without merging differently cased samples", () => {
+  const first = entry("s_1_val_1.fq");
+  const second = entry("s_2_val_2.fq");
+  const competitor = entry("S_1_val_2.fq");
+  for (const files of [
+    [first, second, competitor],
+    [competitor, second, first],
+    [first, entry("S_2_val_2.fq")],
+  ]) {
+    assert.deepEqual(
+      group(files).map(({ files }) => files),
+      files.map((file) => [file])
+    );
+  }
+  const literal = entry("s_1_val_2.fq");
+  assert.deepEqual(
+    group([first, second, literal]).map(({ files }) => files),
+    [[first, literal], [second]]
+  );
+});
+
 test("Library groups by selection root and folder when no full path is known", () => {
   const file = (name: string, root: string): GenomeFile => ({
     id: name,
@@ -58,6 +79,7 @@ test("Library groups by selection root and folder when no full path is known", (
   const first = file("sample.1.fq.gz", "root1");
   const second = file("sample.2.fq.gz", "root2");
   assert.equal(genomeGroups([first, second]).length, 2);
+  assert.equal(genomeGroups([file("s_1_val_1.fq", "root1"), file("s_2_val_2.fq", "root2")]).length, 2);
   const sameRoot = file(second.name, "root1");
   assert.deepEqual(genomeGroups([first, sameRoot]), [{ name: "sample.1/2.fq.gz", files: [first, sameRoot] }]);
 });
@@ -94,7 +116,7 @@ const names = JSON.parse(
 ) as { path: string; role: string; family: string; extension: string }[];
 const nameSets = JSON.parse(
   readFileSync(new URL("../../../tests/fixtures/read_set/name_sets.json", import.meta.url), "utf8")
-) as { name: string; files: string[] }[];
+) as { name: string; files: string[]; pairs: [number, number][] }[];
 for (const a of names.filter((item) => item.role === "r1")) {
   for (const b of names.filter((item) => item.role === "r2")) {
     test(`shared read families group ${a.path} with ${b.path}`, () => {
@@ -109,24 +131,31 @@ for (const a of names.filter((item) => item.role === "r1")) {
 }
 for (const set of nameSets) {
   test(`shared read set grouping: ${set.name}`, () => {
-    const files = set.files.map((name) => entry(name));
-    const expected = files
-      .filter((file) => names.find((item) => item.path === file.name)?.role === "r1")
-      .map((file) => {
-        const observation = names.find((item) => item.path === file.name);
-        const mate = files.find((candidate) =>
-          names.some(
-            (item) => item.path === candidate.name && item.role === "r2" && item.family === observation?.family
-          )
-        );
-        return mate ? [file, mate] : [file];
-      });
-    assert.deepEqual(
-      group(files).map((item) => item.files),
-      expected
-    );
+    const files = set.files.map((path) => entry(path.slice(path.lastIndexOf("/") + 1), parentPath(path)));
+    for (const inventory of [files, [...files].reverse()]) {
+      const groups = group(inventory);
+      assert.deepEqual(
+        groups
+          .flatMap(({ files: members }) => (members.length === 2 ? [members.map((f) => files.indexOf(f))] : []))
+          .sort(),
+        set.pairs
+      );
+      assert.deepEqual(
+        groups.flatMap((g) => g.files.map((f) => files.indexOf(f))).sort(),
+        files.map((_, i) => i)
+      );
+    }
   });
 }
+test("numeric repeats show both mate digits only for the repeated pair", () => {
+  const first = entry("Sample_1_001_val_1.fq.gz");
+  const second = entry("Sample_2_001_val_2.fq.gz");
+  assert.deepEqual(group([second, first]), [
+    { name: "Sample_1/2_001_val_1/2.fq.gz", files: [first, second], numericRepeat: true },
+  ]);
+  assert.equal(group([first, entry("Sample_1_001_val_2.fq.gz")])[0]?.name, "Sample_1_001_val_1/2.fq.gz");
+});
+
 test("paired labels retain original case and optional Trim Galore chunks", () => {
   const files = [entry("Sample_S1_L001_R1_001_val_1.fq.gz"), entry("Sample_S1_L001_R2_001_val_2.fq.gz")];
   assert.deepEqual(group(files), [{ name: "Sample_S1_L001_R1/R2_001_val_1/2.fq.gz", files }]);
