@@ -17,7 +17,7 @@ import pytest
 from scripts import ci_scan_cache, ci_test_dependencies
 from scripts.ci_select_tests import select_tests
 from scripts.ci_test_dependencies import test_inputs as referenced_inputs
-from tests.test_ci_selection import _isolate_ci_caches
+from tests.ci_selection_helpers import _isolate_ci_caches
 
 CI_POLICY = True
 
