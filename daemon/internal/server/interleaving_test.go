@@ -63,7 +63,9 @@ func desktopJSONRequest(ctx context.Context, method, target string, body []byte,
 // setupContextChanging = true and completed draining admitted state writes.
 // Regression for #2294: saveBundleStatePatch must check setupContextChanging and increment
 // admittedStateWrites atomically under bundleMu so no late state write can race drain or
-// commit after bundle transition drain completed.
+// commit after bundle transition drain completed. A separate HTTP save holds its body
+// across that switch and a successful replacement-bundle save; it must not reuse a
+// predecode bundle snapshot or alter either bundle's persisted state.
 func TestInterleavingStateSaveVsBundleSelectNoWaitGroupRace(t *testing.T) {
 	tmp := t.TempDir()
 	bundle1 := filepath.Join(tmp, "bundle1")
@@ -80,6 +82,22 @@ func TestInterleavingStateSaveVsBundleSelectNoWaitGroupRace(t *testing.T) {
 		t.Fatalf("New server: %v", err)
 	}
 	defer srv.Close()
+
+	initialSave := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(initialSave, desktopJSONRequest(context.Background(), http.MethodPost, "/api/state/save",
+		[]byte(`{"bundleGeneration":0,"state":{"selectedPageID":"original-page"}}`), nil))
+	if initialSave.Code != http.StatusOK {
+		t.Fatalf("initial state save: %d: %s", initialSave.Code, initialSave.Body.String())
+	}
+	readState := func(root string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(root, "state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	initialState := readState(bundle1)
 
 	admitEntered := make(chan struct{})
 	releaseLateWrite := make(chan struct{})
@@ -115,23 +133,62 @@ func TestInterleavingStateSaveVsBundleSelectNoWaitGroupRace(t *testing.T) {
 		t.Fatalf("late state write exited before admit barrier: %v", lerr)
 	}
 
-	// /api/bundle/load sets setupContextChanging = true and drains admittedStateWrites.
-	srv.RememberPickedBundle(bundle2)
-	selectBody, _ := json.Marshal(map[string]any{"path": bundle2})
-	selectRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(selectRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", selectBody, nil))
-	release()
+	var replacementState []byte
+	req := desktopJSONRequest(context.Background(), http.MethodPost, "/api/state/save", nil, nil)
+	req.Body = io.NopCloser(&generationChangingReader{
+		Reader: strings.NewReader(`{"bundleGeneration":0,"state":{"selectedPageID":"delayed-page"}}`),
+		change: func() {
+			// Decode cannot finish until the real bundle switch and B's save finish.
+			srv.RememberPickedBundle(bundle2)
+			selectBody, _ := json.Marshal(map[string]any{"path": bundle2})
+			selectRec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(selectRec, desktopJSONRequest(context.Background(), http.MethodPost, "/api/bundle/load", selectBody, nil))
+			release()
 
-	lateErr := <-lateWriteDone
-	if selectRec.Code != http.StatusOK {
-		t.Fatalf("expected bundle load 200, got %d: %s", selectRec.Code, selectRec.Body.String())
+			lateErr := <-lateWriteDone
+			if selectRec.Code != http.StatusOK {
+				t.Fatalf("expected bundle load 200, got %d: %s", selectRec.Code, selectRec.Body.String())
+			}
+			var httpErr *auth.HTTPError
+			if !errors.As(lateErr, &httpErr) || httpErr.Status != http.StatusPreconditionFailed {
+				t.Fatalf("expected late state save during bundle transition to fail with 412, got %v", lateErr)
+			}
+			if !bytes.Equal(readState(bundle1), initialState) {
+				t.Fatal("late state save changed bundle1/state.json after drain")
+			}
+
+			replacementSave := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(replacementSave, desktopJSONRequest(context.Background(), http.MethodPost, "/api/state/save",
+				[]byte(`{"bundleGeneration":1,"state":{"selectedPageID":"replacement-page"}}`), nil))
+			if replacementSave.Code != http.StatusOK {
+				t.Fatalf("replacement state save: %d: %s", replacementSave.Code, replacementSave.Body.String())
+			}
+			replacementState = readState(bundle2)
+			var saved map[string]any
+			if err := json.Unmarshal(replacementState, &saved); err != nil {
+				t.Fatal(err)
+			}
+			if saved["selectedPageID"] != "replacement-page" {
+				t.Fatalf("replacement bundle did not persist its page: %s", replacementState)
+			}
+		},
+	})
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	var response struct {
+		Code string `json:"code"`
 	}
-	var httpErr *auth.HTTPError
-	if !errors.As(lateErr, &httpErr) || httpErr.Status != http.StatusPreconditionFailed {
-		t.Fatalf("expected late state save during bundle transition to fail with 412, got %v", lateErr)
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(bundle1, "state.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("late state save must not have written bundle1/state.json after drain, stat err=%v", err)
+	if rec.Code != http.StatusPreconditionFailed || response.Code != "stale_bundle_generation" {
+		t.Errorf("delayed state save: %d: %s; want 412 stale_bundle_generation", rec.Code, rec.Body.String())
+	}
+	if !bytes.Equal(readState(bundle1), initialState) {
+		t.Error("delayed state save changed bundle1/state.json")
+	}
+	if !bytes.Equal(readState(bundle2), replacementState) {
+		t.Error("delayed state save changed bundle2/state.json")
 	}
 }
 
