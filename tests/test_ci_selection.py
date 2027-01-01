@@ -4273,6 +4273,25 @@ def test_2841_local_selection_includes_explicit_ci_routes(
     assert expected in json.loads(selected)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "gui/tools/tasks.py",
+        "gui/tools/precheck.py",
+        "gui/next/scripts/run-unit-tests.mjs",
+        "gui/app/scripts/node-test-runtime.json",
+        "gui/app/scripts/test-workers.mjs",
+        "gui/next/package.json",
+    ],
+)
+def test_3271_read_set_chain_inputs_select_workflow_paths(path: str) -> None:
+    selected = select_tests([path])
+    assert selected != "all"
+    assert "tests/test_workflow_paths.py" in selected
+    if path == "gui/next/package.json":
+        assert "tests/test_ci_test_timeouts.py" in selected
+
+
 @pytest.mark.parametrize("selection", ["all", '["tests/test_smoke_real_full.py"]'])
 def test_2841_local_run_retains_local_task_exclusions(
     selection: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

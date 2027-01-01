@@ -10,6 +10,7 @@ on:
     paths:
       - "daemon/**"
       - "gui/**"
+      - "tests/fixtures/read_set/**"
       - "policy/**"
       - "scripts/ancestry_reference/regions.py"
       - "scripts/ci_gofmt.py"
@@ -42,7 +43,8 @@ defaults:
 
 jobs:
   mac-cert:
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    needs: changes
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.outputs.read_set_only != 'true'
     permissions:
       contents: read
       statuses: read
@@ -62,6 +64,7 @@ jobs:
       workflows: ${{ steps.diff.outputs.workflows }}
       next_browser: ${{ steps.diff.outputs.next_browser }}
       next_browser_daemon_only: ${{ steps.diff.outputs.next_browser_daemon_only }}
+      read_set_only: ${{ steps.diff.outputs.read_set_only }}
     steps:
       - name: Checkout code
         if: github.event_name == 'pull_request'
@@ -74,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git rev-parse --verify --quiet HEAD^1 >/dev/null; then
-            printf 'workflows=true\nnext_browser=true\nnext_browser_daemon_only=false\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'workflows=true\nnext_browser=true\nnext_browser_daemon_only=false\nread_set_only=false\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           python3 scripts/ci_changes.py --gui --base HEAD^1 --head HEAD --output "$GITHUB_OUTPUT"
@@ -103,8 +106,38 @@ jobs:
           pixi run -e lint -x actionlint
           pixi run -e lint -x python scripts/validate_github_actions.py
 
+  # Fixture-only edits need the library's Go tests and the two Next consumers,
+  # not browsers or platform builds. Mixed diffs keep the existing full suites.
+  read-set:
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.outputs.read_set_only == 'true' }}
+    name: GUI read-set fixture consumers (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node and Go
+        uses: ./.github/actions/setup-gui
+        with:
+          npm-install: node-only
+      - name: Install Next dependencies
+        working-directory: gui/next
+        run: npm ci --ignore-scripts
+      - name: Test Go read-set consumers
+        working-directory: daemon
+        env:
+          CGO_ENABLED: "0"
+        run: go test -trimpath -count=1 ./internal/library
+      - name: Test TypeScript read-set consumers
+        working-directory: gui/next
+        run: node --disable-warning=ExperimentalWarning --experimental-strip-types --import ./tests/use-catalogues.mjs --test --test-timeout=120000 tests/read-pairs.test.ts tests/library-metadata.test.ts
+
   checks:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.read_set_only != 'true' }}
     name: GUI lint and test (Linux)
     runs-on: ubuntu-latest
     # The Next browser suite runs beside this job in `next-browser`.
@@ -280,8 +313,8 @@ jobs:
         run: node --test --test-timeout=120000 --test-concurrency=1 tests/web-path-picker.browser.mjs
 
   test:
-    needs: mac-cert
-    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
+    needs: [mac-cert, changes]
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.read_set_only != 'true' }}
     name: GUI test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # The job timeout also counts time queued for a hosted runner, and macOS
