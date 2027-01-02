@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
+import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -19,16 +22,82 @@ LockEnvironments = dict[str, dict[str, list[dict[str, str]]]]
 
 
 @pytest.fixture(scope="module")
-def lock_environments() -> LockEnvironments:
+def lock_data() -> dict[str, Any]:
     """Parse the committed lockfile once; these contract checks only read it."""
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     with LOCKFILE.open("rb") as stream:
-        data = yaml.load(stream, Loader=loader)
+        data: dict[str, Any] = yaml.load(stream, Loader=loader)
+    return data
+
+
+@pytest.fixture(scope="module")
+def lock_environments(lock_data: dict[str, Any]) -> LockEnvironments:
     return {
         env: spec["packages"]
-        for env, spec in data["environments"].items()
+        for env, spec in lock_data["environments"].items()
         if isinstance(spec, dict) and isinstance(spec.get("packages"), dict)
     }
+
+
+@pytest.mark.parametrize("env", ["default", "ci-policy"])
+@pytest.mark.parametrize(
+    "platform", ["osx-arm64", "osx-64", "linux-64", "linux-aarch64", "win-64"]
+)
+def test_3296_editable_build_uses_locked_environment(
+    env: str,
+    platform: str,
+    lock_data: dict[str, Any],
+    lock_environments: LockEnvironments,
+) -> None:
+    """The local editable build must not resolve a separate unlocked backend."""
+    manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
+    environment = manifest["environments"][env]
+    feature_tables = [manifest["feature"][name] for name in environment["features"]]
+    if not environment.get("no-default-feature", False):
+        feature_tables.append(manifest)
+    option_tables = [manifest["workspace"], *feature_tables]
+    non_isolated: set[str] = set()
+    for table in option_tables:
+        packages = table.get("pypi-options", {}).get("no-build-isolation", [])
+        assert isinstance(packages, list), "Disable isolation per package, not globally"
+        non_isolated.update(packages)
+    assert "wgsextract-cli" in non_isolated, f"{env} leaves the editable build isolated"
+
+    records = {
+        record.get("conda", record.get("pypi")): record
+        for record in lock_data["packages"]
+    }
+    selected = {}
+    for entry in lock_environments[env][platform]:
+        url = entry.get("conda", entry.get("pypi", ""))
+        record = records[url]
+        name = (
+            url.rsplit("/", 1)[-1].rsplit("-", 2)[0]
+            if "conda" in entry
+            else record["name"]
+        )
+        selected[name.replace("_", "-")] = record
+
+    # Include Hatchling's transitive backend requirements and PEP 660 helper,
+    # not just the project's declared build-system requirements.
+    build_requirements = {
+        "hatchling",
+        "editables",
+        "packaging",
+        "pathspec",
+        "pluggy",
+        "tomlkit",
+        "trove-classifiers",
+        "platformdirs",
+        "psutil",
+        "pyliftover",
+        "tomli-w",
+    }
+    assert build_requirements <= selected.keys(), (
+        f"Incomplete build closure: {env}/{platform}"
+    )
+    for name in build_requirements:
+        assert re.fullmatch(r"[0-9a-f]{64}", selected[name].get("sha256", "")), name
 
 
 def _conda_versions(entries: list[dict[str, str]]) -> dict[str, tuple[str, str]]:
