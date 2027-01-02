@@ -268,7 +268,8 @@
   }
 
   async function expandHistory() {
-    historyLimit = history.length + nextHistoryCount;
+    historyLimit =
+      groups.history.length - history.length <= historyBatchSize ? Infinity : history.length + historyBatchSize;
     await tick();
     if (!moreHistoryButton?.isConnected) fewerHistoryButton?.focus();
   }
@@ -647,6 +648,9 @@
                 </li>
               {/each}
             </ul>
+            <p class="job-muted" role="status">
+              {uiText("next.table.showingCount", { shown: history.length, total: groups.history.length })}
+            </p>
             {#if groups.history.length > historyPreviewSize}
               <div class="job-row history-more">
                 {#if nextHistoryCount > 0}
@@ -669,7 +673,6 @@
                     class="job-button"
                     bind:this={fewerHistoryButton}
                     aria-controls="job-history-list"
-                    aria-expanded="true"
                     onclick={() => void collapseHistory()}
                   >
                     {uiText("next.jobs.historyFewer")}
