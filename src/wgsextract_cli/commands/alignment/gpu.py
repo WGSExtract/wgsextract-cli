@@ -141,10 +141,8 @@ def _align_gpu_minimap2(job: AlignJob, preset: str) -> None:
         + ["--read-group-pl", platform, "--read-group-id-prefix", setup.read_group_stem]
         + fit,
         [reads],
+        sample=sample,
     )
-    # From an unaligned BAM, Parabricks keeps the BAM's own read groups, which
-    # PacBio writes without the sample name callers need.
-    _ensure_read_group_sample(_gpu_output_path(job, setup), sample, setup.ref)
 
 
 def _gpu_memory_options(job: AlignJob, tool: str) -> list[str]:
@@ -168,6 +166,8 @@ def _gpu_align(
     tool: str,
     tool_args: list[str],
     reads: list[str],
+    *,
+    sample: str | None = None,
 ) -> None:
     """Run a Parabricks aligner into <stem>_aligned.bam/.cram. Parabricks can't
     write CRAM against a gzipped reference (it crashes), so then it writes BAM
@@ -195,7 +195,9 @@ def _gpu_align(
             dir=configured_temp_directory() or setup.outdir, prefix=".wgse_pb_"
         ) as tmp,
     ):
-        with safe_output(out_path) as staged:
+        with safe_output(
+            out_path, before_replace=job.before_replace, finalize=job.finalize
+        ) as staged:
             pb_out = str(Path(tmp, "aligned.bam")) if convert else staged
             run_pbrun(
                 tool,
@@ -225,6 +227,10 @@ def _gpu_align(
                 check_primary_reads(
                     staged, job.exact_reads, setup.ref, threads=setup.threads
                 )
+            # Parabricks keeps unaligned BAM read groups, often without SM.
+            # Finish the header while the alignment is still private.
+            if sample is not None:
+                _ensure_read_group_sample(staged, sample, setup.ref)
             Path(pb_out.rsplit(".", 1)[0] + "_chrs.txt").unlink(missing_ok=True)
             if convert:
                 validate_crai_order(Path(written_index(staged)))

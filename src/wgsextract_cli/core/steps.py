@@ -713,10 +713,13 @@ class StepJournal:
         *,
         keep_partial: bool = False,
         already_written: bool = False,
+        preserve_published: bool = False,
     ) -> StepRun:
         """Mark the step running. Keep partials when the step resumes its own
         work. If another step already wrote the output, omit the running
-        progress event: only bookkeeping remains."""
+        progress event: only bookkeeping remains. ``preserve_published`` is
+        only for callers that always stage replacements: remove stale partials,
+        but retain the published file and its last completed identity."""
         if self.dry_run:
             raise WGSExtractError(f"Step {decision.step.name} can't run in --dry-run.")
         step = decision.step
@@ -728,7 +731,12 @@ class StepJournal:
                 # A killed attempt's file is never accepted as this run's,
                 # even by a tool that skips outputs that already exist.
                 resolved = absolute_path(path)
-                if interrupted and resolved.is_file() and resolved not in inputs:
+                if (
+                    interrupted
+                    and not preserve_published
+                    and resolved.is_file()
+                    and resolved not in inputs
+                ):
                     logging.info(
                         f"Removing {resolved.name}, left by an interrupted run."
                     )
@@ -746,7 +754,16 @@ class StepJournal:
                 if path is not None
             ],
         }
+        previous = self._steps.get(step.name, {})
         self._steps[step.name] = dict(record)
+        if preserve_published:
+            complete = (
+                previous
+                if previous.get("status") == "complete"
+                else previous.get("last_complete")
+            )
+            if isinstance(complete, dict):
+                self._steps[step.name]["last_complete"] = complete
         self._save()
         self._tag_processes(token)
         if not already_written:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -108,6 +109,8 @@ class AlignJob:
     working_copy_disk: tuple[tuple[str, int], ...] = ()
     exact_reads: int | None = None
     is_fastq_input: bool = False
+    before_replace: Callable[[], None] | None = None
+    finalize: Callable[[], None] | None = None
     read_cleanup: ExitStack | None = None
     retire_fastqs: tuple[str, ...] = ()
 

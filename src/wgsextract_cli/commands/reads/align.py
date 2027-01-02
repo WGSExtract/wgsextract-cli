@@ -389,6 +389,8 @@ def run_align(
     saved_read_pair: bool = False,
 ) -> None:
     """The ``reads align`` operation (``api.reads.align``)."""
+    from wgsextract_cli.commands.alignment.destination import alignment_destination
+
     validate_read_pair_inputs(params.COMMAND, params.r1, params.r2)
     if params.species != "human":
         from wgsextract_cli.commands.reads.pet import run_pet
@@ -418,9 +420,37 @@ def run_align(
             raise UsageError(
                 "reads align --dry-run requires --r1 to be an existing file."
             )
-        with ExitStack() as cleanup, atomic_output_mode(True):
+        assert job.r1 is not None
+        selected_aligner = select_aligner(job)
+        verify_paths_exist(
+            {
+                label: path
+                for label, path in (("--r1", job.r1), ("--r2", job.r2))
+                if path and not is_url(path)
+            }
+        )
+        outdir = job.outdir or str(absolute_path(job.r1).parent)
+        Path(outdir).mkdir(parents=True, exist_ok=True)
+        out_path = aligned_output_path(
+            outdir,
+            job.r1,
+            job.r2,
+            job.format,
+            selected_aligner,
+            explicit_read_pair=job.explicit_read_pair,
+            saved_read_pair=job.saved_read_pair,
+        )
+        with (
+            alignment_destination(
+                out_path, {"fastq_r1": job.r1, "fastq_r2": job.r2}
+            ) as destination,
+            ExitStack() as cleanup,
+            atomic_output_mode(True),
+        ):
+            destination.check()
             job.read_cleanup = cleanup
             run(job)
+            destination.warn_unverified_publication()
         return
 
     from wgsextract_cli.commands.realignment.mapping import (
@@ -455,6 +485,13 @@ def run_align(
         saved_read_pair=job.saved_read_pair,
     )
     target = _resolve_align_target_ref(job)
+    if target:
+        from wgsextract_cli.core.ref_library.assets import (
+            refuse_unapproved_online_only_reference,
+        )
+
+        # Ownership verification now reads the reference before mapper setup.
+        refuse_unapproved_online_only_reference(target)
     threads, memory = get_resource_defaults(job.threads, job.memory)
     policy = resume_policy(params)
 
@@ -467,8 +504,15 @@ def run_align(
     if not params.dry_run:
         Path(outdir).mkdir(parents=True, exist_ok=True)
 
-    with StepJournal.for_output(out_path, "align", policy) as journal:
-        align_step = _align_step_for_job(job, selected_aligner, target, out_path)
+    align_step = _align_step_for_job(job, selected_aligner, target, out_path)
+    with (
+        alignment_destination(
+            out_path, align_step.inputs, dry_run=params.dry_run
+        ) as destination,
+        StepJournal.for_output(out_path, "align", policy) as journal,
+    ):
+        align_decision = journal.check(align_step)
+        destination.check(align_decision.record)
         align_decision = journal.decide(align_step)
         if not align_decision.run:
             _resume_alignment(journal, align_decision, out_path, target, threads)
@@ -577,13 +621,19 @@ def run_align(
 
         def before_write() -> None:
             nonlocal aligning
-            aligning = journal.start(align_decision)
+            destination.warn_replacement()
+            aligning = journal.start(align_decision, preserve_published=True)
 
+        job.before_replace = destination.before_replace
+        job.finalize = destination.finalize
         with ExitStack() as cleanup, atomic_output_mode(True):
             job.read_cleanup = cleanup
             run(job, before_write=before_write)
+        ownership_verified = destination.ownership_verified
+        if not ownership_verified:
+            destination.warn_unverified_publication()
 
-        if aligning is not None and Path(out_path).is_file():
+        if ownership_verified and aligning is not None and Path(out_path).is_file():
             if Path(_index_path(out_path)).is_file():
                 _finish_alignment(journal, aligning)
             else:
@@ -702,6 +752,8 @@ def align_bwa(
             upstream=list(upstream) if upstream else None,
             discarded_fastq=discarded_fastq,
             before_write=before_write,
+            before_replace=job.before_replace,
+            finalize=job.finalize,
             expected_reads=job.read_count,
             exact_reads=job.exact_reads,
             input_bytes=regular_files_bytes(

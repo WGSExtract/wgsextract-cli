@@ -180,6 +180,7 @@ def test_fq2bam_aligns_with_the_read_group_and_alt_file(tmp_path, gpu, genome, p
         f"{stem}_aligned.cram",
         f"{stem}_aligned.cram.crai",
         f"{stem}_aligned.cram.steps.json",
+        "manifests",
     ]
 
 
@@ -218,7 +219,10 @@ def test_gpu_hifi_reads_use_parabricks_minimap2(tmp_path, gpu, genome, aligner, 
 
 @posix_only
 @needs_tools("minimap2", "samtools")
-def test_unaligned_bam_read_groups_without_a_sample_get_one(tmp_path, gpu, genome):
+@pytest.mark.parametrize("correction_failure", [False, True])
+def test_unaligned_bam_read_groups_without_a_sample_get_one(
+    tmp_path, gpu, genome, monkeypatch, correction_failure
+):
     """PacBio's unaligned BAMs carry read groups without SM, which Parabricks keeps."""
     seq, ref = genome
     lines = ["@HD\tVN:1.6\tSO:unknown", "@RG\tID:movie\tPL:PACBIO"]
@@ -239,6 +243,41 @@ def test_unaligned_bam_read_groups_without_a_sample_get_one(tmp_path, gpu, genom
     (bam,) = out.glob("*_aligned.bam")
     assert "@RG\tID:movie\tPL:PACBIO\tSM:HG00732" in _view(bam, ref, "-H")
     assert len(_view(bam, ref, "-F", "4").splitlines()) == 20
+    if correction_failure:
+        from wgsextract_cli.commands.alignment import output
+
+        previous = {
+            path: path.read_bytes() for path in (bam, bam.with_suffix(".bam.bai"))
+        }
+        original_run = output.run_command
+
+        def fail_reheader(cmd, **kwargs):
+            if "reheader" in cmd:
+                raise OSError("synthetic sample correction failure")
+            return original_run(cmd, **kwargs)
+
+        monkeypatch.setattr(output, "run_command", fail_reheader)
+        with pytest.raises(
+            (OSError, WGSExtractError), match="synthetic sample correction failure"
+        ):
+            run_wgsextract(
+                "reads",
+                "align",
+                "--gpu",
+                "--r1",
+                str(unaligned),
+                "--ref",
+                str(ref),
+                "--outdir",
+                str(out),
+                "--platform",
+                "hifi",
+                "--sample",
+                "HG00732",
+                "--force",
+            )
+        for path, data in previous.items():
+            assert path.read_bytes() == data
 
 
 @posix_only

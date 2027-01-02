@@ -59,12 +59,21 @@ def atomic_output_mode(enabled: bool) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def safe_output(path: PathInput) -> Iterator[str]:
+def safe_output(
+    path: PathInput,
+    *,
+    before_replace: Callable[[], None] | None = None,
+    finalize: Callable[[], None] | None = None,
+) -> Iterator[str]:
     if atomic_outputs_enabled():
-        with atomic_output(path) as staged:
+        with atomic_output(
+            path, before_replace=before_replace, finalize=finalize
+        ) as staged:
             yield staged
     else:
         yield str(path)
+        if finalize is not None:
+            finalize()
 
 
 def _indexes(path: Path) -> list[Path]:
@@ -91,7 +100,9 @@ def atomic_output(
     preserve_permissions: bool = False,
     before_replace: Callable[[], None] | None = None,
     private_staging: bool = False,
+    finalize: Callable[[], None] | None = None,
 ) -> Iterator[str]:
+    """Keep previous data and indexes until publication and ``finalize`` succeed."""
     final = Path(path)
     suffix = "".join(final.suffixes)
     base = final.name[: -len(suffix)] if suffix else final.name
@@ -151,7 +162,7 @@ def atomic_output(
                         continue
                     if stat.S_ISREG(info.st_mode):
                         _preserve_output_permissions(old, new, info)
-            if written and final.is_file():
+            if (written or finalize is not None) and final.is_file():
                 try:
                     os.link(final, previous)
                 except OSError:
@@ -192,6 +203,8 @@ def atomic_output(
                 publishing_indexes.append((staged_index, final_index))
                 os.replace(staged_index, final_index)
                 published.add(final_index)
+            if finalize is not None:
+                finalize()
         except BaseException:
             # Cancellation can arrive just after a rename returns.
             primary_moved = publishing_primary and (
@@ -203,6 +216,8 @@ def atomic_output(
             if primary_moved and os.path.lexists(previous):
                 os.replace(previous, final)
             elif primary_moved:
+                if finalize is not None:
+                    final.unlink(missing_ok=True)
                 # The old data is gone, so its indexes would describe the new.
                 for _, backup in retired:
                     backup.unlink(missing_ok=True)
@@ -284,6 +299,7 @@ def publish_output_set(
     retire: Sequence[Path] = (),
     checkpoint: Callable[[], None] | None = None,
     finalize: Callable[[], None] | None = None,
+    preflight: Callable[[], None] | None = None,
     preserve_permissions: bool = True,
     allow_empty: bool = False,
     retain_staged_on_error: bool = False,
@@ -294,6 +310,7 @@ def publish_output_set(
     parent. List the primary file last so it is absent while its companions
     are being replaced or removed. If supplied, ``finalize`` runs before
     backups are discarded, so its failure also rolls back the output set.
+    ``preflight`` checks the whole set under that same lock, before any change.
     Pass ``preserve_permissions=False`` to keep the staging mode and ACLs.
     Pass ``allow_empty=True`` when an empty output is valid.
     Pass ``retain_staged_on_error=True`` to recover inputs for a later retry.
@@ -305,6 +322,8 @@ def publish_output_set(
         with contextlib.ExitStack() as local:
             scope = _publication_locks.get()
             (local if scope is None else scope).enter_context(lock)
+            if preflight is not None:
+                preflight()
             _publish_output_set(
                 files,
                 retire,

@@ -8,6 +8,10 @@ from pathlib import Path
 from wgsextract_cli.api._specs.reads import ReadsAlignParams
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.commands._messages.pet import LOG_MESSAGES
+from wgsextract_cli.commands.alignment.destination import (
+    AlignmentDestination,
+    alignment_destination,
+)
 from wgsextract_cli.commands.reads.align import (
     BWA_BATCH_BASES,
     AlignJob,
@@ -27,6 +31,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
     sort_memory,
 )
+from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.certification import CertificationLevel
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -38,6 +43,7 @@ from wgsextract_cli.core.output_checks import warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path, reference_genomes_dir
 from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.step_hygiene import remove_partials
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -85,6 +91,43 @@ def run_pet(
 
 
 def run(job: PetJob) -> None:
+    verify_paths_exist({"--r1": job.r1, **({"--r2": job.r2} if job.r2 else {})})
+    if not job.ref:
+        raise UsageError(SHARED_LOG_MESSAGES["ref_required"])
+    if is_fasta_path(job.ref):
+        ref_file = job.ref
+        hint = ""
+    else:
+        ref_file = str(
+            Path(reference_genomes_dir(job.ref), _SPECIES_REFERENCES[job.species])
+        )
+        hint = " Download it with `wgsextract ref get`."
+    if not Path(ref_file).is_file():
+        raise WGSExtractError(
+            f"Reference genome for {job.species} not found at {ref_file}.{hint}"
+        )
+    outdir = job.outdir or str(absolute_path(job.r1).parent)
+    stem = reads_stem(job.r1)
+    if job.r2:
+        stem = pair_stem(
+            stem,
+            job.r1,
+            job.r2,
+            explicit_read_pair=job.explicit_read_pair,
+            saved_read_pair=job.saved_read_pair,
+        )
+    ext = ".cram" if job.format == "CRAM" else ".bam"
+    out_bam = str(Path(outdir, f"{stem}_{job.species}{ext}"))
+    Path(outdir).mkdir(parents=True, exist_ok=True)
+    with alignment_destination(
+        out_bam,
+        {"fastq_r1": job.r1, "fastq_r2": job.r2, "reference": ref_file},
+    ) as destination:
+        destination.check()
+        _run(job, destination, ref_file)
+
+
+def _run(job: PetJob, destination: AlignmentDestination, ref_file: str) -> None:
     verify_dependencies(["bwa", "samtools", "bcftools"])
     log_dependency_info(["bwa", "samtools", "bcftools"])
 
@@ -98,22 +141,7 @@ def run(job: PetJob) -> None:
         threads, memory, input_bytes=regular_files_bytes(paths_to_check.values())
     )
 
-    if not job.ref:
-        raise UsageError(SHARED_LOG_MESSAGES["ref_required"])
-    # A FASTA path is used as given; anything else is a reference library.
-    if is_fasta_path(job.ref):
-        ref_file = job.ref
-        hint = ""
-    else:
-        ref_file = str(
-            Path(reference_genomes_dir(job.ref), _SPECIES_REFERENCES[job.species])
-        )
-        hint = " Download it with `wgsextract ref get`."
     logging.debug(f"Resolved reference: {ref_file}")
-    if not Path(ref_file).is_file():
-        raise WGSExtractError(
-            f"Reference genome for {job.species} not found at {ref_file}.{hint}"
-        )
     # bwa-mem2 when the reference has its index (`ref index --aligner bwa-mem2`).
     # Upstream bwa-mem2 only (native_aligners stays off): pet runs the upstream
     # binary, which loads the .0123 file, never an Apple Silicon build.
@@ -139,25 +167,13 @@ def run(job: PetJob) -> None:
     if aligner == "bwa":
         ensure_bwa_index(ref_file)
 
-    outdir = job.outdir or str(absolute_path(job.r1).parent)
-    Path(outdir).mkdir(parents=True, exist_ok=True)
+    outdir = str(destination.output.parent)
     warn_alignment_sort_space(outdir, reads)
-    logging.debug(f"Output directory: {str(absolute_path(outdir))}")
+    logging.debug(f"Output directory: {outdir}")
     stem = reads_stem(job.r1)
     header_stem = _legacy_pair_stem(stem) if job.r2 else stem
-    if job.r2:
-        # Both mates go into one output, so it shouldn't be named after R1.
-        stem = pair_stem(
-            stem,
-            job.r1,
-            job.r2,
-            explicit_read_pair=job.explicit_read_pair,
-            saved_read_pair=job.saved_read_pair,
-        )
-    base_name = f"{stem}_{job.species}"
-    ext = ".cram" if job.format == "CRAM" else ".bam"
-    out_bam = str(Path(outdir, base_name + ext))
-    out_vcf = str(Path(outdir, f"{base_name}.vcf.gz"))
+    out_bam = str(destination.output)
+    out_vcf = str(destination.output.with_suffix(".vcf.gz"))
 
     logging.info(LOG_MESSAGES["pet_aligning"].format(species=job.species))
     align_cmd = [
@@ -166,16 +182,23 @@ def run(job: PetJob) -> None:
     ]  # fmt: skip
     align_cmd += [ref_file, job.r1]
     try:
-        run_streamed_alignment(
-            align_cmd + ([job.r2] if job.r2 else []),
-            out_bam,
-            threads=threads,
-            memory=memory,
-            fmt=job.format,
-            ref=ref_file,
-            duplicates=duplicate_marker(paired=bool(job.r2)),
-            input_bytes=regular_files_bytes(paths_to_check.values()),
-        )
+        destination.warn_replacement()
+        remove_partials(out_bam)
+        with atomic_output_mode(True):
+            run_streamed_alignment(
+                align_cmd + ([job.r2] if job.r2 else []),
+                out_bam,
+                threads=threads,
+                memory=memory,
+                fmt=job.format,
+                ref=ref_file,
+                duplicates=duplicate_marker(paired=bool(job.r2)),
+                input_bytes=regular_files_bytes(paths_to_check.values()),
+                before_replace=destination.before_replace,
+                finalize=destination.finalize,
+            )
+        if not destination.ownership_verified:
+            destination.warn_unverified_publication()
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Alignment error: {e}") from e
     record_alignment(out_bam, aligner, ref_file)

@@ -215,6 +215,8 @@ def align_ultima(
                 exact_reads=job.exact_reads,
                 input_bytes=regular_files_bytes([reads]),
                 before_write=before_write,
+                before_replace=job.before_replace,
+                finalize=job.finalize,
             )
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
@@ -222,7 +224,13 @@ def align_ultima(
 
 
 @contextmanager
-def _staged_with_metrics(out_path: str, metrics: str) -> Iterator[tuple[str, str]]:
+def _staged_with_metrics(
+    out_path: str,
+    metrics: str,
+    *,
+    before_replace: Callable[[], None] | None = None,
+    finalize: Callable[[], None] | None = None,
+) -> Iterator[tuple[str, str]]:
     """Where to write the alignment and its duplicate metrics: with atomic
     outputs, a staging directory whose files are published together."""
     if not atomic_outputs_enabled():
@@ -235,7 +243,11 @@ def _staged_with_metrics(out_path: str, metrics: str) -> Iterator[tuple[str, str
         staged = Path(work, f"alignment{final.suffix}")
         staged_metrics = Path(work, "duplicate_metrics.txt")
         yield str(staged), str(staged_metrics)
-        publish_alignment(staged, final, companions={staged_metrics: Path(metrics)})
+        if before_replace is not None:
+            before_replace()
+        publish_alignment(
+            staged, final, companions={staged_metrics: Path(metrics)}, finalize=finalize
+        )
 
 
 def _sort_and_mark_ultima(
@@ -250,6 +262,8 @@ def _sort_and_mark_ultima(
     output_profile: str = "default",
     input_bytes: int | None = None,
     before_write: Callable[[], None] | None = None,
+    before_replace: Callable[[], None] | None = None,
+    finalize: Callable[[], None] | None = None,
 ) -> None:
     """Sort the aligner's output, mark duplicates with Picard's flow mode (GATK/rgatk),
     or samtools markdup when neither is installed, then index."""
@@ -290,6 +304,8 @@ def _sort_and_mark_ultima(
             output_profile=output_profile,
             input_bytes=input_bytes,
             before_write=before_write,
+            before_replace=before_replace,
+            finalize=finalize,
         )
         return
     sorted_bam = str(Path(tmp, "sorted.bam"))
@@ -308,7 +324,12 @@ def _sort_and_mark_ultima(
         for index in retired_alignment_indexes(Path(out_path)):
             index.unlink(missing_ok=True)
     with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
-        with _staged_with_metrics(out_path, metrics) as (staged, staged_metrics):
+        with _staged_with_metrics(
+            out_path, metrics, before_replace=before_replace, finalize=finalize
+        ) as (
+            staged,
+            staged_metrics,
+        ):
             # rgatk renames a temporary file into place, so it can't write to a pipe.
             stream = fmt == "CRAM" and not is_rgatk and can_write_to_stdin_pipe()
             if stream:
@@ -799,6 +820,8 @@ def align_minimap2(
             expected_reads=read_count if upstream else None,
             exact_reads=job.exact_reads,
             before_write=start_mapping,
+            before_replace=job.before_replace,
+            finalize=job.finalize,
             saved_index=saved,
             input_bytes=regular_files_bytes(read_files) if upstream else input_bytes,
             sort_total_threads=job.sort_threads is not None,
@@ -885,7 +908,9 @@ def align_pbmm2(job: AlignJob) -> None:
         if not atomic_outputs_enabled():
             for index in retired_alignment_indexes(Path(out_bam)):
                 index.unlink(missing_ok=True)
-        with safe_output(out_bam) as staged:
+        with safe_output(
+            out_bam, before_replace=job.before_replace, finalize=job.finalize
+        ) as staged:
             cmd[4] = staged
             run_command(cmd)
             if job.exact_reads is not None:
