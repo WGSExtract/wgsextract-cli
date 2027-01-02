@@ -63,13 +63,17 @@
     { title: text.attention, jobs: groups.attention, empty: text.nothingStopped },
   ]);
   const historyPreviewSize = 5;
+  const historyBatchSize = 50;
   const { installed, remote } = desktopLocation();
   const canRemoveHistory = $derived(!demo && installed && !remote());
-  let showHistory = $state(false);
+  let historyLimit = $state(historyPreviewSize);
+  let moreHistoryButton = $state<HTMLButtonElement>();
+  let fewerHistoryButton = $state<HTMLButtonElement>();
   let showBackground = $state(false);
   const openedRecovery = new SvelteSet<string>();
   const selectedHistory = new SvelteSet<string>();
-  const history = $derived(showHistory ? groups.history : groups.history.slice(0, historyPreviewSize));
+  const history = $derived(groups.history.slice(0, historyLimit));
+  const nextHistoryCount = $derived(Math.min(historyBatchSize, groups.history.length - history.length));
   const visibleHistoryIds = $derived(history.map((job) => job.id));
   const selectedIds = $derived(visibleHistoryIds.filter((id) => selectedHistory.has(id)));
   const allVisibleSelected = $derived(visibleHistoryIds.length > 0 && selectedIds.length === visibleHistoryIds.length);
@@ -261,6 +265,19 @@
     const blocker = job.queue?.blocking_job && store.jobs.get(job.queue.blocking_job);
     if (!blocker || blocker.status !== "running") return;
     return jobLabel(titleFor(blocker), inputLabel(subjectFor(blocker).paths, blocker.batch_member, nameFor));
+  }
+
+  async function expandHistory() {
+    historyLimit =
+      groups.history.length - history.length <= historyBatchSize ? Infinity : history.length + historyBatchSize;
+    await tick();
+    if (!moreHistoryButton?.isConnected) fewerHistoryButton?.focus();
+  }
+
+  async function collapseHistory() {
+    historyLimit = historyPreviewSize;
+    await tick();
+    moreHistoryButton?.focus();
   }
 
   function toggleHistorySelection(id: string, checked: boolean) {
@@ -631,23 +648,37 @@
                 </li>
               {/each}
             </ul>
+            <p class="job-muted" role="status">
+              {uiText("next.table.showingCount", { shown: history.length, total: groups.history.length })}
+            </p>
             {#if groups.history.length > historyPreviewSize}
-              <button
-                type="button"
-                class="job-button history-more"
-                aria-controls="job-history-list"
-                aria-expanded={showHistory}
-                onclick={() => {
-                  showHistory = !showHistory;
-                }}
-              >
-                {showHistory
-                  ? uiText("next.jobs.historyFewer")
-                  : plural(
+              <div class="job-row history-more">
+                {#if nextHistoryCount > 0}
+                  <button
+                    type="button"
+                    class="job-button"
+                    bind:this={moreHistoryButton}
+                    aria-controls="job-history-list"
+                    onclick={() => void expandHistory()}
+                  >
+                    {plural(
                       { one: "next.jobs.historyOlder.one", other: "next.jobs.historyOlder.other" },
-                      groups.history.length - historyPreviewSize
+                      nextHistoryCount
                     )}
-              </button>
+                  </button>
+                {/if}
+                {#if historyLimit > historyPreviewSize}
+                  <button
+                    type="button"
+                    class="job-button"
+                    bind:this={fewerHistoryButton}
+                    aria-controls="job-history-list"
+                    onclick={() => void collapseHistory()}
+                  >
+                    {uiText("next.jobs.historyFewer")}
+                  </button>
+                {/if}
+              </div>
             {/if}
           {:else}<p class="job-muted">{text.noHistory}</p>{/if}
         </section>

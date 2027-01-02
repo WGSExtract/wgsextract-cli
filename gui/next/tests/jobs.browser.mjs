@@ -2593,13 +2593,13 @@ test(
     });
     await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
     const history = page.getByRole("region", { name: "History", exact: true });
-    const more = history.locator(".history-more");
+    const more = history.getByRole("button", { name: /^Show \d+ older jobs?$/ });
     const h7 = history.locator('[data-job-id="h7"]');
     const h5 = history.locator('[data-job-id="h5"]');
     const h0 = history.locator('[data-job-id="h0"]');
     await more.click();
     await h7.getByRole("checkbox").check();
-    await more.click();
+    await history.getByRole("button", { name: "Show fewer jobs" }).click();
     await h7.waitFor({ state: "detached" });
     await h5.getByRole("checkbox").check();
     const selected = history.getByRole("button", { name: "Remove selected (1)", exact: true });
@@ -2633,7 +2633,7 @@ test(
     assert.equal(await h5.count(), 0);
     assert.deepEqual(jobs.map((job) => job.id).sort(), ["h0", "h1", "h2", "h3", "h4", "h6", "h7"]);
 
-    await more.click();
+    await history.getByRole("button", { name: "Show fewer jobs" }).click();
     await h7.waitFor({ state: "detached" });
     assert.equal(await history.locator("[data-job-id]").count(), 5);
     await history.getByRole("button", { name: "Clear finished history", exact: true }).click();
@@ -2790,6 +2790,128 @@ test("Jobs history confirmation rechecks only Clear IDs (single)", { timeout: 60
 
 test("Jobs history confirmation rechecks only Clear IDs (cancel)", { timeout: 60_000 }, (t) =>
   checkHistoryConfirmation(t, "cancel")
+);
+
+test(
+  "#2785: Jobs history expands in bounded batches without losing selection or focus",
+  { timeout: 60_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const jobs = Array.from({ length: 112 }, (_, i) => ({
+      id: `paged-${i}`,
+      op: "reads/index",
+      status: "succeeded",
+      created: new Date(Date.UTC(2026, 11, 6, 0, i)).toISOString(),
+      finished: new Date(Date.UTC(2026, 11, 6, 0, i, 30)).toISOString(),
+      output_count: 1,
+    }));
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+    const history = page.getByRole("region", { name: "History", exact: true });
+    const more = history.getByRole("button", { name: /^Show \d+ older jobs?$/ });
+    const fewer = history.getByRole("button", { name: "Show fewer jobs" });
+    const rows = history.getByRole("listitem");
+    await more.waitFor();
+    assert.equal(await rows.count(), 5);
+    const showing = history.getByRole("status");
+    assert.deepEqual(await showing.allTextContents(), ["Showing 5 of 112"]);
+    await history.getByRole("checkbox", { name: "Select all", exact: true }).check();
+    await more.click();
+    await fewer.waitFor();
+    assert.equal(await rows.count(), 55);
+    assert.deepEqual(await showing.allTextContents(), ["Showing 55 of 112"]);
+    await history.getByRole("button", { name: "Remove selected (5)" }).waitFor();
+    assert.equal(await more.evaluate((el) => el === document.activeElement), true);
+    await more.click();
+    assert.equal(await rows.count(), 105);
+    assert.deepEqual(await showing.allTextContents(), ["Showing 105 of 112"]);
+    assert.equal(await more.textContent().then((text) => text.trim()), "Show 7 older jobs");
+    await more.click();
+    assert.equal(await rows.count(), 112);
+    assert.deepEqual(await showing.allTextContents(), ["Showing 112 of 112"]);
+    assert.equal(await more.count(), 0);
+    assert.equal(await fewer.getAttribute("aria-expanded"), null);
+    assert.equal(await fewer.evaluate((el) => el === document.activeElement), true);
+    assert.deepEqual(
+      await rows.evaluateAll((elements) => elements.map((el) => el.getAttribute("data-job-id"))),
+      jobs.toReversed().map((job) => job.id)
+    );
+    // Clear still covers the whole finished history, not just the displayed batch.
+    await fewer.click();
+    assert.equal(await rows.count(), 5);
+    assert.deepEqual(await showing.allTextContents(), ["Showing 5 of 112"]);
+    assert.equal(await more.evaluate((el) => el === document.activeElement), true);
+    await history.getByRole("button", { name: "Remove selected (5)" }).waitFor();
+    await history.getByRole("button", { name: "Clear finished history" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("heading", { name: "Clear 112 finished jobs from history?" }).waitFor(); // locator-guard: dynamic — fixture-derived count
+    await dialog.getByRole("button", { name: "Keep history" }).click();
+    await more.click();
+    assert.equal(await rows.count(), 55);
+  }
+);
+
+test(
+  "#2785: Jobs fully expanded history keeps the oldest selection and focus when a job finishes",
+  { timeout: 60_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t, { installClock: true });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    // Exactly one full batch beyond the preview exercises the final-batch boundary.
+    let jobs = Array.from({ length: 55 }, (_, i) => ({
+      id: `arriving-${i}`,
+      op: "reads/index",
+      status: "succeeded",
+      created: new Date(Date.UTC(2026, 11, 6, 0, i)).toISOString(),
+      finished: new Date(Date.UTC(2026, 11, 6, 0, i, 30)).toISOString(),
+      output_count: 1,
+    }));
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { mode: "off", consent: "deferred" } } })
+    );
+    await page.route("**/v1/library*", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+    const listUrl = /\/api\/next\/jobs\?detail=1(?:&connect=1)?$/;
+    await page.route(listUrl, (route) => route.fulfill({ json: { jobs, complete: true } }));
+    await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+    await page.goto(`${url}/next/jobs`, { waitUntil: "domcontentloaded" });
+    const history = page.getByRole("region", { name: "History", exact: true });
+    const more = history.getByRole("button", { name: /^Show \d+ older jobs?$/ });
+    await more.click();
+    const oldest = history.locator('[data-job-id="arriving-0"]');
+    const selected = oldest.getByRole("checkbox");
+    await selected.check();
+    await selected.focus();
+    await history.getByRole("button", { name: "Remove selected (1)" }).waitFor();
+    jobs = [...jobs, { ...jobs.at(-1), id: "newly-finished", finished: "2026-12-06T01:00:00Z" }];
+    const refreshed = page.waitForResponse(listUrl);
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await page.clock.runFor(100);
+    await refreshed;
+    await history.locator('[data-job-id="newly-finished"]').waitFor();
+    assert.equal(await oldest.count(), 1, "the oldest row stays mounted after new history arrives");
+    assert.equal(await history.getByRole("listitem").count(), 56);
+    assert.equal(await more.count(), 0);
+    assert.equal(await selected.isChecked(), true);
+    assert.equal(await selected.evaluate((el) => el === document.activeElement), true);
+    await history.getByRole("button", { name: "Remove selected (1)" }).waitFor();
+    await history.getByRole("button", { name: "Show fewer jobs" }).click();
+    assert.equal(await history.getByRole("listitem").count(), 5);
+    assert.equal(await oldest.count(), 0);
+    await more.click();
+    assert.equal(await history.getByRole("listitem").count(), 55);
+    assert.equal(await oldest.count(), 0, "collapsing resets show-all to bounded batches");
+    await more.click();
+    assert.equal(await selected.isChecked(), true);
+  }
 );
 
 test(
