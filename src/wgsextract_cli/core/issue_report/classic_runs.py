@@ -8,7 +8,7 @@ import os
 import re
 import stat
 from collections.abc import Iterator, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,42 +29,55 @@ class ReportTooLarge(ValueError):
     """The desktop bridge cannot carry the selected diagnostics intact."""
 
 
-def _read(path: Path, *, tail: bool = False) -> bytes:
+def _read_snapshot(path: Path, *, tail: bool = False) -> tuple[bytes, int | None]:
+    """Read bytes and mtime from the same pinned file. Only initial absence has no mtime."""
     if not path.is_absolute():
-        return b""
+        raise OSError("Relative report source")
     try:
-        with pin_folder(path.parent, resolve=False) as folder:
+        folder = pin_folder(path.parent, resolve=False)
+    except FileNotFoundError:
+        return b"", None
+    with folder:
+        try:
             info = folder.lstat(path.name)
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or is_reparse_link(info)
-                or is_cloud_offline(info)
-            ):
-                return b""
-            fd = folder.open(path.name, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-            with os.fdopen(fd, "rb") as stream:
-                opened = os.fstat(fd)
-                if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(
-                    info, opened
-                ):
-                    return b""
-                if tail:
-                    stream.seek(max(0, opened.st_size - 256 * 1024))
-                data = stream.read(_LIMIT + 1)
-    except OSError:
-        return b""
+        except FileNotFoundError:
+            return b"", None
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or is_reparse_link(info)
+            or is_cloud_offline(info)
+        ):
+            raise OSError("Unavailable report source")
+        fd = folder.open(path.name, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as stream:
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(info, opened):
+                raise OSError("Report source changed during open")
+            if tail:
+                stream.seek(max(0, opened.st_size - 256 * 1024))
+            data = stream.read(_LIMIT + 1)
     if len(data) > _LIMIT:
         raise ReportTooLarge
-    return data
+    return data, opened.st_mtime_ns
 
 
-def _document(path: Path) -> dict[str, Any]:
-    data = _read(path)
+def _read(path: Path, *, tail: bool = False) -> bytes:
+    try:
+        return _read_snapshot(path, tail=tail)[0]
+    except OSError:
+        return b""
+
+
+def _decode_document(data: bytes) -> dict[str, Any]:
     try:
         doc = json.loads(data)
     except ValueError:
         return {}
     return doc if isinstance(doc, dict) else {}
+
+
+def _document(path: Path) -> dict[str, Any]:
+    return _decode_document(_read(path))
 
 
 def _jobs(
@@ -86,7 +99,9 @@ def _jobs(
                     candidates.append((info.st_mtime_ns, directory / name))
     except OSError:
         return
-    statuses = ("failed",) if failed else ("succeeded", "failed")
+    statuses = (
+        ("failed",) if failed else ("succeeded", "failed", "cancelled", "interrupted")
+    )
     for _, path in sorted(candidates, reverse=True):
         record = _document(path)
         if (
@@ -124,7 +139,13 @@ def _generated_log(record: Mapping[str, Any], full: bool) -> bytes:
     try:
         start = datetime.fromisoformat(meta["started_at"])
         finish = datetime.fromisoformat(meta["finished_at"])
-        if not path.name.startswith(start.strftime("run-%Y%m%dT%H%M%S-")) or not (
+        name_second = datetime.strptime(path.name[4:19], "%Y%m%dT%H%M%S")
+        start_second = start.replace(microsecond=0, tzinfo=None)
+        # Older logs used separate clock reads for the name and recorded start.
+        if start_second - name_second not in (
+            timedelta(0),
+            timedelta(seconds=1),
+        ) or not (
             start
             <= datetime.fromisoformat(provenance["started"])
             <= datetime.fromisoformat(provenance["finished"])
@@ -234,16 +255,24 @@ def classic_run(
     path: Path | None, failed: bool, jobs_dir: Path | None, full: bool
 ) -> tuple[RunRecord | None, str]:
     recorded = last_run_path(failed=failed)
+    cutoff = None
     if path:
         manifest = _document(path)
         if manifest.get("schema") != "wgsextract.result/1":
             raise ValueError("Not a saved result")
         run = RunRecord("result manifest (--run)", manifest)
         if not full:
-            return run, ""
+            return run, "missing"
         if matched := _saved_run(manifest, jobs_dir, failed):
             return matched
-    record = _document(recorded)
+        record = _document(recorded)
+    else:
+        # A refused or invalid record cannot establish that any job is newer.
+        try:
+            data, cutoff = _read_snapshot(recorded)
+        except OSError:
+            raise ValueError("Last run unavailable") from None
+        record = _decode_document(data)
     result = record.get("result")
     valid = (
         record.get("schema") == SCHEMA_ID
@@ -258,23 +287,32 @@ def classic_run(
         ):
             return run, "missing"
     else:
+        if cutoff is not None and (
+            not valid
+            or not isinstance(result, dict)
+            or not isinstance(result.get("command"), str)
+            or not result["command"].strip()
+            or result.get("schema", "wgsextract.result/1") != "wgsextract.result/1"
+        ):
+            raise ValueError("Last run unavailable")
         directory = jobs_dir or recorded.parent / "server" / "jobs"
-        cutoff = 0
-        if valid:
-            with pin_folder(recorded.parent, resolve=False) as folder:
-                cutoff = folder.lstat(recorded.name).st_mtime_ns
-        for file, job in _jobs(directory, failed, cutoff):
+        for file, job in _jobs(directory, failed, cutoff or 0):
+            if job["status"] in ("cancelled", "interrupted") and not job.get("started"):
+                continue
             manifest = job.get("result") or {}
             if (
                 not isinstance(manifest, dict)
                 or manifest.get("schema") != "wgsextract.result/1"
             ):
-                if job["status"] != "failed":
+                if job["status"] not in ("failed", "cancelled", "interrupted"):
                     continue
+                exit_code = job.get("exit_code")
+                if job["status"] == "failed":
+                    exit_code = exit_code or 1
                 manifest = {
                     "command": str(job.get("op") or "wgsextract").replace("/", " "),
-                    "status": "failed",
-                    "exit_code": job.get("exit_code") or 1,
+                    "status": job["status"],
+                    "exit_code": exit_code,
                     "error": job.get("error"),
                     "provenance": {"params": job.get("params")},
                 }

@@ -22,10 +22,9 @@ def preview(request: Mapping[str, Any]) -> dict[str, Any]:
         Path(request["jobsDir"]) if request.get("jobsDir") else None,
         mode == "full",
     )
-    if mode == "redacted":
-        log_status = ""
-        if run:
-            run.log_tail = run.log_tail[-400:]
+    if mode == "redacted" and run:
+        # Progress updates separated by bare CR count as lines for redaction.
+        run.log_tail = "\n".join(run.log_tail).splitlines()[-400:]
     if run and run.command.split(" ", 1)[0] == "report-issue":
         raise ValueError("Cannot report on a report")
     available = len(run.log_tail) if run else 0

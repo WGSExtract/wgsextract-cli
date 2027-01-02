@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -1459,6 +1460,32 @@ def test_classic_full_report_preserves_diagnostics_not_result_details(
     assert list(tmp_path.glob("*.md")) == []
 
 
+def test_classic_progress_log_counts_carriage_returns_only_for_redaction(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    job = str(uuid4())
+    record = {
+        "schema": "wgsextract.job/1",
+        "id": job,
+        "kind": "job",
+        "status": "succeeded",
+        "result": {"schema": "wgsextract.result/1", "command": "inspect"},
+    }
+    (tmp_path / f"{job}.json").write_text(json.dumps(record), encoding="utf-8")
+    lines = [f"progress {i}" for i in range(405)]
+    content = "\r".join(lines)
+    (tmp_path / f"{job}.log").write_bytes(content.encode("utf-8"))
+    request = {"jobsDir": str(tmp_path)}
+
+    assert content in preview({**request, "mode": "full"})["local"]
+    for options, count in (({}, 40), ({"logLines": "500"}, 400)):
+        local = preview({**request, **options})["local"]
+        log_text = local.split("```text\n", 1)[1].split("\n```", 1)[0]
+        assert log_text.splitlines() == lines[-count:]
+
+
 def test_classic_full_report_keeps_log_before_both_tail_limits(
     tmp_path: Path, _this_computer: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1753,8 +1780,9 @@ def test_classic_compact_result_requires_exact_projection_and_unique_run_id(
         "oversized",
     ],
 )
+@pytest.mark.parametrize("name_second", ["20260412T000000", "20260411T235959"])
 def test_classic_generated_log_requires_verified_location_and_provenance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str, name_second: str
 ) -> None:
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.issue_report.classic import preview
@@ -1772,7 +1800,7 @@ def test_classic_generated_log_requires_verified_location_and_provenance(
     monkeypatch.setitem(
         settings, "log_dir", str(tmp_path if problem == "outside" else folder)
     )
-    log = folder / ("run-20260412T000000-" + "a" * 32 + ".log")
+    log = folder / (f"run-{name_second}-" + "a" * 32 + ".log")
     if problem == "log-link":
         log.symlink_to(raw)
     else:
@@ -1820,3 +1848,383 @@ def test_classic_generated_log_requires_verified_location_and_provenance(
     report = preview({"mode": "full"})
     assert report["logStatus"] == "partial"
     assert "tail-only" in report["local"] and "not-the-selected-log" not in str(report)
+
+
+def _classic_recency_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: bool
+) -> tuple[Path, Path]:
+    from wgsextract_cli.core.config import settings
+
+    state = tmp_path / "parent" / "state"
+    state.mkdir(parents=True)
+    monkeypatch.setitem(settings, "state_directory", str(state))
+    recorded = last_run_path(failed=failed)
+    recorded.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.last-run/1",
+                "result": {
+                    "schema": "wgsextract.result/1",
+                    "command": "inspect",
+                    "exit_code": int(failed),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    jobs = tmp_path / "scheduler"
+    jobs.mkdir()
+    key = str(uuid4())
+    job = jobs / f"{key}.json"
+    job.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.job/1",
+                "kind": "job",
+                "id": key,
+                "status": "failed" if failed else "succeeded",
+                "result": {
+                    "schema": "wgsextract.result/1",
+                    "command": "reads align",
+                    "exit_code": int(failed),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    os.utime(job, (100, 100))
+    os.utime(recorded, (200, 200))
+    return recorded, job
+
+
+@pytest.mark.parametrize("mode", ["redacted", "full"])
+@pytest.mark.parametrize("failed", [False, True])
+def test_classic_recency_uses_scheduler_only_for_newer_job_or_absent_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, failed: bool
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    recorded, job = _classic_recency_sources(tmp_path, monkeypatch, failed)
+    request = {"mode": mode, "lastFailed": failed, "jobsDir": str(job.parent)}
+    assert "wgsextract inspect" in preview(request)["local"]
+    os.utime(job, (300, 300))
+    assert "wgsextract reads align" in preview(request)["local"]
+    os.utime(job, (100, 100))
+    recorded.unlink()
+    assert "wgsextract reads align" in preview(request)["local"]
+    recorded.parent.rmdir()
+    assert "wgsextract reads align" in preview(request)["local"]
+
+
+@pytest.mark.parametrize("mode", ["redacted", "full"])
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "linked-ancestor",
+        "retargeted-ancestor",
+        "relative",
+        "linked-file",
+        "denied",
+        "vanished",
+        "malformed",
+        "bad-result",
+        "unrecorded",
+    ],
+)
+def test_classic_unknown_recency_refuses_scheduler_substitution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, problem: str
+) -> None:
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.issue_report.classic import preview
+    from wgsextract_cli.core.pinned_folder import PinnedFolder
+
+    recorded, job = _classic_recency_sources(tmp_path, monkeypatch, True)
+    request = {"mode": mode, "lastFailed": True, "jobsDir": str(job.parent)}
+    if problem in {"linked-ancestor", "retargeted-ancestor"}:
+        ancestor = recorded.parent.parent
+        target = ancestor.rename(tmp_path / "original")
+        ancestor.symlink_to(target, target_is_directory=True)
+        if problem == "retargeted-ancestor":
+            ancestor.unlink()
+            empty = tmp_path / "replacement"
+            empty.mkdir()
+            ancestor.symlink_to(empty, target_is_directory=True)
+    elif problem == "relative":
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setitem(
+            settings, "state_directory", str(recorded.parent.relative_to(tmp_path))
+        )
+    elif problem == "linked-file":
+        recorded.symlink_to(recorded.rename(tmp_path / "original.json"))
+    elif problem in {"denied", "vanished"}:
+        original_open = PinnedFolder.open
+
+        def refuse(folder: PinnedFolder, name: str, flags: int) -> int:
+            if name == recorded.name:
+                raise PermissionError if problem == "denied" else FileNotFoundError
+            return original_open(folder, name, flags)
+
+        monkeypatch.setattr(PinnedFolder, "open", refuse)
+    elif problem == "malformed":
+        recorded.write_text("{", encoding="utf-8")
+    else:
+        result = {} if problem == "bad-result" else {"command": "report-issue"}
+        recorded.write_text(
+            json.dumps({"schema": "wgsextract.last-run/1", "result": result}),
+            encoding="utf-8",
+        )
+    for modified in (100, 300):
+        os.utime(job, (modified, modified))
+        with pytest.raises(ValueError, match="Last run unavailable"):
+            preview(request)
+
+
+@pytest.mark.parametrize("source", ["scheduler", "cli"])
+@pytest.mark.parametrize("status", ["partial", "missing"])
+def test_classic_redacted_preview_preserves_log_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, status: str
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    recorded, job = _classic_recency_sources(tmp_path, monkeypatch, False)
+    if source == "scheduler":
+        recorded.unlink()
+        if status == "partial":
+            job.with_suffix(".log").write_text(
+                "WGS Extract: log output truncated\nretained output", encoding="utf-8"
+            )
+    elif status == "partial":
+        record = json.loads(recorded.read_text(encoding="utf-8"))
+        record["log_tail"] = ["retained output"]
+        recorded.write_text(json.dumps(record), encoding="utf-8")
+    assert preview({"jobsDir": str(job.parent)})["logStatus"] == status
+
+
+@pytest.mark.parametrize("status", ["cancelled", "interrupted"])
+@pytest.mark.parametrize("has_result", [False, True])
+@pytest.mark.parametrize("mode", ["redacted", "full"])
+def test_classic_latest_terminal_job_and_failed_only_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    has_result: bool,
+    mode: str,
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    _, older = _classic_recency_sources(tmp_path, monkeypatch, True)
+    key = str(uuid4())
+    terminal = {
+        "schema": "wgsextract.job/1",
+        "kind": "job",
+        "id": key,
+        "status": status,
+        "started": "2026-04-12T00:00:00Z",
+        "op": "coverage",
+        "exit_code": 130,
+        "error": {"message": "Stopped before completion"},
+    }
+    if has_result:
+        terminal["result"] = {
+            "schema": "wgsextract.result/1",
+            "command": "coverage",
+            "status": status,
+            "exit_code": 130,
+        }
+    job = older.parent / f"{key}.json"
+    job.write_text(json.dumps(terminal), encoding="utf-8")
+    job.with_suffix(".log").write_text("terminal retained output", encoding="utf-8")
+    request = {"jobsDir": str(job.parent), "mode": mode}
+    report = preview(request)
+    assert "wgsextract coverage" in report["local"]
+    assert f"Result: {status}" in report["local"]
+    assert "terminal retained output" in report["local"]
+    assert "wgsextract inspect" in preview({**request, "lastFailed": True})["local"]
+
+
+@pytest.mark.parametrize("status", ["cancelled", "interrupted"])
+@pytest.mark.parametrize("compact", [False, True])
+def test_classic_saved_terminal_job_matches_retained_log(
+    tmp_path: Path, status: str, compact: bool
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    key = str(uuid4())
+    result = {
+        "schema": "wgsextract.result/1",
+        "command": "coverage",
+        "status": status,
+        "exit_code": 130,
+        "run": {"id": uuid4().hex},
+        "provenance": {
+            "started": "2026-04-12T00:00:00Z",
+            "finished": "2026-04-12T00:00:01Z",
+        },
+    }
+    job = {
+        "schema": "wgsextract.job/1",
+        "kind": "job",
+        "id": key,
+        "status": status,
+        "started": "2026-04-12T00:00:00Z",
+        "result": result,
+    }
+    (tmp_path / f"{key}.json").write_text(json.dumps(job), encoding="utf-8")
+    (tmp_path / f"{key}.log").write_text("matched terminal output", encoding="utf-8")
+    manifest = tmp_path / "saved.json"
+    if compact:
+        del result["provenance"]
+    manifest.write_text(json.dumps(result), encoding="utf-8")
+    request = {"run": str(manifest), "jobsDir": str(tmp_path), "mode": "full"}
+    report = preview(request)
+    assert report["logStatus"] == "available"
+    assert "matched terminal output" in report["local"]
+    assert preview({**request, "lastFailed": True})["logStatus"] == "missing"
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_classic_redacted_saved_result_reports_missing_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: bool
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    _, job = _classic_recency_sources(tmp_path, monkeypatch, failed)
+    record = json.loads(job.read_text(encoding="utf-8"))
+    record["result"]["provenance"] = {
+        "started": "2026-04-12T00:00:00Z",
+        "finished": "2026-04-12T00:00:01Z",
+    }
+    job.write_text(json.dumps(record), encoding="utf-8")
+    job.with_suffix(".log").write_text("selected retained output", encoding="utf-8")
+    saved = tmp_path / ("last-failed.json" if failed else "last.json")
+    saved.write_text(json.dumps(record["result"]), encoding="utf-8")
+    request = {"run": str(saved), "jobsDir": str(job.parent), "lastFailed": failed}
+    assert preview({**request, "mode": "full"})["logStatus"] == "available"
+    report = preview(request)
+    assert report["logStatus"] == "missing"
+    assert "wgsextract reads align" in report["local"]
+    # Redacted saved-result content remains unchanged: no retained log is read.
+    assert "selected retained output" not in str(report)
+    assert "No verified log" not in report["local"]
+
+
+@pytest.mark.parametrize("mode", ["redacted", "full"])
+@pytest.mark.parametrize(
+    ("name_second", "verified"),
+    [
+        ("20260412T000000", True),
+        ("20260411T235959", True),
+        ("20260411T235958", False),
+        ("20260412T000001", False),
+    ],
+)
+def test_classic_generated_log_accepts_existing_second_boundary_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    name_second: str,
+    verified: bool,
+) -> None:
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    monkeypatch.setitem(settings, "log_dir", str(tmp_path))
+    log = tmp_path / f"run-{name_second}-{'a' * 32}.log"
+    log.write_text("verified retained output", encoding="utf-8")
+    log.with_suffix(".log.provenance.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "argv": ["inspect"],
+                "started_at": "2026-04-12T00:00:00.000001+00:00",
+                "finished_at": "2026-04-12T00:00:03+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    recorded = last_run_path()
+    recorded.parent.mkdir(parents=True, exist_ok=True)
+    recorded.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.last-run/1",
+                "log_file": str(log),
+                "log_tail": ["tail-only"],
+                "result": {
+                    "command": "inspect",
+                    "provenance": {
+                        "argv": ["inspect"],
+                        "started": "2026-04-12T00:00:01+00:00",
+                        "finished": "2026-04-12T00:00:02+00:00",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = preview({"mode": mode})
+    assert report["logStatus"] == ("available" if verified else "partial")
+    assert ("verified retained output" in report["local"]) == verified
+    assert ("tail-only" in report["local"]) != verified
+
+
+@pytest.mark.parametrize("mode", ["redacted", "full"])
+@pytest.mark.parametrize("status", ["cancelled", "interrupted"])
+@pytest.mark.parametrize("started", [None, ""])
+def test_classic_latest_run_skips_terminal_job_that_never_started(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    status: str,
+    started: str | None,
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    recorded, older = _classic_recency_sources(tmp_path, monkeypatch, True)
+    recorded.unlink()
+    key = str(uuid4())
+    job = {
+        "schema": "wgsextract.job/1",
+        "kind": "job",
+        "id": key,
+        "status": status,
+        "op": "coverage",
+        "error": {"message": "Stopped before it started"},
+    }
+    if started is not None:
+        job["started"] = started
+    (older.parent / f"{key}.json").write_text(json.dumps(job), encoding="utf-8")
+    (older.parent / f"{key}.log").write_text("completion note only", encoding="utf-8")
+    report = preview({"jobsDir": str(older.parent), "mode": mode})
+    assert "wgsextract reads align" in report["local"]
+    assert "coverage" not in report["local"]
+    assert "completion note only" not in report["local"]
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled", "interrupted"])
+@pytest.mark.parametrize("exit_code", [None, 0])
+def test_classic_missing_result_exit_code_fallback_is_failed_only(
+    tmp_path: Path, status: str, exit_code: int | None
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    key = str(uuid4())
+    job = {
+        "schema": "wgsextract.job/1",
+        "kind": "job",
+        "id": key,
+        "status": status,
+        "op": "coverage",
+        "started": "2026-04-12T00:00:00Z",
+    }
+    if exit_code is not None:
+        job["exit_code"] = exit_code
+    (tmp_path / f"{key}.json").write_text(json.dumps(job), encoding="utf-8")
+    report = preview({"jobsDir": str(tmp_path), "mode": "full"})
+    expected = 1 if status == "failed" else exit_code
+    assert f"Result: {status} (exit code {expected})" in report["local"]
+    title = _issue_fields(report["url"])["title"]
+    if status == "failed":
+        assert title == "coverage failed (exit code 1)"
+    else:
+        assert title == "Problem with 'coverage'"

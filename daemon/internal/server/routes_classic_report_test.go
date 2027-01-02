@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
@@ -204,5 +205,71 @@ func TestClassicProblemReportRealPython(t *testing.T) {
 	r, _ = doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/classic/problem-report/open", map[string]any{"id": draft["id"], "confirmed": true, "mode": "full"}, hdr)
 	if r.StatusCode != 200 || opened == "" || opened != draft["url"] {
 		t.Fatal("opener did not receive preview URL")
+	}
+}
+
+// Probe publication from another goroutine at both ends of open admission.
+// A successful write lock would allow a workspace switch after validation.
+func TestClassicProblemReportOpenSerializesWorkspacePublication(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "manifest.json"), []byte(`{"id":"wgs-extract","displayName":"Fixture","pages":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var srv *Server
+	publicationAllowed := func() bool {
+		result := make(chan bool)
+		go func() {
+			ok := srv.workspaceMu.TryLock()
+			if ok {
+				srv.workspaceMu.Unlock()
+			}
+			result <- ok
+		}()
+		return <-result
+	}
+	var atTake, atOpen bool
+	opened := 0
+	var err error
+	srv, err = New(Config{
+		APIToken: testDesktopToken, BundleRoot: root, WorkspaceDir: root,
+		AppSettingsFilePath: filepath.Join(root, "settings.json"),
+		DetectNetworkCost:   func() string { return "unconstrained" },
+		OpenerLauncher: func(_ context.Context, _ opener.Command, _ opener.Options) error {
+			atOpen = publicationAllowed()
+			opened++
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ts, _ := startDesktopTestServer(t, srv)
+	hdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+	doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/network-settings", map[string]any{"consent": "accepted", "mode": "full"}, hdr)
+	snap, herr := srv.snapshotBundleForRequest(context.Background(), nil)
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	scope := classicReportScope(snap, srv.currentWorkspaceGen(), "full")
+	const link = "https://github.com/WGSExtract/wgsextract-cli/issues/new?template=bug_report.yml&title=fixture&diagnostics=synthetic"
+	id := srv.problemReportDrafts.put(link, scope)
+	stale := srv.problemReportDrafts.put(link, scope)
+	srv.problemReportDrafts.now = func() time.Time {
+		atTake = publicationAllowed()
+		return time.Now()
+	}
+	resp, data := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/classic/problem-report/open", map[string]any{"id": id, "mode": "full", "confirmed": true}, hdr)
+	if resp.StatusCode != 200 || opened != 1 {
+		t.Fatalf("open: %d %v, launches %d", resp.StatusCode, data, opened)
+	}
+	if atTake || atOpen {
+		t.Errorf("workspace publication admitted during draft consumption=%v or launcher admission=%v", atTake, atOpen)
+	}
+	// Publication is not held after admission; it invalidates the remaining draft.
+	srv.UpdateNativeJobManager(nil, true)
+	resp, data = doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/classic/problem-report/open", map[string]any{"id": stale, "mode": "full", "confirmed": true}, hdr)
+	if resp.StatusCode != 409 || opened != 1 {
+		t.Fatalf("stale open: %d %v, launches %d", resp.StatusCode, data, opened)
 	}
 }
