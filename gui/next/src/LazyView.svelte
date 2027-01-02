@@ -8,6 +8,7 @@
   let {
     loader,
     loadingLabel = "",
+    failureTitle = text.failed,
     fallback,
     failed,
     dismiss,
@@ -15,6 +16,7 @@
   }: {
     loader: LazyComponent<C>;
     loadingLabel?: string;
+    failureTitle?: string;
     fallback?: Snippet;
     failed?: Snippet;
     dismiss?: () => void;
@@ -40,7 +42,7 @@
       {#if failed}
         {@render failed()}
       {:else}
-        <StateNotice kind="failed" title={text.failed}>
+        <StateNotice kind="failed" title={failureTitle} announce="alert">
           {#snippet actions()}
             <button type="button" class="quiet" onclick={() => (attempt += 1)}>{text.retry}</button>
             {#if dismiss}

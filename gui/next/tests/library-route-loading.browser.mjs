@@ -80,9 +80,57 @@ for (const [view, name] of [
     await opener.click();
     const retry = page.getByRole("button", { name: "Try again", exact: true });
     await retry.waitFor();
+    const notice = page.locator(".state-notice[data-kind='failed']");
+    assert.equal(
+      await notice.locator("strong").textContent(),
+      view === "PersonPage" ? "Couldn’t load the person page." : "Couldn’t load the file page."
+    );
+    assert.equal(await notice.getAttribute("role"), "alert");
     await page.unroute(chunk);
     await retry.click();
     await page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
     assert.deepEqual(errors, []);
+  });
+}
+
+for (const [view, name, loading] of [
+  ["PersonPage", person.name, "Loading person page…"],
+  ["FileDetailPage", person.files[0].name, "Loading file page…"],
+]) {
+  test(`#2785: held ${view} chunk announces loading and preserves navigation focus`, async (t) => {
+    const { page, url } = await openLibrary(t);
+    await page.goto(`${url}/next/`);
+    await page.getByRole("table", { name: "Library", exact: true }).waitFor();
+    if (view === "FileDetailPage") {
+      await page.locator(".person-nav", { hasText: person.name }).click();
+      await page.getByRole("heading", { level: 1, name: person.name, exact: true }).waitFor();
+    }
+    const held = Promise.withResolvers();
+    const requested = Promise.withResolvers();
+    const chunk = new RegExp(`/assets/${view}-[^/]+\\.js$`);
+    await page.route(chunk, async (route) => {
+      requested.resolve();
+      await held.promise;
+      await route.continue();
+    });
+    try {
+      const opener =
+        view === "PersonPage"
+          ? page.locator(".person-nav", { hasText: person.name })
+          : page.locator("a.file-title-link", { hasText: person.files[0].name });
+      await opener.click();
+      await requested.promise;
+      const state = page.locator(".loading-state");
+      await state.waitFor();
+      assert.equal(await state.getAttribute("role"), "status");
+      assert.equal(await state.locator(".loading-label").textContent(), loading);
+      await page.waitForFunction(() => document.activeElement?.id === "main-content");
+      held.resolve();
+      await page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "main-content");
+    } finally {
+      held.resolve();
+      await page.unroute(chunk);
+    }
   });
 }

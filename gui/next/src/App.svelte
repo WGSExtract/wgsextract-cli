@@ -1224,7 +1224,11 @@
             {#if resolved.file}
               {@const activeFile = resolved.file}
               {#key activeFile.id}
-                <LazyView loader={FileDetailPageRoute} loadingLabel={text.loading}>
+                <LazyView
+                  loader={FileDetailPageRoute}
+                  loadingLabel={message("next.shell.loadingFile")}
+                  failureTitle={message("next.shell.fileFailed")}
+                >
                   {#snippet children(FileDetailPage)}
                     <FileDetailPage
                       file={activeFile}
@@ -1248,7 +1252,11 @@
             {:else if resolved.selection}
               {@const person = resolved.selection}
               {@const work = rail.byPerson.get(person.id)}
-              <LazyView loader={PersonPageRoute} loadingLabel={text.loading}>
+              <LazyView
+                loader={PersonPageRoute}
+                loadingLabel={message("next.shell.loadingPerson")}
+                failureTitle={message("next.shell.personFailed")}
+              >
                 {#snippet children(PersonPage)}
                   <PersonPage
                     {person}

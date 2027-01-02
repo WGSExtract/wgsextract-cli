@@ -5306,6 +5306,7 @@
 "next.shell.fileActions" = "Ações para %{name}"  # i18n-source-hash:fd531094
 "next.shell.fileCount.one" = "%{count} arquivo"  # i18n-source-hash:765010c6
 "next.shell.fileCount.other" = "%{count} arquivos"  # i18n-source-hash:414672a7
+"next.shell.fileFailed" = "Não foi possível carregar a página do arquivo."  # i18n-source-hash:8a7288b0
 "next.shell.fileRestored" = "Arquivo restaurado na biblioteca."  # i18n-source-hash:1b1aff87
 "next.shell.fileUnlisted" = "Removido do genoma. O arquivo permanece no disco."  # i18n-source-hash:a87359fe
 "next.shell.filesHeading" = "Arquivos"  # i18n-source-hash:6ce6c512
@@ -5343,6 +5344,8 @@
 "next.shell.lineageQuality" = "Qualidade informada: %{quality}"  # i18n-source-hash:319a7ccf
 "next.shell.linkAmbiguous" = "Este link corresponde a mais de um item na biblioteca. Abra-o novamente a partir da biblioteca."  # i18n-source-hash:59f02d9b
 "next.shell.loading" = "Carregando biblioteca…"  # i18n-source-hash:78df555a
+"next.shell.loadingFile" = "Carregando a página do arquivo…"  # i18n-source-hash:72d4cea1
+"next.shell.loadingPerson" = "Carregando a página da pessoa…"  # i18n-source-hash:b618870f
 "next.shell.local" = "Este computador"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Criado a partir destes arquivos"  # i18n-source-hash:16c51db8
 "next.shell.makeAvailableFirst" = "Disponibilize %{name} neste dispositivo primeiro."  # i18n-source-hash:30a8c43c
@@ -5387,6 +5390,7 @@
 "next.shell.people" = "Pessoas"  # i18n-source-hash:b37554f6
 "next.shell.peopleCount.one" = "%{count} pessoa"  # i18n-source-hash:ea1ece31
 "next.shell.peopleCount.other" = "%{count} pessoas"  # i18n-source-hash:1db8320b
+"next.shell.personFailed" = "Não foi possível carregar a página da pessoa."  # i18n-source-hash:58a7297f
 "next.shell.personFolder" = "Pasta:"  # i18n-source-hash:57cb579c
 "next.shell.personName" = "Nome da nova pessoa"  # i18n-source-hash:10289172
 "next.shell.personNoFiles" = "Nenhum arquivo listado para esta pessoa."  # i18n-source-hash:0c837388
