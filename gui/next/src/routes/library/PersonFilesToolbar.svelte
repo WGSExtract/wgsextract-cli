@@ -156,7 +156,7 @@
     align-items: center;
     gap: 6px;
   }
-  .danger-btn {
+  .danger-btn:not(:disabled) {
     color: var(--c-danger);
     border-color: color-mix(in srgb, var(--c-danger) 45%, var(--c-border));
   }

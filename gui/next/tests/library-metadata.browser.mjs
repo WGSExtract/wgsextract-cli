@@ -1097,3 +1097,37 @@ test("#3170: entry-local read diagnostics explain defaults and unresolved choice
     fullPage: true,
   });
 });
+
+test("#2785: busy person file removal uses the same disabled colors as other toolbar actions", async (t) => {
+  await startMetadataFixture();
+  const [url, browser] = await runConcurrent([getSharedPreviewUrl(), launchBrowser(t)]);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  t.after(() => page.close());
+  await page.goto(`${url}/next/`);
+  await page.locator(".person-nav", { hasText: "Alice Sample" }).click();
+  await page.getByRole("heading", { name: "Alice Sample", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+  await page.getByLabel("Select alice_realigned.bam", { exact: true }).check();
+  const held = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  await page.route("**/v1/library/files/origin", async (route) => {
+    requested.resolve();
+    await held.promise;
+    await route.continue();
+  });
+  try {
+    await page.getByRole("button", { name: "Mark as lab original", exact: true }).click();
+    await requested.promise;
+    const remove = page.locator(".person-files-toolbar .danger-btn");
+    const normal = page.getByRole("button", { name: "Mark as generated", exact: true });
+    assert.equal(await remove.isDisabled(), true);
+    assert.equal(await normal.isDisabled(), true);
+    const colors = (element) => {
+      const style = globalThis.getComputedStyle(element);
+      return { color: style.color, border: style.borderTopColor };
+    };
+    assert.deepEqual(await remove.evaluate(colors), await normal.evaluate(colors));
+  } finally {
+    held.resolve();
+  }
+  await page.getByText("Marked 1 file as lab.", { exact: true }).waitFor();
+});
