@@ -1,17 +1,20 @@
-# Classic UI Retirement Criteria
+# Classic UI support decision
 
-> **Status:** Draft parity checklist and proposed freeze criteria (GUI-10).
-> Activating a Classic feature freeze or removing `/classic/` requires explicit
-> owner sign-off.
+> **Status:** Retirement dropped from GUI-10 in [#2785](https://github.com/WGSExtract/wgsextract-cli/issues/2785).
+> On 2026-12-23, the owner decided not to retire Classic. Classic stays supported.
+> This supersedes the draft freeze and removal criteria previously recorded here.
 
-The Svelte New UI (`gui/next/`, served at `/next/`) is now the default desktop
+The Svelte New UI (`gui/next/`, served at `/next/`) is the default desktop
 interface unless a user saves `ui = "classic"` or passes `--ui classic`
-(`daemon/internal/server/routes_assets.go`). Maintaining both UIs in parallel
-doubles test, localization, and review churn. This document records what
-Classic (`gui/app/web/src/client/`) still provides relative to the New UI and
-the objective criteria for freezing and eventually retiring Classic.
+(`daemon/internal/server/routes_assets.go`). Classic
+(`gui/app/web/src/client/`, served at `/classic/`) remains supported; the
+New UI being the default does not imply a Classic feature freeze or retirement.
 
-## Parity checklist
+## Capability comparison
+
+The following comparison is retained from the retirement draft as background,
+not as current parity certification or gates for retiring Classic. The generic
+third-party bundle scope question is separate from the decision to keep Classic.
 
 | Capability | Classic (`/classic/`) | New UI (`/next/`) | Gap / Notes |
 | --- | --- | --- | --- |
@@ -21,28 +24,7 @@ the objective criteria for freezing and eventually retiring Classic.
 | Jobs, live progress, logs, reruns, alternate output, history removal | Classic job status strip & terminal stream | Shared global SSE Jobs store, incremental log tail, failure advice, step timeline | Parity reached |
 | Reference genomes & reference data | Bundle prerequisite pages & install tables | Native Reference genomes & Reference data pages with consent dialogs | Parity reached |
 | Installed programs & setup | Classic setup & prerequisites modal | Native Installed programs & onboarding setup flow | Parity reached |
-| Built-in Genome Viewer (`igv.js`) & offline Gene Page | Hosted inside Classic client (`app/web/src/client/viewer*`, `gene-page*`) | Embedded/routed via `ViewerView.svelte` and Gene task route | Verify standalone packaging if Classic shell is removed |
+| Built-in Genome Viewer (`igv.js`) & offline Gene Page | Hosted inside Classic client (`app/web/src/client/viewer*`, `gene-page*`) | Embedded/routed via `ViewerView.svelte` and Gene task route | Shared Classic-hosted assets |
 | Settings, workspace moves, remote access, privacy/consent, Report issue | Classic settings page | Native Settings, Remote Access, Report issue pages | Parity reached |
 | Arbitrary third-party JSON bundle conformance (`tests/conformance/*`) | Generic JSON bundle renderer | WGS Extract–specific views | **Classic-only:** generic bundle runner (decide whether third-party bundles remain in scope for v1.0) |
 | Custom JS data-source transform modules in external bundles | Supported by Classic page renderer | Not used by New UI | **Classic-only:** tied to generic bundle renderer decision |
-
-## Proposed phase gates
-
-### Gate 1 — Freeze Classic (owner approval required)
-
-1. Confirm whether third-party generic JSON bundles remain a v1.0 deliverable
-   or move out of scope for the desktop app.
-2. Confirm no open release-blocker regressions exist in the New UI across
-   Windows, macOS, and Linux (including Genome Viewer and Gene Page).
-3. Once approved, freeze `gui/app/web/src/client/` to security, crash, and
-   data-loss fixes only; stop adding new feature parity work or routine
-   refactors to Classic.
-
-### Gate 2 — Remove Classic UI (future major/minor release, owner approval required)
-
-1. One full shipped release cycle with the New UI as default and Classic frozen
-   without user-reported workflow blockers requiring Classic fallback.
-2. Extract any still-shared viewer/picker modules (`browser-path-picker.ts`,
-   IGV/Gene Page assets) out of `gui/app/web/src/client/` into shared modules.
-3. Announce removal in release notes and migrate saved `ui = "classic"`
-   settings cleanly to `next`.

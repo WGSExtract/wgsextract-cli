@@ -12,7 +12,7 @@ documentation for WGS Extract GUI.
 | Guide | Contents |
 | --- | --- |
 | [Architecture](architecture.md) | App runtime layers (shared TS, local Go daemon, Svelte New UI, Classic client, Tauri shell) and the **CLI vs. Desktop App privacy & network boundary** |
-| [Classic UI retirement criteria](classic-retirement.md) | Parity checklist between Classic and the New UI and proposed freeze/retirement criteria |
+| [Classic UI support decision](classic-retirement.md) | Owner decision to keep Classic supported, with the draft's capability comparison retained as background |
 | [Post-v0.6.3 feature details](wgsextract-post-v063.md) | Workflow controls, platform constraints, and feature notes for the WGSExtract bundle |
 
 ## Setup, packaging, and site
