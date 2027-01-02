@@ -104,7 +104,7 @@ standalone repair:
 | Pin | Completed integration qualification |
 | --- | --- |
 | `phasing` (#3244) | `call phase --haplotag` tests with real LongPhase: 58 passed, no skips; realistic direct phasing and haplotag comparisons on HG002 ONT |
-| `clair3` (#3206) | Stage A and whole-chr20 native launcher runs with LongPhase explicitly enabled and bundled PyPy, without a LongPhase executable override; project-lock checks remain required |
+| `clair3` (#3206) | Stage A and whole-chr20 native launcher runs with LongPhase explicitly enabled and bundled PyPy, without a LongPhase executable override; direct stage A phasing at two and four threads also matches the qualified output in the project-locked LLVM OpenMP environment |
 
 The published archive was rebuilt from the production recipe and upstream
 source, then checked with fresh scratch installs and host OpenSSL 4 hidden.
@@ -146,3 +146,8 @@ The repaired package is published as `linux-longphase-2`. The CLI still refuses
 
 Increment the recipe's build number when changing its packaged tests.
 Rattler-Build can reuse cached tests for the same package build.
+
+For an existing Linux ARM64 Clair3 environment, run
+`pixi install --locked -e clair3` before enabling LongPhase in the native
+launcher. WhatsHap remains the default; the launcher bypasses the CLI checks
+that refuse the broken package.

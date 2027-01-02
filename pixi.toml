@@ -225,6 +225,9 @@ platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
 [feature.clair3.dependencies]
 clair3 = ">=2.0.6,<3"
 
+[feature.clair3.target.linux-aarch64.dependencies]
+longphase = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-longphase-2/longphase-2.1.1-linuxaarch64_wgse_4.conda", sha256 = "8eecb8bfe7f388e07db4fddd071e0c2eb022726d80afcd91d7239abaed424eae" }
+
 # The pinned patched caller requires the Clair3 2.0.6 native library.
 [feature.clair3-mps]
 platforms = ["osx-arm64"]

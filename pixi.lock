@@ -726,7 +726,6 @@ environments:
       linux-aarch64:
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/clair3-2.0.6-py311hd08e9f5_0.conda
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/htslib-1.25-h190289e_0.conda
-      - conda: https://conda.anaconda.org/bioconda/linux-aarch64/longphase-2.1.1-h02b7777_0.conda
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/pysam-0.24.1-py311hf084b4d_0.conda
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/pyvcf3-1.0.4-py311he810f1b_0.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/samtools-1.25-h391949c_0.conda
@@ -866,6 +865,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/xopen-2.1.0-pyh707e725_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-4.1.2-pyh5ded981_0.conda
+      - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-longphase-2/longphase-2.1.1-linuxaarch64_wgse_4.conda
       osx-arm64:
       - conda: https://conda.anaconda.org/bioconda/noarch/pyfaidx-0.9.4-pyhdfd78af_0.conda
       - conda: https://conda.anaconda.org/bioconda/osx-arm64/clair3-2.0.6-py311h9aa1f4a_0.conda
@@ -13104,23 +13104,6 @@ packages:
     - kalign2 >=2.4,<3.0a0
   size: 114067
   timestamp: 1733851163280
-- conda: https://conda.anaconda.org/bioconda/linux-aarch64/longphase-2.1.1-h02b7777_0.conda
-  sha256: d092300074357df086cc6b1cec194c3580e7c8d064cf0d85ff986148b7e936b8
-  md5: 3faf4c7fb38dfd9a17308c2705cb7732
-  depends:
-  - bzip2 >=1.0.8,<2.0a0
-  - libcurl >=8.23.0,<9.0a0
-  - libgcc >=14
-  - liblzma >=5.8.3,<6.0a0
-  - libstdcxx >=14
-  - libzlib >=1.3.2,<2.0a0
-  license: GPL-3.0-only
-  license_family: GPL3
-  run_exports:
-    weak:
-    - longphase >=2.1.1,<3.0a0
-  size: 8627054
-  timestamp: 1792120791128
 - conda: https://conda.anaconda.org/bioconda/linux-aarch64/longtr-1.2-h1e84f2d_1.conda
   sha256: fdb7f77cb493404bb9afb82593675a76977d7337e644a9392a196cc1a06bb4ef
   md5: 45200d2dbfdb2ff7eb08316077e63b52

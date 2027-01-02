@@ -31,3 +31,26 @@ def test_3244_phasing_pin_and_lock_use_qualified_longphase() -> None:
     assert packages[0]["sha256"] == LONGPHASE_SHA256
     assert "openssl >=3.6.5,<4.0a0" in packages[0]["depends"]
     assert "_openmp_mutex >=4.5" in packages[0]["depends"]
+
+
+def test_3206_clair3_pin_and_lock_use_qualified_longphase() -> None:
+    manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
+    target = manifest["feature"]["clair3"].get("target", {}).get("linux-aarch64", {})
+    assert target.get("dependencies", {}).get("longphase") == {
+        "url": LONGPHASE_URL,
+        "sha256": LONGPHASE_SHA256,
+    }
+
+    lock = yaml.safe_load((ROOT / "pixi.lock").read_text(encoding="utf-8"))
+    selected = lock["environments"]["clair3"]["packages"]["linux-aarch64"]
+    assert [item for item in selected if "/longphase-" in item.get("conda", "")] == [
+        {"conda": LONGPHASE_URL}
+    ]
+    assert not any("h02b7777_0" in item.get("conda", "") for item in selected)
+    packages = [
+        package for package in lock["packages"] if package.get("conda") == LONGPHASE_URL
+    ]
+    assert len(packages) == 1
+    assert packages[0]["sha256"] == LONGPHASE_SHA256
+    assert "openssl >=3.6.5,<4.0a0" in packages[0]["depends"]
+    assert "_openmp_mutex >=4.5" in packages[0]["depends"]

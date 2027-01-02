@@ -702,10 +702,12 @@ DeepVariant stays the default. Results on all of chr20 are under
 full-alignment calling. To try LongPhase, pass
 `--use_longphase_for_intermediate_phasing=True` to the **native Clair3
 launcher**, not to `wgsextract call small --caller clair3`. Native invocations
-bypass WGS Extract's preflight. **On Linux ARM64, leave this flag unset** to keep
-WhatsHap: the `clair3` Pixi environment still installs LongPhase 2.1.1 build
-`h02b7777_0`, which hangs while parsing options ([#3206, Clair3 on Linux
-ARM64](https://github.com/WGSExtract/wgsextract-cli/issues/3206)).
+bypass WGS Extract's preflight. On Linux ARM64, first run
+`pixi install --locked -e clair3` to update an existing environment to the repaired
+LongPhase build. An old environment can still contain `h02b7777_0`, which hangs
+while parsing options ([#3206, Clair3 on Linux
+ARM64](https://github.com/WGSExtract/wgsextract-cli/issues/3206)). WhatsHap remains
+the default; LongPhase is opt-in.
 
 On Apple Silicon, the native `wgse-clair3` launcher also accepts
 `--device=mps --use_gpu=False` to keep the streaming pipeline.
@@ -747,6 +749,28 @@ LongPhase reference records, of which **3,078,909** matched in every column.
 The lower indel F1 with LongPhase has not been shown to fall within run-to-run
 variation. These ONT results do not establish a whole-genome saving or
 qualify a PacBio default.
+
+A Linux ARM64 repeat with repaired LongPhase build 4 used HG002 ONT R10.4.1
+whole chr20, the matching v400 model and four threads on one 4 KiB-page machine.
+WhatsHap and LongPhase took **606 and 494 s** end to end; the intermediate
+phasing jobs took **132 and 18 s**. Peak memory **including file cache** was
+**5.77 and 7.00 GB** (+21.3%); sampled process memory was **3.48 and 3.85 GB**
+(+10.6%). There was only one run per phaser, not in alternating order, so these
+figures do not establish a speed or memory difference caused by the phaser.
+Sampling can miss short process-memory peaks.
+
+Scores below use **exact-allele matching with bcftools** in the GIAB v4.2.1
+confident regions, not RTG `vcfeval`; they are **not comparable with the RTG
+tables above**.
+
+| Phaser | SNV precision / recall / F1 | Indel precision / recall / F1 |
+| --- | --- | --- |
+| WhatsHap | 0.9986 / 0.9968 / 0.9977 | 0.9135 / 0.8285 / 0.8689 |
+| LongPhase | 0.9987 / 0.9971 / 0.9979 | 0.9110 / 0.8268 / 0.8669 |
+
+LongPhase produced 3,722 more gVCF reference records. The lower indel F1 has not
+been tested against run-to-run variation. These results do not qualify a
+whole-genome or PacBio default, or 16 or 64 KiB-page Linux ARM64 kernels.
 
 ## Structural variants
 
