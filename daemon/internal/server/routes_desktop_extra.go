@@ -1451,6 +1451,14 @@ func (s *Server) handleNextProblemReportPreview(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleNextProblemReportOpen(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	s.openProblemReport(w, r, info, false)
+}
+
+func (s *Server) handleClassicProblemReportOpen(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	s.openProblemReport(w, r, info, true)
+}
+
+func (s *Server) openProblemReport(w http.ResponseWriter, r *http.Request, info requestAuthInfo, classic bool) {
 	if !s.requireDesktopRoute(w, r, info) {
 		return
 	}
@@ -1466,6 +1474,7 @@ func (s *Server) handleNextProblemReportOpen(w http.ResponseWriter, r *http.Requ
 		Confirmed any `json:"confirmed"`
 		ID        any `json:"id"`
 		ReturnURL any `json:"returnUrl"`
+		Mode      any `json:"mode"`
 	}
 	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
 		writeHTTPError(w, herr, false)
@@ -1489,7 +1498,21 @@ func (s *Server) handleNextProblemReportOpen(w http.ResponseWriter, r *http.Requ
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Expected a non-empty id.", Code: "usage"}, false)
 		return
 	}
-	draftURL, ok := s.problemReportDrafts.take(id, s.activeBundleRoot())
+	scope := s.activeBundleRoot()
+	if classic {
+		snap, herr := s.snapshotBundleForRequest(r.Context(), r)
+		if herr != nil {
+			writeHTTPError(w, herr, false)
+			return
+		}
+		mode, _ := body.Mode.(string)
+		if returnURL || (mode != "redacted" && mode != "full") {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid report options.", Code: "usage"}, false)
+			return
+		}
+		scope = classicReportScope(snap, s.currentWorkspaceGen(), mode)
+	}
+	draftURL, ok := s.problemReportDrafts.take(id, scope)
 	if !ok {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Report preview expired.", Code: "expired"}, false)
 		return

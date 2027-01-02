@@ -456,3 +456,19 @@ class Redactor:
 
     def summary(self) -> dict[str, int]:
         return {kind: n for kind, n in sorted(self.counts.items()) if n}
+
+
+class OriginalValues:
+    """Keep the existing diagnostic fields as recorded, only for a full Classic preview."""
+
+    def text(self, value: object, *, results: bool = True) -> str:
+        return str(value)
+
+    def path(self, value: str) -> str:
+        return value
+
+    def argv(self, argv: Sequence[str]) -> list[str]:
+        return list(argv)
+
+    def summary(self) -> dict[str, int]:
+        return {}

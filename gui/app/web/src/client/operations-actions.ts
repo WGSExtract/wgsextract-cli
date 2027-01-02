@@ -1,5 +1,6 @@
 import { contextValue, displayCommand, firstPathValue, placeholdersIn } from "../../../shared/rendering.js";
 import { errorMessage, resolveText } from "./model.js";
+import { chooseProblemReport } from "./problem-report.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { api, apiStream } from "./api.js";
@@ -43,6 +44,11 @@ export async function runAction(
 ) {
     const bundle = captureBundleToken();
     if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
+    if (state.manifest?.id === "wgs-extract" && reference.pageID === "settings" && reference.sectionID === "report-issue"
+        && action.command?.arguments?.[0] === "report-issue") {
+        chooseProblemReport(action, context, reference);
         return;
     }
     const { confirm } = action;

@@ -28,7 +28,15 @@ export function bindRenderedEvents(app: HTMLElement) {
             button.disabled = Boolean(pending.requiredText && target.value !== pending.requiredText);
         }
     });
-    app.querySelector("[data-confirm-run]")?.addEventListener("click", confirmPending);
+    const pending = state.pendingConfirmation;
+    app.querySelectorAll<HTMLInputElement>("[data-report-mode]").forEach((radio) => {
+        radio.addEventListener("change", () => {
+            if (pending?.reportMode && radio.checked) pending.reportMode = radio.value === "full" ? "full" : "redacted";
+        });
+    });
+    app.querySelector("[data-confirm-run]")?.addEventListener("click", () => {
+        if (pending === state.pendingConfirmation) void confirmPending();
+    });
     app.querySelector("[data-already-run-cancel]")?.addEventListener("click", cancelPendingAlreadyRun);
     app.querySelector("[data-already-run-force]")?.addEventListener("click", () => void forceRunPendingAlreadyRun());
     bindAlreadyRunFocus(app, cancelPendingAlreadyRun);
