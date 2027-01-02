@@ -150,6 +150,7 @@ export interface ReadLibraryOptions {
 }
 
 export type LibraryReadResult = Library & {
+  pickerScope?: string;
   disks: Disk[];
   stale: boolean;
 };
@@ -196,6 +197,7 @@ export async function readLibrary(
     unassigned: library.unassigned.map(displayFile),
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
+    pickerScope: remote || stale ? undefined : (libraryResponse.headers?.get("x-wgse-picker-scope") ?? undefined),
     root_diagnostics: library.root_diagnostics,
     truncated: library.truncated === true,
     disks,

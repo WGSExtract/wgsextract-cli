@@ -1,4 +1,4 @@
-"""Part of #3233: explicit CLI naming and its saved-pair fastp exception."""
+"""Numeric Trim Galore discovery and CLI naming for explicit and library pairs."""
 
 import json
 import random
@@ -58,6 +58,62 @@ def test_fastp_direct_api_retains_base_output_name(tmp_path):
     result = api.qc.fastp(api.FastpParams(r1=r1, r2=r2, outdir=out, threads=1))
     assert result.exit_code == 0
     assert (out / "run.sample_1_val_1_fp_1.fastq.gz").is_file()
+
+
+@needs_tools("fastp", "minimap2", "samtools")
+@pytest.mark.parametrize("operation", ["fastp", "align"])
+def test_inferred_genome_numeric_repeat_preserves_run_name(tmp_path, operation):
+    root = tmp_path / "library"
+    sample = root / "Sample"
+    sample.mkdir(parents=True)
+    ref, r1, r2 = reads(sample)
+    settings = tmp_path / "config.toml"
+    settings.write_text(
+        tomli_w.dumps(
+            {"mygenomes_library": str(root), "state_directory": str(tmp_path / "state")}
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    command = (
+        ["qc", "fastp"]
+        if operation == "fastp"
+        else [
+            "reads",
+            "align",
+            "--ref",
+            str(ref),
+            "--aligner",
+            "minimap2",
+            "--platform",
+            "illumina",
+            "--native-aligners",
+            "off",
+        ]
+    )
+    assert not (sample / "genome-config.toml").exists()
+    code, stdout, stderr = run_cli(
+        [
+            "--config",
+            str(settings),
+            *command,
+            "--genome",
+            "Sample",
+            "--threads",
+            "1",
+            "--outdir",
+            str(out),
+            "--json",
+        ]
+    )
+    assert code == 0, (stdout, stderr)
+    inputs = {item["role"]: Path(item["path"]) for item in json.loads(stdout)["inputs"]}
+    assert (inputs["fastq_r1"], inputs["fastq_r2"]) == (r1, r2)
+    suffixes = (
+        ["fp_1.fastq.gz", "fp_2.fastq.gz"] if operation == "fastp" else ["aligned.bam"]
+    )
+    for suffix in suffixes:
+        assert (out / f"run.R1.sample_val_1_{suffix}").is_file()
 
 
 @needs_tools("fastp")
@@ -189,7 +245,7 @@ def test_alignment_cli_plan_and_output_agree_without_changing_headers(
 @pytest.mark.parametrize(
     "names,expected",
     [
-        (["sample_1_val_1.fq", "sample_2_val_2.fq"], []),
+        (["sample_1_val_1.fq", "sample_2_val_2.fq"], [(0, 1)]),
         (["patient_1_val_1.fq", "patient_1_val_2.fq"], [(0, 1)]),
         (
             [
@@ -203,7 +259,7 @@ def test_alignment_cli_plan_and_output_agree_without_changing_headers(
         (["patient_1_val_1.fq", "patient_2_val_2.fq", "patient_1_val_2.fq"], [(0, 2)]),
     ],
 )
-def test_reviewer_examples_retain_base_automatic_pairs(tmp_path, names, expected):
+def test_numeric_repeat_discovery_prefers_literal_pairs(tmp_path, names, expected):
     files = []
     for name in names:
         path = tmp_path / name
@@ -214,17 +270,24 @@ def test_reviewer_examples_retain_base_automatic_pairs(tmp_path, names, expected
     assert [
         (files.index(c.r1), files.index(c.r2)) for c in choices if c.r1 and c.r2
     ] == expected
-    if not expected:
-        saved = resolve_read_set(
-            ReadSetRequest(tuple(files), saved=ReadChoice(files[0]))
-        )
-        assert saved.status == "single_end"
-        assert saved.selected.r2 is None
-        explicit = resolve_read_set(
-            ReadSetRequest(tuple(files), saved=ReadChoice(*files))
-        )
-        assert explicit.status == "complete_pair"
-        assert "names_unverified" in explicit.warnings
+
+
+@pytest.mark.parametrize("source", ["saved", "explicit"])
+def test_numeric_repeat_anchors_and_pair_warnings_are_unchanged(tmp_path, source):
+    r1, r2 = tmp_path / "sample_1_val_1.fq", tmp_path / "sample_2_val_2.fq"
+    r1.touch()
+    r2.touch()
+    files = (observe_read(r1), observe_read(r2))
+    for choice, status in [
+        (ReadChoice(files[0]), "single_end"),
+        (ReadChoice(None, files[1]), "missing_mate"),
+        (ReadChoice(*files), "complete_pair"),
+    ]:
+        result = resolve_read_set(ReadSetRequest(files, **{source: choice}))
+        assert result.status == status
+        assert result.selected == choice
+        if status == "complete_pair":
+            assert "names_unverified" in result.warnings
 
 
 @pytest.mark.parametrize(
@@ -377,7 +440,7 @@ def test_pet_cli_explicit_output_and_api_base_output(tmp_path):
     assert (tmp_path / "api" / "run.sample_1_val_1_dog.bam").is_file()
 
 
-def test_library_edits_do_not_gain_numeric_repeat_inference(tmp_path):
+def test_library_numeric_repeat_discovery_respects_subsequent_edits(tmp_path):
     from wgsextract_cli.core.mygenomes.catalog import CatalogFile, Entry
     from wgsextract_cli.core.mygenomes.plan import (
         add_files,
@@ -390,7 +453,7 @@ def test_library_edits_do_not_gain_numeric_repeat_inference(tmp_path):
     folder.mkdir()
     item = Entry("entry", folder, "Entry")
     add_files(item, [CatalogFile(r1, "fastq", "lab"), CatalogFile(r2, "fastq", "lab")])
-    assert item.primary == {}
+    assert item.primary == {"fastq_r1": r1, "fastq_r2": r2}
     set_primary_defaults(item, (r1,))
     assert item.primary == {"fastq_r1": r1}
     literal = tmp_path / "run.R1.sample_1_val_2.fq"
@@ -403,7 +466,7 @@ def test_library_edits_do_not_gain_numeric_repeat_inference(tmp_path):
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_import_plan_order_retains_base_numeric_ambiguity(tmp_path, reverse):
+def test_import_plan_order_keeps_numeric_repeat_with_its_owner(tmp_path, reverse):
     from wgsextract_cli.core.mygenomes.catalog import entry
     from wgsextract_cli.core.mygenomes.plan import apply_plan
 
@@ -424,4 +487,4 @@ def test_import_plan_order_retains_base_numeric_ambiguity(tmp_path, reverse):
         },
         root,
     )
-    assert entry("A", root).primary == {}
+    assert entry("A", root).primary == {"fastq_r1": r1, "fastq_r2": r2}

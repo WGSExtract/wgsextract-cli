@@ -34,8 +34,8 @@ def _post_parse_fastp(
 ) -> None:
     typed = set(getattr(args, "_explicit_dests", ()))
     args._explicit_read_pair = {"r1", "r2"}.issubset(typed)
-    # Numeric-repeat families cannot be paired by inference. With --genome and
-    # neither mate flag, a resolved numeric pair therefore has both mates saved.
+    # The run-name correction applies to an unoverridden --genome pair,
+    # whether the library saved it earlier or discovered it on this run.
     args._saved_read_pair = bool(getattr(args, "genome", None)) and not (
         {"r1", "r2"} & typed
     )

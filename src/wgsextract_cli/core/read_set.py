@@ -12,7 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
-ReadRole = Literal["r1", "r2", "unlabelled", "alignment", "pacbio_reads"]
+from wgsextract_cli.core.read_names import ReadRole, numeric_repeat
+
 Availability = Literal["available", "missing", "online_only", "unknown"]
 ChoiceOrigin = Literal["explicit_run", "saved_legacy", "explicit_default", "inferred"]
 ReadSetWarning = Literal["identity_unverified", "names_unverified"]
@@ -167,6 +168,31 @@ def _anchored(
     return _check_choice(pairs[0], excluded)
 
 
+def _numeric_repeat_mates(
+    inventory: tuple[ReadCandidate, ...],
+) -> dict[ReadCandidate, ReadCandidate]:
+    # Count the entire family before pairing. A mismatched repeat may be a
+    # literal sample number, so neither it nor a duplicate can be discarded.
+    groups: dict[tuple[str, str], list[tuple[ReadCandidate, ReadRole]]] = {}
+    for file in inventory:
+        if file.role not in {"r1", "r2"} or not file.extension:
+            continue
+        repeat = numeric_repeat(file.family)
+        if repeat:
+            family, original = repeat
+            groups.setdefault((file.folder, family), []).append((file, original))
+    mates = {}
+    for group in groups.values():
+        if len(group) != 2 or any(file.role != original for file, original in group):
+            continue
+        (first, _), (second, _) = group
+        if first.role != second.role and first.extension == second.extension:
+            if first.role == "r2":
+                first, second = second, first
+            mates[first] = second
+    return mates
+
+
 def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
     """Resolve a coupled choice without reading files or proposing config writes.
 
@@ -196,8 +222,11 @@ def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
     inventory = lab or inventory
     if not inventory:
         return ReadSetResolution("none")
+    repeats = _numeric_repeat_mates(inventory)
     resolutions = [
-        _anchored(ReadChoice(f, origin="inferred"), inventory, request.excluded)
+        _anchored(
+            ReadChoice(f, repeats.get(f), "inferred"), inventory, request.excluded
+        )
         for f in inventory
         if f.role != "r2"
     ]

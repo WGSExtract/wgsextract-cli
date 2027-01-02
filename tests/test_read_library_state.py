@@ -310,34 +310,33 @@ def test_shared_read_filename_sets(case, tmp_path):
     files = []
     for name in case["files"]:
         path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
         path.write_bytes(b"reads")
         files.append(observe_read(path))
-    result = resolve_read_set(ReadSetRequest(tuple(files)))
-    assert result.status == case["status"]
-    if case["status"] == "complete_pair":
-        assert result.selected.r1 == files[0]
-        assert result.selected.r2 == files[1]
-    else:
-        assert result.selected is None
-        assert all(
-            choice.r2 is None
-            or (
-                choice.r1 is not None
-                and choice.r1.role == "r1"
-                and choice.r2.role == "r2"
+    for inventory in (tuple(files), tuple(reversed(files))):
+        result = resolve_read_set(ReadSetRequest(inventory))
+        assert result.status == case["status"]
+        if case["status"] == "complete_pair":
+            assert result.selected.r1 == files[0]
+            assert result.selected.r2 == files[1]
+        else:
+            assert result.selected is None
+        choices = result.candidates or (result.selected,)
+        assert (
+            sorted(
+                [files.index(c.r1), files.index(c.r2)] for c in choices if c.r1 and c.r2
             )
-            for choice in result.candidates
+            == case["pairs"]
         )
-    anchored = resolve_read_set(
-        ReadSetRequest(tuple(files), saved=ReadChoice(files[0]))
-    )
-    if case["name"] == "four-chunk-set":
+        anchored = resolve_read_set(
+            ReadSetRequest(inventory, saved=ReadChoice(files[0]))
+        )
         assert anchored.selected.r1 == files[0]
-        assert anchored.selected.r2 == files[2]
-    elif case["status"] == "ambiguous":
-        assert anchored.status == "single_end"
-        assert anchored.selected.r1 == files[0]
-        assert anchored.selected.r2 is None
+        if "anchor" in case:
+            assert anchored.selected.r2 == files[case["anchor"]]
+        else:
+            assert anchored.status == "single_end"
+            assert anchored.selected.r2 is None
 
 
 @pytest.mark.parametrize(

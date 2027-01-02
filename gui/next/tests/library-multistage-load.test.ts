@@ -170,3 +170,24 @@ test("readLibrary preserves scan truncation for both local and remote consumers"
     }
   }
 });
+
+test("#3277: only a fresh local Library read carries the workspace picker scope", async () => {
+  const controller = new AbortController();
+  await withMockBrowser(
+    (input, init) => {
+      if (requestPath(input) === "/v1/disks") return Promise.resolve(jsonResponse({ disks: [] }));
+      const stale = headerValue(init, "X-WGSE-Library-Stale-OK") === "1";
+      const headers = { "X-WGSE-Picker-Scope": "scope", "X-WGSE-Library-Stale": stale ? "1" : "0" };
+      return Promise.resolve(jsonResponse({ people: [], unassigned: [] }, { headers }));
+    },
+    async () => {
+      const fresh = await readLibrary(controller.signal, true);
+      const stale = await readLibrary(controller.signal, true, false, { staleOk: true });
+      const remote = await readLibrary(controller.signal, false, true);
+      assert.equal(fresh?.pickerScope, "scope");
+      assert.equal(stale?.pickerScope, undefined);
+      assert.equal(remote?.pickerScope, undefined);
+    }
+  );
+  controller.abort();
+});

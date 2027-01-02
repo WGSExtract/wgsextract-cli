@@ -1646,6 +1646,7 @@ var desktopExactAPIRoutes = []apiRoute{
 	{method: http.MethodPost, path: "/api/ui-preference", handler: (*Server).handleUIPreference},
 	{method: http.MethodPost, path: "/api/storage/summary", handler: (*Server).handleStorageSummary},
 	{method: http.MethodPost, path: "/api/next/settings/storage", handler: (*Server).handleNextStorage},
+	{method: http.MethodPost, path: "/api/next/library/picker-match", handler: (*Server).handleLibraryPickerMatch},
 	{method: http.MethodPost, path: "/api/next/library/outputs/delete", handler: (*Server).handleNativeNextLibraryOutputsDelete},
 	{method: http.MethodPost, path: "/api/viewer/open", handler: (*Server).handleViewerOpen},
 	{method: http.MethodPost, path: "/api/viewer/open-context", handler: (*Server).handleViewerOpenContext},
