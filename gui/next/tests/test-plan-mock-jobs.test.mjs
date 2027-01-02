@@ -165,3 +165,63 @@ for (const endpoint of ["/api/next/jobs/events", "/v1/jobs/events"]) {
     assert.equal(responses.length, 3, "closing a page releases pending events without fulfilling a closed route");
   });
 }
+
+for (const { kind, id } of [
+  { kind: "reference", id: "hg19" },
+  { kind: "reference", id: "hs38DH" },
+  { kind: "resource", id: "microarray-targets" },
+  { kind: "resource", id: "aadr" },
+]) {
+  test(`mock ${id} inventory is ready only after its download succeeds`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const baseUrl = "http://127.0.0.1:8789";
+    const routes = new Map();
+    const observer = await attachMockDesktopBridge(
+      {
+        once() {},
+        async addInitScript() {},
+        async route(pattern, handler) {
+          routes.set(pattern, handler);
+        },
+      },
+      { baseUrl, allowNetwork: true, workspace: "/fixture", log() {} }
+    );
+    const inventoryStatus = async () => {
+      let inventory;
+      await routes.get(`${baseUrl}/api/next/references`)({
+        async fulfill({ json }) {
+          inventory = json;
+        },
+      });
+      if (kind === "reference") {
+        const catalog = inventory.listing.genomes.find((item) => item.code === id);
+        assert.equal(
+          inventory.status.genomes.some((item) => item.name === `${id}.fa.gz`),
+          catalog.status === "installed"
+        );
+        return catalog.status;
+      }
+      const resources = inventory.status.managedResources;
+      assert.equal(resources.hg19["microarray-targets"], resources.hg38["microarray-targets"]);
+      assert.equal(resources.shared.aadr, resources.hg19["microarray-targets"]);
+      return resources.shared.aadr;
+    };
+    const submit = async (approval) => {
+      await routes.get(`${baseUrl}/api/next/references/download`)({
+        request: () => ({ postDataJSON: () => ({ kind, id, approval }) }),
+        async fulfill() {},
+      });
+    };
+    assert.equal(await inventoryStatus(), "missing");
+    await submit(undefined);
+    t.mock.timers.tick(25);
+    assert.equal(await inventoryStatus(), "missing", "consent preview must not install anything");
+    await submit("fixture");
+    const op = kind === "reference" ? "ref/get" : "data/get";
+    assert.equal(observer.getObservedOps().get(op), "running");
+    assert.equal(await inventoryStatus(), "missing", "approval must not mark a running download installed");
+    t.mock.timers.tick(25);
+    assert.equal(observer.getObservedOps().get(op), "succeeded");
+    assert.equal(await inventoryStatus(), "installed");
+  });
+}

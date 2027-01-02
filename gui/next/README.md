@@ -168,6 +168,15 @@ missing expected job fails even if the operation completed through the API.
 Plans that generate more jobs than the preview shows can expand the older jobs
 list before checking the links.
 
+Each shipped step opens its route directly, then checks that the path and query,
+including tool and preset parameters, are unchanged after its content and job
+assertions. This catches unexpected redirects; it does not test the links that
+lead to the page. URL assertions with `exact: true` compare the whole path and
+query; assertions without it retain substring matching.
+The synthetic download fixtures mark references and datasets installed only
+after their jobs succeed, not when consent is approved. These checks exercise
+route stability and mock readiness, not real file availability or scientific output.
+
 Use `presetParams` for a route or tool preset that has no editable control. The
 runner still checks its value in the estimate and submission payloads. For a
 destructive task, declare `dialogName` and `confirmName` together on

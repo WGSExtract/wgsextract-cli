@@ -34,7 +34,8 @@
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Check a genome file" },
-        { "type": "api-op", "op": "qc/coverage", "status": "succeeded" }
+        { "type": "api-op", "op": "qc/coverage", "status": "succeeded" },
+        { "type": "url", "pattern": "/next/task/check?tool=coverage&op=qc%2Fcoverage", "exact": true }
       ],
       "timeoutMs": 60000
     },
@@ -54,7 +55,8 @@
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Extract part of a genome" },
-        { "type": "api-op", "op": "reads/extract", "status": "succeeded" }
+        { "type": "api-op", "op": "reads/extract", "status": "succeeded" },
+        { "type": "url", "pattern": "/next/task/extract?tool=unmapped", "exact": true }
       ],
       "timeoutMs": 60000
     },
@@ -72,7 +74,8 @@
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Check a genome file" },
-        { "type": "api-op", "op": "qc/fastqc", "status": "succeeded" }
+        { "type": "api-op", "op": "qc/fastqc", "status": "succeeded" },
+        { "type": "url", "pattern": "/next/task/check?tool=read-quality&op=qc%2Ffastqc", "exact": true }
       ],
       "timeoutMs": 60000
     },
@@ -90,7 +93,8 @@
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Check a genome file" },
-        { "type": "api-op", "op": "qc/multiqc", "status": "succeeded" }
+        { "type": "api-op", "op": "qc/multiqc", "status": "succeeded" },
+        { "type": "url", "pattern": "/next/task/check?tool=multiqc", "exact": true }
       ],
       "timeoutMs": 60000
     },
@@ -109,7 +113,8 @@
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Check a genome file" },
-        { "type": "api-op", "op": "qc/multiqc", "status": "succeeded" }
+        { "type": "api-op", "op": "qc/multiqc", "status": "succeeded" },
+        { "type": "url", "pattern": "/next/task/check?tool=multiqc", "exact": true }
       ],
       "timeoutMs": 60000
     },
@@ -122,7 +127,8 @@
       "assertions": [
         { "type": "heading", "name": "Jobs" },
         { "type": "no-horizontal-overflow" },
-        { "type": "job-result", "op": "qc/multiqc" }
+        { "type": "job-result", "op": "qc/multiqc" },
+        { "type": "url", "pattern": "/next/jobs", "exact": true }
       ],
       "timeoutMs": 45000
     }

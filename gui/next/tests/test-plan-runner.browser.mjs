@@ -301,3 +301,109 @@ test(
     assert.equal(report.network.externalRequestsBlocked, 0);
   }
 );
+
+test("final route assertion rejects a redirected Jobs URL with matching content", { timeout: 60_000 }, async (t) => {
+  const outDir = await createTempOutDir(t, "browser-wrong-destination-");
+  const original = JSON.parse(await readFile(path.join(SHIPPED_PLANS_DIR, "post-v063-mini-opt-in.json"), "utf8"));
+  const jobsStep = original.steps.at(-1);
+  const planPath = path.join(outDir, "wrong-destination.json");
+  await writeFile(
+    planPath,
+    JSON.stringify({
+      ...original,
+      steps: [
+        {
+          ...jobsStep,
+          dependsOn: [],
+          // Keep shipped assertion order; this isolated step has no submitted jobs.
+          assertions: jobsStep.assertions.filter((assertion) => assertion.type !== "job-result"),
+          timeoutMs: 10_000,
+        },
+      ],
+    })
+  );
+  const { report } = await runTestPlan({
+    planPath,
+    allowedRoot: outDir,
+    outDir,
+    signal: t.signal,
+    _deps: {
+      async attachObserver(page, { baseUrl, log }) {
+        const observer = await attachMockDesktopBridge(page, {
+          baseUrl,
+          allowNetwork: false,
+          workspace: "/fixture",
+          log,
+        });
+        await page.route(`${baseUrl}/next/jobs`, (route) =>
+          route.fulfill({ status: 302, headers: { location: "/next/jobs?unexpected=1" } })
+        );
+        return observer;
+      },
+    },
+  });
+  assert.equal(report.status, "failed");
+  assert.match(report.steps[0].error.message, /URL assertion failed/);
+  const log = await readFile(path.join(outDir, report.steps[0].logFile), "utf8");
+  assert.match(log, /Assert heading: "Jobs"/);
+});
+
+test(
+  "final route assertion catches a client-side redirect during the job-success wait",
+  { timeout: 60_000 },
+  async (t) => {
+    const outDir = await createTempOutDir(t, "browser-late-redirect-");
+    const original = JSON.parse(
+      await readFile(path.join(SHIPPED_PLANS_DIR, "fresh-install-default-hg19-test-genome.json"), "utf8")
+    );
+    const sourceStep = original.steps.find((step) => step.id === "coverage-sample");
+    const step = { ...sourceStep, dependsOn: [], params: {}, presetParams: [], actions: [], timeoutMs: 10_000 };
+    const planPath = path.join(outDir, "late-redirect.json");
+    await writeFile(planPath, JSON.stringify({ ...original, requiresNetwork: false, steps: [step] }));
+    let redirected = false;
+    const { report } = await runTestPlan({
+      planPath,
+      allowedRoot: outDir,
+      outDir,
+      signal: t.signal,
+      _deps: {
+        async attachObserver(page, { baseUrl, log }) {
+          const observer = await attachMockDesktopBridge(page, {
+            baseUrl,
+            allowNetwork: false,
+            workspace: "/fixture",
+            log,
+          });
+          // Isolate assertion sequencing from app behavior: main is visible immediately,
+          // but the synthetic operation completes only when the runner polls it.
+          await page.route(`${baseUrl}${step.route}`, (route) =>
+            route.fulfill({
+              contentType: "text/html",
+              body: "<!doctype html><main>Waiting for the synthetic operation</main>",
+            })
+          );
+          const observedOps = new Map();
+          return {
+            ...observer,
+            getObservedOps: () => observedOps,
+            async pollOpStatus(op) {
+              assert.equal(op, step.op);
+              assert.equal(page.url(), `${baseUrl}${step.route}`);
+              await page.evaluate(() => {
+                globalThis.history.replaceState(null, "", `${globalThis.location.pathname}?tool=unexpected`);
+              });
+              redirected = true;
+              observedOps.set(op, "succeeded");
+            },
+          };
+        },
+      },
+    });
+    assert.equal(redirected, true, "the client-side redirect must occur while waiting for job success");
+    assert.equal(report.status, "failed");
+    assert.match(report.steps[0].error.message, /URL assertion failed/);
+    assert.ok(report.steps[0].observedOps.some(({ op, status }) => op === step.op && status === "succeeded"));
+    const log = await readFile(path.join(outDir, report.steps[0].logFile), "utf8");
+    assert.match(log, /Assert api-op: qc\/coverage \(succeeded\)/);
+  }
+);
