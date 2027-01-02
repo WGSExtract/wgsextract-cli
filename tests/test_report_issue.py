@@ -1502,7 +1502,7 @@ def test_classic_full_report_keeps_log_before_both_tail_limits(
     }
     Path(f"{log}.provenance.json").write_text(json.dumps(meta), encoding="utf-8")
     content = "first ``` line\n" + ("synthetic " * 80 + "\n") * 500 + "last line"
-    log.write_text(content, encoding="utf-8")
+    log.write_text(content, encoding="utf-8", newline="\n")
     record = last_run_path(failed=True)
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(
@@ -1596,7 +1596,7 @@ def test_classic_saved_result_only_uses_unique_matching_job_log(
         }
         (jobs / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
         log = jobs / f"{key}.log"
-        log.write_text(text, encoding="utf-8")
+        log.write_text(text, encoding="utf-8", newline="\n")
         return log
 
     content = "first\n```\n@fixture\n````\nlast"
