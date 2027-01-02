@@ -195,8 +195,9 @@ def _run(job: PetJob, destination: AlignmentDestination, ref_file: str) -> None:
                 duplicates=duplicate_marker(paired=bool(job.r2)),
                 input_bytes=regular_files_bytes(paths_to_check.values()),
                 before_replace=destination.before_replace,
+                finalize=destination.finalize,
             )
-        if not destination.published():
+        if not destination.ownership_verified:
             destination.warn_unverified_publication()
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Alignment error: {e}") from e

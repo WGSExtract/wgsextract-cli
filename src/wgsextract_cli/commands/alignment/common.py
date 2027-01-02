@@ -110,6 +110,7 @@ class AlignJob:
     exact_reads: int | None = None
     is_fastq_input: bool = False
     before_replace: Callable[[], None] | None = None
+    finalize: Callable[[], None] | None = None
     read_cleanup: ExitStack | None = None
     retire_fastqs: tuple[str, ...] = ()
 

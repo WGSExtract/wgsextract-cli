@@ -1552,3 +1552,34 @@ def test_unknown_config_key_warns_once_with_a_suggestion(caplog):
     config.load_config()
     assert caplog.text.count("Unknown setting 'refernce_library'") == 1
     assert "Did you mean 'reference_library'?" in caplog.text
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("indexed", [False, True])
+def test_atomic_output_finalize_failure_restores_previous_files(
+    tmp_path, existing, indexed
+):
+    final = tmp_path / "result.bam"
+    index = Path(str(final) + ".bai")
+    if existing:
+        final.write_bytes(b"old alignment")
+        if indexed:
+            index.write_bytes(b"old index")
+    before = {p: p.read_bytes() for p in (final, index) if p.exists()}
+    calls = []
+
+    def finalize():
+        assert final.read_bytes() == b"new alignment"
+        if indexed:
+            assert index.read_bytes() == b"new index"
+        calls.append(True)
+        raise OSError("cannot save ownership")
+
+    with pytest.raises(OSError, match="cannot save ownership"):
+        with atomic_output(final, finalize=finalize) as staged:
+            Path(staged).write_bytes(b"new alignment")
+            if indexed:
+                Path(staged + ".bai").write_bytes(b"new index")
+    assert calls == [True]
+    assert {p: p.read_bytes() for p in (final, index) if p.exists()} == before
+    assert set(tmp_path.iterdir()) == set(before)

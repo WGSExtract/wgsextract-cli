@@ -32,6 +32,7 @@ class AlignmentDestination:
         self.inputs = inputs
         self.identities: list[dict[str, Any]] = []
         self.replacing = False
+        self.ownership_verified = False
 
     def _inputs(self) -> list[dict[str, Any]]:
         return [
@@ -165,10 +166,10 @@ class AlignmentDestination:
                 return None  # Never attribute an output to changed inputs.
         return now
 
-    def published(self) -> bool:
-        """Record verified ownership; false means no completion can be trusted."""
+    def finalize(self) -> None:
+        """Record ownership before publication discards the previous generation."""
         if not self.output.is_file() or (now := self._verified_inputs()) is None:
-            return False
+            return
         document = {
             "schema": _SCHEMA,
             "inputs": now,
@@ -176,7 +177,7 @@ class AlignmentDestination:
         }
         self.provenance.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(self.provenance, json.dumps(document, indent=2).encode("utf-8"))
-        return True
+        self.ownership_verified = True
 
     def warn_unverified_publication(self) -> None:
         warn(

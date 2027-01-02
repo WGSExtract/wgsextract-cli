@@ -625,10 +625,11 @@ def run_align(
             aligning = journal.start(align_decision, preserve_published=True)
 
         job.before_replace = destination.before_replace
+        job.finalize = destination.finalize
         with ExitStack() as cleanup, atomic_output_mode(True):
             job.read_cleanup = cleanup
             run(job, before_write=before_write)
-        ownership_verified = destination.published()
+        ownership_verified = destination.ownership_verified
         if not ownership_verified:
             destination.warn_unverified_publication()
 
@@ -752,6 +753,7 @@ def align_bwa(
             discarded_fastq=discarded_fastq,
             before_write=before_write,
             before_replace=job.before_replace,
+            finalize=job.finalize,
             expected_reads=job.read_count,
             exact_reads=job.exact_reads,
             input_bytes=regular_files_bytes(
