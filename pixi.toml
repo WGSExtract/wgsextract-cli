@@ -599,7 +599,7 @@ pytest = "==9.2.0"
 platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64", "win-64"]
 
 [environments]
-default = { features = ["standard-platforms", "bio-tools", "pysam"], solve-group = "default" }
+default = { features = ["standard-platforms", "bio-tools", "pysam", "ci-policy-build"], solve-group = "default" }
 dev = { features = ["standard-platforms", "bio-tools", "pysam", "dev", "lint", "ci-policy", "multiqc", "parquet", "mcp"], solve-group = "default" }
 lint = { features = ["standard-platforms", "lint"], no-default-feature = true }
 ci-policy = { features = ["standard-platforms", "lint", "ci-policy", "ci-policy-build"], solve-group = "default" }
