@@ -58,6 +58,18 @@ test("#2785: locale sections partition every supported catalogue completely and 
   });
 });
 
+for (const [locale, retention] of Object.entries({
+  en: "By default, history keeps at least the latest 100 runs",
+  de: "Standardmäßig bleiben mindestens die letzten 100 Läufe im Verlauf gespeichert",
+  fr: "Par défaut, l’historique conserve au moins les 100 dernières exécutions",
+  "pt-BR": "Por padrão, o histórico mantém pelo menos as últimas 100 execuções",
+})) {
+  test(`#2785: ${locale} Jobs history help describes the default retention minimum`, async () => {
+    const core = await loadLocaleSection(locale, "core");
+    assert.ok(core["next.jobs.historyHelp"]?.startsWith(retention), core["next.jobs.historyHelp"]);
+  });
+}
+
 test("#2785: core and non-learn files never reference route-only locale sections", () => {
   const learnViolations: string[] = [];
   const taskViolations: string[] = [];

@@ -2878,7 +2878,7 @@
 "next.jobs.hideBackgroundChecks" = "Masquer les vérifications en arrière-plan"  # i18n-source-hash:169e0c25
 "next.jobs.history" = "Historique"  # i18n-source-hash:90ccd649
 "next.jobs.historyFewer" = "Afficher moins de travaux"  # i18n-source-hash:726cec44
-"next.jobs.historyHelp" = "Jusqu’à 50 exécutions enregistrées, avec avertissements et liens vers les résultats."  # i18n-source-hash:44adfcb2
+"next.jobs.historyHelp" = "Par défaut, l’historique conserve au moins les 100 dernières exécutions, avec avertissements et liens vers les résultats."  # i18n-source-hash:9bf31eb8
 "next.jobs.historyOlder.one" = "Afficher %{count} travail plus ancien"  # i18n-source-hash:a5e95c16
 "next.jobs.historyOlder.other" = "Afficher %{count} travaux plus anciens"  # i18n-source-hash:84a464fc
 "next.jobs.historyRemoved.one" = "%{count} entrée retirée de l’historique. Les fichiers de sortie enregistrés ont été conservés."  # i18n-source-hash:7887716c
@@ -5306,6 +5306,7 @@
 "next.shell.fileActions" = "Actions pour %{name}"  # i18n-source-hash:fd531094
 "next.shell.fileCount.one" = "%{count} fichier"  # i18n-source-hash:765010c6
 "next.shell.fileCount.other" = "%{count} fichiers"  # i18n-source-hash:414672a7
+"next.shell.fileFailed" = "Impossible de charger la page du fichier."  # i18n-source-hash:8a7288b0
 "next.shell.fileRestored" = "Fichier restauré dans la bibliothèque."  # i18n-source-hash:1b1aff87
 "next.shell.fileUnlisted" = "Retiré du génome. Le fichier reste sur le disque."  # i18n-source-hash:a87359fe
 "next.shell.filesHeading" = "Fichiers"  # i18n-source-hash:6ce6c512
@@ -5343,6 +5344,8 @@
 "next.shell.lineageQuality" = "Qualité indiquée : %{quality}"  # i18n-source-hash:319a7ccf
 "next.shell.linkAmbiguous" = "Ce lien correspond à plusieurs éléments de la bibliothèque. Ouvrez-le à nouveau depuis la bibliothèque."  # i18n-source-hash:59f02d9b
 "next.shell.loading" = "Chargement de la bibliothèque…"  # i18n-source-hash:78df555a
+"next.shell.loadingFile" = "Chargement de la page du fichier…"  # i18n-source-hash:72d4cea1
+"next.shell.loadingPerson" = "Chargement de la page de la personne…"  # i18n-source-hash:b618870f
 "next.shell.local" = "Cet ordinateur"  # i18n-source-hash:4ccce6f4
 "next.shell.madeFrom" = "Créé à partir de ces fichiers"  # i18n-source-hash:16c51db8
 "next.shell.makeAvailableFirst" = "Rendez d’abord %{name} disponible sur cet appareil."  # i18n-source-hash:30a8c43c
@@ -5387,6 +5390,7 @@
 "next.shell.people" = "Personnes"  # i18n-source-hash:b37554f6
 "next.shell.peopleCount.one" = "%{count} personne"  # i18n-source-hash:ea1ece31
 "next.shell.peopleCount.other" = "%{count} personnes"  # i18n-source-hash:1db8320b
+"next.shell.personFailed" = "Impossible de charger la page de la personne."  # i18n-source-hash:58a7297f
 "next.shell.personFolder" = "Dossier :"  # i18n-source-hash:57cb579c
 "next.shell.personName" = "Nom de la nouvelle personne"  # i18n-source-hash:10289172
 "next.shell.personNoFiles" = "Aucun fichier répertorié pour cette personne."  # i18n-source-hash:0c837388
