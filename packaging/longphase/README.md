@@ -39,7 +39,8 @@ indicate a configuration failure, not an ordinary host without huge pages.
 The allocator's configured page size must be at least the kernel's base page
 size. Jemalloc's source indicates that the previous 4 KiB-configured allocator
 is expected to fail initialization on a larger base-page kernel; that failure
-has not been observed on such a kernel in this qualification. Production build 4 from the `linux-longphase-2` release has passed parser,
+has not been observed on such a kernel in this qualification. Production
+build 4 from the `linux-longphase-2` release has passed parser,
 artificial-input and realistic-data checks on **one 4 KiB ARM64 kernel**,
 using both GNU and LLVM OpenMP library selections.
 
@@ -103,7 +104,7 @@ standalone repair:
 
 | Pin | Completed integration qualification |
 | --- | --- |
-| `phasing` (#3244) | `call phase --haplotag` tests with real LongPhase: 58 passed, no skips; realistic direct phasing and haplotag comparisons on HG002 ONT |
+| `phasing` (#3244) | `tests/test_phasing.py`: 58 passed, no skips, including `call phase --haplotag` cases with real LongPhase; realistic direct phasing and haplotag comparisons on HG002 ONT |
 | `clair3` (#3206) | Stage A and whole-chr20 native launcher runs with LongPhase explicitly enabled and bundled PyPy, without a LongPhase executable override; direct stage A phasing at two and four threads also matches the qualified output in the project-locked LLVM OpenMP environment |
 
 The published archive was rebuilt from the production recipe and upstream

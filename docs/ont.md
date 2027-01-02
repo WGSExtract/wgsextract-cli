@@ -750,8 +750,9 @@ The lower indel F1 with LongPhase has not been shown to fall within run-to-run
 variation. These ONT results do not establish a whole-genome saving or
 qualify a PacBio default.
 
-A Linux ARM64 repeat with repaired LongPhase build 4 used HG002 ONT R10.4.1
-whole chr20, the matching v400 model and four threads on one 4 KiB-page machine.
+A Linux ARM64 repeat with Clair3 2.0.6 and repaired LongPhase build 4 used
+HG002 ONT R10.4.1 whole chr20, the matching v400 model and four threads on one
+4 KiB-page machine.
 WhatsHap and LongPhase took **606 and 494 s** end to end; the intermediate
 phasing jobs took **132 and 18 s**. Peak memory **including file cache** was
 **5.77 and 7.00 GB** (+21.3%); sampled process memory was **3.48 and 3.85 GB**
@@ -1035,7 +1036,8 @@ wgsextract call phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa
   first phased position, as `whatshap stats` measures it).
 - Linux and macOS only. LongPhase has no Intel-Mac build; WhatsHap is used there.
   On Linux ARM64 the phasing environment now installs a repaired LongPhase
-  build that no longer needs OpenSSL 4 from the host. WGS Extract still refuses LongPhase 2.1.1 build `h02b7777_0`, which
+  build that no longer needs OpenSSL 4 from the host. WGS Extract still
+  refuses LongPhase 2.1.1 build `h02b7777_0`, which
   never finishes reading its options
   ([#2971, LongPhase ARM64 option parsing](https://github.com/WGSExtract/wgsextract-cli/issues/2971)).
   If you have that build, run `wgsextract tools get longphase` or use
