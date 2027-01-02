@@ -135,7 +135,7 @@ class FastpPublication:
         work = next(iter(self.files)).parent
         manifest.parent.mkdir(parents=True, exist_ok=True)
         staged_manifest = work / "result.manifest.json"
-        staged_manifest.write_text(result.to_json(), encoding="utf-8")
+        staged_manifest.write_text(result.to_json(), encoding="utf-8", newline="\n")
         files = {staged_manifest: manifest, **self.files}
         if card is not None:
             card.parent.mkdir(parents=True, exist_ok=True)
@@ -143,6 +143,7 @@ class FastpPublication:
             staged_card.write_text(
                 render_card(result, manifest_name=manifest.name, folder=card.parent),
                 encoding="utf-8",
+                newline="\n",
             )
             files = {staged_card: card, **files}
         targets = list(files.values())
