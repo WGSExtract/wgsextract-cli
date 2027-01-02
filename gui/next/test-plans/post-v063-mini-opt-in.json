@@ -33,6 +33,7 @@
       },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=coverage&op=qc%2Fcoverage", "exact": true },
         { "type": "heading", "name": "Check a genome file" },
         { "type": "api-op", "op": "qc/coverage", "status": "succeeded" }
       ],
@@ -53,6 +54,7 @@
       "presetParams": ["region"],
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/extract?tool=unmapped", "exact": true },
         { "type": "heading", "name": "Extract part of a genome" },
         { "type": "api-op", "op": "reads/extract", "status": "succeeded" }
       ],
@@ -71,6 +73,7 @@
       },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=read-quality&op=qc%2Ffastqc", "exact": true },
         { "type": "heading", "name": "Check a genome file" },
         { "type": "api-op", "op": "qc/fastqc", "status": "succeeded" }
       ],
@@ -89,6 +92,7 @@
       },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=multiqc", "exact": true },
         { "type": "heading", "name": "Check a genome file" },
         { "type": "api-op", "op": "qc/multiqc", "status": "succeeded" }
       ],
@@ -108,6 +112,7 @@
       },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=multiqc", "exact": true },
         { "type": "heading", "name": "Check a genome file" },
         { "type": "api-op", "op": "qc/multiqc", "status": "succeeded" }
       ],
@@ -120,6 +125,7 @@
       "route": "/next/jobs",
       "dependsOn": ["offline-multiqc-explicit-replace"],
       "assertions": [
+        { "type": "url", "pattern": "/next/jobs", "exact": true },
         { "type": "heading", "name": "Jobs" },
         { "type": "no-horizontal-overflow" },
         { "type": "job-result", "op": "qc/multiqc" }

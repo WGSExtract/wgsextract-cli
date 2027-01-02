@@ -53,7 +53,11 @@
       "title": "Verify first-run setup page",
       "kind": "setup",
       "route": "/next/setup",
-      "assertions": [{ "type": "heading", "name": "Welcome to WGS Extract" }, { "type": "no-horizontal-overflow" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/setup", "exact": true },
+        { "type": "heading", "name": "Welcome to WGS Extract" },
+        { "type": "no-horizontal-overflow" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -78,6 +82,7 @@
         }
       ],
       "assertions": [
+        { "type": "url", "pattern": "/next/references/examples", "exact": true },
         { "type": "heading", "name": "Datasets" },
         { "type": "api-op", "op": "library/examples/get", "status": "succeeded" },
         { "type": "text", "region": "Small test genome", "text": "Installed", "exact": true }
@@ -110,6 +115,7 @@
         }
       ],
       "assertions": [
+        { "type": "url", "pattern": "/next/references/genomes?genome=hg19", "exact": true },
         { "type": "heading", "name": "Reference genomes" },
         { "type": "api-op", "op": "ref/get", "status": "succeeded" }
       ],
@@ -135,6 +141,7 @@
         }
       ],
       "assertions": [
+        { "type": "url", "pattern": "/next/references/genomes?genome=hg19", "exact": true },
         { "type": "visible", "role": "link", "name": "View job result" },
         { "type": "api-op", "op": "ref/check", "status": "succeeded" }
       ],
@@ -148,6 +155,7 @@
       "op": "tools/list",
       "dependsOn": ["fresh-install-setup"],
       "assertions": [
+        { "type": "url", "pattern": "/next/programs", "exact": true },
         { "type": "heading", "name": "Installed programs" },
         { "type": "text", "text": "samtools" },
         { "type": "no-horizontal-overflow" }
@@ -164,6 +172,7 @@
       "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=file-info&op=inspect", "exact": true },
         { "type": "heading", "name": "Check a genome file" },
         { "type": "api-op", "op": "inspect", "status": "succeeded" }
       ],
@@ -179,7 +188,10 @@
       "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "quick": true },
       "presetParams": ["quick"],
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "qc/coverage", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=coverage-sample&op=qc%2Fcoverage", "exact": true },
+        { "type": "api-op", "op": "qc/coverage", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -192,6 +204,7 @@
       "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=coverage&op=qc%2Fcoverage", "exact": true },
         { "type": "heading", "name": "Check a genome file" },
         { "type": "api-op", "op": "qc/coverage", "status": "succeeded" }
       ],
@@ -207,7 +220,14 @@
       "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "to": "cram" },
       "presetParams": ["to"],
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "reads/convert", "status": "succeeded" }],
+      "assertions": [
+        {
+          "type": "url",
+          "pattern": "/next/task/convert?tool=convert-format&op=reads%2Fconvert&selector=cram",
+          "exact": true
+        },
+        { "type": "api-op", "op": "reads/convert", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -220,7 +240,14 @@
       "params": { "input": "{{input.cram_path}}", "ref": "{{input.ref_fasta}}", "to": "bam" },
       "presetParams": ["to"],
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "reads/convert", "status": "succeeded" }],
+      "assertions": [
+        {
+          "type": "url",
+          "pattern": "/next/task/convert?tool=convert-format&op=reads%2Fconvert&selector=bam",
+          "exact": true
+        },
+        { "type": "api-op", "op": "reads/convert", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -232,7 +259,10 @@
       "dependsOn": ["convert-bam-cram"],
       "params": { "input": "{{input.bam_path}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "reads/sort", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=sort-index&op=reads%2Fsort", "exact": true },
+        { "type": "api-op", "op": "reads/sort", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -245,6 +275,7 @@
       "params": { "input": "{{input.cram_path}}", "ref": "{{input.ref_fasta}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/align?tool=realign", "exact": true },
         { "type": "heading", "name": "Align to a reference" },
         { "type": "api-op", "op": "reads/realign", "status": "succeeded" }
       ],
@@ -264,6 +295,7 @@
         { "type": "submit-task" }
       ],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/align?tool=align", "exact": true },
         { "type": "heading", "name": "Align to a reference" },
         { "type": "api-op", "op": "reads/align", "status": "succeeded" }
       ],
@@ -278,7 +310,10 @@
       "dependsOn": ["download-test-genome"],
       "params": { "input": "{{input.fastq_r1}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "qc/fastqc", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=read-quality&op=qc%2Ffastqc", "exact": true },
+        { "type": "api-op", "op": "qc/fastqc", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -290,7 +325,10 @@
       "dependsOn": ["download-test-genome"],
       "params": { "r1": "{{input.fastq_r1}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "qc/fastp", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=read-quality&op=qc%2Ffastp", "exact": true },
+        { "type": "api-op", "op": "qc/fastp", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -303,6 +341,7 @@
       "params": { "input": "{{input.bam_path}}", "region": "{{input.extract_region}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/extract?tool=region", "exact": true },
         { "type": "heading", "name": "Extract part of a genome" },
         { "type": "api-op", "op": "reads/extract", "status": "succeeded" }
       ],
@@ -317,7 +356,10 @@
       "dependsOn": ["inspect-bam"],
       "params": { "input": "{{input.bam_path}}", "fraction": 0.25 },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "reads/subset", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/extract?tool=read-subset", "exact": true },
+        { "type": "api-op", "op": "reads/subset", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -333,6 +375,7 @@
       },
       "actions": [{ "type": "submit-task", "buttonName": "Make the files" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/microarray", "exact": true },
         { "type": "heading", "name": "Microarray files" },
         { "type": "api-op", "op": "microarray/make", "status": "succeeded" }
       ],
@@ -353,6 +396,7 @@
       },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/variants?tool=call-variants", "exact": true },
         { "type": "heading", "name": "Find variants" },
         { "type": "api-op", "op": "call/all", "status": "succeeded" }
       ],
@@ -367,7 +411,10 @@
       "dependsOn": ["inspect-bam"],
       "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "caller": "delly" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "call/sv", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/variants?tool=structural-variants", "exact": true },
+        { "type": "api-op", "op": "call/sv", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -380,7 +427,10 @@
       "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "caller": "freebayes" },
       "presetParams": ["caller"],
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "call/small", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/variants?tool=freebayes", "exact": true },
+        { "type": "api-op", "op": "call/small", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -398,7 +448,10 @@
       },
       "presetParams": ["caller"],
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "call/small", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/variants?tool=gatk", "exact": true },
+        { "type": "api-op", "op": "call/small", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -411,6 +464,7 @@
       "params": { "input": "{{input.vcf_path}}", "expr": "{{input.vcf_filter_expr}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/annotate?tool=filter-vcf", "exact": true },
         { "type": "heading", "name": "Annotate variants" },
         { "type": "api-op", "op": "vcf/filter", "status": "succeeded" }
       ],
@@ -425,7 +479,10 @@
       "dependsOn": ["filter-and-qc-vcf"],
       "params": { "input": "{{input.vcf_path}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
-      "assertions": [{ "type": "api-op", "op": "qc/vcf", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/check?tool=vcf-quality", "exact": true },
+        { "type": "api-op", "op": "qc/vcf", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -442,6 +499,7 @@
       },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/trio", "exact": true },
         { "type": "heading", "name": "Family trio" },
         { "type": "api-op", "op": "vcf/trio", "status": "succeeded" }
       ],
@@ -457,6 +515,7 @@
       "params": { "input": "{{input.vcf_path}}" },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/haplogroups?tool=mt-haplogroup", "exact": true },
         { "type": "heading", "name": "Haplogroups and Ancestral Roots" },
         { "type": "api-op", "op": "lineage/mt", "status": "succeeded" }
       ],
@@ -478,7 +537,10 @@
           "confirmName": "Remove alignment index"
         }
       ],
-      "assertions": [{ "type": "api-op", "op": "reads/unindex", "status": "succeeded" }],
+      "assertions": [
+        { "type": "url", "pattern": "/next/task/indexes?tool=sort-index&op=reads%2Funindex", "exact": true },
+        { "type": "api-op", "op": "reads/unindex", "status": "succeeded" }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -489,6 +551,7 @@
       "dependsOn": ["microarray-from-vcf", "vcf-quality-check"],
       "actions": [{ "type": "click", "role": "button", "name": "older jobs" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/jobs", "exact": true },
         { "type": "heading", "name": "Jobs" },
         { "type": "no-horizontal-overflow" },
         { "type": "job-result", "op": "microarray/make" },

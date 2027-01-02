@@ -75,6 +75,17 @@ test("all 4 shipped scenario plans validate against the declarative schema and u
   const ids = loaded.map(({ plan }) => plan.id).sort();
   assert.deepEqual(ids, EXPECTED_SHIPPED_IDS);
 
+  for (const { plan } of loaded) {
+    for (const step of plan.steps) {
+      assert.ok(
+        step.assertions.some(
+          (assertion) => assertion.type === "url" && assertion.pattern === step.route && assertion.exact === true
+        ),
+        `${plan.id}/${step.id} must assert its exact destination including task selectors`
+      );
+    }
+  }
+
   const byId = new Map(loaded.map(({ plan }) => [plan.id, plan]));
 
   // Offline baseline plan stays offline by default.
@@ -3011,3 +3022,28 @@ test("executeBrowserStep scopes inventory text to the named region", async () =>
     "text=Datasets",
   ]);
 });
+
+for (const exact of [undefined, false, true]) {
+  test(`URL assertions ${exact === true ? "reject" : "accept"} a partial query match with exact=${exact}`, async () => {
+    const harness = createStepHarness();
+    const step = validatePlan(
+      minimalValidPlan({
+        steps: [
+          {
+            id: "check-selector",
+            kind: "navigate",
+            route: "/next/task/check?tool=coverage-sample",
+            assertions: [{ type: "url", pattern: "/next/task/check?tool=coverage", exact }],
+          },
+        ],
+      })
+    ).steps[0];
+    assert.ok(step);
+    if (exact) {
+      await assert.rejects(harness.run(step), /URL assertion failed/);
+    } else {
+      await harness.run(step);
+      assert.ok(harness.logs.some((line) => line.startsWith("Assert url:")));
+    }
+  });
+}

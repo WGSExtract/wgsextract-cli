@@ -34,6 +34,7 @@
       "route": "/next/references/data",
       "op": "ref/status",
       "assertions": [
+        { "type": "url", "pattern": "/next/references/data", "exact": true },
         { "type": "heading", "name": "Reference data" },
         { "type": "text", "text": "Microarray targets" },
         { "type": "no-horizontal-overflow" }
@@ -66,6 +67,7 @@
         }
       ],
       "assertions": [
+        { "type": "url", "pattern": "/next/references/data", "exact": true },
         { "type": "heading", "name": "Reference data" },
         { "type": "api-op", "op": "data/get", "status": "succeeded" }
       ],
@@ -88,6 +90,7 @@
       },
       "actions": [{ "type": "submit-task", "buttonName": "Make the files" }],
       "assertions": [
+        { "type": "url", "pattern": "/next/task/microarray", "exact": true },
         { "type": "heading", "name": "Microarray files" },
         { "type": "api-op", "op": "microarray/make", "status": "succeeded" }
       ],
@@ -100,6 +103,7 @@
       "route": "/next/jobs",
       "dependsOn": ["aadr-2m-export"],
       "assertions": [
+        { "type": "url", "pattern": "/next/jobs", "exact": true },
         { "type": "heading", "name": "Jobs" },
         { "type": "no-horizontal-overflow" },
         { "type": "job-result", "op": "microarray/make" }

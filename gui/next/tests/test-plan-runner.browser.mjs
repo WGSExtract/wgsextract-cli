@@ -301,3 +301,56 @@ test(
     assert.equal(report.network.externalRequestsBlocked, 0);
   }
 );
+
+test(
+  "exact navigation assertion rejects a redirected Jobs URL with matching content",
+  { timeout: 60_000 },
+  async (t) => {
+    const outDir = await createTempOutDir(t, "browser-wrong-destination-");
+    const original = JSON.parse(await readFile(path.join(SHIPPED_PLANS_DIR, "post-v063-mini-opt-in.json"), "utf8"));
+    const planPath = path.join(outDir, "wrong-destination.json");
+    await writeFile(
+      planPath,
+      JSON.stringify({
+        ...original,
+        steps: [
+          {
+            id: "jobs-navigation",
+            title: "Verify Jobs destination",
+            kind: "navigate",
+            route: "/next/jobs",
+            assertions: [
+              { type: "heading", name: "Jobs", exact: true },
+              { type: "url", pattern: "/next/jobs", exact: true },
+            ],
+            timeoutMs: 10_000,
+          },
+        ],
+      })
+    );
+    const { report } = await runTestPlan({
+      planPath,
+      allowedRoot: outDir,
+      outDir,
+      signal: t.signal,
+      _deps: {
+        async attachObserver(page, { baseUrl, log }) {
+          const observer = await attachMockDesktopBridge(page, {
+            baseUrl,
+            allowNetwork: false,
+            workspace: "/fixture",
+            log,
+          });
+          await page.route(`${baseUrl}/next/jobs`, (route) =>
+            route.fulfill({ status: 302, headers: { location: "/next/jobs?unexpected=1" } })
+          );
+          return observer;
+        },
+      },
+    });
+    assert.equal(report.status, "failed");
+    assert.match(report.steps[0].error.message, /URL assertion failed/);
+    const log = await readFile(path.join(outDir, report.steps[0].logFile), "utf8");
+    assert.match(log, /Assert heading: "Jobs"/);
+  }
+);
