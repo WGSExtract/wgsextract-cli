@@ -143,6 +143,7 @@ def run_streamed_alignment(
     input_bytes: int | None = None,
     before_write: Callable[[], None] | None = None,
     before_replace: Callable[[], None] | None = None,
+    finalize: Callable[[], None] | None = None,
     saved_index: SavedIndex | None = None,
     sort_total_threads: bool = False,
 ) -> None:
@@ -189,6 +190,7 @@ def run_streamed_alignment(
                     staging_directory=work,
                     preserve_permissions=True,
                     before_replace=check_replacement,
+                    finalize=finalize,
                 ) as staged:
                     workspace = run_staged_alignment(
                         [*(upstream or []), list(align_cmd)],
@@ -228,9 +230,9 @@ def run_streamed_alignment(
     # A saved index can change while the mapper reads it. Keep the output
     # private until both checks succeed, including on non-atomic realign runs.
     with (
-        atomic_output(out_path, before_replace=before_replace)
+        atomic_output(out_path, before_replace=before_replace, finalize=finalize)
         if saved_index
-        else safe_output(out_path, before_replace=before_replace)
+        else safe_output(out_path, before_replace=before_replace, finalize=finalize)
     ) as staged:
         stages: list[Sequence[object]] = [*(upstream or []), list(align_cmd)]
         if duplicates == "markdup":

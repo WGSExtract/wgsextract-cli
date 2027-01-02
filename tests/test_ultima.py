@@ -99,7 +99,9 @@ def mark_flow_cram(tmp_path, monkeypatch):
     work.mkdir()
     setup = align._AlignSetup("2", "16M", str(outdir), str(ref), "s", "reads.fq")
 
-    def run(*, atomic: bool, fmt: str = "CRAM", before_replace=None) -> Path:
+    def run(
+        *, atomic: bool, fmt: str = "CRAM", before_replace=None, finalize=None
+    ) -> Path:
         out = outdir / f"s_aligned.{fmt.lower()}"
         with atomic_output_mode(atomic):
             align._sort_and_mark_ultima(
@@ -109,6 +111,7 @@ def mark_flow_cram(tmp_path, monkeypatch):
                 fmt,
                 str(work),
                 before_replace=before_replace,
+                finalize=finalize,
             )
         return out
 
@@ -545,7 +548,8 @@ def test_3301_flow_input_drift_refusal_preserves_alignment_index_and_metrics(
     destination = AlignmentDestination(out, {"reads": source})
     destination.check()
     assert mark_flow_cram(atomic=True) == out
-    assert destination.published()
+    destination.finalize()
+    assert destination.ownership_verified
     paths = [out, Path(str(out) + ".crai"), out.parent / "s_duplicate_metrics.txt"]
     before = {path: path.read_bytes() for path in [*paths, destination.provenance]}
     destination.check()
@@ -562,4 +566,42 @@ def test_3301_flow_input_drift_refusal_preserves_alignment_index_and_metrics(
         mark_flow_cram(atomic=True, before_replace=refuse_changed_input)
     assert checked == [True]
     assert {path: path.read_bytes() for path in before} == before
+    assert not list(out.parent.glob(".wgse_alignment_*"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake GATK is a script")
+@needs_tools("samtools")
+def test_flow_provenance_failure_restores_alignment_index_metrics_and_ownership(
+    tmp_path, monkeypatch, mark_flow_cram, fake_gatk
+):
+    from wgsextract_cli.commands.alignment import destination
+
+    fake_gatk()
+    out = tmp_path / "out" / "s_aligned.cram"
+    owner = destination.AlignmentDestination(out, {"reads": tmp_path / "aligned.sam"})
+    owner.check()
+    mark_flow_cram(atomic=True, finalize=owner.finalize)
+    assert owner.ownership_verified
+    paths = [
+        out,
+        Path(str(out) + ".crai"),
+        out.parent / "s_duplicate_metrics.txt",
+        owner.provenance,
+    ]
+    before = {path: path.read_bytes() for path in paths}
+    old_inode = out.stat().st_ino
+    owner.check()
+    calls = []
+
+    def fail_provenance_write(target, data):
+        assert target == owner.provenance
+        assert out.stat().st_ino != old_inode
+        calls.append(target)
+        raise OSError("cannot save ownership")
+
+    monkeypatch.setattr(destination, "atomic_write", fail_provenance_write)
+    with pytest.raises(OSError, match="cannot save ownership"):
+        mark_flow_cram(atomic=True, finalize=owner.finalize)
+    assert calls == [owner.provenance]
+    assert {path: path.read_bytes() for path in paths} == before
     assert not list(out.parent.glob(".wgse_alignment_*"))

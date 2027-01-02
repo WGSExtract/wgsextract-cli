@@ -72,11 +72,11 @@ def mapping(tmp_path, monkeypatch):
             index_suffixes=(".bwt",),
             expected_reads=2,
             before_write=before_write,
-            **(
-                {"before_replace": job.before_replace}
-                if hasattr(job, "before_replace")
-                else {}
-            ),
+            **{
+                name: getattr(job, name)
+                for name in ("before_replace", "finalize")
+                if hasattr(job, name)
+            },
         )
         record(path)
 
@@ -753,3 +753,58 @@ def test_align_pbmm2_input_drift_preserves_alignment_and_indexes(
     assert snapshot(path) == before
     assert provenance.read_bytes() == saved
     assert not list(path.parent.glob("*.partial*"))
+
+
+@pytest.mark.parametrize("species", ["human", "dog"])
+@pytest.mark.parametrize("fmt", ["BAM", "CRAM"])
+@pytest.mark.parametrize("atomic", [False, True])
+def test_align_provenance_write_failure_restores_published_generation(
+    tmp_path, mapping, monkeypatch, species, fmt, atomic
+):
+    from wgsextract_cli.commands.alignment import destination
+
+    invoke = mapping["invoke"]
+    assert invoke(species, fmt, atomic=atomic).exit_code == 0
+    path = published(tmp_path, species, fmt)
+    for index in alignment_sidecars(path):
+        if not index.exists():
+            index.write_bytes(b"old alternate index")
+    before = snapshot(path)
+    provenance = path.parent / "manifests" / (path.name + ".alignment-inputs.json")
+    saved = provenance.read_bytes()
+    attempts = []
+
+    def fail_provenance_write(target, data):
+        assert target == provenance
+        # Fail after the new alignment and index have replaced the old set.
+        assert path.read_bytes() != before[path]
+        assert (
+            Path(written_index(path)).read_bytes() != before[Path(written_index(path))]
+        )
+        attempts.append(target)
+        raise OSError("synthetic provenance write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(destination, "atomic_write", fail_provenance_write)
+        result = invoke(
+            species,
+            fmt,
+            atomic=atomic,
+            **({"restart": True} if species == "human" else {}),
+        )
+    assert result.exit_code != 0, result.to_json()
+    assert "synthetic provenance write failure" in result.error.message
+    assert attempts == [provenance]
+    assert snapshot(path) == before
+    assert provenance.read_bytes() == saved
+    assert not list(path.parent.glob("*.partial*"))
+    # The restored ownership must still authorize the next same-input rerun.
+    retry = invoke(
+        species,
+        fmt,
+        atomic=atomic,
+        **({"restart": True} if species == "human" else {}),
+    )
+    assert retry.exit_code == 0, retry.to_json()
+    assert path.read_bytes() != before[path]
+    assert provenance.read_bytes() != saved
