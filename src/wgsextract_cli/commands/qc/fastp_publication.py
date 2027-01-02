@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from wgsextract_cli.core.atomic_output import publish_output_set
-from wgsextract_cli.core.operation_signals import checkpoint
+from wgsextract_cli.core.operation_signals import Cancelled, checkpoint
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.result_card import publish, render_card
 from wgsextract_cli.core.results import CommandResult
@@ -121,7 +121,7 @@ class FastpPublication:
                 except Exception as exc:
                     result.outputs.clear()
                     result.manifest = None
-                    if isinstance(exc, FastpPublicationError):
+                    if isinstance(exc, (Cancelled, FastpPublicationError)):
                         raise
                     raise self.conflict(f"publication failed ({exc})") from exc
         finally:
