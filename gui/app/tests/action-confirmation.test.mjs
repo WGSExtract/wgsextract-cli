@@ -63,7 +63,7 @@ for (const open of [false, true]) {
         assert.match(dialog, /Sample A/);
         assert.match(dialog, /A&amp;B\nshort/);
         assert.match(dialog, /first line/);
-        assert.doesNotMatch(dialog, /<script>/);
+        assert.doesNotMatch(dialog, /<script\b/i);
         if (open) {
           assert.match(dialog, /GitHub receives/);
           assert.match(dialog, /Open in Browser/);
