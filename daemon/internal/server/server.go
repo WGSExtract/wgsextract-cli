@@ -1608,6 +1608,8 @@ var desktopExactAPIRoutes = []apiRoute{
 	{method: http.MethodPost, path: "/api/gene/prerequisites/install/stream", handler: (*Server).handleGenePrerequisitesInstallStream},
 	{method: http.MethodPost, path: "/api/prerequisites", handler: (*Server).handlePrerequisites},
 	{method: http.MethodPost, path: "/api/prerequisites/install/stream", handler: (*Server).handlePrerequisitesInstallStream},
+	{method: http.MethodPost, path: "/api/classic/problem-report/preview", handler: (*Server).handleClassicProblemReportPreview},
+	{method: http.MethodPost, path: "/api/classic/problem-report/open", handler: (*Server).handleClassicProblemReportOpen},
 	{method: http.MethodPost, path: "/api/next/problem-report/preview", handler: (*Server).handleNextProblemReportPreview},
 	{method: http.MethodPost, path: "/api/next/problem-report/open", handler: (*Server).handleNextProblemReportOpen},
 	{method: http.MethodPost, path: "/api/next/references", handler: (*Server).handleNextReferences},

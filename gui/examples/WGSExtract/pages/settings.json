@@ -208,7 +208,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "report-issue",
-              "--open"
+              "--print"
             ],
             "optionalArguments": [
               [
@@ -260,7 +260,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "report-issue",
-              "--open"
+              "--print"
             ],
             "optionalArguments": [
               [
@@ -312,7 +312,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "report-issue",
-              "--open"
+              "--print"
             ],
             "optionalArguments": [
               [

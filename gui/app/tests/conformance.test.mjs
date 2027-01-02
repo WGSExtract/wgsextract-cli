@@ -181,10 +181,10 @@ test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report
     assert.ok(visible.every(readsLastResultDocument));
     // #528: opening the browser is only offered behind a confirmation saying that GitHub receives the report but no issue is created until the user submits it.
     assert.equal(visible[0].confirm, undefined);
-    assert.match(visible[1].confirm.message, /GitHub receives the report text in the link\. No issue is created until/);
+    assert.match(visible[1].confirm.message, /GitHub receives the draft fields shown below in the link, even if you never submit the issue/);
     const [preview, open] = visible.map((action) => displayCommand(action.command, context).replace(/^\S+ /, ""));
-    // contract: --open is the CLI's only way to open the browser without its terminal prompt.
-    assert.equal(open, preview.replace("--print", "--open"));
+    // Only the reviewed, single-use draft can open a browser, never a re-run of the command.
+    assert.equal(open, preview);
     return preview;
   };
 

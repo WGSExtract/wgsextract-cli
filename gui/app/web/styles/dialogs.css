@@ -30,6 +30,18 @@
   line-height: 1.4;
 }
 
+.report-modal {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+
+.report-modal label, .report-modal textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .about-modal {
   width: min(460px, calc(100vw - 32px));
 }

@@ -4,8 +4,10 @@ import json
 import logging
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
 import pytest
 
@@ -108,6 +110,24 @@ def test_log_directory_generates_unique_runs_and_rejects_output_collision(tmp_pa
             with cleanup_files(on_failure=[collision]):
                 run_command([sys.executable, "-c", "print('unused')", str(collision)])
     assert "unused" not in collision.read_text(encoding="utf-8")
+
+
+def test_generated_log_name_and_provenance_share_start_across_second_boundary(
+    tmp_path: Path,
+) -> None:
+    start = datetime.fromisoformat("2026-04-12T00:00:00.999999+00:00")
+    later = datetime.fromisoformat("2026-04-12T00:00:01+00:00")
+    args = argparse.Namespace(log_dir=str(tmp_path))
+    with patch.object(run_log, "datetime") as clock:
+        clock.now.side_effect = [start, later, later]
+        with run_logging(args, ["inspect"]):
+            (log,) = tmp_path.glob("run-*.log")
+            sidecar = Path(f"{log}.provenance.json")
+            running = json.loads(sidecar.read_text(encoding="utf-8"))
+    finished = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert log.name.startswith("run-20260412T000000-")
+    assert running["started_at"] == finished["started_at"] == start.isoformat()
+    assert finished["finished_at"] == later.isoformat()
 
 
 def test_log_directory_can_be_writable_but_not_listable(tmp_path, monkeypatch):

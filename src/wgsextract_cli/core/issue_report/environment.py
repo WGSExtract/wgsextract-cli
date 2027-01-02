@@ -16,7 +16,7 @@ from types import ModuleType
 
 from wgsextract_cli import __version__
 
-from .redaction import Redactor
+from .redaction import OriginalValues, Redactor
 
 
 def _gib(n: float) -> str:
@@ -311,8 +311,8 @@ def _folder_free_space(target: Path) -> str:
         return "free space unavailable"
 
 
-def _configured_folder_lines() -> list[str]:
-    """List every configured folder category with opaque placeholders and per-mount free space."""
+def _configured_folder_lines(*, original: bool = False) -> list[str]:
+    """List folder categories and free space. Keep paths opaque by default."""
     from wgsextract_cli.core.config import settings
 
     raw_entries: list[tuple[str, Path]] = [("current folder", Path.cwd())]
@@ -357,16 +357,16 @@ def _configured_folder_lines() -> list[str]:
         categories, target = by_key[norm]
         # Fixed opaque placeholder: never route configured folder paths through
         # the traceback path redactor (which retains suffixes after package roots).
-        redacted_path = f"<path>/folder-{index}"
+        shown_path = str(target) if original else f"<path>/folder-{index}"
         free_text = _folder_free_space(target)
         lines.append(
-            f"  - Folder {index} ({', '.join(categories)}): {redacted_path} — {free_text}"
+            f"  - Folder {index} ({', '.join(categories)}): {shown_path} — {free_text}"
         )
     return lines
 
 
-def environment_lines() -> list[str]:
-    """This installation and computer, without names or paths."""
+def environment_lines(*, original: bool = False) -> list[str]:
+    """This installation and computer, without names or paths by default."""
     import psutil
 
     memory = psutil.virtual_memory()
@@ -380,7 +380,7 @@ def environment_lines() -> list[str]:
         f"- CPU: {_cpu_model()}, {cores}",
         f"- RAM: {_gib(memory.total)} total, {_gib(memory.available)} available",
     ]
-    folder_lines = _configured_folder_lines()
+    folder_lines = _configured_folder_lines(original=original)
     if folder_lines:
         lines.append("- Folders:")
         lines.extend(folder_lines)
@@ -402,8 +402,8 @@ def tool_versions(extra: Iterable[str] = ()) -> dict[str, str]:
     return versions
 
 
-def settings_lines(redactor: Redactor) -> list[str]:
-    """The config.toml settings that are set, redacted; secrets never shown."""
+def settings_lines(redactor: Redactor | OriginalValues) -> list[str]:
+    """Non-default settings. Never collect secret or unknown values."""
     from wgsextract_cli.core.config import get_config_path, settings
     from wgsextract_cli.core.results import _SECRET_NAME
     from wgsextract_cli.core.settings_schema import SETTINGS
@@ -416,6 +416,14 @@ def settings_lines(redactor: Redactor) -> list[str]:
             continue
         if _SECRET_NAME.search(key) or known is None:
             shown = "<set>"
+        elif isinstance(redactor, OriginalValues) and key == "signing_key":
+            shown = "<set>"
+        elif isinstance(redactor, OriginalValues):
+            shown = (
+                value
+                if isinstance(value, str)
+                else json.dumps(value, ensure_ascii=False)
+            )
         elif key in _OPAQUE_FOLDER_SETTING_KEYS:
             shown = "<path>"
         elif key == "server_allowed_paths":
