@@ -3324,8 +3324,9 @@ for (const outcome of [
         { times: 1 }
       );
       await button("Refresh library").click();
-      await button("Refresh library").waitFor({ state: "hidden" });
+      await page.waitForFunction(() => document.activeElement?.id === "review-genomes");
       if (outcome === "saved") {
+        await button("Refresh library").waitFor({ state: "hidden" });
         assert.equal(await review.getByRole("alert").count(), 0);
         await button("Add file").click();
         await page.locator(".review-actions").getByRole("link", { name: "Open Example Sample", exact: true }).waitFor();
@@ -3336,10 +3337,41 @@ for (const outcome of [
         assert.equal(requests[1].person_id, personId);
       } else {
         assert.equal(await button("Add file").count(), 0);
-        assert.equal(await button("Choose pair again").count(), 1);
+        assert.equal(await button("Choose pair again").isEnabled(), true);
+        assert.equal(await button("Refresh library").isVisible(), true);
+        assert.equal(await button("Refresh library").isEnabled(), true);
         const warning = await review.getByRole("alert").innerText();
         assert.ok(numericMates.every((name) => warning.includes(name)));
         assert.equal(requests.length, 1);
+        if (outcome === "stale" || outcome === "truncated") {
+          await page.route(
+            "**/v1/library?*",
+            async (route) => {
+              const response = await route.fetch();
+              const json = await response.json();
+              const second = json.unassigned.find(({ name }) => name === numericMates[1]);
+              json.unassigned = json.unassigned.filter(({ name }) => name !== numericMates[1]);
+              json.people[0].files.push(second);
+              await route.fulfill({ response, json });
+            },
+            { times: 1 }
+          );
+          await button("Refresh library").click();
+          await button("Refresh library").waitFor({ state: "hidden" });
+          assert.equal(await button("Choose pair again").count(), 0);
+          assert.equal(await review.getByRole("alert").count(), 0);
+          assert.equal(requests.length, 1, "Confirmation must not retry registration automatically");
+          await button("Add file").click();
+          await page
+            .locator(".review-actions")
+            .getByRole("link", { name: "Open Example Sample", exact: true })
+            .waitFor();
+          assert.deepEqual(
+            requests.map(({ path }) => path),
+            [numericMates[1], numericMates[0]]
+          );
+          assert.equal(requests[1].person_id, personId);
+        }
         if (outcome === "missing") {
           await button("Choose pair again").click();
           for (const name of numericMates) await choose(name);
@@ -3360,6 +3392,51 @@ for (const outcome of [
   );
 }
 
+test("#3233: held-pair Refresh stays disabled during an unrelated registration", { timeout: 45_000 }, async (t) => {
+  const { page, requests, button, choose, row } = await numericIntake(t, { owner: true });
+  for (const name of [...numericMates, "new.vcf"]) await choose(name);
+  await button("Review files").click();
+  await page.route(
+    "**/v1/library/register",
+    (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable" } } }),
+    { times: 1 }
+  );
+  await button("Add 2 items").click();
+  await button("Refresh library").click();
+  await page.waitForFunction(() => document.activeElement?.id === "review-genomes");
+  assert.equal(await button("Choose pair again").isEnabled(), true);
+  const refresh = button("Refresh library");
+  assert.equal(await refresh.isEnabled(), true);
+
+  const releaseRegistration = Promise.withResolvers();
+  t.after(() => releaseRegistration.resolve());
+  await page.route(
+    "**/v1/library/register",
+    async (route) => {
+      await releaseRegistration.promise;
+      await route.continue();
+    },
+    { times: 1 }
+  );
+  const pending = page.waitForRequest("**/v1/library/register");
+  try {
+    await button("Add file").click();
+    assert.equal((await pending).postDataJSON().path, "new.vcf");
+    assert.equal(await refresh.isVisible(), true);
+    assert.equal(await refresh.isDisabled(), true, "Refresh must not change destinations during a save");
+  } finally {
+    releaseRegistration.resolve();
+  }
+  await row("new.vcf").getByRole("link", { name: "Open Example Sample", exact: true }).waitFor();
+  await refresh.and(page.locator(":enabled")).waitFor();
+  assert.equal(await refresh.isEnabled(), true);
+  assert.equal(await button("Choose pair again").isEnabled(), true);
+  assert.deepEqual(
+    requests.map(({ path }) => path),
+    [numericMates[1], "new.vcf"]
+  );
+});
+
 test(
   "#3233: unresolved numeric pair stays held across regrouping without blocking unrelated requests",
   { timeout: 45_000 },
@@ -3374,7 +3451,8 @@ test(
     );
     await button("Add 2 items").click();
     await button("Refresh library").click();
-    await button("Refresh library").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.id === "review-genomes");
+    assert.equal(await button("Refresh library").isVisible(), true);
     assert.equal(await button("Add file").count(), 1);
     await button("Change selection").click();
     await choose("patient_1_val_2.fq");

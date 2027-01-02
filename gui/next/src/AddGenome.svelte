@@ -718,8 +718,8 @@
           {/if}
         </div>
         <div class="review-actions">
-          {#if requiresReview || refreshFailed}
-            <button class="ui-button" type="button" disabled={refreshing} onclick={refreshReview}>
+          {#if requiresReview || refreshFailed || heldPairs.length}
+            <button class="ui-button" type="button" disabled={intakeBusy} onclick={refreshReview}>
               {text.refreshLibrary}
             </button>
           {/if}
