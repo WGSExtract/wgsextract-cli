@@ -2878,7 +2878,7 @@
 "next.jobs.hideBackgroundChecks" = "Hide background checks"
 "next.jobs.history" = "History"
 "next.jobs.historyFewer" = "Show fewer jobs"
-"next.jobs.historyHelp" = "Up to 50 saved runs, with warnings and links to results."
+"next.jobs.historyHelp" = "By default, history keeps at least the latest 100 runs, with warnings and links to results."
 "next.jobs.historyOlder.one" = "Show %{count} older job"
 "next.jobs.historyOlder.other" = "Show %{count} older jobs"
 "next.jobs.historyRemoved.one" = "Removed %{count} entry from history. Saved output files were kept."
