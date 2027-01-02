@@ -58,7 +58,7 @@ class RunLogError(OSError):
 
 
 class RunLog:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, started_at: datetime) -> None:
         self.working_directory: str | None
         try:
             self.working_directory = str(Path.cwd())
@@ -67,7 +67,7 @@ class RunLog:
         self.commands: list[list[str]] = []
         self._lock = threading.Lock()
         self.path = path
-        self.started_at = datetime.now(timezone.utc).isoformat()
+        self.started_at = started_at.isoformat()
         self.provenance = Path(str(path) + ".provenance.json")
         path.parent.mkdir(parents=True, exist_ok=True)
         # Never truncate an earlier run or its provenance.
@@ -219,14 +219,13 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
     if not path and not directory:
         yield
         return
+    # The report reader verifies the generated filename against the sidecar start.
+    started_at = datetime.now(timezone.utc)
     if not path:
-        name = (
-            datetime.now(timezone.utc).strftime("run-%Y%m%dT%H%M%S")
-            + f"-{uuid4().hex}.log"
-        )
+        name = started_at.strftime("run-%Y%m%dT%H%M%S") + f"-{uuid4().hex}.log"
         path = str(Path(str(directory)).expanduser() / name)
     try:
-        session = RunLog(Path(path).expanduser())
+        session = RunLog(Path(path).expanduser(), started_at=started_at)
     except OSError as error:
         raise RunLogError(str(error)) from error
     logger = logging.getLogger()

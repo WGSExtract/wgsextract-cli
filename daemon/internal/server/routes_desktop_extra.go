@@ -1499,6 +1499,7 @@ func (s *Server) openProblemReport(w http.ResponseWriter, r *http.Request, info 
 		return
 	}
 	scope := s.activeBundleRoot()
+	openOptions := s.openerOptions()
 	if classic {
 		snap, herr := s.snapshotBundleForRequest(r.Context(), r)
 		if herr != nil {
@@ -1510,7 +1511,15 @@ func (s *Server) openProblemReport(w http.ResponseWriter, r *http.Request, info 
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid report options.", Code: "usage"}, false)
 			return
 		}
-		scope = classicReportScope(snap, s.currentWorkspaceGen(), mode)
+		// Keep final validation, draft consumption and launcher admission atomic
+		// with workspace publication. Resolve bundle options before this lock.
+		s.workspaceMu.RLock()
+		defer s.workspaceMu.RUnlock()
+		var generation uint64
+		if s.workspace != nil {
+			generation = s.workspace.generation
+		}
+		scope = classicReportScope(snap, generation, mode)
 	}
 	draftURL, ok := s.problemReportDrafts.take(id, scope)
 	if !ok {
@@ -1521,7 +1530,7 @@ func (s *Server) openProblemReport(w http.ResponseWriter, r *http.Request, info 
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "url": draftURL})
 		return
 	}
-	if err := opener.OpenURL(r.Context(), draftURL, s.openerOptions()); err != nil {
+	if err := opener.OpenURL(r.Context(), draftURL, openOptions); err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not open problem report in the system browser.", Code: "open_failed"}, false)
 		return
 	}

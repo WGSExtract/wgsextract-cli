@@ -160,7 +160,7 @@
     "UP017": 1
   },
   "src/wgsextract_cli/core/run_log.py": {
-    "UP017": 4
+    "UP017": 3
   },
   "src/wgsextract_cli/core/sample_workspace.py": {
     "UP017": 1
