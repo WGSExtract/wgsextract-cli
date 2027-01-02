@@ -46,6 +46,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   min_gq: "Minimum genotype quality",
   min_mapq: "Minimum mapping quality",
   min_reads: "Reads needed to support a marker call",
+  min_snps: "Minimum jointly called SNPs per segment",
   mother: "Maternal input file",
   mygenomes_library: "My Genomes library folder",
   name: "My Genomes entry name",

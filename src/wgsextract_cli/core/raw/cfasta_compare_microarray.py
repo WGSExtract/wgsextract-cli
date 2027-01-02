@@ -6,15 +6,28 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+from wgsextract_cli import __version__
+from wgsextract_cli.core.builds import canonical_build, major_build_name
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.microarray.raw_compare import (
     RawCompareSummary,
     compare_raw_files,
 )
+from wgsextract_cli.core.microarray.raw_liftover import (
+    lift_raw_file,
+    provenance_line,
+)
+from wgsextract_cli.core.microarray.raw_liftover_chains import (
+    chain_directories,
+    missing_chains_message,
+    target_status,
+    unavailable_message,
+)
 from wgsextract_cli.core.microarray.raw_parse import (
     INDEL_BASES,
     SNV_BASES,
     ParsedRawFile,
+    build_key,
     is_par_raw_chrom,
     normalize_genotype,
     parse_raw_file,
@@ -30,6 +43,7 @@ from .consensus_codes import (
     strip_insertion_flag,
 )
 from .reader import ConsensusFastaReader, SiteCall
+from .segment_match import DEFAULT_MIN_CM, DEFAULT_MIN_SNPS
 
 
 def _microarray_alleles(genotype: str) -> tuple[str, str] | None:
@@ -50,6 +64,8 @@ def _build_header_comment(build: str | None) -> str:
         return "# build 38\n"
     if "37" in b or "19" in b:
         return "# build 37\n"
+    if "36" in b or "18" in b:
+        return "# build 36\n"
     if "t2t" in b or "chm13" in b:
         return "# build T2T-CHM13\n"
     return ""
@@ -182,30 +198,103 @@ def compare_cfasta_as_microarray(
     cfasta_is_first: bool,
     region: str | None = None,
     template_roots: list[str] | None = None,
+    min_cm: float = DEFAULT_MIN_CM,
+    min_snps: int = DEFAULT_MIN_SNPS,
+    prevent_hard_breaks: bool = False,
+    include_segments: bool = True,
+    reflib: Path | None = None,
 ) -> RawCompareSummary:
     """Convert ``cfasta_path`` to the same microarray form as ``chip_path`` and run
     a microarray-to-microarray comparison via :func:`compare_raw_files`."""
     roots = template_roots or []
     parsed_chip = parse_raw_file(chip_path, template_roots=roots)
+    with ConsensusFastaReader(cfasta_path) as probe_reader:
+        cfa_build_raw = probe_reader.build
+    cfa_b = canonical_build(cfa_build_raw) or build_key(cfa_build_raw)
+    chip_b = canonical_build(parsed_chip.build) or build_key(parsed_chip.build)
+    chip_build_determined = parsed_chip.build_source != "assumed default"
+
+    liftover_note: str | None = None
     with tempfile.TemporaryDirectory(prefix="wgse_cfasta_to_raw_") as tmpdir:
+        effective_chip_path = chip_path
+        effective_parsed_chip = parsed_chip
+        if cfa_b and chip_b and cfa_b != chip_b:
+            if not chip_build_determined:
+                cfa_label = major_build_name(cfa_b) or cfa_b
+                raise WGSExtractError(
+                    f"Cannot lift {chip_path.name} to match cFASTA ({cfa_label}): "
+                    "the microarray file does not declare a reference build."
+                )
+            dirs = chain_directories(str(reflib) if reflib else None)
+            status = target_status(chip_b, cfa_b, dirs)
+            cfa_label = major_build_name(cfa_b) or cfa_b
+            chip_label = major_build_name(chip_b) or chip_b
+            if status.state != "ready":
+                detail = (
+                    missing_chains_message(status, chip_b)
+                    if status.state == "missing"
+                    else unavailable_message(chip_b, cfa_b)
+                )
+                raise WGSExtractError(
+                    f"Cannot compare cFASTA ({cfa_label}) against "
+                    f"microarray RAW ({chip_label}) without "
+                    f"lifting over the microarray file. {detail}"
+                )
+            lifted_path = Path(tmpdir) / f"{chip_path.stem}_lifted_{cfa_b}.txt"
+            tally = lift_raw_file(
+                chip_path,
+                lifted_path,
+                status.steps,
+                target=cfa_b,
+                provenance=provenance_line(cfa_b, __version__),
+                strand_quirks=parsed_chip.strand_quirks,
+            )
+            effective_chip_path = lifted_path
+            effective_parsed_chip = parse_raw_file(lifted_path, template_roots=roots)
+            liftover_note = (
+                f"Lifted {chip_path.name} from {chip_label} to "
+                f"{cfa_label} ({tally.lifted:,} of {tally.total:,} "
+                f"markers kept) to match {cfasta_path.name}."
+            )
+
         projected_path = Path(tmpdir) / f"{cfasta_path.stem}_projected.txt"
         _, cfasta_build = cfasta_to_microarray_raw(
-            cfasta_path, parsed_chip, projected_path, region=region
+            cfasta_path, effective_parsed_chip, projected_path, region=region
         )
         if cfasta_is_first:
-            summary = compare_raw_files(projected_path, chip_path, template_roots=roots)
+            summary = compare_raw_files(
+                projected_path,
+                effective_chip_path,
+                template_roots=roots,
+                min_cm=min_cm,
+                min_snps=min_snps,
+                prevent_hard_breaks=prevent_hard_breaks,
+                include_segments=include_segments,
+                reflib=reflib,
+            )
             f1 = replace(
                 summary.file1,
                 filename=cfasta_path.name,
                 vendor_version=f"cFASTA -> {parsed_chip.vendor_version}",
                 build=cfasta_build or summary.file1.build,
             )
-            return replace(summary, file1=f1)
-        summary = compare_raw_files(chip_path, projected_path, template_roots=roots)
+            f2 = replace(summary.file2, filename=chip_path.name)
+            return replace(summary, file1=f1, file2=f2, liftover_note=liftover_note)
+        summary = compare_raw_files(
+            effective_chip_path,
+            projected_path,
+            template_roots=roots,
+            min_cm=min_cm,
+            min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
+            include_segments=include_segments,
+            reflib=reflib,
+        )
+        f1 = replace(summary.file1, filename=chip_path.name)
         f2 = replace(
             summary.file2,
             filename=cfasta_path.name,
             vendor_version=f"cFASTA -> {parsed_chip.vendor_version}",
             build=cfasta_build or summary.file2.build,
         )
-        return replace(summary, file2=f2)
+        return replace(summary, file1=f1, file2=f2, liftover_note=liftover_note)

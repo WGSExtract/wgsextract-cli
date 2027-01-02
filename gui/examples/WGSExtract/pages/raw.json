@@ -164,11 +164,56 @@
           "tooltip": "controls.cli.compare_file2.tooltip"
         },
         {
+          "id": "compare_sections",
+          "label": "controls.cli.compare_sections.label",
+          "kind": "checkboxGroup",
+          "layout": "grid2",
+          "tooltip": "controls.cli.compare_sections.tooltip",
+          "advancedOnly": true,
+          "options": [
+            {
+              "id": "segments",
+              "title": "options.cli.compare_sections.segments.title",
+              "selected": true
+            },
+            {
+              "id": "snps",
+              "title": "options.cli.compare_sections.snps.title",
+              "selected": true
+            }
+          ]
+        },
+        {
           "id": "compare_min_cm",
           "label": "controls.cli.compare_min_cm.label",
           "kind": "text",
+          "layout": "inline",
+          "value": "7",
           "tooltip": "controls.cli.compare_min_cm.tooltip",
           "advancedOnly": true
+        },
+        {
+          "id": "compare_min_snps",
+          "label": "controls.cli.compare_min_snps.label",
+          "kind": "text",
+          "layout": "inline",
+          "value": "300",
+          "tooltip": "controls.cli.compare_min_snps.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "compare_prevent_hard_breaks",
+          "label": "controls.cli.compare_prevent_hard_breaks.label",
+          "kind": "checkboxGroup",
+          "layout": "inline",
+          "tooltip": "controls.cli.compare_prevent_hard_breaks.tooltip",
+          "advancedOnly": true,
+          "options": [
+            {
+              "id": "--prevent-hard-breaks",
+              "title": "options.cli.compare_prevent_hard_breaks.enabled.title"
+            }
+          ]
         },
         {
           "id": "compare_region",
@@ -185,6 +230,12 @@
           "resultCard": true,
           "title": "actions.cli.compare-files.title",
           "tooltip": "actions.cli.compare-files.tooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "compare_sections",
+              "equals": ""
+            }
+          ],
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
@@ -197,8 +248,19 @@
             ],
             "optionalArguments": [
               [
+                "--sections",
+                "{{compare_sections}}"
+              ],
+              [
                 "--min-cm",
                 "{{compare_min_cm}}"
+              ],
+              [
+                "--min-snps",
+                "{{compare_min_snps}}"
+              ],
+              [
+                "{{compare_prevent_hard_breaks}}"
               ],
               [
                 "--region",

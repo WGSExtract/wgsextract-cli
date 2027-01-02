@@ -5,8 +5,9 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from wgsextract_cli.core.builds import display_build
+from wgsextract_cli.core.builds import major_build_name
 from wgsextract_cli.core.microarray.raw_compare import RawCompareSummary, RawFileStats
+from wgsextract_cli.core.raw.segment_match import render_segment_painter_html
 
 
 def _fmt_pct(
@@ -22,11 +23,23 @@ def _fmt_pct(
     return f"{value:.2f}%"
 
 
+_KNOWN_SEX_LABELS: dict[str, str] = {
+    "Female": "Female",
+    "Male": "Male",
+    "Female (XX)": "Female (XX)",
+    "Male (XY)": "Male (XY)",
+    "XX": "XX",
+    "XY": "XY",
+    "Indeterminate": "Indeterminate",
+    "Unknown": "Unknown",
+}
+
+
 def _file_descriptor(stats: RawFileStats) -> str:
-    build = display_build(stats.build) or stats.build or "Unknown"
+    build = major_build_name(stats.build) or stats.build or "Unknown"
     parts = [stats.vendor_version, build]
     if stats.inferred_sex:
-        parts.append(stats.inferred_sex)
+        parts.append(_KNOWN_SEX_LABELS.get(stats.inferred_sex, "Unknown"))
     return " | ".join(parts)
 
 
@@ -48,7 +61,9 @@ def _par_note(summary: RawCompareSummary) -> str | None:
     )
 
 
-def render_raw_compare_text(summary: RawCompareSummary) -> str:
+def render_raw_compare_text(
+    summary: RawCompareSummary, *, show_snps: bool = True
+) -> str:
     """Render a monospaced comparison report modeled on the RAW DNA comparison layout."""
     lines = [
         "RAW DNA FILE COMPARISON REPORT",
@@ -60,6 +75,8 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
     ]
     if par := _par_note(summary):
         lines.append(f"PAR handling: {par}")
+    if summary.liftover_note:
+        lines.append(f"Liftover: {summary.liftover_note}")
     if summary.build_mismatch:
         lines.append(
             "Match mode: Marker ID (rsID) fallback — files use different reference builds"
@@ -120,6 +137,26 @@ def render_raw_compare_text(summary: RawCompareSummary) -> str:
         f"{summary.comparable_snps:>10,} = "
         f"{_fmt_pct(summary.mismatch_pct, count=summary.mismatches, total=summary.comparable_snps):>7}"
     )
+
+    if summary.segment_match is not None:
+        sm = summary.segment_match
+        build_part = f" [{sm.build}]" if sm.build else ""
+        lines += [
+            "",
+            "SHARED DNA SEGMENTS",
+            "-------------------",
+            (
+                f"Segments:    {sm.segment_count:,} shared segment(s){build_part} (>= {sm.min_cm:g} cM, >= {sm.min_snps:,} SNPs) "
+                f"| Total: {sm.total_shared_cm:.2f} cM "
+                f"(Full/IBD2: {sm.full_match_cm:.2f} cM, Half/IBD1: {sm.half_match_cm:.2f} cM) "
+                f"| Largest: {sm.largest_segment_cm:.2f} cM"
+            ),
+        ]
+        if sm.segments_file:
+            lines.append(f"Segments CSV: {sm.segments_file}")
+
+    if not show_snps:
+        return "\n".join(lines)
 
     show_mixed = summary.mixed_indels > 0
     lines += [
@@ -205,7 +242,9 @@ def write_mismatches_tsv(path: Path, summary: RawCompareSummary) -> None:
     path.write_text("".join(lines), encoding="utf-8", newline="\n")
 
 
-def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
+def render_raw_compare_body_html(
+    summary: RawCompareSummary, *, show_snps: bool = True
+) -> str:
     """Render styled HTML sections shared by the GUI Result Card and standalone report."""
     esc = html.escape
     meta_rows = [
@@ -227,6 +266,8 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
     ]
     if par := _par_note(summary):
         meta_rows.append(("XY PAR Handling", par))
+    if summary.liftover_note:
+        meta_rows.append(("Liftover", summary.liftover_note))
     if summary.build_mismatch:
         meta_rows.append(
             ("Match Mode", "Marker ID (rsID) fallback — differing reference builds")
@@ -353,16 +394,14 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
             f"written to <code>{esc(target)}</code>.</p>"
         )
 
+    segments_section = (
+        f'<section class="raw-info-section">{render_segment_painter_html(summary.segment_match)}</section>'
+        if summary.segment_match is not None
+        else ""
+    )
+
     dist_tbody = "".join(dist_rows) or '<tr><td colspan="4">None</td></tr>'
-    return (
-        '<section class="raw-info-section">'
-        "<h2>RAW DNA File Comparison Summary</h2>"
-        f'<table class="facts raw-summary-facts">{meta_html}</table>'
-        "</section>"
-        '<section class="raw-info-section">'
-        "<h2>File Statistics &amp; Overlap</h2>"
-        f'<div class="table-wrap">{stats_html}</div>'
-        "</section>"
+    snp_sections = (
         '<section class="raw-info-section">'
         "<h2>Genotype Matching</h2>"
         '<div class="table-wrap"><table class="data-table">'
@@ -389,13 +428,45 @@ def render_raw_compare_body_html(summary: RawCompareSummary) -> str:
         f"<h2>Mismatched SNPs ({total_records:,})</h2>"
         f"{mismatch_body}"
         "</section>"
+        if show_snps
+        else ""
+    )
+
+    return (
+        '<section class="raw-info-section">'
+        "<h2>RAW DNA File Comparison Summary</h2>"
+        f'<table class="facts raw-summary-facts">{meta_html}</table>'
+        "</section>"
+        '<section class="raw-info-section">'
+        "<h2>File Statistics &amp; Overlap</h2>"
+        f'<div class="table-wrap">{stats_html}</div>'
+        "</section>"
+        f"{segments_section}"
+        f"{snp_sections}"
     )
 
 
-def render_raw_compare_html(summary: RawCompareSummary, *, version: str) -> str:
+def write_raw_compare_html(
+    path: Path,
+    summary: RawCompareSummary,
+    *,
+    version: str,
+    show_snps: bool = True,
+) -> None:
+    """Write the standalone HTML comparison report to ``path``."""
+    path.write_text(
+        render_raw_compare_html(summary, version=version, show_snps=show_snps),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def render_raw_compare_html(
+    summary: RawCompareSummary, *, version: str, show_snps: bool = True
+) -> str:
     """Render a standalone self-contained HTML comparison report."""
     esc = html.escape
-    body = render_raw_compare_body_html(summary)
+    body = render_raw_compare_body_html(summary, show_snps=show_snps)
     title = f"{summary.file1.filename} vs {summary.file2.filename}"
     return f"""<!doctype html>
 <html lang="en">
@@ -436,20 +507,21 @@ header {{
 h1 {{ margin: 2px 0 0; font-size: 20px; font-weight: 600; }}
 .content {{ padding: 4px 20px 20px; }}
 h2 {{ font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 8px; }}
+h3 {{ font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 8px; }}
 .muted-note {{ margin: 0 0 8px; font-size: 12px; color: var(--muted); }}
 table {{ border-collapse: collapse; width: 100%; }}
-.facts th, .facts td {{ text-align: left; vertical-align: top; padding: 4px 0; border-bottom: 1px solid var(--line); }}
-.facts th {{ font-weight: 500; color: var(--muted); width: 20em; padding-right: 12px; }}
+.facts th, .facts td, .cfa-meta th, .cfa-meta td {{ text-align: left; vertical-align: top; padding: 4px 0; border-bottom: 1px solid var(--line); }}
+.facts th, .cfa-meta th {{ font-weight: 500; color: var(--muted); width: 20em; padding-right: 12px; }}
 .table-wrap {{ overflow-x: auto; }}
-.data-table {{ font-size: 13px; }}
-.data-table th, .data-table td {{
+.data-table, .cfa-table {{ font-size: 13px; }}
+.data-table th, .data-table td, .cfa-table th, .cfa-table td {{
   padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
 }}
-.data-table th {{
+.data-table th, .cfa-table th {{
   font-weight: 600; color: var(--muted); background: var(--code-bg); position: sticky; top: 0;
 }}
-.data-table tbody tr:nth-child(even) {{ background: var(--row-alt); }}
-.data-table tbody tr.total-row {{ background: var(--total-bg); font-weight: 600; }}
+.data-table tbody tr:nth-child(even), .cfa-table tbody tr:nth-child(even) {{ background: var(--row-alt); }}
+.data-table tbody tr.total-row, .cfa-table tbody tr.total-row {{ background: var(--total-bg); font-weight: 600; }}
 .num {{ text-align: right !important; font-variant-numeric: tabular-nums; }}
 .allele-code code, td code {{
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

@@ -16,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from wgsextract_cli.core.builds import canonical_build, major_build_name
 from wgsextract_cli.core.microarray.raw_compare import (
     RawCompareSummary,
     compare_raw_files,
@@ -66,7 +67,10 @@ from .consensus_codes import (
 )
 from .reader import ConsensusFastaReader, FaiEntry, is_cfasta_file
 from .segment_match import (
+    DEFAULT_MAX_GAP_BP,
     DEFAULT_MIN_CM,
+    DEFAULT_MIN_SNPS,
+    PREVENT_HARD_BREAKS_MAX_GAP_BP,
     ContigSegmentTracker,
     GeneticMapConverter,
     SegmentMatchSummary,
@@ -330,6 +334,9 @@ def compare_cfasta_pair(
     region: str | None = None,
     max_mismatches: int = _DEFAULT_MAX_MISMATCHES,
     min_cm: float = DEFAULT_MIN_CM,
+    min_snps: int = DEFAULT_MIN_SNPS,
+    prevent_hard_breaks: bool = False,
+    include_segments: bool = True,
     reflib: Path | None = None,
 ) -> CfastaCompareSummary:
     """Compare two cFASTA (``.cfa`` / ``.bfa``) files with vectorized IBS and segment matching."""
@@ -338,6 +345,7 @@ def compare_cfasta_pair(
     truncated_flag = [False]
     contig_accs: list[_ContigAcc] = []
     contig_lengths: dict[str, int] = {}
+    uncalled_regions: dict[str, tuple[tuple[int, int], ...]] = {}
     all_segments: list[SharedSegment] = []
 
     with ConsensusFastaReader(path1) as r1, ConsensusFastaReader(path2) as r2:
@@ -355,12 +363,16 @@ def compare_cfasta_pair(
             build=r2.build,
             reference_code=r2.reference_code,
         )
-        b1 = build_key(r1.build)
-        b2 = build_key(r2.build)
+        b1 = canonical_build(r1.build) or build_key(r1.build)
+        b2 = canonical_build(r2.build) or build_key(r2.build)
         build_mismatch = bool(b1 and b2 and b1 != b2)
         if build_mismatch:
-            warnings.append(
-                f"Reference builds differ ({r1.build} vs {r2.build}); coordinates may not align."
+            d1 = major_build_name(r1.build) or r1.build or b1
+            d2 = major_build_name(r2.build) or r2.build or b2
+            raise WGSExtractError(
+                f"Cannot coordinate-compare two consensus FASTA files on different "
+                f"major builds ({d1} vs {d2}). Both cFASTA files must use "
+                "the same major build."
             )
 
         converter = GeneticMapConverter(
@@ -389,7 +401,12 @@ def compare_cfasta_pair(
         ) -> None:
             acc = _ContigAcc(label)
             contig_lengths[label] = full_len
-            tracker = ContigSegmentTracker(label, full_len)
+            max_gap = (
+                PREVENT_HARD_BREAKS_MAX_GAP_BP
+                if prevent_hard_breaks
+                else DEFAULT_MAX_GAP_BP
+            )
+            tracker = ContigSegmentTracker(label, full_len, max_gap_bp=max_gap)
             _compare_contig_chunks(
                 acc,
                 tracker,
@@ -405,7 +422,12 @@ def compare_cfasta_pair(
                 truncated_flag,
             )
             contig_accs.append(acc)
-            all_segments.extend(tracker.finalize_segments(converter, min_cm=min_cm))
+            all_segments.extend(
+                tracker.finalize_segments(converter, min_cm=min_cm, min_snps=min_snps)
+            )
+            gaps = tracker.uncalled_intervals()
+            if gaps:
+                uncalled_regions[label] = gaps
 
         if r1.indexed and r2.indexed:
             pairs: list[tuple[str, str, int, int, int]] = []
@@ -547,11 +569,20 @@ def compare_cfasta_pair(
 
     frozen = tuple(acc.freeze() for acc in contig_accs)
     totals = _sum_contigs(frozen)
-    seg_summary = SegmentMatchSummary(
-        min_cm=min_cm,
-        genetic_map_source=converter.source_label,
-        segments=tuple(all_segments),
-        contig_lengths=contig_lengths,
+    seg_summary = (
+        SegmentMatchSummary(
+            min_cm=min_cm,
+            genetic_map_source=converter.source_label,
+            segments=tuple(all_segments),
+            contig_lengths=contig_lengths,
+            min_snps=min_snps,
+            uncalled_regions=uncalled_regions or None,
+            build=major_build_name(r1.build or r2.build),
+            prevent_hard_breaks=prevent_hard_breaks,
+            is_dense=True,
+        )
+        if include_segments
+        else None
     )
     return CfastaCompareSummary(
         mode="cfasta_vs_cfasta",
@@ -575,6 +606,9 @@ def compare_cfasta_files(
     region: str | None = None,
     max_mismatches: int = _DEFAULT_MAX_MISMATCHES,
     min_cm: float = DEFAULT_MIN_CM,
+    min_snps: int = DEFAULT_MIN_SNPS,
+    prevent_hard_breaks: bool = False,
+    include_segments: bool = True,
     reflib: Path | None = None,
     template_roots: list[str] | None = None,
 ) -> CfastaCompareSummary | RawCompareSummary:
@@ -590,16 +624,47 @@ def compare_cfasta_files(
             region=region,
             max_mismatches=max_mismatches,
             min_cm=min_cm,
+            min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
+            include_segments=include_segments,
             reflib=reflib,
         )
     if not c1 and not c2:
-        summary = compare_raw_files(p1, p2, template_roots=template_roots or [])
+        summary = compare_raw_files(
+            p1,
+            p2,
+            template_roots=template_roots or [],
+            min_cm=min_cm,
+            min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
+            include_segments=include_segments,
+            auto_liftover=True,
+            reflib=reflib,
+        )
     elif c1:
         summary = _compare_cfasta_as_microarray(
-            p1, p2, cfasta_is_first=True, region=region, template_roots=template_roots
+            p1,
+            p2,
+            cfasta_is_first=True,
+            region=region,
+            template_roots=template_roots,
+            min_cm=min_cm,
+            min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
+            include_segments=include_segments,
+            reflib=reflib,
         )
     else:
         summary = _compare_cfasta_as_microarray(
-            p2, p1, cfasta_is_first=False, region=region, template_roots=template_roots
+            p2,
+            p1,
+            cfasta_is_first=False,
+            region=region,
+            template_roots=template_roots,
+            min_cm=min_cm,
+            min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
+            include_segments=include_segments,
+            reflib=reflib,
         )
     return replace(summary, mismatch_records=summary.mismatch_records[:max_mismatches])

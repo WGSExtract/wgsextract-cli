@@ -15,12 +15,10 @@ export function renderDisclosureHeader(
     return `<header class="section-header">
       <h3 id="${escapeAttribute(titleID)}">
         <button type="button" class="section-toggle section-disclosure" data-section-toggle="${escapeAttribute(toggleKey)}" aria-expanded="${expanded}" aria-controls="${escapeAttribute(controlledIDs)}" aria-labelledby="${escapeAttribute(`${titleID}-label`)}"${showSubtitle ? ` aria-describedby="${subtitleID}"` : ""}>
-          <span>
-            <span id="${escapeAttribute(`${titleID}-label`)}">${titleHTML}</span>
-            ${showSubtitle ? `<span class="section-subtitle" id="${subtitleID}">${escapeHTML(subtitle)}</span>` : ""}
-          </span>
+          <span id="${escapeAttribute(`${titleID}-label`)}">${titleHTML}</span>
           <span class="section-chevron" aria-hidden="true">${icon}</span>
         </button>
       </h3>
+      ${showSubtitle ? `<p class="section-subtitle" id="${subtitleID}">${escapeHTML(subtitle)}</p>` : ""}
     </header>`;
 }

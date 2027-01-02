@@ -29,7 +29,7 @@
             },
             {
               "id": "vcf_path",
-              "title": "sidebar.groups.vcf"
+              "title": "options.admixture.source.gvcf.title"
             },
             {
               "id": "chip_file",

@@ -147,20 +147,10 @@
   {
     "id": "haplogroup-analysis",
     "title": "sections.ancestry.haplogroup-analysis.title",
+    "subtitle": "sections.ancestry.haplogroup-analysis.subtitle",
     "iconName": "ancestry-tree",
     "textIcon": "🌳",
     "controls": [
-      {
-        "id": "yleaf_microarray_warning",
-        "kind": "heading",
-        "label": "sections.origins.microarray-warning",
-        "visibleWhen": [
-          {
-            "placeholder": "{{@KIT_SOURCE}}",
-            "equals": "chip_file"
-          }
-        ]
-      },
       {
         "id": "yleaf_option_group",
         "label": "controls.ancestry.yleaf_option_group.label",
@@ -475,20 +465,10 @@
   {
     "id": "haplogroup-analysis-mt",
     "title": "sections.ancestry.haplogroup-analysis-mt.title",
+    "subtitle": "sections.ancestry.haplogroup-analysis-mt.subtitle",
     "iconName": "ancestry-tree",
     "textIcon": "🌳",
     "controls": [
-      {
-        "id": "haplogrep_microarray_warning",
-        "kind": "heading",
-        "label": "sections.origins.microarray-warning",
-        "visibleWhen": [
-          {
-            "placeholder": "{{@KIT_SOURCE}}",
-            "equals": "chip_file"
-          }
-        ]
-      },
       {
         "id": "haplogrep_contamination",
         "label": "controls.cli.haplogrep_contamination.label",

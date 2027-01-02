@@ -90,8 +90,8 @@
 "pages.yfull.title" = "Haplogrupos"  # i18n-source-hash:94f5292b
 "pages.yfull.summary" = "Crie o BAM do cromossomo Y e do DNA mitocondrial em T2T CHM13 que o yFull pede, a partir de qualquer BAM ou CRAM."  # i18n-source-hash:70c42c5e
 "sections.yfull.yfull-bam.title" = "BAM T2T só com Y e MT para o yFull"  # i18n-source-hash:5a120c0e
-"sections.yfull.yfull-bam.subtitle" = "A partir de um BAM ou CRAM, gera um BAM apenas com as leituras do cromossomo Y e do DNA mitocondrial alinhadas ao T2T CHM13 v2.0 (realinhando se necessário). A partir de um gVCF ou FASTA de consenso (.cfa/.cfa.gz/.bfa), gera um cFASTA haploide com coordenadas exatas contendo apenas Y (se disponível) e mtDNA (<nome>_Y_MT.cfa.gz ou <nome>_MT.cfa.gz), sempre preenchendo posições não chamadas com N."  # i18n-source-hash:8a7af9fa
-"actions.yfull.yfull-bam.yfull-generate.title" = "Gerar arquivos do yFull"  # i18n-source-hash:2adfbec9
+"sections.yfull.yfull-bam.subtitle" = "A partir de um BAM ou CRAM, gera um BAM apenas com as leituras do cromossomo Y e do DNA mitocondrial alinhadas ao T2T CHM13 v2.0 (realinhando de Build 37 ou Build 38 se necessário). A partir de um gVCF ou FASTA de consenso (.cfa/.cfa.gz/.bfa), gera um cFASTA haploide com coordenadas exatas contendo apenas Y (se disponível) e mtDNA (<nome>_Y_MT.cfa.gz ou <nome>_MT.cfa.gz), sempre preenchendo posições não chamadas com N. Não disponível para arquivos de microarranjo."  # i18n-source-hash:8b0b81f1
+"actions.yfull.yfull-bam.yfull-generate.title" = "Gerar arquivo do yFull"  # i18n-source-hash:25f4f824
 "actions.yfull.yfull-bam.yfull-generate.tooltip" = "De BAM/CRAM: grava <nome>_Y_MT_T2T.bam e seu índice no T2T CHM13 v2.0. De gVCF ou cFASTA: grava um cFASTA haploide com coordenadas exatas apenas com Y (se disponível) e mtDNA (N para posições não chamadas) para o yFull."  # i18n-source-hash:a8dc55c4
 "controls.yfull.cfasta_path.tooltip" = "FASTA de consenso (.cfa, .cfa.gz, .bfa ou .bfa.gz) para gerar um cFASTA haploide de Y e mtDNA para o yFull."  # i18n-source-hash:624a82b0
 "controls.yfull.vcf_path.tooltip" = "gVCF (.g.vcf.gz) para gerar um cFASTA haploide de Y e mtDNA com coordenadas exatas para o yFull (posições não chamadas são sempre preenchidas com N)."  # i18n-source-hash:9703c6c6
@@ -147,6 +147,8 @@
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simule arquivos de microarray de consumidores a partir de dados WGS para formatos como 23andMe, AncestryDNA e FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Selecione o arquivo de dados BAM ou CRAM, não seu índice .bai ou .crai."  # i18n-source-hash:2d5c2c4d
 "sections.ancestry.haplogroup-analysis.title" = "Haplogrupo paterno (Y)"  # i18n-source-hash:4ea85058
+"sections.ancestry.haplogroup-analysis.subtitle" = "O haplogrupo Y relaciona variantes do cromossomo Y a uma árvore ramificada de linhagens paternas, posicionando a amostra no ramo mais específico e recente compartilhado. Arquivos RAW de microarranjo devem conter variantes Y; a maioria possui poucas ou nenhuma para uma determinação precisa."  # i18n-source-hash:a187cae2
+"sections.ancestry.haplogroup-analysis-mt.subtitle" = "O haplogrupo mtDNA relaciona variantes mitocondriais a uma árvore ramificada de linhagens maternas, posicionando a amostra no ramo mais específico e recente compartilhado. Arquivos RAW de microarranjo devem conter variantes de mtDNA; a maioria possui poucas ou nenhuma para uma determinação precisa."  # i18n-source-hash:ff344c8e
 "sections.ancestry.haplogroup-analysis-mt.title" = "Haplogrupo materno (DNAmt)"  # i18n-source-hash:145db2e7
 "sections.ancestry.y-str.title" = "Contagens de repetições Y-STR"  # i18n-source-hash:7fb45a33
 "controls.ancestry.ancestry-inputs.bam_path.label" = "BAM/CRAM"  # i18n-ignore i18n-source-hash:9516dd2d
@@ -1604,7 +1606,8 @@
 "pages.admixture.title" = "Ancestral Roots"  # i18n-ignore i18n-source-hash:6ecd0708
 "pages.admixture.summary" = "Ancestral Roots, uma calculadora de mistura (admixture), estima as proporções do seu genoma em componentes de referência aprendidos com as amostras do HGDP e do 1000 Genomes. Escolha um arquivo BAM/CRAM, FASTA diploide (.cfa.gz), VCF ou de dados brutos de microarranjo como entrada."  # i18n-source-hash:c9e3cb06
 "pages.origins.title" = "Origens"  # i18n-source-hash:0ce7f440
-"pages.origins.summary" = "Ancestral Roots, uma calculadora de mistura ancestral, estima as proporções do seu genoma nos componentes de referência HGDP e 1000 Genomes. A análise de haplogrupos traça suas linhagens paterna (cromossomo Y) e materna (DNA mitocondrial) e gera arquivos Y e MT para envio ao yFull. Escolha um arquivo BAM/CRAM, FASTA consenso (.cfa.gz), VCF ou dados brutos de microarranjo."  # i18n-source-hash:284f113b
+"pages.origins.summary" = "Ancestral Roots, uma calculadora de mistura ancestral, estima as proporções do seu genoma nos componentes de referência HGDP e 1000 Genomes. A análise de haplogrupos traça suas linhagens paterna (cromossomo Y) e materna (DNA mitocondrial) e gera arquivos Y e MT para envio ao yFull. Escolha um arquivo BAM/CRAM, FASTA consenso (.cfa.gz), gVCF ou dados brutos de microarranjo."  # i18n-source-hash:0b21cf48
+"options.admixture.source.gvcf.title" = "gVCF"  # i18n-ignore
 "options.admixture.source.cfasta.title" = "FASTA diploide (.cfa)"  # i18n-source-hash:44694eb4
 "controls.admixture.cfasta_path.tooltip" = "FASTA de consenso diploide (.cfa ou .cfa.gz) para executar o Ancestral Roots diretamente."  # i18n-source-hash:608c10b5
 "controls.admixture.source.label" = "Tipo de arquivo de entrada"  # i18n-source-hash:bb3503fe
@@ -1624,7 +1627,7 @@
 "controls.admixture.paint.subcontinental.title" = "Subcontinental (K=12)"  # i18n-source-hash:1a8cc1d4
 "controls.admixture.paint.tooltip" = "Também pinta cada cromossomo com ancestralidade local, adicionando um cariograma ao cartão de resultados. Usa os mesmos componentes ADMIXTURE K=7 ou K=12 das tabelas acima (microarrays e entradas esparsas requerem a referência de pintura)."  # i18n-source-hash:32ebf66c
 "sections.admixture.calculator.title" = "Ancestral Roots (uma calculadora de mistura)"  # i18n-source-hash:9617823a
-"sections.admixture.calculator.subtitle" = "Proporções de mistura de referência em K=7 (continental) e K=12 (subcontinental) de HGDP + 1000 Genomes no gnomAD. Usa cromossomos autossômicos (chr1–chr22), que devem estar presentes no arquivo de entrada. Comece com um gVCF ou cFASTA para melhores resultados. Selecionar um BAM gera um gVCF primeiro, o que pode levar algum tempo. Arquivos de microarray e BAMs de baixa cobertura são menos precisos."  # i18n-source-hash:25200e5c
+"sections.admixture.calculator.subtitle" = "Misturas de referência e segmentos para grupos populacionais de referência K=7, K=12 e K=37. Usa cromossomos autossômicos (chr1–chr22), que devem estar presentes no arquivo de entrada. Comece com um gVCF ou cFASTA para melhores e mais rápidos resultados. Selecionar um BAM gera um gVCF primeiro, o que pode levar algum tempo. Arquivos de microarray e BAMs de baixa cobertura são menos precisos."  # i18n-source-hash:a8183923
 "actions.admixture.run.title" = "Encontrar suas Ancestral Roots"  # i18n-source-hash:1fa4c551
 "actions.admixture.run.advancedTitle" = "Executar o Ancestral Roots"  # i18n-source-hash:b2f10a43
 "actions.admixture.run.tooltip" = "Ancestral Roots, uma calculadora de mistura: estima que parte do seu genoma corresponde melhor a cada um de 7 componentes de referência continentais e 12 subcontinentais, com intervalos de 95% (wgsextract ancestry admixture). Os componentes foram aprendidos com o modelo do ADMIXTURE a partir de 3.129 amostras do HGDP e do 1000 Genomes de 80 populações; suas partes são ajustadas em cerca de 187.000 SNPs. É o método das calculadoras de mistura do GEDmatch, mas com outra referência, então os números diferem dos delas. São partes de mistura de referência, não uma etnia. O resultado abre como um cartão; a tabela é salva como <nome>.ancestry.tsv."  # i18n-source-hash:28e47f4c
@@ -1652,16 +1655,25 @@
 "actions.cli.raw-info-detailed.title" = "Info detalhada (cFASTA)"  # i18n-source-hash:ba486045
 "actions.cli.raw-info-detailed.tooltip" = "Analisar todos os contigs quanto à chamabilidade, heterozigosidade, indels, inferência de sexo, verificações de integridade e gerar um relatório HTML."  # i18n-source-hash:f061b8df
 "sections.cli.compare-files.title" = "Comparar dois arquivos"  # i18n-source-hash:4f14e19b
-"controls.cli.compare_file1.label" = "Primeiro arquivo (RAW ou cFASTA)"  # i18n-source-hash:79af696c
+"controls.cli.compare_file1.label" = "Primeiro RAW ou cFASTA"  # i18n-source-hash:4911918d
 "controls.cli.compare_file1.tooltip" = "Primeiro arquivo RAW de microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) para comparar."  # i18n-source-hash:5d019f2a
-"controls.cli.compare_file2.label" = "Segundo arquivo (RAW ou cFASTA)"  # i18n-source-hash:facb6610
+"controls.cli.compare_file2.label" = "Segundo RAW ou cFASTA"  # i18n-source-hash:79c55bc8
 "controls.cli.compare_file2.tooltip" = "Segundo arquivo RAW de microarray ou consensus FASTA (.cfa, .cfa.gz, .bfa) para comparar."  # i18n-source-hash:1978829a
+"controls.cli.compare_sections.label" = "Incluir no relatorio"  # i18n-source-hash:279f6081
+"controls.cli.compare_sections.tooltip" = "Escolha incluir segmentos de DNA compartilhados, correspondencia de SNPs por cromossomo ou ambos."  # i18n-source-hash:a02760e2
+"options.cli.compare_sections.segments.title" = "Mostrar segmentos correspondentes"  # i18n-source-hash:ae426cc4
+"options.cli.compare_sections.snps.title" = "Mostrar SNPs correspondentes"  # i18n-source-hash:787aa329
 "controls.cli.compare_min_cm.label" = "Segmento minimo (cM)"  # i18n-source-hash:c9dfd443
-"controls.cli.compare_min_cm.tooltip" = "Comprimento minimo de segmento compartilhado em centimorgans ao comparar dois arquivos cFASTA (padrao: 1.0)."  # i18n-source-hash:b835af98
+"controls.cli.compare_min_cm.tooltip" = "Comprimento minimo de segmento compartilhado em centimorgans (padrao: 7)."  # i18n-source-hash:a01f8216
+"controls.cli.compare_min_snps.label" = "Limite de SNPs"  # i18n-source-hash:7846c0a6
+"controls.cli.compare_min_snps.tooltip" = "Numero minimo de SNPs correspondentes consecutivos necessarios para chamar um segmento compartilhado (padrao: 300)."  # i18n-source-hash:d1e4a15b
+"controls.cli.compare_prevent_hard_breaks.label" = "Evitar quebras rigidas"  # i18n-source-hash:895b0f35
+"controls.cli.compare_prevent_hard_breaks.tooltip" = "Evita dividir um segmento compartilhado em grandes lacunas fisicas (> 500 kb, ate 25 Mb), como centromeros ou regioes N."  # i18n-source-hash:24048be6
+"options.cli.compare_prevent_hard_breaks.enabled.title" = "Evitar quebras rigidas"  # i18n-source-hash:895b0f35
 "controls.cli.compare_region.label" = "Regiao (opcional)"  # i18n-source-hash:aaa401fd
 "controls.cli.compare_region.tooltip" = "Cromossomo ou intervalo opcional para restringir a comparacao, ex. chr21 ou chr1:1000000-2000000."  # i18n-source-hash:1c454f21
 "actions.cli.compare-files.title" = "Comparar dois arquivos"  # i18n-source-hash:4f14e19b
-"actions.cli.compare-files.tooltip" = "Compara quaisquer dois arquivos RAW ou cFASTA: dois cFASTAs geram grafico de segmentos, tabela e CSV (>= 1 cM); arquivos de tipos diferentes convertem o cFASTA para o formato microarray."  # i18n-source-hash:e5602f7b
+"actions.cli.compare-files.tooltip" = "Compara quaisquer dois arquivos RAW ou cFASTA com grafico de segmentos, tabela e CSV (>= 7 cM, >= 300 SNPs por padrao)."  # i18n-source-hash:4c991134
 
 "sections.cli.cfasta-compare.title" = "Comparar cFASTA / Microarranjo"  # i18n-source-hash:3d7c4b76
 "controls.cli.cfasta_compare_file1.label" = "Primeiro arquivo (.cfa ou RAW)"  # i18n-source-hash:73de6b7d

@@ -21,6 +21,7 @@ from wgsextract_cli.core.microarray.templates import (
     _PACKAGED_TEMPLATES,
     _resolve_templates_roots,
 )
+from wgsextract_cli.core.raw.segment_match import write_segments_csv
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.result_card import set_card_html
 from wgsextract_cli.core.results import current_result, human_output
@@ -51,10 +52,14 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
     verify_paths_exist({"--input": file1, "--input2": file2})
     result.add_input(Path(file2).expanduser().absolute(), "raw_file_2")
 
+    reflib_raw = resolve_reference_library()
+    reflib_path = Path(reflib_raw) if reflib_raw else None
+
     summary = compare_raw_files(
         file1,
         file2,
         template_roots=_template_roots(str(params.ref) if params.ref else None),
+        reflib=reflib_path,
     )
 
     from wgsextract_cli.core.output_location import reports_dir_for
@@ -64,9 +69,12 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
     report_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{raw_stem(Path(file1))}_vs_{raw_stem(Path(file2))}"
     mismatches_path = report_dir / f"{stem}_mismatches.tsv"
+    segments_path = report_dir / f"{stem}_segments.csv"
     html_path = report_dir / f"{stem}_compare.html"
 
     summary = summary.with_mismatches_file(mismatches_path.name)
+    if summary.segment_match is not None:
+        summary = summary.with_segments_file(segments_path.name)
 
     with tempfile.TemporaryDirectory(
         dir=report_dir, prefix=".wgse_raw_compare_"
@@ -81,6 +89,10 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
                 newline="\n",
             )
             staged_map[staged_html] = html_path
+        if summary.segment_match is not None:
+            staged_csv = work_dir / segments_path.name
+            write_segments_csv(staged_csv, summary.segment_match)
+            staged_map[staged_csv] = segments_path
         # List the always-written mismatches TSV last so publish_output_set locks
         # on the same primary file under both --html and --no-html.
         staged_tsv = work_dir / mismatches_path.name
@@ -88,14 +100,21 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
         staged_map[staged_tsv] = mismatches_path
         publish_output_set(
             staged_map,
-            retire=() if params.html else (html_path,),
+            retire=(
+                *([] if params.html else [html_path]),
+                *([] if summary.segment_match is not None else [segments_path]),
+            ),
         )
 
     result.set_manifest_stem(folder / f"{stem}_compare")
     result.add_output(mismatches_path, "raw_compare_mismatches", kind="tsv")
+    if summary.segment_match is not None:
+        result.add_output(segments_path, "raw_compare_segments", kind="csv")
     if params.html:
         result.add_output(html_path, "raw_compare_html", kind="html")
 
+    if summary.liftover_note:
+        result.warn("raw_compare_liftover", summary.liftover_note)
     if summary.build_mismatch:
         result.warn(
             "raw_compare_build_mismatch",
@@ -110,21 +129,33 @@ def run_microarray_compare(params: MicroarrayCompareParams) -> None:
         )
 
     result.set_details(summary.to_dict())
-    result.add_metrics(
-        file1_snps=summary.file1.total_snps,
-        file2_snps=summary.file2.total_snps,
-        common_snps=summary.common_snps,
-        comparable_snps=summary.comparable_snps,
-        exact_matches=summary.exact_matches,
-        partial_matches=summary.partial_matches,
-        mixed_indels=summary.mixed_indels,
-        mismatches=summary.mismatches,
-        matching_pct=round(summary.matching_pct, 3)
+    raw_metrics: dict[str, str | int | float | bool | None] = {
+        "file1_snps": summary.file1.total_snps,
+        "file2_snps": summary.file2.total_snps,
+        "common_snps": summary.common_snps,
+        "comparable_snps": summary.comparable_snps,
+        "exact_matches": summary.exact_matches,
+        "partial_matches": summary.partial_matches,
+        "mixed_indels": summary.mixed_indels,
+        "mismatches": summary.mismatches,
+        "matching_pct": round(summary.matching_pct, 3)
         if summary.matching_pct is not None
         else None,
-        match_mode=summary.match_mode,
-        par_reconciled=summary.par_reconciled,
-    )
+        "match_mode": summary.match_mode,
+        "par_reconciled": summary.par_reconciled,
+    }
+    if summary.segment_match is not None:
+        sm = summary.segment_match
+        raw_metrics.update(
+            {
+                "segment_count": sm.segment_count,
+                "shared_cm_total": round(sm.total_shared_cm, 2),
+                "shared_cm_full": round(sm.full_match_cm, 2),
+                "shared_cm_half": round(sm.half_match_cm, 2),
+                "largest_segment_cm": round(sm.largest_segment_cm, 2),
+            }
+        )
+    result.add_metrics(**raw_metrics)
     set_card_html(result, render_raw_compare_body_html(summary))
     human_output(render_raw_compare_text(summary))
 

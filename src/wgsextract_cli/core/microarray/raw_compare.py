@@ -10,6 +10,7 @@ allowing haploid-to-doubled equivalence on male non-PAR ``X``, ``Y``, and
 
 from __future__ import annotations
 
+import tempfile
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -17,7 +18,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli import __version__
+from wgsextract_cli.core.builds import canonical_build, major_build_name
 from wgsextract_cli.core.microarray.raw_info import _infer_sex, _SeqAccum, _x_is_haploid
+from wgsextract_cli.core.microarray.raw_liftover import (
+    lift_raw_file,
+    provenance_line,
+)
+from wgsextract_cli.core.microarray.raw_liftover_chains import (
+    chain_directories,
+    target_status,
+)
 from wgsextract_cli.core.microarray.raw_parse import (
     COMPLEMENT,
     INDEL_BASES,
@@ -32,6 +43,13 @@ from wgsextract_cli.core.microarray.raw_parse import (
 from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.core.microarray.templates import chr_to_int, sort_alleles
 from wgsextract_cli.core.par_regions import is_par_x
+from wgsextract_cli.core.raw.bfa import IBS_EXACT, IBS_MISMATCH, IBS_PARTIAL
+from wgsextract_cli.core.raw.segment_match import (
+    DEFAULT_MIN_CM,
+    DEFAULT_MIN_SNPS,
+    SegmentMatchSummary,
+    detect_marker_segments,
+)
 
 INLINE_MISMATCH_LIMIT = 100
 
@@ -173,6 +191,8 @@ class RawCompareSummary:
     mismatch_records: tuple[MismatchRecord, ...]
     mismatches_file: str | None = None
     inline_mismatch_limit: int = INLINE_MISMATCH_LIMIT
+    segment_match: SegmentMatchSummary | None = None
+    liftover_note: str | None = None
 
     @property
     def matching_pct(self) -> float | None:
@@ -208,6 +228,13 @@ class RawCompareSummary:
 
     def with_mismatches_file(self, filename: str | None) -> RawCompareSummary:
         return replace(self, mismatches_file=filename)
+
+    def with_segments_file(self, filename: str) -> RawCompareSummary:
+        if self.segment_match is None:
+            return self
+        return replace(
+            self, segment_match=self.segment_match.with_segments_file(filename)
+        )
 
     @property
     def mismatches_count(self) -> int:
@@ -257,6 +284,16 @@ class RawCompareSummary:
             "mismatched_snps": [m.to_dict() for m in self.mismatch_records]
             if inline
             else [],
+            **(
+                {"segment_match": self.segment_match.to_dict()}
+                if self.segment_match is not None
+                else {}
+            ),
+            **(
+                {"liftover_note": self.liftover_note}
+                if self.liftover_note is not None
+                else {}
+            ),
         }
 
 
@@ -604,14 +641,48 @@ def compare_raw_files(
     *,
     template_roots: Sequence[str] = (),
     compared_on: str | None = None,
+    min_cm: float = DEFAULT_MIN_CM,
+    min_snps: int = DEFAULT_MIN_SNPS,
+    prevent_hard_breaks: bool = False,
+    include_segments: bool = True,
+    auto_liftover: bool = False,
+    reflib: Path | None = None,
 ) -> RawCompareSummary:
     """Compare two consumer microarray RAW files and compute concordance statistics."""
+    p2 = Path(path2)
+    liftover_note: str | None = None
     with template_id_cache(template_roots):
         parsed1 = parse_raw_file(path1, template_roots=template_roots)
-        parsed2 = parse_raw_file(path2, template_roots=template_roots)
+        parsed2 = parse_raw_file(p2, template_roots=template_roots)
 
-    b1 = build_key(parsed1.build)
-    b2 = build_key(parsed2.build)
+        b1 = canonical_build(parsed1.build) or build_key(parsed1.build)
+        b2 = canonical_build(parsed2.build) or build_key(parsed2.build)
+        b1_determined = parsed1.build_source != "assumed default"
+        b2_determined = parsed2.build_source != "assumed default"
+        if auto_liftover and b1_determined and b2_determined and b1 and b2 and b1 != b2:
+            dirs = chain_directories(str(reflib) if reflib else None)
+            status = target_status(b2, b1, dirs)
+            if status.state == "ready":
+                with tempfile.TemporaryDirectory(prefix="wgse_raw_lift_") as tmpdir:
+                    lifted_p2 = Path(tmpdir) / f"{p2.stem}_lifted_{b1}.txt"
+                    tally = lift_raw_file(
+                        p2,
+                        lifted_p2,
+                        status.steps,
+                        target=b1,
+                        provenance=provenance_line(b1, __version__),
+                        strand_quirks=parsed2.strand_quirks,
+                    )
+                    parsed2 = parse_raw_file(lifted_p2, template_roots=template_roots)
+                    parsed2 = replace(parsed2, filename=p2.name)
+                    orig_b2 = b2
+                    b2 = b1
+                    liftover_note = (
+                        f"Lifted {p2.name} from {major_build_name(orig_b2) or orig_b2} to "
+                        f"{major_build_name(b1) or b1} ({tally.lifted:,} of {tally.total:,} "
+                        "markers kept) for coordinate comparison."
+                    )
+
     build_mismatch = bool(b1 and b2 and b1 != b2)
     match_mode = "rsid" if build_mismatch else "coordinates"
 
@@ -631,6 +702,7 @@ def compare_raw_files(
     )
 
     per_chrom: dict[str, _ChromAccum] = {}
+    markers_by_chrom: dict[str, list[tuple[int, int]]] = {}
     identical_counts: Counter[str] = Counter()
     mismatch_records: list[MismatchRecord] = []
 
@@ -677,9 +749,11 @@ def compare_raw_files(
                 acc.exact += 1
                 if ident_gt is not None:
                     identical_counts[ident_gt] += 1
+                markers_by_chrom.setdefault(chrom, []).append((m1.pos, IBS_EXACT))
             elif category == "partial":
                 partial_matches += 1
                 acc.partial += 1
+                markers_by_chrom.setdefault(chrom, []).append((m1.pos, IBS_PARTIAL))
             elif category == "mixed_indel":
                 mixed_indels += 1
                 acc.mixed_indel += 1
@@ -702,6 +776,7 @@ def compare_raw_files(
             else:
                 mismatches += 1
                 acc.mismatch += 1
+                markers_by_chrom.setdefault(chrom, []).append((m1.pos, IBS_MISMATCH))
                 display_rsid = (
                     m1.rsid
                     if m1.rsid.startswith("rs")
@@ -758,6 +833,19 @@ def compare_raw_files(
     cov2 = (100.0 * common_snps / stats2.total_snps) if stats2.total_snps > 0 else 0.0
     stamp = compared_on or datetime.now().strftime("%Y-%m-%d %H:%M")
 
+    seg_summary = (
+        detect_marker_segments(
+            markers_by_chrom,
+            build=stats1.build or stats2.build,
+            reflib=reflib,
+            min_cm=min_cm,
+            min_snps=min_snps,
+            prevent_hard_breaks=prevent_hard_breaks,
+        )
+        if include_segments
+        else None
+    )
+
     return RawCompareSummary(
         compared_on=stamp,
         file1=stats1,
@@ -786,4 +874,6 @@ def compare_raw_files(
         chromosomes=tuple(chrom_stats),
         identical_distribution=identical_dist,
         mismatch_records=tuple(mismatch_records),
+        segment_match=seg_summary,
+        liftover_note=liftover_note,
     )

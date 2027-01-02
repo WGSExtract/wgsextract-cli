@@ -45,27 +45,47 @@ later.
 ## Reference genomes
 
 GRCh37 and hg19 are **not** the same reference, and neither are GRCh38 and
-hg38. They differ in chromosome naming, the mitochondrial sequence and other
-details. Never present them as synonyms, for example *GRCh37 (hg19)* or
-*GRCh37/hg19*. Name the exact model in use, or the major build when only the
-coordinates matter.
+hg38. They differ in N regions, chromosome naming, the mitochondrial sequence
+and other details. Never present them as synonyms, for example *GRCh37 (hg19)*
+or *GRCh37/hg19*.
+
+**Do not use `GRCh` or `HG` as a major build designation** anywhere in the CLI,
+desktop UIs, reports, or CSV exports. `HG38` and `GRCh38` (and `hg19` /
+`GRCh37`, `hg18` / `NCBI36`) are specific **reference model** designators that
+imply different N regions and other model-specific properties — not coordinate
+builds. Identify major builds only as **Build 36** (`36`), **Build 37** (`37`),
+**Build 38** (`38`), **T2T CHM13**, or other T2T builds such as **T2T PR1** and
+**T2T HG002**.
+
+Note on **Build 18** and **Build 19**: these may look like aliases for Build 36
+and Build 37 from the historical transition (UCSC/Human Genome Project HG1–19,
+NCBI 33–36, then GRCh 37–38). However, `18` and `19` break the rule that each
+unique major build number has unique chromosome lengths: they are strictly used
+for filenames and reference models that include the **Yoruba** mitochondrial
+model instead of the **rCRS** mitochondrial model (which has a different
+length). Because the distinction includes the mitochondrial sequence, not just
+autosomal chromosome lengths, never treat `18`/`19` as general major build
+labels.
 
 A human reference model has four parts (from Randy Harr's
 [Human Genome Reference Models](https://bit.ly/Human_Genome_Reference_Models);
 its Table 1 lists the major tags):
 
-- **Major build:** coordinate-accurate and unique, e.g. 37, 38, T2T-CHM13,
-  T2T-HG002. Use this when only positions matter.
+- **Major build:** coordinate-accurate and unique, e.g. Build 36 (36),
+  Build 37 (37), Build 38 (38), T2T CHM13, T2T PR1, T2T HG002. Use this
+  whenever only coordinates / major build matter (never `GRCh37`, `GRCh38`,
+  `hg19`, or `hg38`).
 - **Minor class:** accurate for the sequence values, e.g. HGnnm, 1Knn, EBIxx,
   NCBIxx.
-- **Mitochondrial model:** Yoruba for build 19 and lower, rCRS for build 36
+- **Mitochondrial model:** Yoruba for hg19/hg18 and lower, rCRS for build 36
   and higher.
 - **Chromosome naming convention** (the suffix): `h` for UCSC/HGP (`chrN`),
   `g` for EBI/GRCh (numeric), and so on.
 
-When a message only needs the build, say *build 37* or *GRCh37*. When the
-exact model matters (a mismatch, a download, a conversion), name the model
-the tool detected.
+When a message only needs the coordinate build, say **Build 37** / **Build 38**
+(or **37** / **38**) or the T2T build name (e.g. **T2T CHM13**, **T2T PR1**).
+When the exact reference model matters (a mismatch, a download, a conversion),
+name the exact model the tool detected.
 
 ## How to apply
 
