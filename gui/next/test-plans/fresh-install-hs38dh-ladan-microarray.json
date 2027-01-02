@@ -30,7 +30,11 @@
       "title": "Verify first-run setup page",
       "kind": "setup",
       "route": "/next/setup",
-      "assertions": [{ "type": "heading", "name": "Welcome to WGS Extract" }, { "type": "no-horizontal-overflow" }],
+      "assertions": [
+        { "type": "heading", "name": "Welcome to WGS Extract" },
+        { "type": "no-horizontal-overflow" },
+        { "type": "url", "pattern": "/next/setup", "exact": true }
+      ],
       "timeoutMs": 60000
     },
     {
@@ -60,7 +64,8 @@
       ],
       "assertions": [
         { "type": "heading", "name": "Reference genomes" },
-        { "type": "api-op", "op": "ref/get", "status": "succeeded" }
+        { "type": "api-op", "op": "ref/get", "status": "succeeded" },
+        { "type": "url", "pattern": "/next/references/genomes?genome=hs38DH", "exact": true }
       ],
       "timeoutMs": 60000
     },
@@ -79,7 +84,8 @@
       "actions": [{ "type": "submit-task", "buttonName": "Make the files" }],
       "assertions": [
         { "type": "heading", "name": "Microarray files" },
-        { "type": "api-op", "op": "microarray/make", "status": "succeeded" }
+        { "type": "api-op", "op": "microarray/make", "status": "succeeded" },
+        { "type": "url", "pattern": "/next/task/microarray", "exact": true }
       ],
       "timeoutMs": 60000
     },
@@ -92,7 +98,8 @@
       "assertions": [
         { "type": "heading", "name": "Jobs" },
         { "type": "no-horizontal-overflow" },
-        { "type": "job-result", "op": "microarray/make" }
+        { "type": "job-result", "op": "microarray/make" },
+        { "type": "url", "pattern": "/next/jobs", "exact": true }
       ],
       "timeoutMs": 45000
     }

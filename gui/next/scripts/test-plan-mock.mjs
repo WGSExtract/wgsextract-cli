@@ -461,6 +461,10 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
       job.status = "succeeded";
       if (op === "library/examples/get" && params.id === "test-genome") {
         state.testGenomeInstalled = true;
+      } else if (op === "data/get" && (params.id === "aadr" || params.id === "microarray-targets")) {
+        state.aadrInstalled = true;
+      } else if (op === "ref/get" && typeof params.id === "string") {
+        state.installedGenomes.add(params.id);
       }
       job.finished = new Date().toISOString();
       job.result = { status: "succeeded", metrics: {}, outputs: [] };
@@ -593,11 +597,6 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
       });
     }
     const op = referenceDownloadOp(payload);
-    if (op === "data/get" && (targetId === "aadr" || targetId === "microarray-targets")) {
-      state.aadrInstalled = true;
-    } else if (op === "ref/get") {
-      state.installedGenomes.add(targetId);
-    }
     recordOp(op, "submitted");
     const id = pushJob(op, payload);
     record.jobId = id;
@@ -1535,8 +1534,11 @@ async function runAssertion(page, assertion, { observer, timeoutMs, signal, log 
     case "url": {
       const parsed = new URL(page.url());
       const current = `${parsed.pathname}${parsed.search}`;
-      if (!current.includes(assertion.pattern)) {
-        throw new Error(`URL assertion failed: expected "${current}" to include "${assertion.pattern}"`);
+      const matches = assertion.exact ? current === assertion.pattern : current.includes(assertion.pattern);
+      if (!matches) {
+        throw new Error(
+          `URL assertion failed: expected "${current}" to ${assertion.exact ? "equal" : "include"} "${assertion.pattern}"`
+        );
       }
       log(`Assert url: matched "${assertion.pattern}"`);
       break;
