@@ -2878,7 +2878,7 @@
 "next.jobs.hideBackgroundChecks" = "Masquer les vérifications en arrière-plan"  # i18n-source-hash:169e0c25
 "next.jobs.history" = "Historique"  # i18n-source-hash:90ccd649
 "next.jobs.historyFewer" = "Afficher moins de travaux"  # i18n-source-hash:726cec44
-"next.jobs.historyHelp" = "Jusqu’à 50 exécutions enregistrées, avec avertissements et liens vers les résultats."  # i18n-source-hash:44adfcb2
+"next.jobs.historyHelp" = "Par défaut, l’historique conserve au moins les 100 dernières exécutions, avec avertissements et liens vers les résultats."  # i18n-source-hash:9bf31eb8
 "next.jobs.historyOlder.one" = "Afficher %{count} travail plus ancien"  # i18n-source-hash:a5e95c16
 "next.jobs.historyOlder.other" = "Afficher %{count} travaux plus anciens"  # i18n-source-hash:84a464fc
 "next.jobs.historyRemoved.one" = "%{count} entrée retirée de l’historique. Les fichiers de sortie enregistrés ont été conservés."  # i18n-source-hash:7887716c

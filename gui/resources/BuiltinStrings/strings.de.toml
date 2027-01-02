@@ -2878,7 +2878,7 @@
 "next.jobs.hideBackgroundChecks" = "Hintergrundprüfungen ausblenden"  # i18n-source-hash:169e0c25
 "next.jobs.history" = "Verlauf"  # i18n-source-hash:90ccd649
 "next.jobs.historyFewer" = "Weniger Aufträge anzeigen"  # i18n-source-hash:726cec44
-"next.jobs.historyHelp" = "Bis zu 50 gespeicherte Läufe mit Warnungen und Links zu Ergebnissen."  # i18n-source-hash:44adfcb2
+"next.jobs.historyHelp" = "Standardmäßig bleiben mindestens die letzten 100 Läufe im Verlauf gespeichert, mit Warnungen und Links zu Ergebnissen."  # i18n-source-hash:9bf31eb8
 "next.jobs.historyOlder.one" = "%{count} älteren Auftrag anzeigen"  # i18n-source-hash:a5e95c16
 "next.jobs.historyOlder.other" = "%{count} ältere Aufträge anzeigen"  # i18n-source-hash:84a464fc
 "next.jobs.historyRemoved.one" = "%{count} Eintrag aus dem Verlauf entfernt. Gespeicherte Ausgabedateien wurden behalten."  # i18n-source-hash:7887716c
