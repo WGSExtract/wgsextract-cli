@@ -118,15 +118,21 @@ fails and you want to report a bug:
 - **Last failed run:** Check this to report the most recent failed action rather
   than the most recent run overall.
 - **Description:** Optional summary of what you expected to happen.
-- **Preview report (`--print`):** Runs `wgsextract report-issue --print` locally
-  and prints a redacted diagnostic report (tool versions, OS, CPU, RAM, error,
-  and log tail — with personal names, paths, genotypes, and secrets scrubbed).
-  Nothing is sent over the network.
-- **Open GitHub issue (`--open`):** Asks for confirmation, then opens a
-  pre-filled GitHub issue draft in your browser. No issue is submitted until you
-  review and submit it yourself on GitHub.
-- In [Advanced mode](modes.md), you can also customize the issue title, number
-  of log lines, and maximum URL length.
+- **Preview Bug Report** shows the report offline. Choose **Redacted report**
+  (the default) to hide identifying details, or **Full report (no redaction)**
+  to keep the original names, paths, commands, errors, warnings and available
+  log text. If the app cannot verify the log or has only part of it, the
+  preview says so. Review either version for private information before sharing.
+- **Open Bug Report on GitHub** offers the same choice and offline preview.
+  Check the destination and fields in the GitHub draft. Opening the browser
+  sends those fields to GitHub in the link, which may remain in browser
+  history. You still have to submit the issue on GitHub to publish it.
+- The draft may be shorter than the local report. Select and copy the local
+  text before closing the preview if you want to keep it. The app does not
+  save the report or attach files.
+- In [Advanced mode](modes.md), you can change the title, log line count
+  and maximum link length. For full reports, the line count affects only
+  the GitHub draft.
 
 In the New UI, open **Report issue** in the sidebar (`/next/report-issue`) to
 prepare a problem report for the latest or last failed run. Use **Report options**

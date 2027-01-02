@@ -1,14 +1,5 @@
-"""Pre-filled GitHub bug reports, redacted on this computer before anyone sees them.
-
-A report describes this installation (versions, OS, CPU, RAM, tools, settings)
-and, when there is one, a run: its command line, exit status, error, warnings
-and log tail. Every string taken from the run or settings goes through
-``Redactor`` first, and the result's ``details`` are left out entirely. If a
-batch file is unavailable, a warning explains that its sample names could not
-be collected for redaction; the user must check the report before sharing.
-Nothing is sent anywhere; the report becomes a GitHub
-new-issue link that the user reviews and submits in their own browser.
-"""
+"""Offline problem reports. Redact by default; only a per-report Classic
+selection keeps original diagnostic values. Never include result details."""
 
 from __future__ import annotations
 
@@ -19,7 +10,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core.dependency_checks import reported_tool_version
@@ -27,7 +18,7 @@ from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.policy import load_default_policy
 
 from .environment import environment_lines, settings_lines, tool_versions
-from .redaction import Redactor, file_stems
+from .redaction import OriginalValues, Redactor, file_stems
 from .runs import (
     RunRecord,
     _sensitive_names,
@@ -87,9 +78,9 @@ _SHAREABLE_METRICS = re.compile(_PROBLEM_REPORT_POLICY.shareable_metrics_regex)
 
 @dataclass(frozen=True)
 class IssueReport:
-    """A redacted bug report, ready to show the user and open on GitHub.
+    """A bug report, ready to show the user and open on GitHub.
 
-    ``diagnostics`` is the full redacted text, saved locally by
+    ``diagnostics`` is the complete text, saved locally by
     ``save``; ``link_diagnostics`` is what fits in ``url`` (see
     ``truncated``). Edit ``title``, ``description`` or ``link_diagnostics``
     with ``dataclasses.replace`` and call ``issue_url`` for a new link."""
@@ -161,7 +152,22 @@ def _privacy_notice(warnings: Sequence[str]) -> str:
     )
 
 
-def issue_url(report: IssueReport, *, max_length: int = MAX_URL_LENGTH) -> str:
+def _open_fence(lines: list[str]) -> str:
+    fence = ""
+    for line in lines:
+        if not fence and (match := re.fullmatch(r"(`{3,})text", line)):
+            fence = match[1]
+        elif fence and line == fence:
+            fence = ""
+    return fence
+
+
+def issue_url(
+    report: IssueReport,
+    *,
+    max_length: int = MAX_URL_LENGTH,
+    local_preview: bool = False,
+) -> str:
     """The GitHub new-issue link for ``report``'s title, description and
     ``link_diagnostics``. If it would exceed ``max_length``, the diagnostics are
     cut at a line, then the description and the title are shortened."""
@@ -175,10 +181,15 @@ def issue_url(report: IssueReport, *, max_length: int = MAX_URL_LENGTH) -> str:
     while True:
         diagnostics = "\n".join(lines)
         if cut:
-            if diagnostics.count("```") % 2:
+            if local_preview:
+                if fence := _open_fence(lines):
+                    diagnostics += "\n" + fence
+            elif diagnostics.count("```") % 2:
                 diagnostics += "\n```"
             diagnostics += (
-                "\n\n_(cut to fit the link; paste the rest from the saved report)_"
+                "\n\n_(cut to fit the link; copy the rest from the local preview)_"
+                if local_preview
+                else "\n\n_(cut to fit the link; paste the rest from the saved report)_"
             )
         url = _url(title, description, diagnostics, report.labels)
         if len(url) <= max_length:
@@ -219,6 +230,7 @@ class _Sections:
     tools: list[str]
     settings: list[str]
     privacy_warnings: list[str]
+    original: bool = False
 
     def render(
         self,
@@ -240,8 +252,16 @@ class _Sections:
             parts.append("")
         if self.log and log_lines:
             tail = self.log[-log_lines:]
-            parts += [f"### Log (last {len(tail)} lines, redacted)", "", "```text"]
-            parts += [line.replace("```", "'''") for line in tail] + ["```", ""]
+            if self.original:
+                longest = max(
+                    (len(m[0]) for line in tail for m in re.finditer(r"`+", line)),
+                    default=0,
+                )
+                fence = "`" * max(3, longest + 1)
+                parts += ["### Log", "", fence + "text", *tail, fence, ""]
+            else:
+                parts += [f"### Log (last {len(tail)} lines, redacted)", "", "```text"]
+                parts += [line.replace("```", "'''") for line in tail] + ["```", ""]
         parts += ["### Environment", "", *self.environment, ""]
         if tools:
             parts += ["### Tools", "", *self.tools, ""]
@@ -262,7 +282,9 @@ def _human_size(n: object) -> str:
     return ""
 
 
-def _run_sections(run: RunRecord, redactor: Redactor) -> tuple[list[str], ...]:
+def _run_sections(
+    run: RunRecord, redactor: Redactor | OriginalValues
+) -> tuple[list[str], ...]:
     manifest = run.manifest
     provenance = manifest.get("provenance") or {}
     argv = redactor.argv([str(a) for a in provenance.get("argv") or []])
@@ -276,7 +298,9 @@ def _run_sections(run: RunRecord, redactor: Redactor) -> tuple[list[str], ...]:
     kind = f", {error['kind']}" if error.get("kind") else ""
     lines.append(f"- Result: {status} (exit code {manifest.get('exit_code')}{kind})")
     if error.get("message"):
-        message = redactor.text(error["message"]).strip().replace("\n", " ")
+        message = redactor.text(error["message"])
+        if isinstance(redactor, Redactor):
+            message = message.strip().replace("\n", " ")
         lines.append(f"- Error: {message}")
     if provenance.get("version") and provenance["version"] != __version__:
         lines.append(f"- Run with wgsextract {provenance['version']}")
@@ -286,7 +310,9 @@ def _run_sections(run: RunRecord, redactor: Redactor) -> tuple[list[str], ...]:
     if reference.get("path") or reference.get("build"):
         parts = [str(reference["build"])] if reference.get("build") else []
         if reference.get("path"):
-            name = redactor.path(str(reference["path"])).removeprefix("<path>/")
+            name = redactor.path(str(reference["path"]))
+            if isinstance(redactor, Redactor):
+                name = name.removeprefix("<path>/")
             parts.append(f"`{name}`")
         lines.append(f"- Reference: {', '.join(parts)}")
     for label, records in (
@@ -295,6 +321,11 @@ def _run_sections(run: RunRecord, redactor: Redactor) -> tuple[list[str], ...]:
     ):
         described = [
             f"{r.get('role', '?')}: {r.get('kind', '?')}, {_human_size(r.get('size_bytes'))}"
+            + (
+                f", {r['path']}"
+                if isinstance(redactor, OriginalValues) and r.get("path")
+                else ""
+            )
             for r in records or []
             if isinstance(r, Mapping)
         ]
@@ -307,15 +338,17 @@ def _run_sections(run: RunRecord, redactor: Redactor) -> tuple[list[str], ...]:
     ]
     if metrics:
         metrics.insert(0, "- Input metrics:")
-    warnings = [
-        f"  - `{w.get('code')}`: {redactor.text(w.get('message', '')).strip()}"
-        for w in manifest.get("warnings") or []
-        if isinstance(w, Mapping)
-    ]
+    warnings = []
+    for warning in manifest.get("warnings") or []:
+        if isinstance(warning, Mapping):
+            message = redactor.text(warning.get("message", ""))
+            if isinstance(redactor, Redactor):
+                message = message.strip()
+            warnings.append(f"  - `{warning.get('code')}`: {message}")
     return lines, metrics, warnings
 
 
-def _default_title(run: RunRecord | None, redactor: Redactor) -> str:
+def _default_title(run: RunRecord | None, redactor: Redactor | OriginalValues) -> str:
     if run is None:
         return f"Problem with wgsextract {__version__}"
     # Only the command, exit code and kind of error: the public title is the
@@ -329,6 +362,8 @@ def _default_title(run: RunRecord | None, redactor: Redactor) -> str:
         title = f"{run.command} failed ({detail})"
     else:
         title = f"Problem with '{run.command}'"
+    if isinstance(redactor, OriginalValues):
+        return title
     title = redactor.text(title, results=False).strip()
     return title if len(title) <= 100 else title[:97] + "..."
 
@@ -342,6 +377,8 @@ def build_report(
     max_url_length: int = MAX_URL_LENGTH,
     probe_tools: Callable[[Iterable[str]], Mapping[str, str]] | None = None,
     now: datetime | None = None,
+    classic_mode: Literal["redacted", "full"] | None = None,
+    log_status: str = "",
 ) -> IssueReport:
     """Collect, redact and fit a report; see ``api.support.build_issue_report``."""
     if log_lines < 0:
@@ -350,23 +387,38 @@ def build_report(
         raise UsageError(f"--max-url-length must be at least {MIN_URL_LENGTH}.")
     now = now or datetime.now(timezone.utc)
     manifest = run.manifest if run else {}
-    sensitive, safe, unreadable_batches = _sensitive_names(
-        manifest, working_directory=run.working_directory if run else None
-    )
-    redactor = Redactor.for_this_computer(sensitive=sensitive, safe_names=safe)
+    original = classic_mode == "full"
+    redactor: Redactor | OriginalValues
+    if original:
+        # No sample discovery or inspection of raw inputs is needed in this mode.
+        redactor = OriginalValues()
+        unreadable_batches: list[str] = []
+    else:
+        sensitive, safe, unreadable_batches = _sensitive_names(
+            manifest, working_directory=run.working_directory if run else None
+        )
+        redactor = Redactor.for_this_computer(sensitive=sensitive, safe_names=safe)
 
     privacy_warnings = [
         f"WARNING: Sample names from {redactor.path(path)} could not be redacted. "
         "Check this report before sharing."
         for path in unreadable_batches
     ]
+    if original and log_status == "partial":
+        privacy_warnings.append("Partial log: only the retained portion is available.")
+    elif original and log_status == "missing":
+        privacy_warnings.append("No verified log is available for this run.")
     run_lines: list[str] = []
     metrics: list[str] = []
     warnings: list[str] = []
     log: list[str] = []
     if run is not None:
         run_lines, metrics, warnings = _run_sections(run, redactor)
-        log = redactor.text("\n".join(run.log_tail)).splitlines()
+        log = (
+            run.log_tail
+            if original
+            else redactor.text("\n".join(run.log_tail)).splitlines()
+        )
     used = (manifest.get("provenance") or {}).get("tools") or {}
     logging.debug("Checking tool versions for the report...")
     installed = dict((probe_tools or tool_versions)(used))
@@ -379,21 +431,28 @@ def build_report(
         metrics=metrics,
         warnings=warnings,
         log=log,
-        environment=[redactor.text(line) for line in environment_lines()],
+        environment=environment_lines(original=True)
+        if original
+        else [redactor.text(line) for line in environment_lines()],
+        original=original,
         tools=tools,
         settings=settings_lines(redactor),
         privacy_warnings=privacy_warnings,
     )
-    title = (
-        redactor.text(title, results=False).strip()
-        if title
-        else _default_title(run, redactor)
-    )
-    description = (
-        redactor.text(description, results=False).strip() if description else ""
-    )
+    if original:
+        title = title or _default_title(run, redactor)
+        description = description or ""
+    else:
+        title = (
+            redactor.text(title, results=False).strip()
+            if title
+            else _default_title(run, redactor)
+        )
+        description = (
+            redactor.text(description, results=False).strip() if description else ""
+        )
     file_name = f"issue-report-{now.strftime('%Y%m%dT%H%M%SZ')}.md"
-    diagnostics = sections.render(log_lines=log_lines)
+    diagnostics = sections.render(log_lines=len(log) if original else log_lines)
 
     notes: list[str] = []
     if run is None:
@@ -417,7 +476,13 @@ def build_report(
         file_name=file_name,
         privacy_warnings=tuple(privacy_warnings),
     )
-    report = _fit(report, sections, log_lines, max_url_length)
+    report = _fit(
+        report,
+        sections,
+        log_lines,
+        max_url_length,
+        local_preview=classic_mode is not None,
+    )
     return replace(report, redactions=redactor.summary())
 
 
@@ -441,14 +506,21 @@ def _tool_lines(
 
 
 def _fit(
-    report: IssueReport, sections: _Sections, log_lines: int, max_length: int
+    report: IssueReport,
+    sections: _Sections,
+    log_lines: int,
+    max_length: int,
+    *,
+    local_preview: bool,
 ) -> IssueReport:
     """Shorten the link's diagnostics until the link fits, least useful first."""
     log_steps = [log_lines]
     while log_steps[-1] > 5:
         log_steps.append(log_steps[-1] // 2)
     log_steps.append(0)
-    shown_log = min(log_lines, len(sections.log))
+    shown_log = (
+        len(sections.log) if sections.original else min(log_lines, len(sections.log))
+    )
     plans: list[dict[str, Any]] = [{"log_lines": n} for n in log_steps]
     plans += [{"log_lines": 0, "warnings": n} for n in (10, 3, 0)]
     plans += [
@@ -460,8 +532,12 @@ def _fit(
         note = (
             "> Shortened to fit in a GitHub link: "
             + "; ".join(cuts)
-            + f". The full report is in `{report.file_name}`, saved on your "
-            "computer; paste from it if it helps."
+            + (
+                ". Copy the rest from the local preview."
+                if local_preview
+                else f". The full report is in `{report.file_name}`, saved on your "
+                "computer; paste from it if it helps."
+            )
             if cuts
             else ""
         )
@@ -473,7 +549,10 @@ def _fit(
     candidate = replace(
         candidate, truncated=(*candidate.truncated, "diagnostics cut at a line")
     )
-    return replace(candidate, url=issue_url(candidate, max_length=max_length))
+    return replace(
+        candidate,
+        url=issue_url(candidate, max_length=max_length, local_preview=local_preview),
+    )
 
 
 def _describe_cuts(

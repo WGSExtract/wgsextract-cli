@@ -289,6 +289,9 @@ export interface ActionReference extends ManifestLocation {
 }
 
 export interface PendingConfirmation {
+    reportMode?: "redacted" | "full";
+    reportPreview?: { fields: string; local: string; shortened: boolean; logStatus: string };
+    dismissOnly?: boolean;
     title: string;
     message?: string;
     requiredText?: string;

@@ -38,7 +38,7 @@ def _this_computer(
     monkeypatch.setattr("getpass.getuser", lambda: USER)
     monkeypatch.setattr("platform.node", lambda: HOST)
     monkeypatch.setattr(
-        issue_report, "environment_lines", lambda: ["- OS: TestOS 1.0, x86_64"]
+        issue_report, "environment_lines", lambda **kwargs: ["- OS: TestOS 1.0, x86_64"]
     )
     monkeypatch.setattr(
         issue_report, "tool_versions", lambda extra=(): {"samtools": "1.24"}
@@ -1424,3 +1424,399 @@ def test_m28_batch_csv_overflow_is_redacted(tmp_path):
     assert "PrivateName" not in Redactor(sensitive=names).text(
         "Failed to process sample PrivateName"
     )
+
+
+def test_classic_full_report_preserves_diagnostics_not_result_details(
+    tmp_path: Path, _this_computer: list[str]
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    path = f"/synthetic/{USER}/{SAMPLE}.bam"
+    manifest = {
+        "schema": "wgsextract.result/1",
+        "command": "inspect",
+        "error": {"message": f"Failed:\n{path}"},
+        "warnings": [{"code": "fixture", "message": f"Warning {SAMPLE}"}],
+        "provenance": {"argv": ["inspect", "--input", path]},
+        "details": {"sequence": "not-part-of-diagnostics"},
+    }
+    record = tmp_path / "last.json"
+    record.write_text(json.dumps(manifest), encoding="utf-8")
+    request = {"run": str(record), "title": path, "description": f"Failed on {path}"}
+    default = preview(request)
+    full = preview({**request, "mode": "full"})
+    for value in (USER, SAMPLE):
+        assert value not in default["local"]
+        assert value not in urllib.parse.unquote(default["url"])
+    fields = _issue_fields(full["url"])
+    assert fields["title"] == path
+    assert fields["what-happened"] == request["description"]
+    for value in (f"inspect --input {path}", f"Failed:\n{path}", f"Warning {SAMPLE}"):
+        assert value in fields["diagnostics"]
+        assert value in full["local"]
+    assert "not-part-of-diagnostics" not in str(full)
+    assert not _this_computer
+    assert list(tmp_path.glob("*.md")) == []
+
+
+def test_classic_full_report_keeps_log_before_both_tail_limits(
+    tmp_path: Path, _this_computer: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    monkeypatch.setitem(settings, "log_dir", str(tmp_path))
+    log = tmp_path / ("run-20260412T000000-" + "a" * 32 + ".log")
+    meta = {
+        "schema_version": 1,
+        "argv": ["inspect"],
+        "started_at": "2026-04-12T00:00:00Z",
+        "finished_at": "2026-04-12T00:00:03Z",
+    }
+    Path(f"{log}.provenance.json").write_text(json.dumps(meta), encoding="utf-8")
+    content = "first ``` line\n" + ("synthetic " * 80 + "\n") * 500 + "last line"
+    log.write_text(content, encoding="utf-8")
+    record = last_run_path(failed=True)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.last-run/1",
+                "log_file": str(log),
+                "result": {
+                    "command": "inspect",
+                    "exit_code": 1,
+                    "provenance": {
+                        "argv": ["inspect"],
+                        "started": "2026-04-12T00:00:01Z",
+                        "finished": "2026-04-12T00:00:02Z",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = preview({"mode": "full", "lastFailed": True, "maxUrlLength": 1000})
+    assert content in report["local"]
+    assert "redacted" not in report["local"]
+    assert "saved" not in _issue_fields(report["url"])["diagnostics"]
+    assert len(report["url"]) <= 1000
+    assert report["shortened"]
+    assert not _this_computer
+
+
+def test_classic_full_scope_and_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    monkeypatch.setitem(settings, "output_directory", "/fixture/report-output")
+    monkeypatch.setitem(settings, "remote_access", {"password_hash": "never-copy"})
+    monkeypatch.setitem(settings, "api_key", "never-copy")
+    monkeypatch.setitem(settings, "signing_key", "never-copy")
+    source = tmp_path / "fixture.bam"
+    source.write_text("never-copy", encoding="utf-8")
+    run = tmp_path / "last.json"
+    document = {
+        "schema": "wgsextract.result/1",
+        "command": "inspect",
+        "inputs": [{"role": "alignment", "path": str(source)}],
+        "warnings": [{"code": "fixture", "message": "  original spacing  "}],
+    }
+    run.write_text(json.dumps(document), encoding="utf-8")
+    request = {"mode": "full", "run": str(run)}
+    report = preview(request)
+    assert "/fixture/report-output" in report["local"]
+    assert str(source) in report["local"]
+    assert "  original spacing  " in report["local"]
+    assert "never-copy" not in str(report)
+    document["command"] = "report-issue"
+    run.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="Cannot report"):
+        preview(request)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_classic_saved_result_only_uses_unique_matching_job_log(
+    tmp_path: Path, failed: bool
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    saved = tmp_path / ".last-results" / ("last-failed.json" if failed else "last.json")
+    saved.parent.mkdir()
+    jobs = state_directory() / "server" / "jobs"
+    jobs.mkdir(parents=True, exist_ok=True)
+    result = {
+        "schema": "wgsextract.result/1",
+        "command": "inspect",
+        "exit_code": int(failed),
+        "provenance": {
+            "started": "2026-04-12T00:00:00Z",
+            "finished": "2026-04-12T00:00:01Z",
+        },
+    }
+    saved.write_text(json.dumps(result), encoding="utf-8")
+
+    def schedule(manifest: dict[str, object], text: str) -> Path:
+        key = str(uuid4())
+        record = {
+            "schema": "wgsextract.job/1",
+            "kind": "job",
+            "id": key,
+            "status": "failed" if failed else "succeeded",
+            "result": manifest,
+        }
+        (jobs / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
+        log = jobs / f"{key}.log"
+        log.write_text(text, encoding="utf-8")
+        return log
+
+    content = "first\n```\n@fixture\n````\nlast"
+    log = schedule(result, content)
+    schedule({**result, "command": "different"}, "never-copy")
+    request = {
+        "run": str(saved),
+        "mode": "full",
+        "lastFailed": failed,
+        "jobsDir": str(jobs),
+    }
+    full = preview(request)
+    for text in (full["local"], _issue_fields(full["url"])["diagnostics"]):
+        assert f"`````text\n{content}\n`````" in text
+        assert "never-copy" not in text
+    assert full["logStatus"] == "available"
+    log.write_text(
+        "start\nWGS Extract: log output truncated at 64 bytes.\n", encoding="utf-8"
+    )
+    assert preview(request)["logStatus"] == "partial"
+    log.unlink()
+    outside = tmp_path / "other.log"
+    outside.write_text("never-copy", encoding="utf-8")
+    log.symlink_to(outside)
+    assert preview(request)["logStatus"] == "missing"
+    log.unlink()
+    log.write_text(content, encoding="utf-8")
+    schedule(result, "ambiguous")
+    missing = preview(request)
+    assert missing["logStatus"] == "missing"
+    assert "No verified log" in missing["local"]
+    assert all(
+        value not in missing["local"]
+        for value in ("ambiguous", "never-copy", "@fixture")
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["fixture.log", "explicit.txt", "run-20260412T000000-" + "f" * 32 + ".log"]
+)
+def test_classic_unverified_log_only_uses_disclosed_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    monkeypatch.setitem(settings, "log_dir", str(tmp_path))
+    log = tmp_path / name
+    log.write_text("unrelated-private-content", encoding="utf-8")
+    record = last_run_path()
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.last-run/1",
+                "log_file": str(log),
+                "log_tail": ["synthetic tail"],
+                "result": {"command": "inspect"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = preview({"mode": "full"})
+    assert report["logStatus"] == "partial"
+    assert "Partial log" in report["local"] and "synthetic tail" in report["local"]
+    assert "unrelated-private-content" not in str(report)
+
+
+def test_classic_url_cut_closes_the_actual_log_fence() -> None:
+    report = issue_report.IssueReport(
+        title="fixture",
+        description="",
+        diagnostics="",
+        link_diagnostics="`````text\n```\n@fixture\n" + "long line\n" * 1000 + "`````",
+        url="",
+    )
+    fields = _issue_fields(
+        issue_report.issue_url(report, max_length=1000, local_preview=True)
+    )
+    assert "\n`````\n\n_(cut" in fields["diagnostics"]
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_classic_compact_result_requires_exact_projection_and_unique_run_id(
+    tmp_path: Path, failed: bool
+) -> None:
+    from wgsextract_cli.core.issue_report.classic import preview
+
+    saved = tmp_path / ".last-results" / ("last-failed.json" if failed else "last.json")
+    saved.parent.mkdir()
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    count = 2**53 + 1
+    compact = {
+        "schema": "wgsextract.result/1",
+        "command": "inspect",
+        "run": {"id": uuid4().hex},
+        "exit_code": int(failed),
+        "details": {"rows": [0, {"depth": 30, "count": count}]},
+    }
+    original = {
+        **compact,
+        "details": {"rows": [0.0, {"count": count, "depth": 30.0}]},
+        "warnings": [],
+        "metrics": {},
+        "error": None,
+        "provenance": {
+            "started": "2026-01-01T00:00:00Z",
+            "finished": "2026-01-01T00:00:01Z",
+            "argv": ["inspect", "verified-fixture.bam"],
+        },
+    }
+    key = str(uuid4())
+
+    def store(job_id: str, result: dict[str, object]) -> None:
+        record = {
+            "schema": "wgsextract.job/1",
+            "kind": "job",
+            "id": job_id,
+            "status": "failed" if failed else "succeeded",
+            "result": result,
+        }
+        (directory / f"{job_id}.json").write_text(json.dumps(record), encoding="utf-8")
+        (directory / f"{job_id}.log").write_text("verified-log", encoding="utf-8")
+
+    def report(
+        manifest: dict[str, object], workspace: Path = directory
+    ) -> dict[str, object]:
+        saved.write_text(json.dumps(manifest), encoding="utf-8")
+        return preview(
+            {
+                "run": str(saved),
+                "mode": "full",
+                "lastFailed": failed,
+                "jobsDir": str(workspace),
+            }
+        )
+
+    for nonfinite in (float("inf"), float("nan")):
+        store(key, {**original, "details": [nonfinite]})
+        assert report({**compact, "details": [nonfinite]})["logStatus"] == "missing"
+    store(key, original)
+    for rows in (
+        [False, {"depth": 30, "count": count}],
+        [0, {"depth": 30, "count": float(count)}],
+        [0, {"depth": 30, "count": count - 1}],
+        [0, {"depth": 31, "count": count}],
+        [0, {"depth": 30, "count": count}, None],
+        [0, {"depth": 30}],
+    ):
+        assert report({**compact, "details": {"rows": rows}})["logStatus"] == "missing"
+    for invalid in (
+        {**compact, "run": {}},
+        {**compact, "run": {"id": uuid4().hex}},
+        {**compact, "error": None},
+        {**compact, "command": "other"},
+        {**compact, "provenance": {}},
+        {**compact, "exit_code": failed},
+    ):
+        assert report(invalid)["logStatus"] == "missing"
+    assert report(compact, tmp_path / "other-workspace")["logStatus"] == "missing"
+    store(key, {**original, "provenance": {}})
+    assert report(compact)["logStatus"] == "missing"
+    store(key, original)
+    matched = report(compact)
+    assert "verified-fixture.bam" in str(matched["local"])
+    assert "verified-log" in str(matched["local"])
+    store(str(uuid4()), original)
+    assert report(compact)["logStatus"] == "missing"
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "parent-link",
+        "log-link",
+        "sidecar-link",
+        "outside",
+        "wrong-command",
+        "wrong-time",
+        "oversized",
+    ],
+)
+def test_classic_generated_log_requires_verified_location_and_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
+) -> None:
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.issue_report.classic import preview
+    from wgsextract_cli.core.issue_report.classic_runs import ReportTooLarge
+    from wgsextract_cli.policy import load_default_policy
+
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    raw = tmp_path / "source"
+    raw.write_text("not-the-selected-log", encoding="utf-8")
+    if problem == "parent-link":
+        link = tmp_path / "redirect"
+        link.symlink_to(folder, target_is_directory=True)
+        folder = link
+    monkeypatch.setitem(
+        settings, "log_dir", str(tmp_path if problem == "outside" else folder)
+    )
+    log = folder / ("run-20260412T000000-" + "a" * 32 + ".log")
+    if problem == "log-link":
+        log.symlink_to(raw)
+    else:
+        log.write_text("not-the-selected-log", encoding="utf-8")
+    if problem == "oversized":
+        with log.open("r+b") as stream:
+            stream.truncate(load_default_policy().limits.queries.max_json_bytes + 1)
+    provenance = {
+        "schema_version": 1,
+        "argv": ["other" if problem == "wrong-command" else "inspect"],
+        "started_at": "2026-04-12T00:00:00Z",
+        "finished_at": "2026-04-12T00:00:01Z"
+        if problem == "wrong-time"
+        else "2026-04-12T00:00:03Z",
+    }
+    sidecar = Path(f"{log}.provenance.json")
+    if problem == "sidecar-link":
+        sidecar.symlink_to(tmp_path / "metadata.json")
+        sidecar = tmp_path / "metadata.json"
+    sidecar.write_text(json.dumps(provenance), encoding="utf-8")
+    recorded = last_run_path()
+    recorded.parent.mkdir(parents=True, exist_ok=True)
+    recorded.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.last-run/1",
+                "log_file": str(log),
+                "log_tail": ["tail-only"],
+                "result": {
+                    "command": "inspect",
+                    "provenance": {
+                        "argv": ["inspect"],
+                        "started": "2026-04-12T00:00:01Z",
+                        "finished": "2026-04-12T00:00:02Z",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    if problem == "oversized":
+        with pytest.raises(ReportTooLarge):
+            preview({"mode": "full"})
+        return
+    report = preview({"mode": "full"})
+    assert report["logStatus"] == "partial"
+    assert "tail-only" in report["local"] and "not-the-selected-log" not in str(report)
