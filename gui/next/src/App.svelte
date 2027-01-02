@@ -21,10 +21,8 @@
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
   import { provideProgressClaims } from "./jobs/progress-claims.svelte.ts";
-  import FileDetailPage from "./routes/library/FileDetailPage.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import LibraryLimitNotice from "./components/LibraryLimitNotice.svelte";
-  import PersonPage from "./routes/library/PersonPage.svelte";
   import { personHref } from "./routes/library/model.ts";
   import {
     repairKey,
@@ -94,6 +92,8 @@
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import LazyView from "./LazyView.svelte";
   import {
+    FileDetailPageRoute,
+    PersonPageRoute,
     AboutDialogView,
     AddGenomeRoute,
     BatchSheetView,
@@ -1224,42 +1224,58 @@
             {#if resolved.file}
               {@const activeFile = resolved.file}
               {#key activeFile.id}
-                <FileDetailPage
-                  file={activeFile}
-                  person={resolved.filePerson}
-                  {unassigned}
-                  inventory={files}
-                  {jobs}
-                  api={installed ? jobsApi : undefined}
-                  {review}
-                  libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
-                  refreshLibrary={canEdit ? () => void load(false) : undefined}
-                  onSubmitted={watchLibraryJob}
-                  {installed}
-                  {historyRevision}
-                  libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
-                  openViewer={installed && !remote ? openViewer : undefined}
-                />
+                <LazyView
+                  loader={FileDetailPageRoute}
+                  loadingLabel={message("next.shell.loadingFile")}
+                  failureTitle={message("next.shell.fileFailed")}
+                >
+                  {#snippet children(FileDetailPage)}
+                    <FileDetailPage
+                      file={activeFile}
+                      person={resolved.filePerson}
+                      {unassigned}
+                      inventory={files}
+                      {jobs}
+                      api={installed ? jobsApi : undefined}
+                      {review}
+                      libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
+                      refreshLibrary={canEdit ? () => void load(false) : undefined}
+                      onSubmitted={watchLibraryJob}
+                      {installed}
+                      {historyRevision}
+                      libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
+                      openViewer={installed && !remote ? openViewer : undefined}
+                    />
+                  {/snippet}
+                </LazyView>
               {/key}
             {:else if resolved.selection}
               {@const person = resolved.selection}
               {@const work = rail.byPerson.get(person.id)}
-              <PersonPage
-                {person}
-                inventory={files}
-                {jobs}
-                work={work && { ...work, progress: jobs.progress(work) }}
-                api={installed ? jobsApi : undefined}
-                {review}
-                libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
-                refreshLibrary={canEdit ? () => void load(false) : undefined}
-                onSubmitted={watchLibraryJob}
-                {installed}
-                {historyRevision}
-                {quickFix}
-                libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
-                openViewer={installed && !remote ? openViewer : undefined}
-              />
+              <LazyView
+                loader={PersonPageRoute}
+                loadingLabel={message("next.shell.loadingPerson")}
+                failureTitle={message("next.shell.personFailed")}
+              >
+                {#snippet children(PersonPage)}
+                  <PersonPage
+                    {person}
+                    inventory={files}
+                    {jobs}
+                    work={work && { ...work, progress: jobs.progress(work) }}
+                    api={installed ? jobsApi : undefined}
+                    {review}
+                    libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
+                    refreshLibrary={canEdit ? () => void load(false) : undefined}
+                    onSubmitted={watchLibraryJob}
+                    {installed}
+                    {historyRevision}
+                    {quickFix}
+                    libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
+                    openViewer={installed && !remote ? openViewer : undefined}
+                  />
+                {/snippet}
+              </LazyView>
             {:else}
               <LibraryPage
                 people={orderedPeople}
