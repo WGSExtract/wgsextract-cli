@@ -77,11 +77,10 @@ test("all 4 shipped scenario plans validate against the declarative schema and u
 
   for (const { plan } of loaded) {
     for (const step of plan.steps) {
-      assert.ok(
-        step.assertions.some(
-          (assertion) => assertion.type === "url" && assertion.pattern === step.route && assertion.exact === true
-        ),
-        `${plan.id}/${step.id} must assert its exact destination including task selectors`
+      assert.deepEqual(
+        step.assertions.at(-1),
+        { type: "url", pattern: step.route, exact: true },
+        `${plan.id}/${step.id} must check route stability after content and job assertions`
       );
     }
   }
