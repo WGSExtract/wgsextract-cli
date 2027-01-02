@@ -377,6 +377,7 @@ def execute(
     cancel: CancelToken | None = None,
     check: bool = True,
     write_manifest: bool = True,
+    _publish_result: Callable[[CommandResult, Path | None], None] | None = None,
 ) -> CommandResult:
     """Run one operation as a library call and return its result.
 
@@ -415,10 +416,17 @@ def execute(
         if write_manifest and not read_only_invocation:
             from wgsextract_cli.core.result_card import publish
 
-            try:
-                publish(result, card)
-            except OSError as e:
-                logging.warning(f"Could not write the result manifest: {e}")
+            if _publish_result is not None:
+                try:
+                    _publish_result(result, card)
+                except Exception as e:
+                    error = e
+                    fail_from_exception(result, e)
+            else:
+                try:
+                    publish(result, card)
+                except OSError as e:
+                    logging.warning(f"Could not write the result manifest: {e}")
         from wgsextract_cli.core.output_location import remove_if_empty
 
         remove_if_empty(created)
