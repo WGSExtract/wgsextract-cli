@@ -450,6 +450,7 @@ def run_align(
             destination.check()
             job.read_cleanup = cleanup
             run(job)
+            destination.warn_unverified_publication()
         return
 
     from wgsextract_cli.commands.realignment.mapping import (
@@ -623,6 +624,7 @@ def run_align(
             destination.warn_replacement()
             aligning = journal.start(align_decision, preserve_published=True)
 
+        job.before_replace = destination.before_replace
         with ExitStack() as cleanup, atomic_output_mode(True):
             job.read_cleanup = cleanup
             run(job, before_write=before_write)
@@ -749,6 +751,7 @@ def align_bwa(
             upstream=list(upstream) if upstream else None,
             discarded_fastq=discarded_fastq,
             before_write=before_write,
+            before_replace=job.before_replace,
             expected_reads=job.read_count,
             exact_reads=job.exact_reads,
             input_bytes=regular_files_bytes(

@@ -59,9 +59,11 @@ def atomic_output_mode(enabled: bool) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def safe_output(path: PathInput) -> Iterator[str]:
+def safe_output(
+    path: PathInput, *, before_replace: Callable[[], None] | None = None
+) -> Iterator[str]:
     if atomic_outputs_enabled():
-        with atomic_output(path) as staged:
+        with atomic_output(path, before_replace=before_replace) as staged:
             yield staged
     else:
         yield str(path)

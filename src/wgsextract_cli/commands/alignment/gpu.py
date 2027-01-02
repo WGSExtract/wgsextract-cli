@@ -195,7 +195,7 @@ def _gpu_align(
             dir=configured_temp_directory() or setup.outdir, prefix=".wgse_pb_"
         ) as tmp,
     ):
-        with safe_output(out_path) as staged:
+        with safe_output(out_path, before_replace=job.before_replace) as staged:
             pb_out = str(Path(tmp, "aligned.bam")) if convert else staged
             run_pbrun(
                 tool,

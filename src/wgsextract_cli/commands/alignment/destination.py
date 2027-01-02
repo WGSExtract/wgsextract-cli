@@ -31,6 +31,7 @@ class AlignmentDestination:
         )
         self.inputs = inputs
         self.identities: list[dict[str, Any]] = []
+        self.replacing = False
 
     def _inputs(self) -> list[dict[str, Any]]:
         return [
@@ -44,7 +45,7 @@ class AlignmentDestination:
         ]
 
     def check(self, legacy: Mapping[str, Any] | None = None) -> None:
-        occupied = any(
+        self.replacing = occupied = any(
             p.exists() or p.is_symlink()
             for p in (self.output, *alignment_sidecars(self.output))
         )
@@ -130,14 +131,22 @@ class AlignmentDestination:
                 path=str(self.output),
             )
 
-    def published(self) -> bool:
-        """Record verified ownership; false means no completion can be trusted."""
-        if not self.identities or not self.output.is_file():
-            return False
+    def before_replace(self) -> None:
+        """Reject drift before a rerun publishes over the preserved alignment."""
+        if self.replacing:
+            self._verified_inputs(refuse=True)
+
+    def _verified_inputs(self, *, refuse: bool = False) -> list[dict[str, Any]] | None:
+        if not self.identities:
+            if refuse:
+                self._refuse("the inputs cannot be verified")
+            return None
         try:
             now = self._inputs()
         except (OSError, NotARegularFile):
-            return False
+            if refuse:
+                self._refuse("the inputs cannot be verified")
+            return None
         for old, new in zip(self.identities, now, strict=True):
             if old["fingerprint"] is None:
                 # An approved cloud placeholder can become local during mapping.
@@ -149,7 +158,17 @@ class AlignmentDestination:
             else:
                 unchanged = file_drift(old, new) is None
             if not unchanged:
-                return False  # Never attribute an output to changed inputs.
+                if refuse:
+                    self._refuse(
+                        f"input {old['role']} is different, changed or unverifiable"
+                    )
+                return None  # Never attribute an output to changed inputs.
+        return now
+
+    def published(self) -> bool:
+        """Record verified ownership; false means no completion can be trusted."""
+        if not self.output.is_file() or (now := self._verified_inputs()) is None:
+            return False
         document = {
             "schema": _SCHEMA,
             "inputs": now,

@@ -99,10 +99,17 @@ def mark_flow_cram(tmp_path, monkeypatch):
     work.mkdir()
     setup = align._AlignSetup("2", "16M", str(outdir), str(ref), "s", "reads.fq")
 
-    def run(*, atomic: bool, fmt: str = "CRAM") -> Path:
+    def run(*, atomic: bool, fmt: str = "CRAM", before_replace=None) -> Path:
         out = outdir / f"s_aligned.{fmt.lower()}"
         with atomic_output_mode(atomic):
-            align._sort_and_mark_ultima([["cat", sam]], str(out), setup, fmt, str(work))
+            align._sort_and_mark_ultima(
+                [["cat", sam]],
+                str(out),
+                setup,
+                fmt,
+                str(work),
+                before_replace=before_replace,
+            )
         return out
 
     return run
@@ -523,3 +530,36 @@ def test_align_ultima_bam_carries_flow_tags_through_bwa(tmp_path):
 
     header = get_bam_header(tmp_path / "o" / "ug_aligned.bam")
     assert "FO:TGCATGCA" in header and "tp:reference" in header
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake GATK is a script")
+@needs_tools("samtools")
+def test_3301_flow_input_drift_refusal_preserves_alignment_index_and_metrics(
+    tmp_path, mark_flow_cram, fake_gatk
+):
+    from wgsextract_cli.commands.alignment.destination import AlignmentDestination
+
+    fake_gatk()
+    source = tmp_path / "aligned.sam"
+    out = tmp_path / "out" / "s_aligned.cram"
+    destination = AlignmentDestination(out, {"reads": source})
+    destination.check()
+    assert mark_flow_cram(atomic=True) == out
+    assert destination.published()
+    paths = [out, Path(str(out) + ".crai"), out.parent / "s_duplicate_metrics.txt"]
+    before = {path: path.read_bytes() for path in [*paths, destination.provenance]}
+    destination.check()
+    checked = []
+
+    def refuse_changed_input():
+        checked.append(True)
+        source.write_bytes(b"changed during mapping")
+        destination.before_replace()
+
+    with pytest.raises(
+        WGSExtractError, match="input reads is different, changed or unverifiable"
+    ):
+        mark_flow_cram(atomic=True, before_replace=refuse_changed_input)
+    assert checked == [True]
+    assert {path: path.read_bytes() for path in before} == before
+    assert not list(out.parent.glob(".wgse_alignment_*"))

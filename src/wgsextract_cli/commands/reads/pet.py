@@ -194,6 +194,7 @@ def _run(job: PetJob, destination: AlignmentDestination, ref_file: str) -> None:
                 ref=ref_file,
                 duplicates=duplicate_marker(paired=bool(job.r2)),
                 input_bytes=regular_files_bytes(paths_to_check.values()),
+                before_replace=destination.before_replace,
             )
         if not destination.published():
             destination.warn_unverified_publication()

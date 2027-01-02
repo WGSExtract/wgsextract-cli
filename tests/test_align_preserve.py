@@ -55,14 +55,22 @@ def mapping(tmp_path, monkeypatch):
     def human(job, *, before_write=None):
         path = align.aligned_output_path(job.outdir, job.r1, job.r2, job.format)
         output.run_streamed_alignment(
-            ["synthetic"],
+            ["synthetic", Path(job.r1), *([Path(job.r2)] if job.r2 else [])],
             path,
             threads="1",
             memory="32M",
             fmt=job.format,
             ref=str(ref),
             duplicates=None,
+            staged_mode=state.get("staged", False),
+            index_suffixes=(".bwt",),
+            expected_reads=2,
             before_write=before_write,
+            **(
+                {"before_replace": job.before_replace}
+                if hasattr(job, "before_replace")
+                else {}
+            ),
         )
         record(path)
 
@@ -525,3 +533,216 @@ def test_align_placeholder_localized_during_mapping_requires_stable_metadata(
         assert again.exit_code != 0
         assert "another output folder" in again.error.message
         assert mapping["calls"] == 1
+
+
+@pytest.mark.parametrize("species", ["human", "dog"])
+def test_align_first_stream_warns_that_output_cannot_be_reused(
+    tmp_path, mapping, species
+):
+    import os
+
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("requires POSIX FIFOs")
+    r1 = mapping["reads"][0][0]
+    r1.unlink()
+    os.mkfifo(r1)
+    first = mapping["invoke"](species)
+    assert first.exit_code == 0, first.to_json()
+    path = published(tmp_path, species, "BAM")
+    assert path.is_file()
+    warnings = {w.code: w for w in first.warnings}
+    assert "alignment_ownership_unverified" in warnings
+    warning = warnings["alignment_ownership_unverified"]
+    assert "was written" in warning.message
+    assert "cannot be reused or replaced in this output folder" in warning.message
+    assert "Choose another output folder" in warning.message
+    before = snapshot(path)
+    again = mapping["invoke"](species)
+    assert again.exit_code != 0
+    assert "the inputs cannot be verified" in again.error.message
+    assert snapshot(path) == before
+    assert mapping["calls"] == 1
+
+
+@pytest.mark.parametrize("species", ["human", "dog"])
+@pytest.mark.parametrize("fmt", ["BAM", "CRAM"])
+@pytest.mark.parametrize("role", ["fastq_r1", "fastq_r2", "reference"])
+@pytest.mark.parametrize("change", ["content", "missing"])
+def test_align_rerun_input_drift_preserves_alignment_indexes_and_provenance(
+    tmp_path, mapping, species, fmt, role, change
+):
+    invoke = mapping["invoke"]
+    assert invoke(species, fmt).exit_code == 0
+    path = published(tmp_path, species, fmt)
+    for index in alignment_sidecars(path):
+        if not index.exists():
+            index.write_bytes(b"old alternate index")
+    before = snapshot(path)
+    provenance = path.parent / "manifests" / (path.name + ".alignment-inputs.json")
+    saved = provenance.read_bytes()
+    source = {
+        "fastq_r1": mapping["reads"][0][0],
+        "fastq_r2": mapping["reads"][0][1],
+        "reference": mapping["ref"],
+    }[role]
+
+    def change_input():
+        if change == "missing":
+            source.unlink()
+        else:
+            source.write_bytes(b"changed during mapping")
+
+    mapping["after_mapping"] = change_input
+    result = invoke(species, fmt, **({"restart": True} if species == "human" else {}))
+    assert result.exit_code != 0, result.to_json()
+    reason = (
+        "the inputs cannot be verified"
+        if change == "missing"
+        else f"input {role} is different, changed or unverifiable"
+    )
+    assert reason in result.error.message
+    assert "Existing files were preserved" in result.error.message
+    assert snapshot(path) == before
+    assert provenance.read_bytes() == saved
+    assert mapping["calls"] == 2
+    assert not list(path.parent.glob("*.partial*"))
+    if species == "human":
+        journal = json.loads(
+            Path(str(path) + ".steps.json").read_text(encoding="utf-8")
+        )
+        assert journal["steps"]["align"]["status"] == "running"
+        assert journal["steps"]["align"]["last_complete"]["status"] == "complete"
+
+
+@pytest.mark.parametrize("check", ["discarded", "remapped"])
+def test_align_staged_drift_discards_checkpoints_before_restored_input_retry(
+    tmp_path, mapping, monkeypatch, check
+):
+    import hashlib
+    import os
+
+    from wgsextract_cli.core import staged_alignment
+
+    mapping["staged"] = True
+    workspaces = []
+
+    def staged_pipeline(stages, *, description, stderr_dir, **kwargs):
+        workspace = Path(stderr_dir)
+        workspaces.append(workspace)
+        if description.startswith("Staged ") and description.endswith(" alignment"):
+            mapping["calls"] += 1
+            if mapping["failure"] == "drift":
+                mapping["reads"][0][0].write_bytes(b"changed during mapping")
+            command = stages[-1]
+            Path(command[command.index("-o") + 1]).write_bytes(
+                f"staged alignment {mapping['calls']}".encode()
+            )
+        elif description == "Staged duplicate marking/sorting":
+            part = workspace / "part.bam"
+            part.write_bytes((workspace / "unsorted.bam").read_bytes())
+            (workspace / "parts.json").write_text(
+                json.dumps(
+                    {
+                        "parts": [
+                            {
+                                "name": part.name,
+                                "sha256": hashlib.sha256(part.read_bytes()).hexdigest(),
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+        else:
+            assert description == "Staged merge"
+            command = stages[0]
+            staged = Path(command[command.index("--output") + 1])
+            staged.write_bytes((workspace / "part.bam").read_bytes())
+            Path(written_index(staged)).write_bytes(b"staged index")
+
+    remove_tree = output.shutil.rmtree
+
+    def remove_workspace(directory, *args, **kwargs):
+        if mapping["failure"] == "drift" and Path(directory) == workspaces[-1]:
+            assert not (Path(directory) / "alignment.json").exists()
+            assert not (Path(directory) / "parts.json").exists()
+        return remove_tree(directory, *args, **kwargs)
+
+    monkeypatch.setattr(output.shutil, "rmtree", remove_workspace)
+    monkeypatch.setattr(staged_alignment, "get_tool_path", lambda tool: tool)
+    monkeypatch.setattr(staged_alignment, "run_pipeline", staged_pipeline)
+    monkeypatch.setattr(staged_alignment, "run_command", lambda *a, **kw: None)
+    assert mapping["invoke"]().exit_code == 0
+    path = published(tmp_path, "human", "BAM")
+    for index in alignment_sidecars(path):
+        if not index.exists():
+            index.write_bytes(b"old alternate index")
+    before = snapshot(path)
+    provenance = path.parent / "manifests" / (path.name + ".alignment-inputs.json")
+    saved_provenance = provenance.read_bytes()
+    source = mapping["reads"][0][0]
+    original, stat = source.read_bytes(), source.stat()
+    mapping["failure"] = "drift"
+    refused = mapping["invoke"](restart=True)
+    assert refused.exit_code != 0, refused.to_json()
+    assert (
+        "input fastq_r1 is different, changed or unverifiable" in refused.error.message
+    )
+    assert snapshot(path) == before
+    assert provenance.read_bytes() == saved_provenance
+    workspace = workspaces[-1]
+    retained = workspace.exists()
+
+    source.write_bytes(original)
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    mapping["failure"] = None
+    retry = mapping["invoke"](restart=True)
+    assert retry.exit_code == 0, retry.to_json()
+    if check == "discarded":
+        assert not retained, "refused staged alignment retained reusable checkpoints"
+        assert not any(w.code == "staged_alignment_retained" for w in refused.warnings)
+    else:
+        assert mapping["calls"] == 3, "restored inputs resumed the refused mapping"
+        assert path.read_bytes() == b"staged alignment 3"
+    assert not workspace.exists()
+
+
+def test_align_pbmm2_input_drift_preserves_alignment_and_indexes(
+    tmp_path, mapping, monkeypatch
+):
+    from wgsextract_cli.commands.alignment import backends, preparation
+
+    assert mapping["invoke"](r2=None).exit_code == 0
+    path = tmp_path / "out" / "run.R1.sample_1_val_1_aligned.bam"
+    for index in alignment_sidecars(path):
+        if not index.exists():
+            index.write_bytes(b"old alternate index")
+    before = snapshot(path)
+    provenance = path.parent / "manifests" / (path.name + ".alignment-inputs.json")
+    saved = provenance.read_bytes()
+    calls = []
+
+    def map_pbmm2(command):
+        assert command[:2] == ["pbmm2", "align"]
+        calls.append(command[4])
+        Path(command[4]).write_bytes(b"new pbmm2 alignment")
+        mapping["reads"][0][0].write_bytes(b"changed during mapping")
+
+    monkeypatch.setattr(preparation, "verify_dependencies", lambda *a: None)
+    monkeypatch.setattr(preparation, "log_dependency_info", lambda *a: None)
+    monkeypatch.setattr(backends, "run_command", map_pbmm2)
+    monkeypatch.setattr(backends, "check_primary_reads", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        output,
+        "run_sam_index",
+        lambda path, *, index, **kw: Path(index).write_bytes(b"new pbmm2 index"),
+    )
+    result = mapping["invoke"](r2=None, aligner="pbmm2", platform="hifi", restart=True)
+    assert result.exit_code != 0, result.to_json()
+    assert (
+        "input fastq_r1 is different, changed or unverifiable" in result.error.message
+    )
+    assert len(calls) == 1
+    assert snapshot(path) == before
+    assert provenance.read_bytes() == saved
+    assert not list(path.parent.glob("*.partial*"))
