@@ -331,6 +331,8 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `parabricks_memory` | `--gpu` commands with `--no-gpu-memory-check` | The GPU or host memory is below what the tool needs (`tool`); the run continues and may fail. |
 | `no_variants`, `no_reads`, `nothing_annotated` | variant calling, alignment, extraction, annotation | An output is empty. `annotate chain` still writes an indexed, header-only VCF. |
 | `low_confidence_findings` | `annotate clinvar`, `annotate gnomad --max-af`, `health pgx`, `analyze` | Some reported calls are low confidence (`count`, `total`, `output`, top `reasons`); see [variant-confidence.md](variant-confidence.md). |
+| `alignment_replacement` | `reads align` | A verified same-input rerun will replace a preserved alignment (`path`) only after mapping succeeds. Its old alignment and indexes remain until then; staging needs space for both copies. |
+| `alignment_ownership_unverified` | `reads align` | The alignment was written (`path`), but its input identities could not be verified after mapping. It cannot be reused or replaced in that output folder; choose another output folder for the next run. |
 | `alignment_sample_unverified` | `health pgx --alignment` | The BAM/CRAM has no read-group sample names to compare with the VCF. Confirm the files are from the same sample. |
 | `unconfirmed_clinical_findings` | `annotate clinvar`, `analyze` | The sample carries ClinVar pathogenic/likely pathogenic calls (`count`): a technical screen to confirm with an accredited laboratory, not a diagnosis. |
 | `confidence_first_sample_only` | older confidence runs | A multi-sample VCF was judged by its first sample (`sample`). Current runs require a selected sample. |

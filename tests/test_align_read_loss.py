@@ -32,6 +32,7 @@ from wgsextract_cli.core.alignment.fastq import (
 )
 from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 _pysam: Any
@@ -366,6 +367,17 @@ def _align(tmp_path, ref, r1, r2=None):
     )  # fmt: skip
 
 
+def _seed_alignment_ownership(bam, ref, r1, r2):
+    """Model an earlier completion with the inputs used by the failing rerun."""
+    step = Step(
+        "align",
+        inputs={"fastq_r1": r1, "fastq_r2": r2, "reference": ref},
+        outputs=[bam],
+    )
+    with StepJournal.for_output(bam, "align", ResumePolicy()) as journal:
+        journal.finish(journal.start(journal.decide(step), already_written=True))
+
+
 @pytest.mark.parametrize(
     "damage",
     [
@@ -441,6 +453,7 @@ def test_unequal_mates_and_truncated_reads_preserve_previous_alignment(
         compressed.write_bytes(gzip.compress(r2.read_bytes())[:-6])
         r2 = compressed
         message = "complete FASTQ"
+    _seed_alignment_ownership(bam, ref, r1, r2)
     with pytest.raises(api.CommandFailed, match=message):
         _align(tmp_path, ref, r1, r2)
     assert bam.read_bytes() == original
@@ -553,6 +566,7 @@ def test_cancelling_read_validation_preserves_previous_alignment(
     previous = bam.read_bytes()
     # Paired validation emits ``reads_validation`` every 1,024 reads (512 pairs).
     write_read_pairs(seq, r1, r2, [100] * 600)
+    _seed_alignment_ownership(bam, ref, r1, r2)
     token = api.CancelToken()
 
     def cancel_in_validation(event):

@@ -142,6 +142,7 @@ def run_streamed_alignment(
     discarded_fastq: Path | None = None,
     input_bytes: int | None = None,
     before_write: Callable[[], None] | None = None,
+    before_replace: Callable[[], None] | None = None,
     saved_index: SavedIndex | None = None,
     sort_total_threads: bool = False,
 ) -> None:
@@ -163,11 +164,31 @@ def run_streamed_alignment(
                 "Staged alignment requires the selected index suffixes"
             )
         workspace = None
+
+        def check_replacement() -> None:
+            nonlocal workspace
+            if before_replace is None:
+                return
+            try:
+                before_replace()
+            except BaseException:
+                if workspace is not None:
+                    # Invalidated inputs must not resume completed parts, even
+                    # if removing the rest of the workspace fails partway.
+                    (workspace / "alignment.json").unlink(missing_ok=True)
+                    (workspace / "parts.json").unlink(missing_ok=True)
+                    shutil.rmtree(workspace)
+                    workspace = None
+                raise
+
         try:
             target = Path(out_path)
             with staged_output_directory(target) as work:
                 with atomic_output(
-                    target, staging_directory=work, preserve_permissions=True
+                    target,
+                    staging_directory=work,
+                    preserve_permissions=True,
+                    before_replace=check_replacement,
                 ) as staged:
                     workspace = run_staged_alignment(
                         [*(upstream or []), list(align_cmd)],
@@ -206,7 +227,11 @@ def run_streamed_alignment(
         return
     # A saved index can change while the mapper reads it. Keep the output
     # private until both checks succeed, including on non-atomic realign runs.
-    with atomic_output(out_path) if saved_index else safe_output(out_path) as staged:
+    with (
+        atomic_output(out_path, before_replace=before_replace)
+        if saved_index
+        else safe_output(out_path, before_replace=before_replace)
+    ) as staged:
         stages: list[Sequence[object]] = [*(upstream or []), list(align_cmd)]
         if duplicates == "markdup":
             logging.info("Marking duplicates with samtools markdup...")

@@ -59,6 +59,9 @@
           "items": {
             "$ref": "#/$defs/input"
           }
+        },
+        "last_complete": {
+          "$ref": "#/$defs/completeStep"
         }
       },
       "required": [

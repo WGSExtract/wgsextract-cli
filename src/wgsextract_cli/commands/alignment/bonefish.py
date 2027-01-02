@@ -96,6 +96,7 @@ def align_bonefish(
             output_profile=job.output_profile or "default",
             input_bytes=regular_files_bytes([setup.r1]),
             before_write=before_write,
+            before_replace=job.before_replace,
         )
     except (OSError, subprocess.SubprocessError, WGSExtractError) as error:
         raise WGSExtractError(f"bonefish alignment failed: {error}") from error
