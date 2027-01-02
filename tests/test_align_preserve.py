@@ -5,6 +5,7 @@ publication and journals are real.
 """
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,9 @@ def mapping(tmp_path, monkeypatch):
     ):
         monkeypatch.setattr(pet, name, lambda *a, **kw: None)
     monkeypatch.setattr(pet, "short_read_aligner", lambda *a, **kw: "bwa")
+    # samblaster ships in the Windows dev env, where choosing it probes
+    # `samblaster --version`; keep the duplicate marker host-independent.
+    monkeypatch.setattr(pet, "duplicate_marker", lambda paired: "markdup")
     monkeypatch.setattr(pet, "fastq_input_reads", lambda *a, **kw: None)
     monkeypatch.setattr(pet, "short_read_sort_memory", lambda a, m: m)
     monkeypatch.setattr(pet, "record_alignment", record)
@@ -714,6 +718,7 @@ def test_align_staged_drift_discards_checkpoints_before_restored_input_retry(
     assert not workspace.exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="pbmm2 has no Windows build")
 def test_align_pbmm2_input_drift_preserves_alignment_and_indexes(
     tmp_path, mapping, monkeypatch
 ):
