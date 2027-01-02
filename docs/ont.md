@@ -1011,7 +1011,7 @@ wgsextract call phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa
   first phased position, as `whatshap stats` measures it).
 - Linux and macOS only. LongPhase has no Intel-Mac build; WhatsHap is used there.
   On Linux ARM64 the phasing environment now installs a repaired LongPhase
-  build. WGS Extract still refuses LongPhase 2.1.1 build `h02b7777_0`, which
+  build that no longer needs OpenSSL 4 from the host. WGS Extract still refuses LongPhase 2.1.1 build `h02b7777_0`, which
   never finishes reading its options
   ([#2971, LongPhase ARM64 option parsing](https://github.com/WGSExtract/wgsextract-cli/issues/2971)).
   If you have that build, run `wgsextract tools get longphase` or use

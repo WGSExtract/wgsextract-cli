@@ -39,30 +39,22 @@ indicate a configuration failure, not an ordinary host without huge pages.
 The allocator's configured page size must be at least the kernel's base page
 size. Jemalloc's source indicates that the previous 4 KiB-configured allocator
 is expected to fail initialization on a larger base-page kernel; that failure
-has not been observed on such a kernel in this qualification. A prior
-unpublished 64 KiB-configured candidate passed parser
-and small artificial-input phasing checks on **one 4 KiB ARM64 kernel**, using
-both exact library selections and their GNU/LLVM OpenMP providers. Its outputs
-matched the prior 4 KiB-configured candidate. This did not test a newly rebuilt
-production build 4 or fresh installations of that artifact.
+has not been observed on such a kernel in this qualification. Production build 4 from the `linux-longphase-2` release has passed parser,
+artificial-input and realistic-data checks on **one 4 KiB ARM64 kernel**,
+using both GNU and LLVM OpenMP library selections.
 
-| Kernel base page size | Evidence for the prior 64 KiB-configured candidate |
+| Kernel base page size | Evidence for production build 4 |
 | --- | --- |
-| 4 KiB | Tested on one machine, with small artificial inputs |
+| 4 KiB | Tested on one machine; HG002 ONT R10.4.1 chr20 and 5 Mb of chr21 |
 | 16 KiB | Expected to work from jemalloc's source; **untested** |
 | 64 KiB | Expected to work from jemalloc's source; **untested** |
 
 Do not claim support for 16 or 64 KiB kernels until tested on those systems.
-The tiny timing runs were inconclusive. In the Clair3 library environment, all
-four paired phasing measurements were above the stable launcher-memory floor
-and showed 940–1,256 KiB (about 1 MiB, 5%) more peak memory for the 64 KiB
-candidate; the warmup showed the same direction. Measurements in the phasing
-library environment remained at the launcher floor and cannot establish its
-native memory difference. These results do not predict genome-scale resource
-use. Before release, compare memory and speed on realistic inputs at normal
-thread counts and agree on an acceptable increase beforehand. If the cost is
-unacceptable, a 4 KiB-configured build with its limitation documented remains
-a separately reviewed fallback.
+Direct phasing outputs matched `wgse_2` after removing only `##commandline=`
+headers, including nonzero error probabilities and GNN corrections. Haplotag
+`HP`/`PS` tags also matched. In three whole-chr20 pairs at four threads,
+build 4 took 0.40–1.04% longer and used 3.3–3.9% less peak memory (including
+file cache) than `wgse_2`. These runs do not qualify whole-genome or PacBio use.
 
 ## Qualifying a replacement for both Linux ARM64 selections
 
@@ -109,21 +101,20 @@ choose libraries newer than either project lock. Before considering a pin:
 Apply the results independently, so Clair3 integration does not delay the
 standalone repair:
 
-| Proposed pin | Required additional integration |
+| Pin | Completed integration qualification |
 | --- | --- |
-| `phasing` (#3244) | `call phase` with the installed candidate |
-| `clair3` (#3206) | Native Clair3 launcher with LongPhase explicitly enabled and bundled PyPy, without a LongPhase executable override |
+| `phasing` (#3244) | `call phase --haplotag` tests with real LongPhase: 58 passed, no skips; realistic direct phasing and haplotag comparisons on HG002 ONT |
+| `clair3` (#3206) | Stage A and whole-chr20 native launcher runs with LongPhase explicitly enabled and bundled PyPy, without a LongPhase executable override; project-lock checks remain required |
 
-Rebuild from this production recipe and the upstream source before final-package
-qualification. Scratch archives containing local paths must not be published.
-Repeat the exact solves, fresh installs, OpenSSL isolation and integration checks
-above for that new archive; existing-prefix comparisons do not replace them.
-
-Small artificial-input checks do not establish scientific equivalence on
-realistic data. Realistic-data qualification is still required before either
-pin ships, under its own approved data and resource scope. Publication, final
-artifact review and project lock updates require separate approval; recipe
-qualification alone changes neither pin nor the default phaser.
+The published archive was rebuilt from the production recipe and upstream
+source, then checked with fresh scratch installs and host OpenSSL 4 hidden.
+Realistic-data qualification covers HG002 ONT R10.4.1 chr20, plus 5 Mb of chr21
+for direct phasing, on one 4 KiB Linux ARM64 machine. There was no end-to-end
+`call phase` run on those realistic inputs: direct runs used its exact arguments,
+and the tests cover the wrapper. The native Clair3 comparison is one run per
+phaser, not a controlled speed or memory comparison. Neither pin changes the
+default phaser. Publication and recipe qualification alone do not approve pins;
+project-lock qualification and owner approval are separate requirements.
 
 ## Publishing Linux ARM64
 
@@ -150,8 +141,8 @@ against that installed executable and repeat the unpatched negative control.
 A CI rebuild may have a different archive checksum from a locally qualified
 candidate; qualify the published package, not just the local archive.
 
-Until a repaired package is published and the phasing lock is updated, the CLI
-still refuses the known broken Linux ARM64 build.
+The repaired package is published as `linux-longphase-2`. The CLI still refuses
+`h02b7777_0`, which can remain on `PATH` or in an older environment.
 
 Increment the recipe's build number when changing its packaged tests.
 Rattler-Build can reuse cached tests for the same package build.
