@@ -1,6 +1,7 @@
 """Published read alignments survive failed reruns and input collisions (#3298).
 
-Only mapping/setup and variant tools are doubled; publication and journals are real.
+Mapping/setup, variant tools and orphan-container probes are doubled;
+publication and journals are real.
 """
 
 import json
@@ -11,7 +12,12 @@ import pytest
 from wgsextract_cli import api
 from wgsextract_cli.commands.alignment import output
 from wgsextract_cli.commands.reads import align, pet
-from wgsextract_cli.core import dependency_checks, process_registry, tool_versions
+from wgsextract_cli.core import (
+    containers,
+    dependency_checks,
+    process_registry,
+    tool_versions,
+)
 from wgsextract_cli.core.alignment._index_sidecars import alignment_sidecars
 from wgsextract_cli.core.alignment.samtools_commands import written_index
 from wgsextract_cli.core.results import current_result
@@ -105,6 +111,7 @@ def mapping(tmp_path, monkeypatch):
     monkeypatch.setattr(align, "record_alignment", record)
     monkeypatch.setattr(tool_versions, "tool_version", lambda tool: "synthetic")
     monkeypatch.setattr(dependency_checks, "get_tool_version", lambda tool: "synthetic")
+    monkeypatch.setattr(containers, "tagged_containers", lambda tags: [])
     monkeypatch.setattr(process_registry, "launch_program", forbidden)
 
     def invoke(species="human", fmt="BAM", *, run=0, atomic=False, **overrides):
