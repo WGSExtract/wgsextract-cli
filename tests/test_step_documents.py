@@ -115,3 +115,22 @@ def test_929_unclassified_records_and_extensions_survive_unrelated_writes(
     validate(saved)
     validate(saved["steps"]["new"], "completeStep")
     assert saved["steps"]["historical"] == historical_record
+
+
+def test_staged_restart_retains_a_schema_described_last_completion(tmp_path):
+    source = tmp_path / "reads.fq"
+    source.write_bytes(b"reads")
+    output = tmp_path / "aligned.bam"
+    step = Step("align", inputs={"reads": source}, outputs=[output])
+    with StepJournal.for_output(output, "align", ResumePolicy()) as journal:
+        with journal.running(journal.decide(step)):
+            output.write_bytes(b"published alignment")
+    with StepJournal.for_output(output, "align", ResumePolicy(restart=True)) as journal:
+        journal.start(journal.decide(step), preserve_published=True)
+        running = json.loads(journal.path.read_text(encoding="utf-8"))["steps"]["align"]
+        validate(running, "runningStep")
+        validate(running["last_complete"], "completeStep")
+        assert running["last_complete"]["status"] == "complete"
+    schema = _load_schema_doc()["$defs"]["runningStep"]
+    assert schema["properties"]["last_complete"] == {"$ref": "#/$defs/completeStep"}
+    assert "last_complete" not in schema["required"]

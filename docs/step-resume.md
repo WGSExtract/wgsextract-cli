@@ -217,7 +217,23 @@ A step is marked `running` in the journal before it starts. It is marked
 under temporary names and renamed into place when they are complete. A run
 killed mid-step therefore never leaves a step, or a file, that looks done.
 The rerun removes the half-written temporary files, and any output the
-killed step left, then redoes the step.
+killed step left, then redoes the step. `reads align` is an exception: its
+mapping always stages replacements, so a retry cleans stale temporary files
+but preserves the previously published alignment and indexes until mapping
+succeeds. This also applies to pet mapping, which has no step journal.
+
+An occupied `reads align` destination requires verified same-input ownership.
+The saved input roles and integrity identities must match, as must the published
+alignment's identity; moving unchanged files or their output folder is allowed.
+Successful mapping records ownership in
+`manifests/<alignment>.alignment-inputs.json`, independently of attempt logs.
+A consistent completed human step journal also provides ownership; staged
+retries retain that entry as `last_complete` until the replacement completes.
+Different, changed or unverifiable inputs are refused before mapping, with a
+request to choose another output folder. Older pet outputs without saved
+ownership need another folder. A same-input replacement emits an
+`alignment_replacement` warning and needs space for both copies. Pet variant
+calling is separate: an error there does not roll back a completed alignment.
 
 Ensembl VEP and Parabricks DeepVariant stage each completed VCF together
 with its matching index before replacing either final file. A failed or

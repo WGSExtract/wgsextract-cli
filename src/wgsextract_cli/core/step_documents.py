@@ -99,7 +99,7 @@ def extend_output(
     return cast(OutputDocument, {**details, **identity})
 
 
-class RunningStepDocument(TypedDict):
+class RunningStepRequired(TypedDict):
     status: Literal["running"]
     token: str
     key: str
@@ -122,6 +122,10 @@ class CompleteStepDocument(TypedDict):
     started: object
     finished: str
     seconds: float
+
+
+class RunningStepDocument(RunningStepRequired, total=False):
+    last_complete: CompleteStepDocument
 
 
 class JournalDocument(TypedDict):
