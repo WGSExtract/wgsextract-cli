@@ -418,7 +418,14 @@ def execute(
 
             if _publish_result is not None:
                 try:
-                    _publish_result(result, card)
+                    # _run has restored the caller's context; publication still
+                    # belongs to this call and must observe its cancel token.
+                    with execution_context.bound(cancel=cancel):
+                        _publish_result(result, card)
+                except Cancelled as e:
+                    error = e
+                    logging.error("Cancelled.")
+                    result.fail("cancelled", "Cancelled.", EXIT_CANCELLED)
                 except Exception as e:
                     error = e
                     fail_from_exception(result, e)

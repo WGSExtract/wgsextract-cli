@@ -558,3 +558,72 @@ def test_fastp_api_preserves_current_cli_results(tmp_path):
     paths.append(Path(document["manifest"]))
     before = {p: p.read_bytes() for p in paths}
     assert_conflict(run_pair(pair, out), before)
+
+
+@needs_tools("fastp")
+@pytest.mark.parametrize("phase", ["lock_wait", "input_verification"])
+@pytest.mark.parametrize("check", [False, True])
+def test_fastp_cancel_during_publication_preserves_generation(
+    tmp_path, monkeypatch, phase, check
+):
+    from contextlib import ExitStack, contextmanager
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.qc.fastp_publication import FastpPublication
+    from wgsextract_cli.core import atomic_output, file_lock
+    from wgsextract_cli.core.operation_signals import EXIT_CANCELLED, Cancelled
+
+    pair = read_pair(tmp_path)
+    out = tmp_path / "out"
+    before = snapshot(run_pair(pair, out))
+    assert len(before) == 5
+    token = api.CancelToken()
+    original_lock = atomic_output.publication_lock
+    original_check = FastpPublication.check
+
+    @contextmanager
+    def cancel_while_waiting(*args, **kwargs):
+        with ExitStack() as holder, monkeypatch.context() as patch:
+            holder.enter_context(original_lock(*args, **kwargs))
+
+            def cancel_and_release(seconds):
+                token.cancel()
+                holder.close()
+
+            # Cancel on a real contended lock's first retry, without a timed race.
+            patch.setattr(
+                file_lock,
+                "time",
+                SimpleNamespace(
+                    monotonic=file_lock.time.monotonic, sleep=cancel_and_release
+                ),
+            )
+            with original_lock(*args, **kwargs):
+                yield
+
+    def cancel_while_verifying(publication, manifest, targets):
+        original_check(publication, manifest, targets)
+        token.cancel()
+
+    if phase == "lock_wait":
+        monkeypatch.setattr(atomic_output, "publication_lock", cancel_while_waiting)
+    else:
+        monkeypatch.setattr(FastpPublication, "check", cancel_while_verifying)
+
+    params = api.FastpParams(r1=pair[0], r2=pair[1], outdir=out, threads=1)
+    if check:
+        with pytest.raises(api.CommandFailed) as caught:
+            api.qc.fastp(params, cancel=token)
+        result = caught.value.result
+        assert isinstance(caught.value.__cause__, Cancelled)
+    else:
+        result = api.qc.fastp(params, cancel=token, check=False)
+    assert token.cancelled
+    assert result.status == "cancelled"
+    assert result.exit_code == EXIT_CANCELLED
+    assert result.error.kind == "cancelled"
+    assert "choose another output folder" not in result.error.message
+    assert result.outputs == []
+    assert result.manifest is None
+    assert {p: p.read_bytes() for p in before} == before
+    assert {p for p in out.rglob("*") if p.is_file()} == set(before)
