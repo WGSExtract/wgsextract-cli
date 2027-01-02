@@ -61,9 +61,22 @@ def fastp(
 ) -> CommandResult:
     """Trim the reads (output roles ``trimmed_fastq_r1``, ``trimmed_fastq_r2``,
     ``fastp_report_json`` and ``fastp_report_html``)."""
-    from wgsextract_cli.commands.qc.commands import run_fastp
+    from contextlib import ExitStack
+    from functools import partial
 
-    return execute(params, run_fastp, progress=progress, cancel=cancel, check=check)
+    from wgsextract_cli.commands.qc.commands import run_fastp
+    from wgsextract_cli.commands.qc.fastp_publication import FastpPublication
+
+    with ExitStack() as staging:
+        publication = FastpPublication(staging)
+        return execute(
+            params,
+            partial(run_fastp, publication=publication),
+            progress=progress,
+            cancel=cancel,
+            check=check,
+            _publish_result=publication.publish,
+        )
 
 
 def fastqc(

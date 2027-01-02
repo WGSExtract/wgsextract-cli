@@ -284,6 +284,7 @@ def publish_output_set(
     retire: Sequence[Path] = (),
     checkpoint: Callable[[], None] | None = None,
     finalize: Callable[[], None] | None = None,
+    preflight: Callable[[], None] | None = None,
     preserve_permissions: bool = True,
     allow_empty: bool = False,
     retain_staged_on_error: bool = False,
@@ -294,6 +295,7 @@ def publish_output_set(
     parent. List the primary file last so it is absent while its companions
     are being replaced or removed. If supplied, ``finalize`` runs before
     backups are discarded, so its failure also rolls back the output set.
+    ``preflight`` checks the whole set under that same lock, before any change.
     Pass ``preserve_permissions=False`` to keep the staging mode and ACLs.
     Pass ``allow_empty=True`` when an empty output is valid.
     Pass ``retain_staged_on_error=True`` to recover inputs for a later retry.
@@ -305,6 +307,8 @@ def publish_output_set(
         with contextlib.ExitStack() as local:
             scope = _publication_locks.get()
             (local if scope is None else scope).enter_context(lock)
+            if preflight is not None:
+                preflight()
             _publish_output_set(
                 files,
                 retire,

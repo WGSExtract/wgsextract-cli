@@ -17,6 +17,7 @@ from wgsextract_cli.api._specs.qc import (
     QcVcfParams,
 )
 from wgsextract_cli.commands._messages.qc import LOG_MESSAGES
+from wgsextract_cli.commands.qc.fastp_publication import FastpPublication
 from wgsextract_cli.commands.qc.vcf_tools import run_granite_qc, run_variantqc
 from wgsextract_cli.commands.reads.align import reads_stem
 from wgsextract_cli.commands.vcf.inputs import vcf_input_handler
@@ -118,6 +119,7 @@ def run_fastp(
     *,
     explicit_read_pair: bool = False,
     saved_read_pair: bool = False,
+    publication: FastpPublication | None = None,
 ) -> None:
     validate_read_pair_inputs(params.COMMAND, params.r1, params.r2)
     assert params.r1  # FastpParams requires it
@@ -166,9 +168,16 @@ def run_fastp(
 
     logging.info(LOG_MESSAGES["running_fastp"].format(input=r1))
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="wgse_fastp_", dir=scratch_parent(outdir)
-        ) as work:
+        workspace = (
+            contextlib.nullcontext(
+                publication.prepare(outdir, [r1, *([r2] if r2 else [])])
+            )
+            if publication is not None
+            else tempfile.TemporaryDirectory(
+                prefix="wgse_fastp_", dir=scratch_parent(outdir)
+            )
+        )
+        with workspace as work:
             cmd = ["fastp", "--thread", threads, "-i", r1]
             if r2:
                 cmd.extend(["-I", r2])
@@ -192,8 +201,15 @@ def run_fastp(
                 )
                 if not path.is_file() or (needs_content and not path.stat().st_size):
                     raise WGSExtractError(f"fastp produced no output for {path.name}.")
-            for flag, path in staged.items():
-                move_file(path, outputs[flag])
+            if publication is not None:
+                # R1 is the shared lock key for paired and single-ended calls.
+                publication.files = {
+                    staged[flag]: Path(outputs[flag])
+                    for flag in (*[flag for flag in staged if flag != "-o"], "-o")
+                }
+            else:
+                for flag, path in staged.items():
+                    move_file(path, outputs[flag])
     except BaseException as e:
         if not report_dir_existed:
             with contextlib.suppress(OSError):

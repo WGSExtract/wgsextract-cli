@@ -1,0 +1,68 @@
+{
+  "schema": "wgsextract.result/1",
+  "command": "qc fastqc",
+  "status": "ok",
+  "exit_code": 0,
+  "error": null,
+  "inputs": [
+    {
+      "path": "<work>/run.R1.sample_1_val_1.fq",
+      "kind": "fastq",
+      "role": "input",
+      "exists": true,
+      "size_bytes": 3125,
+      "mtime": "<mtime>",
+      "fingerprint": "wgse-fp1:66c4caeddc6bf7d608a45077ff16e53024ee59ecbf4447369b25d828a68a258a",
+      "index": null,
+      "metrics": {},
+      "canonical_path": "<work>/run.R1.sample_1_val_1.fq"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "<work>/out/unchanged.txt",
+      "kind": "txt",
+      "role": "report",
+      "exists": true,
+      "size_bytes": 17,
+      "mtime": "<mtime>",
+      "fingerprint": "wgse-fp1:d41261be9e25f4dfe7c3c41b39f8674e74b7af8e6b8b343fcbe4ac4bde435a9d",
+      "index": null,
+      "metrics": {},
+      "canonical_path": "<work>/out/unchanged.txt"
+    }
+  ],
+  "metrics": {},
+  "warnings": [],
+  "resources": [],
+  "details": null,
+  "manifest": "<work>/out/manifests/unchanged.txt.manifest.json",
+  "provenance": {
+    "version": "<version>",
+    "argv": [],
+    "params": {
+      "allow_large_download": false,
+      "input": "<work>/run.R1.sample_1_val_1.fq",
+      "multiqc": false,
+      "network": null,
+      "outdir": "<work>/out",
+      "r2": null,
+      "threads": null
+    },
+    "tools": {},
+    "reference": null,
+    "platform": "<platform>",
+    "python": "<python>",
+    "started": "<started>",
+    "finished": "<finished>",
+    "elapsed_s": "<elapsed_s>"
+  },
+  "run": {
+    "id": "<run-id>",
+    "root": "<run-id>",
+    "parent": null,
+    "step": null,
+    "children": []
+  },
+  "certification": "Tested"
+}
