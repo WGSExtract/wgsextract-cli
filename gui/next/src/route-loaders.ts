@@ -32,6 +32,8 @@ export function makeLazy<T>(factory: () => Promise<{ default: T }>): LazyCompone
   };
 }
 
+export const PersonPageRoute = makeLazy(() => import("./routes/library/PersonPage.svelte"));
+export const FileDetailPageRoute = makeLazy(() => import("./routes/library/FileDetailPage.svelte"));
 export const AboutDialogView = makeLazy(() => import("./AboutDialog.svelte"));
 export const BatchSheetView = makeLazy(() => import("./batch/BatchSheet.svelte"));
 export const FixReviewView = makeLazy(() => import("./routes/library/FixReview.svelte"));
@@ -59,6 +61,8 @@ export const ViewerViewRoute = makeLazy(() => import("./routes/access/ViewerView
 export function preloadRoute(fragment: string): Promise<unknown> {
   const parsed = parseRoute(fragment);
   if (parsed.isLibrary) return Promise.resolve();
+  if (parsed.fileRoute) return FileDetailPageRoute.load();
+  if (parsed.personSlug) return PersonPageRoute.load();
   if (referenceSection(parsed.path)) return ReferencesRoute.load();
   if (toolSettingsRoutes.isToolSettingsRoute(fragment) || toolSettingsRoutes.dependencyLocation(fragment)) {
     return ToolsRoute.load();
