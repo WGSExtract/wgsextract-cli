@@ -164,6 +164,7 @@ class SegmentMatchSummary:
     uncalled_regions: dict[str, tuple[tuple[int, int], ...]] | None = None
     build: str | None = None
     prevent_hard_breaks: bool = False
+    is_dense: bool = False
 
     @property
     def segment_count(self) -> int:
@@ -196,6 +197,7 @@ class SegmentMatchSummary:
             uncalled_regions=self.uncalled_regions,
             build=self.build,
             prevent_hard_breaks=self.prevent_hard_breaks,
+            is_dense=self.is_dense,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -587,38 +589,21 @@ def _smooth_and_merge_runs(
     if len(runs) <= 1 or (min_sub_cm <= 0 and min_sub_sites <= 1):
         return [(int(r[0]), int(r[1]), str(r[2])) for r in runs]
 
-    # 3. Absorb any sub-run below min_sub_cm or min_sub_sites into its neighboring run
-    #    so every emitted segment strictly meets both reporting thresholds.
-    changed = True
-    while changed and len(runs) > 1:
-        changed = False
-        for idx, run in enumerate(runs):
-            s_bp, e_bp = bp_bounds(run[0], run[1])
-            cm = max(
-                0.0,
-                converter.bp_to_cm(chrom, e_bp, contig_len)
-                - converter.bp_to_cm(chrom, s_bp, contig_len),
-            )
-            sites = int(site_count(run[0], run[1]))
-            if cm < min_sub_cm or sites < min_sub_sites:
-                if idx > 0:
-                    runs[idx - 1][1] = run[1]
-                    del runs[idx]
-                else:
-                    runs[1][0] = run[0]
-                    del runs[0]
-                # Re-merge adjacent runs that now share the same state.
-                merged: list[list[Any]] = []
-                for r in runs:
-                    if merged and merged[-1][2] == r[2]:
-                        merged[-1][1] = r[1]
-                    else:
-                        merged.append(r)
-                runs = merged
-                changed = True
-                break
+    # 3. Filter out any sub-run below min_sub_cm or min_sub_sites without
+    #    relabeling it with a neighbor's match type (preserving IBD1/IBD2 boundaries).
+    qualifying: list[tuple[int, int, str]] = []
+    for run in runs:
+        s_bp, e_bp = bp_bounds(run[0], run[1])
+        cm = max(
+            0.0,
+            converter.bp_to_cm(chrom, e_bp, contig_len)
+            - converter.bp_to_cm(chrom, s_bp, contig_len),
+        )
+        sites = int(site_count(run[0], run[1]))
+        if cm >= min_sub_cm and sites >= min_sub_sites:
+            qualifying.append((int(run[0]), int(run[1]), str(run[2])))
 
-    return [(int(r[0]), int(r[1]), str(r[2])) for r in runs]
+    return qualifying
 
 
 def _karyogram_contig_lengths(build: str | None) -> dict[str, int]:
@@ -691,7 +676,14 @@ def detect_marker_segments(
         raw_entries = grouped.get(canon)
         if not raw_entries:
             continue
-        markers = sorted(raw_entries, key=lambda item: item[0])
+        # Consolidate duplicate-position probes so repeated coordinates are counted once;
+        # if duplicate probes disagree, retain the most discordant IBS class
+        # (IBS_MISMATCH > IBS_PARTIAL > IBS_EXACT).
+        by_pos: dict[int, int] = {}
+        for pos, cls_val in raw_entries:
+            prev = by_pos.get(pos)
+            by_pos[pos] = cls_val if prev is None else max(prev, cls_val)
+        markers = sorted(by_pos.items(), key=lambda item: item[0])
         max_pos = markers[-1][0]
         contig_len = max(ref_lengths.get(canon, 0), max_pos)
         contig_lengths[canon] = contig_len
@@ -991,6 +983,7 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         else ""
     )
 
+    unit_label = "bases" if summary.is_dense else "SNPs"
     build_label = major_build_name(summary.build) or summary.build or "Unknown"
     build_prefix = f"{esc(build_label)} &middot; " if summary.build else ""
 
@@ -1001,7 +994,7 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
         '<span><span style="display:inline-block;width:12px;height:12px;background:#2563eb;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>Half Match (IBD1 / HIR)</span>'
         '<span><span style="display:inline-block;width:12px;height:12px;background:#e5e7eb;border:1px solid #cbd5e1;border-radius:2px;vertical-align:middle;margin-right:4px;"></span>No Match</span>'
         f"{uncalled_legend}"
-        f'<span style="margin-left:auto;font-weight:600;">{build_prefix}Total: {summary.total_shared_cm:.2f} cM across {summary.segment_count:,} segment(s) (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs)</span>'
+        f'<span style="margin-left:auto;font-weight:600;">{build_prefix}Total: {summary.total_shared_cm:.2f} cM across {summary.segment_count:,} segment(s) (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} {unit_label})</span>'
         "</div>"
         f"{''.join(rows_html)}"
         "</div>"
@@ -1020,7 +1013,7 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
     if summary.segment_count == 0:
         table_html = (
             f"<p class='muted-note' style='font-size:13px;color:var(--muted,#64748b);'>"
-            f"No shared segments &ge; {summary.min_cm:g} cM (&ge; {summary.min_snps:,} SNPs) detected.</p>"
+            f"No shared segments &ge; {summary.min_cm:g} cM (&ge; {summary.min_snps:,} {unit_label}) detected.</p>"
         )
     elif summary.segment_count > _INLINE_SEGMENT_TABLE_LIMIT:
         table_html = (
@@ -1066,7 +1059,7 @@ def render_segment_painter_html(summary: SegmentMatchSummary) -> str:
     summary_stats = (
         '<table class="cfa-meta"><tbody>'
         f"{build_row}"
-        f'<tr><th style="white-space:nowrap;">Shared Segments</th><td>{summary.segment_count:,} (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} SNPs{hb_note})</td></tr>'
+        f'<tr><th style="white-space:nowrap;">Shared Segments</th><td>{summary.segment_count:,} (&ge; {summary.min_cm:g} cM, &ge; {summary.min_snps:,} {unit_label}{hb_note})</td></tr>'
         f"<tr><th>Total Shared DNA</th><td>{summary.total_shared_cm:.2f} cM "
         f"(Full / IBD2: {summary.full_match_cm:.2f} cM | Half / IBD1: {summary.half_match_cm:.2f} cM)</td></tr>"
         f"<tr><th>Largest Segment</th><td>{summary.largest_segment_cm:.2f} cM</td></tr>"

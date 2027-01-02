@@ -949,3 +949,81 @@ def test_copilot_review_regressions_build36_region_clip_and_retire_csv(
         )
     )
     assert len(list(outdir.rglob("*_segments.csv"))) == 0
+
+
+def test_copilot_round2_regressions(tmp_path: Path) -> None:
+    from wgsextract_cli.core.microarray.raw_compare import compare_raw_files
+    from wgsextract_cli.core.raw.bfa import IBS_EXACT, IBS_MISMATCH, IBS_PARTIAL
+    from wgsextract_cli.core.raw.cfasta_compare_microarray import _build_header_comment
+    from wgsextract_cli.core.raw.segment_match import (
+        SegmentMatchSummary,
+        detect_marker_segments,
+        render_segment_painter_html,
+    )
+
+    # 1. Duplicate-position probes are deduplicated (most discordant IBS class wins).
+    markers = []
+    for i in range(30):
+        pos = 1_000_000 + i * 400_000
+        markers.append((pos, IBS_EXACT))
+        markers.append((pos, IBS_EXACT))  # duplicate probe at same coordinate
+    dedup_clean = detect_marker_segments(
+        {"1": markers}, build="38", min_cm=1.0, min_snps=25
+    )
+    assert dedup_clean.segment_count == 1
+    assert dedup_clean.segments[0].called_sites == 30  # not 60
+
+    # Inject a discordant duplicate at the midpoint; it must override IBS_EXACT and split.
+    mid_pos = 1_000_000 + 15 * 400_000
+    dedup_mismatch = detect_marker_segments(
+        {"1": [*markers, (mid_pos, IBS_MISMATCH)]}, build="38", min_cm=1.0, min_snps=25
+    )
+    assert dedup_mismatch.segment_count == 0
+
+    # 2. _build_header_comment emits Build 36 header.
+    assert _build_header_comment("build 36") == "# build 36\n"
+    assert _build_header_comment("hg18") == "# build 36\n"
+
+    # 3. Empty coordinate overlap still populates a 0-segment SegmentMatchSummary.
+    a = tmp_path / "a.txt"
+    b = tmp_path / "b.txt"
+    a.write_text(
+        "# build 37\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1000\tAA\n",
+        encoding="utf-8",
+    )
+    b.write_text(
+        "# build 37\n# rsid\tchromosome\tposition\tgenotype\nrs2\t2\t2000\tGG\n",
+        encoding="utf-8",
+    )
+    empty_cmp = compare_raw_files(a, b, include_segments=True, min_cm=7.0, min_snps=10)
+    assert empty_cmp.segment_match is not None
+    assert empty_cmp.segment_match.segment_count == 0
+
+    # 4. Dense WGS SegmentMatchSummary renders 'bases' instead of 'SNPs'.
+    dense_html = render_segment_painter_html(
+        SegmentMatchSummary(
+            min_cm=7.0,
+            min_snps=300,
+            is_dense=True,
+            genetic_map_source="chromosome_rate_estimate",
+            segments=(),
+            contig_lengths={"1": 248_956_422},
+        )
+    )
+    assert "&ge; 300 bases)" in dense_html
+    assert "&ge; 300 SNPs)" not in dense_html
+
+    # 5. Sub-threshold IBD1 tail adjacent to IBD2 is dropped, not absorbed into IBD2.
+    ibd2 = [
+        (1_000_000 + i * 100_000, IBS_EXACT) for i in range(100)
+    ]  # 10 Mb (~11.5 cM)
+    short_ibd1 = [
+        (11_100_000 + i * 100_000, IBS_PARTIAL if (i % 2 == 0) else IBS_EXACT)
+        for i in range(30)  # 3 Mb (~3.4 cM < 7 cM)
+    ]
+    split = detect_marker_segments(
+        {"1": ibd2 + short_ibd1}, build="38", min_cm=7.0, min_snps=50
+    )
+    assert split.segment_count == 1
+    assert split.segments[0].match_type == "full"
+    assert split.segments[0].end_bp <= 11_000_000

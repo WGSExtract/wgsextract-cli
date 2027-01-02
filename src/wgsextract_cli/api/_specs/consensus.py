@@ -335,26 +335,26 @@ class ConsensusCompareParams(Params):
     )
     min_snps: int = param(
         300,
-        help="Min consecutive SNPs per segment (default: 300).",
+        help="Min SNPs per segment (default: 300).",
         minimum=1,
     )
     prevent_hard_breaks: bool = param(
         False,
-        help="Span gaps up to 25 Mb instead of breaking at 500 kb.",
+        help="Span gaps up to 25 Mb (instead of 500 kb).",
         action="boolean_optional",
     )
     sections: str = param(
         "segments,snps",
-        help="Report sections: segments, snps (default: both).",
+        help="Sections: segments, snps (default: both).",
     )
     max_mismatches: int = param(
         100_000,
-        help="Maximum discordant rows in the mismatches TSV (default: 100000).",
+        help="Max discordant rows in mismatches TSV (default: 100000).",
         minimum=0,
     )
     html: bool = param(
         True,
-        help="Write a standalone HTML report (default: on).",
+        help="Write standalone HTML report (default: on).",
         action="boolean_optional",
     )
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")
@@ -512,7 +512,7 @@ class ConsensusApplyParams(_VcfFileParams):
     ref: Path | None = ref_param()
     threads: int | None = threads_param()
     region: str | None = _region_param(
-        "Restrict to region (e.g. chr21 or 21:30000000-31000000)."
+        "Only build this region (e.g. chr21 or 21:30000000-31000000); default: the whole reference."
     )
     sample: str | None = param(
         None,

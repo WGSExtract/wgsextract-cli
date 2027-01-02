@@ -579,6 +579,7 @@ def compare_cfasta_pair(
             uncalled_regions=uncalled_regions or None,
             build=major_build_name(r1.build or r2.build),
             prevent_hard_breaks=prevent_hard_breaks,
+            is_dense=True,
         )
         if include_segments
         else None

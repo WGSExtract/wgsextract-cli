@@ -657,7 +657,9 @@ def compare_raw_files(
 
         b1 = canonical_build(parsed1.build) or build_key(parsed1.build)
         b2 = canonical_build(parsed2.build) or build_key(parsed2.build)
-        if auto_liftover and b1 and b2 and b1 != b2:
+        b1_determined = parsed1.build_source != "assumed default"
+        b2_determined = parsed2.build_source != "assumed default"
+        if auto_liftover and b1_determined and b2_determined and b1 and b2 and b1 != b2:
             dirs = chain_directories(str(reflib) if reflib else None)
             status = target_status(b2, b1, dirs)
             if status.state == "ready":
@@ -840,7 +842,7 @@ def compare_raw_files(
             min_snps=min_snps,
             prevent_hard_breaks=prevent_hard_breaks,
         )
-        if include_segments and markers_by_chrom
+        if include_segments
         else None
     )
 

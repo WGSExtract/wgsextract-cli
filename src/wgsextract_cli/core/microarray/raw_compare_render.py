@@ -23,11 +23,23 @@ def _fmt_pct(
     return f"{value:.2f}%"
 
 
+_KNOWN_SEX_LABELS: dict[str, str] = {
+    "Female": "Female",
+    "Male": "Male",
+    "Female (XX)": "Female (XX)",
+    "Male (XY)": "Male (XY)",
+    "XX": "XX",
+    "XY": "XY",
+    "Indeterminate": "Indeterminate",
+    "Unknown": "Unknown",
+}
+
+
 def _file_descriptor(stats: RawFileStats) -> str:
     build = major_build_name(stats.build) or stats.build or "Unknown"
     parts = [stats.vendor_version, build]
     if stats.inferred_sex:
-        parts.append(stats.inferred_sex)
+        parts.append(_KNOWN_SEX_LABELS.get(stats.inferred_sex, "Unknown"))
     return " | ".join(parts)
 
 

@@ -1451,6 +1451,7 @@
 "next.data.field.pos-file" = "Yleaf-Positionsdatei"  # i18n-source-hash:49adcccf
 "next.data.field.prefer-native-gpu" = "Native GPU bevorzugen"  # i18n-source-hash:3d03d73f
 "next.data.field.prefer-native-gpu-help" = "Unter Windows wird CUDA innerhalb der Speichergrenzen automatisch genutzt; Ausschalten erzwingt die CPU. Anderswo kann Einschalten die Speichergrenzen übergehen."  # i18n-source-hash:6d2d63b5
+"next.data.field.prevent-hard-breaks" = "Harte Unterbrechungen verhindern"  # i18n-source-hash:f9441c32
 "next.data.field.primary" = "Standard-Analysedateien"  # i18n-source-hash:bdb143f1
 "next.data.field.quality-bins" = "Benutzerdefinierte Qualitätsstufen"  # i18n-source-hash:5bfc0806
 "next.data.field.quality-bins-help" = "Benutzerdefinierte Q0–93-Bereiche (VON-BIS=WERT, verlustbehaftet); schließt Qualitätsvorlage aus."  # i18n-source-hash:40bbf9bc
@@ -1518,6 +1519,7 @@
 "next.data.field.sample-id" = "Labor-Proben-ID"  # i18n-source-hash:d5f45f90
 "next.data.field.sample-platform-help" = "Diese Sequenzierplattform als Fakt der Probe speichern."  # i18n-source-hash:642e28c8
 "next.data.field.save-answers" = "Versionsantwort-Datei speichern"  # i18n-source-hash:5bc093e4
+"next.data.field.sections" = "Berichtsabschnitte"  # i18n-source-hash:1359b4c8
 "next.data.field.seed" = "Zufalls-Startwert"  # i18n-source-hash:e83bff08
 "next.data.field.segments-block-size" = "Blockbreite in Basen"  # i18n-source-hash:9f06fe5d
 "next.data.field.segments-hard-match-snps" = "Übereinstimmungen für einen festen gemeinsamen Block"  # i18n-source-hash:e223b8a5

@@ -64,6 +64,8 @@ def _build_header_comment(build: str | None) -> str:
         return "# build 38\n"
     if "37" in b or "19" in b:
         return "# build 37\n"
+    if "36" in b or "18" in b:
+        return "# build 36\n"
     if "t2t" in b or "chm13" in b:
         return "# build T2T-CHM13\n"
     return ""
@@ -210,12 +212,19 @@ def compare_cfasta_as_microarray(
         cfa_build_raw = probe_reader.build
     cfa_b = canonical_build(cfa_build_raw) or build_key(cfa_build_raw)
     chip_b = canonical_build(parsed_chip.build) or build_key(parsed_chip.build)
+    chip_build_determined = parsed_chip.build_source != "assumed default"
 
     liftover_note: str | None = None
     with tempfile.TemporaryDirectory(prefix="wgse_cfasta_to_raw_") as tmpdir:
         effective_chip_path = chip_path
         effective_parsed_chip = parsed_chip
         if cfa_b and chip_b and cfa_b != chip_b:
+            if not chip_build_determined:
+                cfa_label = major_build_name(cfa_b) or cfa_b
+                raise WGSExtractError(
+                    f"Cannot lift {chip_path.name} to match cFASTA ({cfa_label}): "
+                    "the microarray file does not declare a reference build."
+                )
             dirs = chain_directories(str(reflib) if reflib else None)
             status = target_status(chip_b, cfa_b, dirs)
             cfa_label = major_build_name(cfa_b) or cfa_b
